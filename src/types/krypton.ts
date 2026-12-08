@@ -237,10 +237,43 @@ export interface PublicAppConfig {
   aiAssistantConfigured: boolean;
 }
 
+export type KryptonChallengeType =
+  | 'math'
+  | 'color_match'
+  | 'odd_one_out'
+  | 'sequence'
+  | 'pattern_match';
+
+export type ChallengeShape = 'circle' | 'square' | 'triangle' | 'diamond' | 'star';
+export type ChallengeIcon = 'gem' | 'shield' | 'flame' | 'zap' | 'crosshair' | 'crown';
+
+export interface KryptonChallengeOption {
+  id: string;
+  label?: string;
+  shape?: ChallengeShape;
+  color?: string;
+  icon?: ChallengeIcon;
+}
+
 export interface HumanChallenge {
   challengeId: string;
   prompt: string;
   token: string;
+  type: KryptonChallengeType;
+  title: string;
+  instruction: {
+    ar: string;
+    en: string;
+    fr: string;
+  };
+  target?: {
+    shape?: ChallengeShape;
+    color?: string;
+    icon?: ChallengeIcon;
+    label?: string;
+  };
+  sequence?: string[];
+  options: KryptonChallengeOption[];
 }
 
 export interface AdminOverviewData {

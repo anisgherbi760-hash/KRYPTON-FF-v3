@@ -253,6 +253,7 @@ export default function App() {
         pkgParsed.data.packages.length > 0
       ) {
         setPackages(pkgParsed.data.packages);
+        setPackagesError(null);
       } else {
         setPackages((prev) =>
           prev.length > 0 ? prev : FALLBACK_DIAMOND_PACKAGES

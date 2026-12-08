@@ -134,6 +134,12 @@ const accountCheckLimiter = createRateLimiter({
   keyPrefix: 'ff-check',
 });
 
+const challengeLimiter = createRateLimiter({
+  windowMs: 60_000,
+  maxRequests: 30,
+  keyPrefix: 'krypton-challenge',
+});
+
 const RegionSchema = z.enum(['ME', 'EU', 'BR', 'IND', 'SG', 'ID', 'TH']);
 
 const CaptchaFieldsSchema = {
@@ -617,8 +623,8 @@ export async function createApp(
     });
   });
 
-  // Stateless HMAC-signed human verification challenge endpoint
-  app.get('/api/auth/challenge', (_req, res) => {
+  // Stateless HMAC-signed KRYPTON HUMAN CHECK challenge endpoint (rate-limited)
+  app.get('/api/auth/challenge', challengeLimiter, (_req, res) => {
     try {
       res.json({ challenge: createServerHumanChallenge() });
     } catch (err) {
