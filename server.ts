@@ -524,6 +524,14 @@ async function resolveActivePackagesList(): Promise<DiamondPackage[]> {
   return DEFAULT_PACKAGES.filter((p) => p.active);
 }
 
+export function getFlexyOoredooNumber(): string {
+  const raw =
+    process.env.FLEXY_OOREDOO_NUMBER ||
+    process.env.VITE_FLEXY_OOREDOO_NUMBER ||
+    '';
+  return raw.trim().replace(/^["']|["']$/g, '').trim();
+}
+
 export async function createApp(
   options: { enableFrontend?: boolean } = {}
 ): Promise<express.Express> {
@@ -576,7 +584,6 @@ export async function createApp(
     next();
   });
 
-  // Health + integration status
   // Health endpoint
   app.get('/api/health', (_req, res) => {
     res.json({
@@ -585,12 +592,11 @@ export async function createApp(
     });
   });
 
-  // Public runtime configuration (no secrets)
+  // Public runtime configuration (no secrets, authoritative FLEXY_OOREDOO_NUMBER from env)
   app.get('/api/config/public', (_req, res) => {
     const config: PublicAppConfig = {
       paymentMethod: 'flexy_ooredoo',
-      flexyOoredooNumber:
-        process.env.FLEXY_OOREDOO_NUMBER?.trim() || '0550 84 92 10',
+      flexyOoredooNumber: getFlexyOoredooNumber(),
       verificationMode: 'manual',
       turnstileMode: isTurnstileConfigured() ? 'cloudflare' : 'server-challenge',
       turnstileSiteKey: getTurnstileSiteKey(),
@@ -601,6 +607,14 @@ export async function createApp(
       aiAssistantConfigured: isAiAssistantConfigured(),
     };
     res.json(config);
+  });
+
+  // Dedicated public Flexy Ooredoo display configuration endpoint
+  app.get('/api/config/flexy', (_req, res) => {
+    res.json({
+      paymentMethod: 'flexy_ooredoo',
+      flexyOoredooNumber: getFlexyOoredooNumber(),
+    });
   });
 
   // Stateless HMAC-signed human verification challenge endpoint
@@ -2056,8 +2070,7 @@ export async function createApp(
           orders: userOrders,
           complaints: userComplaints,
         },
-        flexyOoredooNumber:
-          process.env.FLEXY_OOREDOO_NUMBER?.trim() || '0550 84 92 10',
+        flexyOoredooNumber: getFlexyOoredooNumber(),
       });
 
       if (!aiRes.ok) {

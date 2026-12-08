@@ -22,6 +22,7 @@ import { Navbar, type ActiveAppView } from './components/Navbar.tsx';
 import { PaymentSection } from './components/PaymentSection.tsx';
 import { WelcomeGate } from './components/WelcomeGate.tsx';
 import {
+  apiJson,
   apiUrl,
   clearStoredAuthToken,
   getAuthHeaders,
@@ -220,16 +221,28 @@ export default function App() {
   const loadCatalogAndConfig = useCallback(async () => {
     setPackagesLoading(true);
     setPackagesError(null);
-    try {
-      const [cfgRes, pkgRes] = await Promise.all([
-        fetch(apiUrl('/api/config/public')),
-        fetch(apiUrl('/api/packages')),
-      ]);
-      const cfgParsed = await readJsonSafe<PublicAppConfig>(cfgRes);
-      if (cfgParsed.ok && cfgParsed.data) {
-        setPublicConfig(cfgParsed.data);
-      }
 
+    // Fetch public runtime configuration (including authoritative FLEXY_OOREDOO_NUMBER) independently
+    apiJson<PublicAppConfig>('/api/config/public')
+      .then((cfg) => {
+        if (cfg && typeof cfg === 'object') {
+          setPublicConfig(cfg);
+        }
+      })
+      .catch(async () => {
+        try {
+          const res = await fetch(apiUrl('/api/config/public'));
+          const parsed = await readJsonSafe<PublicAppConfig>(res);
+          if (parsed.ok && parsed.data) {
+            setPublicConfig(parsed.data);
+          }
+        } catch {
+          // ignore
+        }
+      });
+
+    try {
+      const pkgRes = await fetch(apiUrl('/api/packages'));
       const pkgParsed = await readJsonSafe<
         Partial<DiamondPackagesResponse> & { packages?: DiamondPackage[] }
       >(pkgRes);
@@ -475,7 +488,9 @@ export default function App() {
                 publicConfig={publicConfig}
                 selectedPackage={selectedPackage}
                 flexyOoredooNumber={
-                  publicConfig?.flexyOoredooNumber || '0550 84 92 10'
+                  publicConfig?.flexyOoredooNumber?.trim() ||
+                  (import.meta.env.VITE_FLEXY_OOREDOO_NUMBER as string | undefined)?.trim() ||
+                  ''
                 }
                 prefilledUid={paymentPrefill.uid}
                 prefilledRegion={paymentPrefill.region}

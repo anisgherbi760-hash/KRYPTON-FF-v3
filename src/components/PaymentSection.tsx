@@ -10,7 +10,7 @@ import {
   Smartphone,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
+import { apiJson, apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
 import type {
   DiamondPackage,
   FreeFireAccountProfile,
@@ -42,6 +42,29 @@ export function PaymentSection({
   prefilledRegion,
   prefilledNickname,
 }: PaymentSectionProps) {
+  const [displayNumber, setDisplayNumber] = useState<string>(
+    flexyOoredooNumber || publicConfig?.flexyOoredooNumber || ''
+  );
+
+  useEffect(() => {
+    const num = flexyOoredooNumber || publicConfig?.flexyOoredooNumber || '';
+    if (num) {
+      setDisplayNumber(num);
+    }
+  }, [flexyOoredooNumber, publicConfig?.flexyOoredooNumber]);
+
+  useEffect(() => {
+    if (!displayNumber) {
+      apiJson<{ flexyOoredooNumber?: string }>('/api/config/public')
+        .then((cfg) => {
+          if (cfg?.flexyOoredooNumber) {
+            setDisplayNumber(cfg.flexyOoredooNumber);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [displayNumber]);
+
   const [playerUid, setPlayerUid] = useState(prefilledUid || '');
   const [region, setRegion] = useState<ServerRegion>(prefilledRegion || 'ME');
   const [verifiedNickname, setVerifiedNickname] = useState<string | null>(
@@ -228,7 +251,9 @@ export function PaymentSection({
   };
 
   const handleCopyNumber = () => {
-    navigator.clipboard?.writeText(flexyOoredooNumber.replace(/\s+/g, ''));
+    const numToCopy = (displayNumber || flexyOoredooNumber || '').replace(/\s+/g, '');
+    if (!numToCopy) return;
+    navigator.clipboard?.writeText(numToCopy);
     setCopiedNum(true);
     window.setTimeout(() => setCopiedNum(false), 1800);
   };
@@ -298,7 +323,7 @@ export function PaymentSection({
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono-tabular text-lg font-bold text-[#18B982]">
-                    {flexyOoredooNumber}
+                    {displayNumber || flexyOoredooNumber || '...'}
                   </span>
                   <button
                     type="button"
