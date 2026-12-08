@@ -1,0 +1,400 @@
+import { useEffect, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+
+const _dummy = new THREE.Object3D();
+const _vecA = new THREE.Vector3();
+const _vecB = new THREE.Vector3();
+const _mid = new THREE.Vector3();
+const _dir = new THREE.Vector3();
+const _up = new THREE.Vector3(0, 1, 0);
+const _quat = new THREE.Quaternion();
+
+function detectSoftwareWebGL(): boolean {
+  try {
+    const canvas = document.createElement('canvas');
+    const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+    if (!gl) return true;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+    const gpu = String(gl.getParameter(param));
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+  } catch {
+    return true;
+  }
+}
+
+export function DnaBackground3D() {
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const [webglUnavailable, setWebglUnavailable] = useState(false);
+
+  useEffect(() => {
+    const container = mountRef.current;
+    if (!container) return;
+
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    const isSoftwareGl = detectSoftwareWebGL();
+    let renderer: THREE.WebGLRenderer | null = null;
+    let disposed = false;
+    let frameId = 0;
+    let contextLost = false;
+    let canvas: HTMLCanvasElement | null = null;
+    let cleanupResources: (() => void) | null = null;
+
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: !isSoftwareGl,
+        alpha: true,
+        powerPreference: 'high-performance',
+      });
+
+      const width = Math.max(1, container.clientWidth || window.innerWidth || 1);
+      const height = Math.max(1, container.clientHeight || window.innerHeight || 1);
+
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.08;
+      renderer.setPixelRatio(
+        isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2)
+      );
+      renderer.setSize(width, height);
+      renderer.setClearColor(0x06090d, 1);
+
+      canvas = renderer.domElement;
+      canvas.style.display = 'block';
+      canvas.style.width = '100%';
+      canvas.style.height = '100%';
+      container.appendChild(canvas);
+
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x06090d);
+      scene.fog = new THREE.FogExp2(0x06090d, 0.045);
+
+      let envTexture: THREE.Texture | null = null;
+      try {
+        const pmremGenerator = new THREE.PMREMGenerator(renderer);
+        envTexture = pmremGenerator.fromScene(
+          new RoomEnvironment(),
+          0.04
+        ).texture;
+        scene.environment = envTexture;
+        pmremGenerator.dispose();
+      } catch {
+        envTexture = null;
+      }
+
+      const camera = new THREE.PerspectiveCamera(
+        48,
+        width / height,
+        0.1,
+        80
+      );
+      camera.position.set(0, 0.5, 13.5);
+      camera.lookAt(0, 0, 0);
+
+      const hemiLight = new THREE.HemisphereLight(0x22d3ee, 0x090d12, 0.8);
+      scene.add(hemiLight);
+
+      const keyLight = new THREE.DirectionalLight(0x18b982, 2.2);
+      keyLight.position.set(6, 8, 7);
+      scene.add(keyLight);
+
+      const rimLight = new THREE.DirectionalLight(0x9333ea, 1.4);
+      rimLight.position.set(-7, -4, -5);
+      scene.add(rimLight);
+
+      const dnaGroup = new THREE.Group();
+      dnaGroup.position.set(3.2, 0, -1.5);
+      dnaGroup.rotation.z = -0.32;
+      scene.add(dnaGroup);
+
+      const pairCount = 34;
+      const nodeGeo = new THREE.SphereGeometry(0.16, 16, 16);
+      const rungGeo = new THREE.CylinderGeometry(0.032, 0.032, 1, 10);
+
+      const strandAMat = new THREE.MeshPhysicalMaterial({
+        color: 0x18b982,
+        emissive: 0x0b5d41,
+        emissiveIntensity: 0.65,
+        metalness: 0.65,
+        roughness: 0.2,
+        clearcoat: 0.9,
+      });
+
+      const strandBMat = new THREE.MeshPhysicalMaterial({
+        color: 0x22d3ee,
+        emissive: 0x0b4f6c,
+        emissiveIntensity: 0.55,
+        metalness: 0.65,
+        roughness: 0.22,
+        clearcoat: 0.9,
+      });
+
+      const rungMat = new THREE.MeshStandardMaterial({
+        color: 0x9333ea,
+        emissive: 0x4c1d95,
+        emissiveIntensity: 0.5,
+        metalness: 0.7,
+        roughness: 0.35,
+      });
+
+      const strandAMesh = new THREE.InstancedMesh(nodeGeo, strandAMat, pairCount);
+      const strandBMesh = new THREE.InstancedMesh(nodeGeo, strandBMat, pairCount);
+      const rungsMesh = new THREE.InstancedMesh(rungGeo, rungMat, pairCount);
+
+      strandAMesh.frustumCulled = false;
+      strandBMesh.frustumCulled = false;
+      rungsMesh.frustumCulled = false;
+
+      const helixRadius = 1.65;
+      const helixHeight = 14.5;
+
+      for (let i = 0; i < pairCount; i++) {
+        const t = i / (pairCount - 1);
+        const y = (t - 0.5) * helixHeight;
+        const angle = t * Math.PI * 4.4;
+
+        const ax = Math.cos(angle) * helixRadius;
+        const az = Math.sin(angle) * helixRadius;
+        const bx = Math.cos(angle + Math.PI) * helixRadius;
+        const bz = Math.sin(angle + Math.PI) * helixRadius;
+
+        _vecA.set(ax, y, az);
+        _vecB.set(bx, y, bz);
+
+        _dummy.position.copy(_vecA);
+        _dummy.rotation.set(0, 0, 0);
+        _dummy.scale.setScalar(1);
+        _dummy.updateMatrix();
+        strandAMesh.setMatrixAt(i, _dummy.matrix);
+
+        _dummy.position.copy(_vecB);
+        _dummy.updateMatrix();
+        strandBMesh.setMatrixAt(i, _dummy.matrix);
+
+        _mid.addVectors(_vecA, _vecB).multiplyScalar(0.5);
+        _dir.subVectors(_vecB, _vecA);
+        const dist = _dir.length();
+        _dir.normalize();
+        _quat.setFromUnitVectors(_up, _dir);
+
+        _dummy.position.copy(_mid);
+        _dummy.quaternion.copy(_quat);
+        _dummy.scale.set(1, dist, 1);
+        _dummy.updateMatrix();
+        rungsMesh.setMatrixAt(i, _dummy.matrix);
+      }
+
+      strandAMesh.instanceMatrix.needsUpdate = true;
+      strandBMesh.instanceMatrix.needsUpdate = true;
+      rungsMesh.instanceMatrix.needsUpdate = true;
+      strandAMesh.computeBoundingSphere();
+      strandBMesh.computeBoundingSphere();
+      rungsMesh.computeBoundingSphere();
+
+      dnaGroup.add(strandAMesh, strandBMesh, rungsMesh);
+
+      const particleCount = 110;
+      const particleGeo = new THREE.OctahedronGeometry(0.055, 0);
+      const particleMat = new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.65,
+      });
+      const particlesMesh = new THREE.InstancedMesh(
+        particleGeo,
+        particleMat,
+        particleCount
+      );
+      particlesMesh.frustumCulled = false;
+
+      const palette = [
+        new THREE.Color(0x18b982),
+        new THREE.Color(0x22d3ee),
+        new THREE.Color(0x9333ea),
+      ];
+
+      const particleSeeds = Array.from({ length: particleCount }, (_, i) => ({
+        x: (Math.sin(i * 19.3) * 0.5 + (Math.random() - 0.5) * 0.4) * 22,
+        y: (Math.random() - 0.5) * 14,
+        z: (Math.random() - 0.5) * 8 - 2,
+        speed: 0.2 + Math.random() * 0.35,
+        scale: 0.6 + Math.random() * 0.9,
+      }));
+
+      for (let i = 0; i < particleCount; i++) {
+        const seed = particleSeeds[i];
+        _dummy.position.set(seed.x, seed.y, seed.z);
+        _dummy.rotation.set(i * 0.3, i * 0.5, 0);
+        _dummy.scale.setScalar(seed.scale);
+        _dummy.updateMatrix();
+        particlesMesh.setMatrixAt(i, _dummy.matrix);
+        particlesMesh.setColorAt(i, palette[i % palette.length]);
+      }
+      particlesMesh.instanceMatrix.needsUpdate = true;
+      if (particlesMesh.instanceColor) {
+        particlesMesh.instanceColor.needsUpdate = true;
+      }
+      scene.add(particlesMesh);
+
+      if (!isSoftwareGl) {
+        renderer.compile(scene, camera);
+      }
+
+      const clock = new THREE.Clock();
+
+      const handleContextLost = (event: Event) => {
+        event.preventDefault();
+        contextLost = true;
+      };
+      const handleContextRestored = () => {
+        contextLost = false;
+      };
+      canvas.addEventListener('webglcontextlost', handleContextLost);
+      canvas.addEventListener('webglcontextrestored', handleContextRestored);
+
+      const handleResize = () => {
+        if (!container || !renderer || disposed) return;
+        const w = Math.max(1, container.clientWidth);
+        const h = Math.max(1, container.clientHeight);
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+        renderer.setSize(w, h);
+      };
+      window.addEventListener('resize', handleResize);
+
+      function afterDraw(cb: () => void) {
+        try {
+          const gl = renderer?.getContext() as WebGL2RenderingContext | undefined;
+          if (!gl || typeof gl.fenceSync !== 'function') {
+            frameId = window.setTimeout(cb, 80);
+            return;
+          }
+          const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+          if (!sync) {
+            frameId = window.setTimeout(cb, 80);
+            return;
+          }
+          gl.flush();
+          const poll = () => {
+            if (disposed || contextLost) return;
+            try {
+              const state = gl.getSyncParameter(sync, gl.SYNC_STATUS);
+              if (state === gl.UNSIGNALED) {
+                frameId = window.setTimeout(poll, 5);
+              } else {
+                gl.deleteSync(sync);
+                frameId = window.setTimeout(cb, 80);
+              }
+            } catch {
+              frameId = window.setTimeout(cb, 80);
+            }
+          };
+          frameId = window.setTimeout(poll, 5);
+        } catch {
+          frameId = window.setTimeout(cb, 80);
+        }
+      }
+
+      const tick = () => {
+        if (disposed || contextLost || !renderer) return;
+        try {
+          const elapsed = clock.getElapsedTime();
+
+          if (!prefersReducedMotion) {
+            dnaGroup.rotation.y = elapsed * 0.28;
+            dnaGroup.position.y = Math.sin(elapsed * 0.45) * 0.25;
+
+            for (let i = 0; i < particleCount; i++) {
+              const seed = particleSeeds[i];
+              const py = ((seed.y + elapsed * seed.speed + 7) % 14) - 7;
+              _dummy.position.set(
+                seed.x + Math.sin(elapsed * 0.5 + i) * 0.15,
+                py,
+                seed.z
+              );
+              _dummy.rotation.set(elapsed * 0.4 + i, elapsed * 0.3, 0);
+              _dummy.scale.setScalar(seed.scale);
+              _dummy.updateMatrix();
+              particlesMesh.setMatrixAt(i, _dummy.matrix);
+            }
+            particlesMesh.instanceMatrix.needsUpdate = true;
+          }
+
+          renderer.render(scene, camera);
+
+          if (!prefersReducedMotion) {
+            if (isSoftwareGl) {
+              afterDraw(tick);
+            } else {
+              frameId = requestAnimationFrame(tick);
+            }
+          }
+        } catch {
+          disposed = true;
+          setWebglUnavailable(true);
+        }
+      };
+
+      tick();
+
+      cleanupResources = () => {
+        window.removeEventListener('resize', handleResize);
+        if (canvas) {
+          canvas.removeEventListener('webglcontextlost', handleContextLost);
+          canvas.removeEventListener(
+            'webglcontextrestored',
+            handleContextRestored
+          );
+        }
+        nodeGeo.dispose();
+        rungGeo.dispose();
+        particleGeo.dispose();
+        strandAMat.dispose();
+        strandBMat.dispose();
+        rungMat.dispose();
+        particleMat.dispose();
+        envTexture?.dispose();
+        renderer?.dispose();
+        if (canvas && canvas.parentElement === container) {
+          container.removeChild(canvas);
+        }
+      };
+    } catch {
+      if (canvas && canvas.parentElement === container) {
+        container.removeChild(canvas);
+      }
+      renderer?.dispose();
+      setWebglUnavailable(true);
+      return;
+    }
+
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(frameId);
+      clearTimeout(frameId);
+      cleanupResources?.();
+    };
+  }, []);
+
+  if (webglUnavailable) {
+    return (
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 z-0 bg-[radial-gradient(ellipse_at_75%_25%,rgba(24,185,130,0.16),transparent_55%),radial-gradient(ellipse_at_20%_80%,rgba(147,51,234,0.12),transparent_50%),linear-gradient(180deg,#06090D_0%,#090D12_100%)]"
+      />
+    );
+  }
+
+  return (
+    <div
+      ref={mountRef}
+      aria-hidden="true"
+      className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
+    />
+  );
+}

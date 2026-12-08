@@ -1,0 +1,227 @@
+import { AlertCircle, Bot, Loader2, Send, Sparkles, X } from 'lucide-react';
+import { useState } from 'react';
+import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
+
+interface ChatMessage {
+  role: 'user' | 'assistant';
+  text: string;
+  escalateSuggested?: boolean;
+}
+
+interface KryptonAiChatProps {
+  authToken: string | null;
+  aiConfigured: boolean;
+  onGoToComplaints: () => void;
+}
+
+const QUICK_PROMPTS = [
+  'كيفاش نشحن 100 جوهرة عبر Flexy Ooredoo؟',
+  'ما هي حالة طلباتي أو شكاوي؟',
+  'Comment vérifier mon UID Free Fire ?',
+];
+
+export function KryptonAiChat({
+  authToken,
+  aiConfigured,
+  onGoToComplaints,
+}: KryptonAiChatProps) {
+  const [open, setOpen] = useState(false);
+  const [sessionId, setSessionId] = useState<string | undefined>(undefined);
+  const [input, setInput] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [messages, setMessages] = useState<ChatMessage[]>([
+    {
+      role: 'assistant',
+      text: 'مرحباً بك في مساعد KRYPTON AI! أسألني بالعربية، الدارجة الجزائرية، الفرنسية أو الإنجليزية حول شحن Free Fire، دفع Flexy Ooredoo، فحص UID، أو متابعة طلباتك.',
+    },
+  ]);
+
+  const sendMessage = async (text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed || loading) return;
+
+    setMessages((prev) => [...prev, { role: 'user', text: trimmed }]);
+    setInput('');
+    setError(null);
+    setLoading(true);
+
+    try {
+      const headers = getAuthHeaders(authToken, {
+        'Content-Type': 'application/json',
+      });
+
+      const res = await fetch(apiUrl('/api/ai/chat'), {
+        method: 'POST',
+        credentials: 'include',
+        headers,
+        body: JSON.stringify({
+          sessionId,
+          message: trimmed,
+        }),
+      });
+      const parsed = await readJsonSafe<{
+        sessionId?: string;
+        reply?: string;
+        escalateSuggested?: boolean;
+        error?: string;
+      }>(res);
+      if (!parsed.ok || !parsed.data?.reply) {
+        setError(
+          parsed.error ||
+            parsed.data?.error ||
+            'تعذّر الاتصال بمساعد KRYPTON AI.'
+        );
+      } else {
+        const data = parsed.data;
+        if (data.sessionId) setSessionId(data.sessionId);
+        setMessages((prev) => [
+          ...prev,
+          {
+            role: 'assistant',
+            text: data.reply!,
+            escalateSuggested: data.escalateSuggested,
+          },
+        ]);
+      }
+    } catch {
+      setError('خطأ في الشبكة أثناء التواصل مع KRYPTON AI.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="fixed bottom-4 right-4 z-50">
+      {!open ? (
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          aria-label="Open KRYPTON AI Assistant"
+          className="inline-flex items-center gap-2.5 rounded-2xl border border-[#18B982]/50 bg-[#111820] px-4 py-3 text-sm font-bold text-[#F8FAFC] shadow-2xl hover:border-[#18B982] hover:bg-[#16202b] transition-colors cursor-pointer"
+        >
+          <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#18B982] text-[#06090D]">
+            <Bot className="h-4 w-4" />
+          </span>
+          <span className="hidden sm:inline">KRYPTON AI</span>
+        </button>
+      ) : (
+        <div
+          dir="rtl"
+          className="w-[calc(100vw-2rem)] sm:w-96 rounded-2xl border border-white/15 bg-[#090D12] shadow-2xl overflow-hidden flex flex-col max-h-[78vh]"
+        >
+          <div className="flex items-center justify-between gap-2 border-b border-white/10 bg-[#111820] px-4 py-3">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#18B982]/15 text-[#18B982]">
+                <Sparkles className="h-4 w-4" />
+              </div>
+              <div>
+                <div className="font-display text-sm font-bold text-[#F8FAFC]">
+                  KRYPTON AI
+                </div>
+                <div className="text-[11px] text-[#94A3B8]">
+                  مساعد الدعم الذكي · الدارجة / العربية / FR / EN
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              aria-label="Close KRYPTON AI"
+              onClick={() => setOpen(false)}
+              className="rounded-lg p-1.5 text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-4 space-y-3 min-h-[240px]">
+            {!aiConfigured && (
+              <div className="rounded-xl border border-amber-400/30 bg-amber-500/10 p-3 text-xs text-amber-200 flex items-start gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                <span>
+                  خدمة KRYPTON AI غير مفعّلة بعد على الخادم. يرجى ضبط إعدادات الذكاء
+                  الاصطناعي على الخادم لتفعيل الردود الفورية.
+                </span>
+              </div>
+            )}
+
+            {messages.map((m, idx) => (
+              <div
+                key={idx}
+                className={`rounded-xl p-3 text-xs leading-relaxed space-y-2 ${
+                  m.role === 'user'
+                    ? 'bg-[#18B982]/15 border border-[#18B982]/30 text-[#F8FAFC] mr-6'
+                    : 'bg-[#111820] border border-white/10 text-[#F8FAFC] ml-4'
+                }`}
+              >
+                <div className="whitespace-pre-wrap">{m.text}</div>
+                {m.escalateSuggested && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpen(false);
+                      onGoToComplaints();
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#22D3EE]/40 bg-[#22D3EE]/10 px-2.5 py-1.5 text-[11px] font-semibold text-[#22D3EE] hover:bg-[#22D3EE]/20 cursor-pointer"
+                  >
+                    <span>فتح قسم الشكاوى للتواصل مع الإدارة</span>
+                  </button>
+                )}
+              </div>
+            ))}
+
+            {loading && (
+              <div className="inline-flex items-center gap-2 text-xs text-[#22D3EE] px-2">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <span>جاري التفكير...</span>
+              </div>
+            )}
+
+            {error && (
+              <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-200">
+                {error}
+              </div>
+            )}
+          </div>
+
+          <div className="px-3 pb-2 flex flex-wrap gap-1.5">
+            {QUICK_PROMPTS.map((q) => (
+              <button
+                key={q}
+                type="button"
+                onClick={() => void sendMessage(q)}
+                className="rounded-lg border border-white/10 bg-[#111820] px-2.5 py-1 text-[11px] text-[#94A3B8] hover:border-[#18B982] hover:text-[#F8FAFC] cursor-pointer"
+              >
+                {q}
+              </button>
+            ))}
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void sendMessage(input);
+            }}
+            className="border-t border-white/10 p-3 flex gap-2 bg-[#06090D]"
+          >
+            <input
+              type="text"
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              placeholder="اكتب رسالتك هنا..."
+              className="flex-1 min-w-0 rounded-xl border border-white/15 bg-[#111820] px-3 py-2 text-xs text-[#F8FAFC] focus:border-[#18B982] focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={loading || !input.trim()}
+              aria-label="Send message"
+              className="rounded-xl bg-[#18B982] px-3.5 py-2 text-[#06090D] font-bold hover:bg-[#1fd195] disabled:opacity-50 cursor-pointer"
+            >
+              <Send className="h-4 w-4" />
+            </button>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,142 @@
+import { ArrowRight, Gem, Search, ShieldCheck } from 'lucide-react';
+import { useState } from 'react';
+import { BrandLogo } from './BrandLogo.tsx';
+
+interface HeroSectionProps {
+  onGoToChecker: () => void;
+  onGoToTopUp: () => void;
+}
+
+export function HeroSection({
+  onGoToChecker,
+  onGoToTopUp,
+}: HeroSectionProps) {
+  const [heroImgError, setHeroImgError] = useState(false);
+
+  return (
+    <section id="home" className="relative z-10 pt-8 pb-12 sm:pt-12 sm:pb-16">
+      <div className="mx-auto max-w-7xl px-4 sm:px-6">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-stretch">
+          {/* Left column: Value proposition and primary actions */}
+          <div className="lg:col-span-6 flex flex-col justify-between rounded-2xl krypton-surface-elevated p-6 sm:p-10">
+            <div className="space-y-6">
+              <div className="flex items-center gap-4">
+                <BrandLogo size="lg" showWordmark={false} />
+                <div className="text-xs sm:text-sm text-[#94A3B8] tracking-wide">
+                  <span>Algeria</span>
+                  <span className="mx-2 text-white/25" aria-hidden="true">
+                    ·
+                  </span>
+                  <span>Free Fire Account & Top-Up Hub</span>
+                </div>
+              </div>
+
+              <h1 className="font-display text-[clamp(2.1rem,4vw,3.5rem)] font-extrabold leading-[1.08] tracking-tight text-[#F8FAFC] text-balance">
+                UNLOCK YOUR{' '}
+                <span className="text-[#18B982]">GAMING IDENTITY</span>
+              </h1>
+
+              <p className="max-w-xl text-base sm:text-lg leading-relaxed text-[#94A3B8]">
+                Your ultimate Free Fire account information and diamond top-up
+                platform in Algeria. Inspect player stats by UID and top up
+                diamonds in DZD with Flexy Ooredoo manual verification.
+              </p>
+
+              <div className="flex flex-col sm:flex-row gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={onGoToChecker}
+                  className="inline-flex items-center justify-center gap-2.5 rounded-xl bg-[#18B982] px-6 py-3.5 text-sm font-bold tracking-wide text-[#06090D] hover:bg-[#1fd195] transition-colors whitespace-nowrap min-h-[48px] cursor-pointer"
+                >
+                  <Search className="h-4 w-4 shrink-0" />
+                  <span>CHECK ACCOUNT</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onGoToTopUp}
+                  className="inline-flex items-center justify-center gap-2.5 rounded-xl border border-[#22D3EE]/40 bg-[#111820] px-6 py-3.5 text-sm font-bold tracking-wide text-[#F8FAFC] hover:border-[#22D3EE] hover:bg-[#16202b] transition-colors whitespace-nowrap min-h-[48px] cursor-pointer"
+                >
+                  <Gem className="h-4 w-4 shrink-0 text-[#22D3EE]" />
+                  <span>BUY DIAMONDS</span>
+                  <ArrowRight className="h-4 w-4 shrink-0 text-[#94A3B8]" />
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-8 pt-6 border-t border-white/10 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-[#94A3B8]">
+              <span className="inline-flex items-center gap-1.5 text-[#F8FAFC]">
+                <ShieldCheck className="h-4 w-4 text-[#18B982]" />
+                UID-Only · Zero Free Fire Password or OTP
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>100 Diamonds = 270 DZD</span>
+              <span aria-hidden="true">·</span>
+              <span>Flexy Ooredoo Manual Check</span>
+            </div>
+          </div>
+
+          {/* Right column: Official Garena Free Fire Artwork */}
+          <div className="lg:col-span-6 relative rounded-2xl overflow-hidden border border-white/10 bg-[#111820] min-h-[300px] lg:min-h-full">
+            {!heroImgError ? (
+              <img
+                src="/assets/freefire/ff_event_1.jpg"
+                alt="Official Garena Free Fire Key Artwork"
+                referrerPolicy="no-referrer"
+                onError={() => setHeroImgError(true)}
+                className="h-full w-full object-cover object-center lg:h-full"
+              />
+            ) : (
+              <div className="h-full w-full min-h-[320px] bg-[radial-gradient(circle_at_65%_35%,rgba(24,185,130,0.28),transparent_60%),linear-gradient(135deg,#090D12,#111820)] flex items-center justify-center p-8">
+                <BrandLogo size="xl" />
+              </div>
+            )}
+            <div className="absolute inset-0 bg-gradient-to-t from-[#06090D]/90 via-[#06090D]/25 to-transparent" />
+            <div className="absolute bottom-0 inset-x-0 p-6 sm:p-8 flex items-end justify-between gap-4">
+              <div>
+                <p className="text-xs font-medium tracking-wider text-[#22D3EE]">
+                  GARENA FREE FIRE · ALGERIA DZD
+                </p>
+                <p className="mt-1 font-display text-lg sm:text-xl font-bold text-[#F8FAFC]">
+                  Verified Player Profiles & Direct Diamonds
+                </p>
+              </div>
+              <div className="hidden sm:block text-right font-mono-tabular text-xs text-[#94A3B8]">
+                <div>100 Diamonds</div>
+                <div className="text-[#18B982] font-semibold">270 DZD</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Full-width 4-column trust strip below hero split */}
+        <div className="mt-6 grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="rounded-xl krypton-surface p-4">
+            <div className="text-xs text-[#94A3B8]">Exclusive Payment</div>
+            <div className="mt-1 text-base font-semibold text-[#F8FAFC]">
+              Flexy Ooredoo
+            </div>
+          </div>
+          <div className="rounded-xl krypton-surface p-4">
+            <div className="text-xs text-[#94A3B8]">Verification Process</div>
+            <div className="mt-1 text-base font-semibold text-[#F8FAFC]">
+              Manual Admin Approval
+            </div>
+          </div>
+          <div className="rounded-xl krypton-surface p-4">
+            <div className="text-xs text-[#94A3B8]">Starter Pack Price</div>
+            <div className="mt-1 text-base font-semibold text-[#18B982] font-mono-tabular">
+              100 Diamonds · 270 DZD
+            </div>
+          </div>
+          <div className="rounded-xl krypton-surface p-4">
+            <div className="text-xs text-[#94A3B8]">Account Security</div>
+            <div className="mt-1 text-base font-semibold text-[#F8FAFC]">
+              UID Only · No FF Password
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}

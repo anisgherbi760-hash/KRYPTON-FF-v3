@@ -1,0 +1,49 @@
+import { useState } from 'react';
+
+interface BrandLogoProps {
+  size?: 'sm' | 'md' | 'lg' | 'xl';
+  showWordmark?: boolean;
+  className?: string;
+}
+
+const SIZE_MAP = {
+  sm: 'h-8 w-8',
+  md: 'h-10 w-10',
+  lg: 'h-14 w-14',
+  xl: 'h-20 w-20',
+};
+
+export function BrandLogo({
+  size = 'md',
+  showWordmark = true,
+  className = '',
+}: BrandLogoProps) {
+  const [imgError, setImgError] = useState(false);
+
+  return (
+    <span className={`inline-flex items-center gap-3 shrink-0 ${className}`}>
+      <span
+        className={`relative inline-flex items-center justify-center rounded-lg bg-[#090D12] border border-[#18B982]/30 overflow-hidden shrink-0 ${SIZE_MAP[size]}`}
+      >
+        {!imgError ? (
+          <img
+            src="/assets/aistudio/image_d15e3a7d.png"
+            alt="KRYPTON FF Official Logo"
+            referrerPolicy="no-referrer"
+            onError={() => setImgError(true)}
+            className="h-full w-full object-cover"
+          />
+        ) : (
+          <span className="font-display font-extrabold text-[#18B982] text-lg">
+            K
+          </span>
+        )}
+      </span>
+      {showWordmark && (
+        <span className="font-display text-lg font-bold tracking-tight text-[#F8FAFC] whitespace-nowrap shrink-0">
+          KRYPTON <span className="text-[#18B982]">FF</span>
+        </span>
+      )}
+    </span>
+  );
+}

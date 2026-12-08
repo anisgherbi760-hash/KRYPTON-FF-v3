@@ -1,0 +1,6 @@
+{
+  "name": "KRYPTON FF",
+  "description": "KRYPTON FF — Unlock Your Gaming Identity. Free Fire Account Information Checker and Instant Diamond Top-Up Platform for Algeria.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

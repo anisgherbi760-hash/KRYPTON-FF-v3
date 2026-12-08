@@ -1,0 +1,65 @@
+@import "tailwindcss";
+
+@theme {
+  --color-brand-bg: #090D12;
+  --color-brand-deep: #06090D;
+  --color-brand-surface: #111820;
+  --color-brand-emerald: #18B982;
+  --color-brand-purple: #9333EA;
+  --color-brand-cyan: #22D3EE;
+  --color-brand-text: #F8FAFC;
+  --color-brand-muted: #94A3B8;
+
+  --font-display: "Orbitron", "Outfit", system-ui, sans-serif;
+  --font-sans: "Outfit", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    background-color: #090D12;
+    color: #F8FAFC;
+    font-family: var(--font-sans);
+  }
+
+  body {
+    background-color: #090D12;
+    color: #F8FAFC;
+    overflow-x: hidden;
+  }
+
+  :focus-visible {
+    outline: 2px solid #18B982;
+    outline-offset: 2px;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.krypton-surface {
+  background: rgba(17, 24, 32, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.krypton-surface-elevated {
+  background: linear-gradient(160deg, rgba(17, 24, 32, 0.94) 0%, rgba(9, 13, 18, 0.96) 100%);
+  border: 1px solid rgba(24, 185, 130, 0.22);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
