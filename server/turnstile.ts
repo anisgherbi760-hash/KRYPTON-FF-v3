@@ -43,11 +43,86 @@ export const VALID_CHALLENGE_TYPES: KryptonChallengeType[] = [
 const inFlightChallengeIds = new Set<string>();
 
 export function isTurnstileConfigured(): boolean {
-  return false;
+  const secret = process.env.TURNSTILE_SECRET_KEY?.trim();
+  const siteKey = process.env.VITE_TURNSTILE_SITE_KEY?.trim() || process.env.TURNSTILE_SITE_KEY?.trim();
+  return Boolean(
+    secret &&
+    secret !== 'TURNSTILE_SECRET_KEY' &&
+    siteKey &&
+    siteKey !== 'VITE_TURNSTILE_SITE_KEY' &&
+    siteKey !== 'TURNSTILE_SITE_KEY'
+  );
 }
 
 export function getTurnstileSiteKey(): string | null {
-  return null;
+  const siteKey = process.env.VITE_TURNSTILE_SITE_KEY?.trim() || process.env.TURNSTILE_SITE_KEY?.trim();
+  if (!siteKey || siteKey === 'VITE_TURNSTILE_SITE_KEY' || siteKey === 'TURNSTILE_SITE_KEY') {
+    return null;
+  }
+  return siteKey;
+}
+
+const usedTurnstileTokens = new Map<string, number>();
+
+export async function verifyCloudflareTurnstileToken(
+  token: string,
+  remoteIp?: string
+): Promise<{ ok: boolean; error?: string }> {
+  const secret = process.env.TURNSTILE_SECRET_KEY?.trim();
+  if (!secret || secret === 'TURNSTILE_SECRET_KEY') {
+    return { ok: true };
+  }
+
+  const cleanToken = token.trim();
+  if (!cleanToken) {
+    return { ok: false, error: 'رمز التحقق البشري (Turnstile) مفقود.' };
+  }
+
+  const now = Date.now();
+  for (const [t, ts] of usedTurnstileTokens.entries()) {
+    if (now - ts > 10 * 60 * 1000) {
+      usedTurnstileTokens.delete(t);
+    }
+  }
+
+  if (usedTurnstileTokens.has(cleanToken)) {
+    return { ok: false, error: 'تم استهلاك رمز التحقق البشري (Turnstile) مسبقاً.' };
+  }
+
+  try {
+    const formData = new URLSearchParams();
+    formData.append('secret', secret);
+    formData.append('response', cleanToken);
+    if (remoteIp) {
+      formData.append('remoteip', remoteIp);
+    }
+
+    const response = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+      method: 'POST',
+      body: formData,
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      signal: AbortSignal.timeout(8000),
+    });
+
+    if (!response.ok) {
+      return { ok: false, error: 'تعذر الاتصال بخدمة التحقق من Cloudflare Turnstile.' };
+    }
+
+    const data = (await response.json()) as { success?: boolean; 'error-codes'?: string[] };
+    if (!data.success) {
+      return { ok: false, error: 'فشل التحقق البشري من Cloudflare Turnstile. يرجى إعادة المحاولة.' };
+    }
+
+    usedTurnstileTokens.set(cleanToken, now);
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? `خطأ في الاتصال بـ Turnstile: ${err.message}` : 'خطأ غير معروف أثناء التحقق من Turnstile.',
+    };
+  }
 }
 
 function sha256Hex(value: string): string {
@@ -959,16 +1034,24 @@ export async function verifyHumanCaptcha(params: {
   challengeAnswer?: string;
   remoteIp?: string;
 }): Promise<{ ok: boolean; error?: string }> {
+  const turnstileToken = (params.turnstileToken || '').trim();
+  if (turnstileToken) {
+    const cfRes = await verifyCloudflareTurnstileToken(turnstileToken, params.remoteIp);
+    if (!cfRes.ok) {
+      return cfRes;
+    }
+    return { ok: true };
+  }
+
   const proof = (
     params.challengeProof ||
-    params.turnstileToken ||
     ''
   ).trim();
 
   if (!proof) {
     return {
       ok: false,
-      error: 'يرجى إكمال التحقق البشري (KRYPTON HUMAN CHECK) والضغط على تحقق أولاً.',
+      error: 'يرجى إكمال التحقق البشري (Cloudflare Turnstile أو KRYPTON HUMAN CHECK) والضغط على تحقق أولاً.',
     };
   }
 
