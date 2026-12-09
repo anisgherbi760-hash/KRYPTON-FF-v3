@@ -24,9 +24,16 @@ import type {
   UserNotification,
   WebsiteContentConfig,
 } from '../src/types/krypton.ts';
+import {
+  decryptSecret,
+  encryptSecret,
+  extractApiKeyLast4,
+} from './crypto.ts';
 
 export interface StoredApiProviderConfig extends ApiProviderPublicConfig {
   apiKey: string | null;
+  encryptedApiKey?: string | null;
+  useEnvApiKeyFallback?: boolean;
 }
 
 export interface StoredUserRecord {
@@ -47,6 +54,8 @@ export interface StoredUserRecord {
   authProvider: 'local' | 'supabase' | 'google' | 'tiktok';
   termsAcceptedAt?: string | null;
   lastLoginAt?: string | null;
+  tokenVersion?: number;
+  passwordChangedAt?: string | null;
   createdAt: string;
 }
 
@@ -67,6 +76,7 @@ export interface StoredHumanChallengeRecord {
   id: string;
   sessionId: string;
   challengeType: KryptonChallengeType;
+  challengeKeyHash?: string | null;
   correctAnswerJson: string;
   status: HumanChallengeStatus;
   attempts: number;
@@ -505,7 +515,13 @@ export function getEnvProviderConfig(): StoredApiProviderConfig {
     baseUrl,
     enabled,
     apiKey: envKey,
+    encryptedApiKey: envKey ? encryptSecret(envKey) : null,
+    useEnvApiKeyFallback: true,
     hasApiKey: Boolean(envKey),
+    apiKeyLast4: extractApiKeyLast4(envKey),
+    apiKeyUpdatedAt: null,
+    apiKeyDisabled: false,
+    apiKeySource: envKey ? 'env' : 'none',
     userAgent: envUa,
     supportedRegions: [...ALL_REGIONS],
     timeoutMs: 8000,
@@ -523,13 +539,38 @@ export function getEnvProviderConfig(): StoredApiProviderConfig {
 }
 
 export function toPublicProviderConfig(
-  cfg: StoredApiProviderConfig
+  cfg: StoredApiProviderConfig,
+  options: { includeKeyMeta?: boolean } = {}
 ): ApiProviderPublicConfig {
-  const { apiKey, ...rest } = cfg;
+  const {
+    apiKey,
+    encryptedApiKey: _encryptedApiKey,
+    useEnvApiKeyFallback,
+    ...rest
+  } = cfg;
+  const allowEnvFallback = useEnvApiKeyFallback !== false;
+  const effectiveKey =
+    apiKey?.trim() ||
+    (allowEnvFallback ? process.env.FREE_FIRE_API_KEY?.trim() : '') ||
+    '';
+  const source: ApiProviderPublicConfig['apiKeySource'] = apiKey?.trim()
+    ? 'encrypted_db'
+    : allowEnvFallback && process.env.FREE_FIRE_API_KEY?.trim()
+    ? 'env'
+    : 'none';
+
   return {
     ...rest,
     rateLimitPerMinute: Number(rest.rateLimitPerMinute) || 25,
-    hasApiKey: Boolean(apiKey || process.env.FREE_FIRE_API_KEY?.trim()),
+    hasApiKey: Boolean(effectiveKey),
+    apiKeyDisabled: !allowEnvFallback && !apiKey?.trim(),
+    apiKeySource: source,
+    apiKeyLast4: options.includeKeyMeta
+      ? cfg.apiKeyLast4 ?? extractApiKeyLast4(effectiveKey)
+      : undefined,
+    apiKeyUpdatedAt: options.includeKeyMeta
+      ? cfg.apiKeyUpdatedAt ?? null
+      : undefined,
   };
 }
 
@@ -636,6 +677,8 @@ export function getDb(): KryptonDatabase {
             resetExpiresAt: u.resetExpiresAt ?? null,
             termsAcceptedAt: u.termsAcceptedAt ?? u.createdAt ?? null,
             lastLoginAt: u.lastLoginAt ?? null,
+            tokenVersion: Number(u.tokenVersion ?? 1) || 1,
+            passwordChangedAt: u.passwordChangedAt ?? null,
             authProvider: u.authProvider ?? 'local',
           }))
         : [];
@@ -695,14 +738,25 @@ export function getDb(): KryptonDatabase {
           ...(parsed.aiSettings || {}),
         },
         apiProvider: parsed.apiProvider
-          ? {
-              ...getEnvProviderConfig(),
-              ...parsed.apiProvider,
-              apiKey:
-                parsed.apiProvider.apiKey ||
-                process.env.FREE_FIRE_API_KEY?.trim() ||
-                null,
-            }
+          ? (() => {
+              const savedProv = parsed.apiProvider as StoredApiProviderConfig;
+              const allowEnv = savedProv.useEnvApiKeyFallback !== false;
+              const decrypted =
+                decryptSecret(savedProv.encryptedApiKey) ||
+                decryptSecret(savedProv.apiKey) ||
+                (allowEnv ? process.env.FREE_FIRE_API_KEY?.trim() || null : null);
+              return {
+                ...getEnvProviderConfig(),
+                ...savedProv,
+                useEnvApiKeyFallback: allowEnv,
+                apiKey: decrypted,
+                encryptedApiKey: decrypted ? encryptSecret(decrypted) : null,
+                apiKeyLast4:
+                  savedProv.apiKeyLast4 ?? extractApiKeyLast4(decrypted),
+                apiKeyDisabled: !allowEnv && !decrypted,
+                hasApiKey: Boolean(decrypted),
+              };
+            })()
           : getEnvProviderConfig(),
         humanChallenges: Array.isArray(parsed.humanChallenges)
           ? parsed.humanChallenges
@@ -762,8 +816,17 @@ export function saveDb(): void {
   if (isProductionRuntime()) return;
   ensureDataDirs();
   const tmpPath = `${DB_FILE}.tmp`;
+  const prov = dbCache.apiProvider;
+  const encryptedProvKey = prov?.apiKey ? encryptSecret(prov.apiKey) : null;
   const persistable: KryptonDatabase = {
     ...dbCache,
+    apiProvider: {
+      ...prov,
+      apiKey: null,
+      encryptedApiKey: encryptedProvKey,
+      apiKeyLast4: prov?.apiKeyLast4 ?? extractApiKeyLast4(prov?.apiKey),
+      hasApiKey: Boolean(prov?.apiKey),
+    },
     users: dbCache.users,
   };
   fs.writeFileSync(tmpPath, JSON.stringify(persistable, null, 2), 'utf8');

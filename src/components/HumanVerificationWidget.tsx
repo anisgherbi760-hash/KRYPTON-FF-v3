@@ -56,6 +56,7 @@ const COPY: Record<
     sizeOrderHint: string;
     expiredNotice: string;
     lockedNotice: string;
+    invalidKeyNotice: string;
     networkError: string;
   }
 > = {
@@ -79,6 +80,7 @@ const COPY: Record<
     sizeOrderHint: 'اضغط الأشكال من الأصغر إلى الأكبر (1 ← 4).',
     expiredNotice: 'انتهت صلاحية التحدي. اضغط على «تحدٍّ جديد».',
     lockedNotice: 'تم قفل التحدي بعد 3 محاولات خاطئة. اضغط على «تحدٍّ جديد».',
+    invalidKeyNotice: 'انتهت صلاحية مفتاح التحدي الأمني. يرجى الضغط على «تحدٍّ جديد».',
     networkError: 'خطأ في الاتصال بالخادم أثناء التحقق. حاول مرة أخرى.',
   },
   en: {
@@ -98,9 +100,10 @@ const COPY: Record<
     verifiedBanner: 'Human check verified. You can continue now.',
     attemptsLeft: 'Attempts left:',
     selectHint: 'Select your answer, then click Verify.',
-    sizeOrderHint: 'Tap shapes from smallest to largest (1 → 4).',
+    sizeOrderHint: 'Tap or drag shapes from smallest to largest (1 → 4).',
     expiredNotice: 'Challenge expired. Click New Challenge.',
     lockedNotice: 'Challenge locked after 3 failed attempts. Request a New Challenge.',
+    invalidKeyNotice: 'Challenge security key changed or expired. Request a New Challenge.',
     networkError: 'Network error during verification. Please try again.',
   },
   fr: {
@@ -120,9 +123,10 @@ const COPY: Record<
     verifiedBanner: 'Vérification humaine réussie. Vous pouvez continuer.',
     attemptsLeft: 'Essais restants :',
     selectHint: 'Choisissez votre réponse puis cliquez sur Vérifier.',
-    sizeOrderHint: 'Cliquez du plus petit au plus grand (1 → 4).',
+    sizeOrderHint: 'Cliquez ou glissez du plus petit au plus grand (1 → 4).',
     expiredNotice: 'Défi expiré. Cliquez sur Nouveau défi.',
     lockedNotice: 'Défi verrouillé après 3 erreurs. Demandez un Nouveau défi.',
+    invalidKeyNotice: 'Clé de sécurité expirée. Demandez un Nouveau défi.',
     networkError: 'Erreur réseau lors de la vérification. Réessayez.',
   },
 };
@@ -359,6 +363,7 @@ export function HumanVerificationWidget({
   const [selectedOptionId, setSelectedOptionId] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [orderedIds, setOrderedIds] = useState<string[]>([]);
+  const [draggedOrderId, setDraggedOrderId] = useState<string | null>(null);
   const [customAnswer, setCustomAnswer] = useState<string>('');
 
   // Verification lifecycle state
@@ -488,6 +493,34 @@ export function HumanVerificationWidget({
     });
   };
 
+  const handleSizeOrderDrop = (targetId: string) => {
+    if (!challenge || locked || expired || verifying || !draggedOrderId || draggedOrderId === targetId) {
+      setDraggedOrderId(null);
+      return;
+    }
+    invalidateVerifiedProofIfEdited();
+    const draggedId = draggedOrderId;
+    setDraggedOrderId(null);
+    setOrderedIds((prev) => {
+      const copy = [...prev];
+      const fromIdx = copy.indexOf(draggedId);
+      const toIdx = copy.indexOf(targetId);
+      if (fromIdx !== -1 && toIdx !== -1) {
+        copy.splice(fromIdx, 1);
+        copy.splice(toIdx, 0, draggedId);
+        return copy;
+      }
+      if (fromIdx === -1 && toIdx !== -1) {
+        copy.splice(toIdx, 0, draggedId);
+        return copy;
+      }
+      if (fromIdx === -1 && toIdx === -1) {
+        return [...copy, draggedId, targetId];
+      }
+      return [...copy.filter((id) => id !== draggedId), draggedId];
+    });
+  };
+
   const handleMathInputChange = (val: string) => {
     if (!challenge || locked || expired || verifying) return;
     invalidateVerifiedProofIfEdited();
@@ -539,12 +572,15 @@ export function HumanVerificationWidget({
         credentials: 'include',
         body: JSON.stringify({
           challengeId: challenge.challengeId,
+          challengeKey: challenge.challengeKey,
           answer: answerPayload,
         }),
       });
       const parsed = await readJsonSafe<{
         ok?: boolean;
+        status?: 'verified' | 'wrong_answer' | 'expired' | 'locked' | 'invalid_key' | 'invalid_session';
         challengeProof?: string;
+        nextChallengeKey?: string;
         attemptsRemaining?: number;
         locked?: boolean;
         expired?: boolean;
@@ -559,15 +595,24 @@ export function HumanVerificationWidget({
       }
 
       const data = parsed.data;
+      if (data?.nextChallengeKey) {
+        const rotatedKey = data.nextChallengeKey;
+        setChallenge((prev) =>
+          prev ? { ...prev, challengeKey: rotatedKey } : prev
+        );
+      }
       if (typeof data?.attemptsRemaining === 'number') {
         setAttemptsRemaining(data.attemptsRemaining);
       }
-      if (data?.locked) {
+      if (data?.locked || data?.status === 'locked') {
         setLocked(true);
         setVerifyError(data.error || c.lockedNotice);
-      } else if (data?.expired) {
+      } else if (data?.expired || data?.status === 'expired') {
         setExpired(true);
         setVerifyError(data.error || c.expiredNotice);
+      } else if (data?.status === 'invalid_key' || data?.status === 'invalid_session') {
+        setExpired(true);
+        setVerifyError(data.error || c.invalidKeyNotice);
       } else {
         setVerifyError(data?.error || parsed.error || c.networkError);
       }
@@ -843,8 +888,22 @@ export function HumanVerificationWidget({
                   return (
                     <div
                       key={opt.id}
+                      draggable={!locked && !expired && !verifying && !verifiedProof}
+                      onDragStart={() => setDraggedOrderId(opt.id)}
+                      onDragOver={(e) => {
+                        if (!locked && !expired && !verifying && !verifiedProof) {
+                          e.preventDefault();
+                        }
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        handleSizeOrderDrop(opt.id);
+                      }}
+                      onDragEnd={() => setDraggedOrderId(null)}
                       className={`relative flex flex-col items-center justify-between rounded-xl border p-2 min-h-[86px] transition-all ${
-                        isOrdered
+                        draggedOrderId === opt.id
+                          ? 'opacity-60 border-[#22D3EE] scale-[0.98]'
+                          : isOrdered
                           ? 'border-[#18B982] bg-[#18B982]/12 ring-2 ring-[#18B982]/25'
                           : 'border-white/10 bg-[#111820] hover:border-white/25'
                       }`}

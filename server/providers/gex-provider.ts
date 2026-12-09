@@ -222,7 +222,9 @@ async function fetchWithSsrfGuard(
 }
 
 function resolveEffectiveApiKey(config: StoredApiProviderConfig): string | null {
-  return config.apiKey?.trim() || process.env.FREE_FIRE_API_KEY?.trim() || null;
+  if (config.apiKey?.trim()) return config.apiKey.trim();
+  if (config.useEnvApiKeyFallback === false) return null;
+  return process.env.FREE_FIRE_API_KEY?.trim() || null;
 }
 
 function buildProviderHeaders(
@@ -361,7 +363,7 @@ async function fetchJsonSafe(
       if (contentType.includes('text/html') || bodyText.trim().startsWith('<')) {
         return {
           ok: false,
-          status: 502,
+          status: response.status >= 400 ? response.status : 502,
           error:
             'External Free Fire API returned an HTML page instead of JSON. Check the provider base URL configuration.',
         };
@@ -410,6 +412,48 @@ async function fetchJsonSafe(
         : 'Failed to reach external Free Fire API provider.',
     };
   }
+}
+
+export type ProviderConnectionClassification =
+  | 'Connected'
+  | 'Invalid API Key (401)'
+  | 'Forbidden (403)'
+  | 'Rate Limited (429)'
+  | 'Timeout'
+  | 'Provider Unavailable';
+
+export function classifyProviderHttpFailure(
+  httpStatus: number,
+  message?: string
+): { statusLabel: ProviderConnectionClassification; userMessage: string } {
+  if (httpStatus === 401) {
+    return {
+      statusLabel: 'Invalid API Key (401)',
+      userMessage: 'مفتاح API غير صالح أو منتهي (HTTP 401 Unauthorized).',
+    };
+  }
+  if (httpStatus === 403) {
+    return {
+      statusLabel: 'Forbidden (403)',
+      userMessage: 'تم رفض الوصول من المزود الخارجي (HTTP 403 Forbidden).',
+    };
+  }
+  if (httpStatus === 429) {
+    return {
+      statusLabel: 'Rate Limited (429)',
+      userMessage: 'تم تجاوز حد الطلبات المسموح به للمزود (HTTP 429 Rate Limited).',
+    };
+  }
+  if (httpStatus === 504) {
+    return {
+      statusLabel: 'Timeout',
+      userMessage: 'انتهت مهلة الاتصال بمزود Free Fire API (Timeout).',
+    };
+  }
+  return {
+    statusLabel: 'Provider Unavailable',
+    userMessage: message || 'مزود Free Fire API غير متاح حالياً.',
+  };
 }
 
 async function getGexCapabilities(
@@ -472,6 +516,8 @@ export async function testProviderConnection(
 ): Promise<{
   ok: boolean;
   status: 'ok' | 'degraded' | 'error';
+  statusLabel: ProviderConnectionClassification;
+  httpStatus: number;
   message: string;
   capabilities: string[];
   latencyMs: number;
@@ -481,6 +527,8 @@ export async function testProviderConnection(
     return {
       ok: false,
       status: 'error',
+      statusLabel: 'Provider Unavailable',
+      httpStatus: 503,
       message: 'Provider is currently disabled in Admin configuration.',
       capabilities: [],
       latencyMs: 0,
@@ -494,6 +542,8 @@ export async function testProviderConnection(
     return {
       ok: false,
       status: 'error',
+      statusLabel: 'Provider Unavailable',
+      httpStatus: 400,
       message: urlCheck.error,
       capabilities: [],
       latencyMs: Date.now() - started,
@@ -506,17 +556,22 @@ export async function testProviderConnection(
       buildProviderHeaders(config),
       config.timeoutMs
     );
-    const latencyMs = Date.now() - started;
+    const latencyMs = Math.max(1, Date.now() - started);
     if (!statusRes.ok || statusRes.json.ok === false) {
+      const httpCode = statusRes.ok ? 502 : statusRes.status;
+      const rawErr = statusRes.ok
+        ? String(
+            ((statusRes.json.error as Record<string, unknown>) || {}).message ||
+              'GEX status endpoint reported an error.'
+          )
+        : statusRes.error;
+      const classified = classifyProviderHttpFailure(httpCode, rawErr);
       return {
         ok: false,
         status: 'error',
-        message: statusRes.ok
-          ? String(
-              ((statusRes.json.error as Record<string, unknown>) || {}).message ||
-                'GEX status endpoint reported an error.'
-            )
-          : statusRes.error,
+        statusLabel: classified.statusLabel,
+        httpStatus: httpCode,
+        message: `${classified.statusLabel} — ${classified.userMessage}`,
         capabilities: [],
         latencyMs,
       };
@@ -544,6 +599,8 @@ export async function testProviderConnection(
     return {
       ok: hasPlayerInfo,
       status: hasPlayerInfo ? (disabledNotes.length > 0 ? 'degraded' : 'ok') : 'error',
+      statusLabel: hasPlayerInfo ? 'Connected' : 'Provider Unavailable',
+      httpStatus: hasPlayerInfo ? statusRes.status : 503,
       message: hasPlayerInfo
         ? `Connected to ${urlCheck.origin}. Active capabilities: ${readyCaps.join(', ')}.${
             disabledNotes.length > 0 ? ` Optional disabled: ${disabledNotes.join('; ')}.` : ''
@@ -559,12 +616,15 @@ export async function testProviderConnection(
     ...config,
     cacheTtlSeconds: 0,
   });
-  const latencyMs = Date.now() - started;
+  const latencyMs = Math.max(1, Date.now() - started);
   if (!customRes.ok) {
+    const classified = classifyProviderHttpFailure(customRes.status, customRes.error);
     return {
       ok: false,
       status: 'error',
-      message: customRes.error,
+      statusLabel: classified.statusLabel,
+      httpStatus: customRes.status,
+      message: `${classified.statusLabel} — ${classified.userMessage}`,
       capabilities: [],
       latencyMs,
     };
@@ -572,6 +632,8 @@ export async function testProviderConnection(
   return {
     ok: true,
     status: 'ok',
+    statusLabel: 'Connected',
+    httpStatus: 200,
     message: `Connected to ${urlCheck.origin} (verified player lookup for probe UID).`,
     capabilities: ['playerInfo'],
     latencyMs,

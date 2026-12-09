@@ -12,7 +12,7 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiUrl, getApiBaseUrl, readJsonSafe } from '../lib/api.ts';
 import type {
   AuthUser,
@@ -29,9 +29,17 @@ import {
 export type PublicAuthTab = 'login' | 'register' | 'verify' | 'forgot' | 'account';
 type AuthUiLang = 'ar' | 'en' | 'fr';
 
+export interface AuthDeepLinkPayload {
+  action: 'verify-email' | 'reset-password';
+  email: string;
+  token: string;
+}
+
 interface AuthModalProps {
   open: boolean;
   initialTab: PublicAuthTab;
+  deepLink?: AuthDeepLinkPayload | null;
+  onDeepLinkConsumed?: () => void;
   publicConfig: PublicAppConfig | null;
   verificationSettings?: HumanVerificationSettings | null;
   currentUser: AuthUser | null;
@@ -156,6 +164,8 @@ const COPY: Record<
 export function AuthModal({
   open,
   initialTab,
+  deepLink,
+  onDeepLinkConsumed,
   publicConfig,
   verificationSettings,
   currentUser,
@@ -201,11 +211,16 @@ export function AuthModal({
   const [forgotEmail, setForgotEmail] = useState('');
   const [resetCode, setResetCode] = useState('');
   const [resetNewPass, setResetNewPass] = useState('');
+  const [resetConfirmPass, setResetConfirmPass] = useState('');
   const [showResetPass, setShowResetPass] = useState(false);
+  const [showResetConfirmPass, setShowResetConfirmPass] = useState(false);
   const [resetStage, setResetStage] = useState<'request' | 'confirm'>('request');
 
   // My Account Orders
   const [myOrders, setMyOrders] = useState<TopUpOrder[]>([]);
+
+  const wasOpenRef = useRef(false);
+  const consumedDeepLinkRef = useRef<string | null>(null);
 
   const c = COPY[lang];
   const isRtl = lang === 'ar';
@@ -221,13 +236,81 @@ export function AuthModal({
     humanCheckEnabled && verificationSettings?.requireOnForgotPassword !== false;
 
   useEffect(() => {
-    if (open) {
+    if (open && !wasOpenRef.current) {
       setTab(currentUser && initialTab === 'login' ? 'account' : initialTab);
       setError(null);
       setNotice(null);
       setCaptchaRefresh((n) => n + 1);
     }
+    wasOpenRef.current = open;
   }, [open, initialTab, currentUser]);
+
+  const submitVerifyEmailCode = useCallback(
+    async (emailVal: string, tokenVal: string) => {
+      setError(null);
+      setNotice(null);
+      setLoading(true);
+      try {
+        const res = await fetch(apiUrl('/api/auth/verify-email'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({
+            email: emailVal.trim(),
+            token: tokenVal.trim(),
+          }),
+        });
+        const parsed = await readJsonSafe<{
+          token?: string;
+          user?: AuthUser;
+          message?: string;
+          error?: string;
+        }>(res);
+        if (!parsed.ok || !parsed.data?.user) {
+          setError(parsed.error || 'رمز التحقق غير صالح.');
+          return;
+        }
+        onAuthSuccess(parsed.data.user, parsed.data.token ?? null);
+        setTab('account');
+        setNotice(parsed.data.message || 'تم تأكيد البريد الإلكتروني بنجاح.');
+      } catch {
+        setError('تعذّر التحقق من البريد الإلكتروني.');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [onAuthSuccess]
+  );
+
+  useEffect(() => {
+    if (!open || !deepLink) return;
+    const key = `${deepLink.action}:${deepLink.email}:${deepLink.token}`;
+    if (consumedDeepLinkRef.current === key) return;
+    consumedDeepLinkRef.current = key;
+
+    if (deepLink.action === 'verify-email') {
+      setVerifyEmailAddr(deepLink.email);
+      setVerifyCode(deepLink.token);
+      setTab('verify');
+      void submitVerifyEmailCode(deepLink.email, deepLink.token);
+    } else if (deepLink.action === 'reset-password') {
+      setForgotEmail(deepLink.email);
+      setResetCode(deepLink.token);
+      setResetNewPass('');
+      setResetConfirmPass('');
+      setResetStage('confirm');
+      setTab('forgot');
+      setError(null);
+      setNotice(
+        lang === 'ar'
+          ? 'تم تعبئة رمز الاستعادة تلقائياً. أدخل كلمة المرور الجديدة الآن.'
+          : lang === 'fr'
+          ? 'Code de réinitialisation pré-rempli. Entrez votre nouveau mot de passe.'
+          : 'Reset code pre-filled. Enter your new password below.'
+      );
+    }
+    onDeepLinkConsumed?.();
+  }, [open, deepLink, onDeepLinkConsumed, submitVerifyEmailCode, lang]);
 
   useEffect(() => {
     const handleOAuthMessage = async (event: MessageEvent) => {
@@ -334,6 +417,7 @@ export function AuthModal({
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading) return;
     setError(null);
     setNotice(null);
     if (requireLoginCaptcha && !captcha.challengeProof) {
@@ -386,6 +470,7 @@ export function AuthModal({
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading) return;
     setError(null);
     setNotice(null);
 
@@ -444,40 +529,12 @@ export function AuthModal({
 
   const handleVerifyEmail = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError(null);
-    setNotice(null);
-    setLoading(true);
-    try {
-      const res = await fetch(apiUrl('/api/auth/verify-email'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({
-          email: verifyEmailAddr.trim(),
-          token: verifyCode.trim(),
-        }),
-      });
-      const parsed = await readJsonSafe<{
-        token?: string;
-        user?: AuthUser;
-        message?: string;
-        error?: string;
-      }>(res);
-      if (!parsed.ok || !parsed.data?.user) {
-        setError(parsed.error || 'رمز التحقق غير صالح.');
-        return;
-      }
-      onAuthSuccess(parsed.data.user, parsed.data.token ?? null);
-      setTab('account');
-      setNotice(parsed.data.message || 'تم تأكيد البريد الإلكتروني بنجاح.');
-    } catch {
-      setError('تعذّر التحقق من البريد الإلكتروني.');
-    } finally {
-      setLoading(false);
-    }
+    if (loading) return;
+    await submitVerifyEmailCode(verifyEmailAddr, verifyCode);
   };
 
   const handleResendVerification = async () => {
+    if (loading) return;
     if (!verifyEmailAddr.trim()) {
       setError('أدخل بريدك الإلكتروني أولاً.');
       return;
@@ -488,6 +545,7 @@ export function AuthModal({
     try {
       const res = await fetch(apiUrl('/api/auth/resend-verification'), {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: verifyEmailAddr.trim() }),
       });
@@ -506,6 +564,7 @@ export function AuthModal({
 
   const handleForgotRequest = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading) return;
     setError(null);
     setNotice(null);
     if (requireForgotCaptcha && !captcha.challengeProof) {
@@ -543,17 +602,24 @@ export function AuthModal({
 
   const handleResetConfirm = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading) return;
     setError(null);
     setNotice(null);
+    if (resetNewPass !== resetConfirmPass) {
+      setError(c.passwordMismatch);
+      return;
+    }
     setLoading(true);
     try {
       const res = await fetch(apiUrl('/api/auth/reset-password'), {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           email: forgotEmail.trim(),
           token: resetCode.trim(),
           newPassword: resetNewPass,
+          confirmPassword: resetConfirmPass,
         }),
       });
       const parsed = await readJsonSafe<{ message?: string; error?: string }>(res);
@@ -562,6 +628,9 @@ export function AuthModal({
         return;
       }
       setNotice(parsed.data?.message || 'تم تحديث كلمة المرور بنجاح.');
+      setResetNewPass('');
+      setResetConfirmPass('');
+      setResetCode('');
       setTab('login');
       setResetStage('request');
     } catch {
@@ -1126,6 +1195,7 @@ export function AuthModal({
                         type={showResetPass ? 'text' : 'password'}
                         required
                         minLength={8}
+                        autoComplete="new-password"
                         value={resetNewPass}
                         onChange={(e) => setResetNewPass(e.target.value)}
                         className="w-full rounded-xl border border-white/15 bg-[#06090D] px-3.5 py-2.5 pe-10 text-sm text-[#F8FAFC]"
@@ -1143,12 +1213,40 @@ export function AuthModal({
                       </button>
                     </div>
                   </div>
+                  <div>
+                    <label className="block text-xs text-[#94A3B8] mb-1">
+                      {c.confirmPassword}
+                    </label>
+                    <div className="relative">
+                      <input
+                        type={showResetConfirmPass ? 'text' : 'password'}
+                        required
+                        minLength={8}
+                        autoComplete="new-password"
+                        value={resetConfirmPass}
+                        onChange={(e) => setResetConfirmPass(e.target.value)}
+                        className="w-full rounded-xl border border-white/15 bg-[#06090D] px-3.5 py-2.5 pe-10 text-sm text-[#F8FAFC]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowResetConfirmPass((v) => !v)}
+                        className="absolute inset-y-0 end-0 px-3 flex items-center text-[#94A3B8] cursor-pointer"
+                      >
+                        {showResetConfirmPass ? (
+                          <EyeOff className="h-4 w-4" />
+                        ) : (
+                          <Eye className="h-4 w-4" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
                   <button
                     type="submit"
                     disabled={loading}
-                    className="w-full rounded-xl bg-[#18B982] py-2.5 text-sm font-bold text-[#06090D] cursor-pointer"
+                    className="w-full rounded-xl bg-[#18B982] py-2.5 text-sm font-bold text-[#06090D] disabled:opacity-60 flex items-center justify-center gap-2 cursor-pointer"
                   >
-                    تأكيد كلمة المرور الجديدة
+                    {loading && <Loader2 className="h-4 w-4 animate-spin" />}
+                    <span>تأكيد كلمة المرور الجديدة</span>
                   </button>
                 </form>
               )}

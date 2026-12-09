@@ -54,6 +54,22 @@ function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value).digest('hex');
 }
 
+function generateChallengeKey(): string {
+  return crypto.randomBytes(18).toString('base64url');
+}
+
+function timingSafeHexEqual(aHex: string, bHex: string): boolean {
+  if (!aHex || !bHex || aHex.length !== bHex.length) return false;
+  try {
+    const aBuf = Buffer.from(aHex, 'hex');
+    const bBuf = Buffer.from(bHex, 'hex');
+    if (aBuf.length === 0 || aBuf.length !== bBuf.length) return false;
+    return crypto.timingSafeEqual(aBuf, bBuf);
+  } catch {
+    return false;
+  }
+}
+
 function signSessionId(sessionId: string): string {
   const sig = crypto
     .createHmac('sha256', getSessionSecret())
@@ -516,6 +532,8 @@ export async function createServerHumanChallenge(
   }
 
   const challengeId = crypto.randomUUID();
+  const challengeKey = generateChallengeKey();
+  const challengeKeyHash = sha256Hex(challengeKey);
   const nowMs = Date.now();
   const createdAt = new Date(nowMs).toISOString();
   const expiresAt = new Date(nowMs + CHALLENGE_TTL_MS).toISOString();
@@ -524,6 +542,7 @@ export async function createServerHumanChallenge(
     id: challengeId,
     sessionId,
     challengeType: payload.type,
+    challengeKeyHash,
     correctAnswerJson: JSON.stringify(payload.correctAnswerSpec),
     status: 'active',
     attempts: 0,
@@ -561,6 +580,7 @@ export async function createServerHumanChallenge(
 
   return {
     challengeId,
+    challengeKey,
     type: payload.type,
     title: payload.title,
     prompt: payload.prompt,
@@ -593,10 +613,18 @@ export type VerifyChallengeAnswerResult =
   | {
       ok: false;
       statusCode: number;
-      status: 'wrong_answer' | 'locked' | 'expired' | 'invalid_session' | 'invalid_state' | 'not_found';
+      status:
+        | 'wrong_answer'
+        | 'locked'
+        | 'expired'
+        | 'invalid_session'
+        | 'invalid_key'
+        | 'invalid_state'
+        | 'not_found';
       attemptsRemaining: number;
       locked: boolean;
       expired: boolean;
+      nextChallengeKey?: string;
       error: string;
     };
 
@@ -663,6 +691,7 @@ async function loadChallengeRecord(
 export async function verifyHumanChallengeAnswer(params: {
   req: Request;
   challengeId: string;
+  challengeKey?: string;
   answer: ChallengeAnswerPayload;
 }): Promise<VerifyChallengeAnswerResult> {
   const sessionId = readChallengeSessionFromReq(params.req);
@@ -785,6 +814,23 @@ export async function verifyHumanChallengeAnswer(params: {
       };
     }
 
+    if (record.challengeKeyHash) {
+      const providedKey = typeof params.challengeKey === 'string' ? params.challengeKey.trim() : '';
+      const providedKeyHash = providedKey ? sha256Hex(providedKey) : '';
+      if (!providedKeyHash || !timingSafeHexEqual(providedKeyHash, record.challengeKeyHash)) {
+        return {
+          ok: false,
+          statusCode: 403,
+          status: 'invalid_key',
+          attemptsRemaining: Math.max(0, record.maxAttempts - record.attempts),
+          locked: false,
+          expired: false,
+          error:
+            'مفتاح التحقق الديناميكي غير صالح أو تم استبداله. اطلب تحدياً جديداً.',
+        };
+      }
+    }
+
     let spec: CorrectAnswerSpec;
     try {
       spec = JSON.parse(record.correctAnswerJson) as CorrectAnswerSpec;
@@ -800,6 +846,9 @@ export async function verifyHumanChallengeAnswer(params: {
       };
     }
 
+    const rotatedKey = generateChallengeKey();
+    const rotatedKeyHash = sha256Hex(rotatedKey);
+
     const isCorrect = evaluateAnswer(spec, params.answer);
     if (!isCorrect) {
       const nextAttempts = record.attempts + 1;
@@ -814,7 +863,8 @@ export async function verifyHumanChallengeAnswer(params: {
           record.id,
           'active',
           nextAttempts,
-          nextStatus
+          nextStatus,
+          rotatedKeyHash
         ).catch(() => false);
         if (!updated) {
           return {
@@ -830,6 +880,7 @@ export async function verifyHumanChallengeAnswer(params: {
       } else {
         record.attempts = nextAttempts;
         record.status = nextStatus;
+        record.challengeKeyHash = rotatedKeyHash;
         saveDb();
       }
 
@@ -840,6 +891,7 @@ export async function verifyHumanChallengeAnswer(params: {
         attemptsRemaining,
         locked,
         expired: false,
+        nextChallengeKey: locked ? undefined : rotatedKey,
         error: locked
           ? 'تجاوزت الحد الأقصى للمحاولات (3). اضغط على تحدٍّ جديد.'
           : `إجابة غير صحيحة. المحاولات المتبقية: ${attemptsRemaining}`,
@@ -855,7 +907,8 @@ export async function verifyHumanChallengeAnswer(params: {
       const marked = await markChallengeVerifiedInSupabase(
         record.id,
         proofTokenHash,
-        verifiedAtIso
+        verifiedAtIso,
+        rotatedKeyHash
       ).catch(() => false);
       if (!marked) {
         return {
@@ -883,6 +936,7 @@ export async function verifyHumanChallengeAnswer(params: {
       record.status = 'verified';
       record.proofTokenHash = proofTokenHash;
       record.verifiedAt = verifiedAtIso;
+      record.challengeKeyHash = rotatedKeyHash;
       saveDb();
     }
 

@@ -91,6 +91,10 @@ export interface ApiProviderPublicConfig {
   baseUrl: string;
   enabled: boolean;
   hasApiKey: boolean;
+  apiKeyLast4?: string | null;
+  apiKeyUpdatedAt?: string | null;
+  apiKeyDisabled?: boolean;
+  apiKeySource?: 'encrypted_db' | 'env' | 'none';
   userAgent: string;
   supportedRegions: ServerRegion[];
   timeoutMs: number;
@@ -469,6 +473,7 @@ export interface ChallengeSequenceToken {
 
 export interface HumanChallenge {
   challengeId: string;
+  challengeKey: string;
   type: KryptonChallengeType;
   title: string;
   prompt: string;

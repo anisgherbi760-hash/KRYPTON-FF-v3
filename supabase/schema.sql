@@ -24,6 +24,8 @@ create table if not exists public.users (
   auth_provider text not null default 'local' check (auth_provider in ('local', 'supabase', 'google', 'tiktok')),
   terms_accepted_at timestamptz,
   last_login_at timestamptz,
+  token_version integer not null default 1,
+  password_changed_at timestamptz,
   created_at timestamptz not null default now()
 );
 
@@ -31,6 +33,8 @@ alter table public.users add column if not exists full_name text;
 alter table public.users add column if not exists status text not null default 'active';
 alter table public.users add column if not exists terms_accepted_at timestamptz;
 alter table public.users add column if not exists last_login_at timestamptz;
+alter table public.users add column if not exists token_version integer not null default 1;
+alter table public.users add column if not exists password_changed_at timestamptz;
 
 create index if not exists idx_users_email on public.users(email);
 create index if not exists idx_users_created_at on public.users(created_at desc);
@@ -257,6 +261,7 @@ create table if not exists public.human_challenges (
   id text primary key,
   session_id text not null,
   challenge_type text not null,
+  challenge_key_hash text,
   correct_answer_json text not null,
   status text not null default 'active' check (status in ('active', 'verified', 'locked', 'expired', 'revoked', 'used')),
   attempts integer not null default 0,
@@ -267,6 +272,8 @@ create table if not exists public.human_challenges (
   used_at timestamptz,
   created_at timestamptz not null default now()
 );
+
+alter table public.human_challenges add column if not exists challenge_key_hash text;
 
 create index if not exists idx_human_challenges_session_status on public.human_challenges(session_id, status);
 create index if not exists idx_human_challenges_expires_at on public.human_challenges(expires_at);
@@ -391,12 +398,16 @@ create policy "Users read own profile"
 drop policy if exists "Users insert own profile" on public.profiles;
 create policy "Users insert own profile"
   on public.profiles for insert
-  with check (auth.uid() = id);
+  with check (auth.uid() = id and role = 'user');
 
 drop policy if exists "Users update own profile" on public.profiles;
 create policy "Users update own profile"
   on public.profiles for update
-  using (auth.uid() = id);
+  using (auth.uid() = id)
+  with check (
+    auth.uid() = id
+    and role = (select p.role from public.profiles p where p.id = auth.uid())
+  );
 
 drop policy if exists "Users read own orders" on public.topup_orders;
 create policy "Users read own orders"

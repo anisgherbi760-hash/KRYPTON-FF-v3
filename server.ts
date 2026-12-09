@@ -24,6 +24,7 @@ import {
   requireAdmin,
   requireAuth,
   requirePermission,
+  requireSuperAdmin,
   setSessionCookie,
   signAuthToken,
   USER_SESSION_COOKIE,
@@ -320,13 +321,36 @@ const VerifyEmailSchema = z.object({
   token: z.string().trim().min(6, 'رمز التحقق غير صالح.').max(128),
 });
 
-const ResetPasswordSchema = z.object({
-  email: z.string().trim().email('البريد الإلكتروني غير صالح.'),
-  token: z.string().trim().min(6, 'رمز الاستعادة غير صالح.').max(128),
-  newPassword: z
+const ResetPasswordSchema = z
+  .object({
+    email: z.string().trim().email('البريد الإلكتروني غير صالح.'),
+    token: z.string().trim().min(6, 'رمز الاستعادة غير صالح.').max(128),
+    newPassword: z
+      .string()
+      .min(8, 'كلمة المرور الجديدة يجب أن لا تقل عن 8 أحرف.')
+      .max(100),
+    confirmPassword: z.string().max(100).optional(),
+  })
+  .refine(
+    (data) =>
+      data.confirmPassword === undefined ||
+      data.newPassword === data.confirmPassword,
+    {
+      message: 'كلمتا المرور غير متطابقتين.',
+      path: ['confirmPassword'],
+    }
+  );
+
+const UpdateProviderApiKeySchema = z.object({
+  apiKey: z
     .string()
-    .min(8, 'كلمة المرور الجديدة يجب أن لا تقل عن 8 أحرف.')
-    .max(100),
+    .trim()
+    .min(6, 'مفتاح API قصير جداً (6 أحرف على الأقل).')
+    .max(500),
+});
+
+const TestProviderApiKeySchema = z.object({
+  apiKey: z.string().trim().max(500).optional(),
 });
 
 const AdminPermissionEnum = z.enum([
@@ -683,11 +707,79 @@ export async function createApp(
     next();
   });
 
+  // Build & deployment metadata helper (sanitized — zero secrets)
+  const SERVER_STARTED_AT = new Date().toISOString();
+  const readAppVersionInfo = () => {
+    let version = '3.1.0';
+    try {
+      const pkgRaw = fs.readFileSync(
+        path.resolve(process.cwd(), 'package.json'),
+        'utf8'
+      );
+      const pkgParsed = JSON.parse(pkgRaw) as { version?: string };
+      if (pkgParsed.version?.trim()) version = pkgParsed.version.trim();
+    } catch {
+      // fallback version
+    }
+    const commitSha =
+      process.env.VERCEL_GIT_COMMIT_SHA?.trim() ||
+      process.env.GITHUB_SHA?.trim() ||
+      'local-dev';
+    const branch =
+      process.env.VERCEL_GIT_COMMIT_REF?.trim() ||
+      process.env.GITHUB_REF_NAME?.trim() ||
+      'main';
+    const environment =
+      process.env.VERCEL_ENV?.trim() || process.env.NODE_ENV || 'development';
+    const platform = process.env.VERCEL ? 'vercel' : 'local';
+    return {
+      appName: 'KRYPTON FF',
+      version,
+      commitSha,
+      branch,
+      environment,
+      platform,
+      deploymentDate: SERVER_STARTED_AT,
+    };
+  };
+
   // Health endpoint
-  app.get('/api/health', (_req, res) => {
+  app.get('/api/health', async (_req, res) => {
+    const info = readAppVersionInfo();
+    const providerConfigured = await isFreeFireApiConfiguredAsync().catch(
+      () => false
+    );
     res.json({
       ok: true,
       time: new Date().toISOString(),
+      version: info.version,
+      commitSha: info.commitSha,
+      environment: info.environment,
+      dbStatus: isSupabaseConfigured() ? 'supabase_configured' : 'local_store',
+      apiStatus: providerConfigured ? 'configured' : 'unconfigured',
+    });
+  });
+
+  // Public deployment version metadata endpoint (sanitized — never leaks secrets)
+  app.get('/api/version', async (_req, res) => {
+    const info = readAppVersionInfo();
+    const [dbHealth, providerConfigured] = await Promise.all([
+      isSupabaseConfigured()
+        ? checkSupabaseHealth().catch(() => ({
+            configured: true,
+            connected: false,
+          }))
+        : Promise.resolve({ configured: false, connected: true }),
+      isFreeFireApiConfiguredAsync().catch(() => false),
+    ]);
+    res.json({
+      ...info,
+      dbStatus: dbHealth.configured
+        ? dbHealth.connected
+          ? 'connected'
+          : 'error'
+        : 'local_store',
+      apiStatus: providerConfigured ? 'configured' : 'unconfigured',
     });
   });
 
@@ -775,6 +867,10 @@ export async function createApp(
   app.post('/api/auth/challenge/verify', challengeLimiter, async (req, res) => {
     const challengeId =
       typeof req.body?.challengeId === 'string' ? req.body.challengeId : '';
+    const challengeKey =
+      typeof req.body?.challengeKey === 'string'
+        ? req.body.challengeKey
+        : undefined;
     const rawAnswer =
       req.body?.answer && typeof req.body.answer === 'object'
         ? (req.body.answer as Record<string, unknown>)
@@ -783,6 +879,7 @@ export async function createApp(
     const result = await verifyHumanChallengeAnswer({
       req,
       challengeId,
+      challengeKey,
       answer: {
         optionId:
           typeof rawAnswer.optionId === 'string' ? rawAnswer.optionId : undefined,
@@ -803,6 +900,7 @@ export async function createApp(
         attemptsRemaining: result.attemptsRemaining,
         locked: result.locked,
         expired: result.expired,
+        nextChallengeKey: result.nextChallengeKey,
         error: result.error,
       });
       return;
@@ -1718,14 +1816,18 @@ export async function createApp(
       authProvider: 'local',
       termsAcceptedAt: nowIso,
       lastLoginAt: null,
+      tokenVersion: 1,
+      passwordChangedAt: null,
       createdAt: nowIso,
     };
+
+    const verifyUrl = `${getAppBaseUrl(req)}/?action=verify-email&email=${encodeURIComponent(emailNorm)}&token=${encodeURIComponent(rawVerificationToken)}`;
 
     const emailResult = await sendEmailWithResend({
       to: emailNorm,
       subject: 'تأكيد حسابك في KRYPTON FF',
-      html: `<div style="background:#090D12;color:#F8FAFC;padding:24px;font-family:sans-serif;direction:rtl;"><h2>مرحباً بك في KRYPTON FF</h2><p>رمز تأكيد بريدك الإلكتروني هو:</p><p style="font-size:20px;font-weight:bold;color:#18B982;">${rawVerificationToken}</p></div>`,
-      text: `رمز تأكيد حسابك في KRYPTON FF هو: ${rawVerificationToken}`,
+      html: `<div style="background:#090D12;color:#F8FAFC;padding:24px;font-family:sans-serif;direction:rtl;"><h2>مرحباً بك في KRYPTON FF</h2><p>لتفعيل حسابك اضغط على الزر التالي أو أدخل رمز التأكيد في الموقع:</p><p style="margin:18px 0;"><a href="${verifyUrl}" style="display:inline-block;background:#18B982;color:#06090D;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:bold;">تأكيد الحساب الآن</a></p><p>رمز تأكيد بريدك الإلكتروني هو:</p><p style="font-size:20px;font-weight:bold;color:#18B982;">${rawVerificationToken}</p></div>`,
+      text: `رمز تأكيد حسابك في KRYPTON FF هو: ${rawVerificationToken}\nأو افتح الرابط التالي لتفعيل حسابك مباشرة:\n${verifyUrl}`,
     });
 
     if (!emailResult.ok) {
@@ -1743,11 +1845,21 @@ export async function createApp(
         });
         return;
       }
+      await recordAuditLog({
+        actorUserId: created.user.id,
+        actorEmail: created.user.email,
+        actorRole: 'user',
+        action: 'USER_REGISTERED',
+        targetType: 'user',
+        targetId: created.user.id,
+        targetEmail: created.user.email,
+        ipAddress: getClientIp(req),
+      }).catch(() => {});
       res.status(201).json({
         requiresEmailVerification: true,
         user: await buildPublicUserWithAccess(created.user),
         message:
-          'تم إنشاء الحساب وإرسال رمز التحقق إلى بريدك الإلكتروني.',
+          'تم إنشاء الحساب وإرسال رمز التحقق ورابط التفعيل إلى بريدك الإلكتروني.',
       });
       return;
     }
@@ -1756,10 +1868,21 @@ export async function createApp(
     db.users.push(userRecord);
     saveDb();
 
+    await recordAuditLog({
+      actorUserId: userRecord.id,
+      actorEmail: userRecord.email,
+      actorRole: 'user',
+      action: 'USER_REGISTERED',
+      targetType: 'user',
+      targetId: userRecord.id,
+      targetEmail: userRecord.email,
+      ipAddress: getClientIp(req),
+    }).catch(() => {});
+
     res.status(201).json({
       requiresEmailVerification: true,
       user: await buildPublicUserWithAccess(userRecord),
-      message: 'تم إنشاء الحساب وإرسال رمز التحقق إلى بريدك الإلكتروني.',
+      message: 'تم إنشاء الحساب وإرسال رمز التحقق ورابط التفعيل إلى بريدك الإلكتروني.',
     });
   });
 
@@ -1799,6 +1922,7 @@ export async function createApp(
         sub: user.id,
         role: 'user',
         email: user.email,
+        tokenVersion: user.tokenVersion ?? 1,
       });
       setSessionCookie(req, res, USER_SESSION_COOKIE, token);
       res.json({ token, user: await buildPublicUserWithAccess(user) });
@@ -1840,22 +1964,22 @@ export async function createApp(
     }
 
     const adminAccess = await activatePendingAdminInviteForVerifiedUser(user, true);
-    if (adminAccess) {
-      await recordAuditLog({
-        actorUserId: user.id,
-        actorEmail: user.email,
-        actorRole: adminAccess.adminRole,
-        action: 'ADMIN_ACCESS_ACTIVATED',
-        targetType: 'admin',
-        targetEmail: user.email,
-        ipAddress: getClientIp(req),
-      });
-    }
+    await recordAuditLog({
+      actorUserId: user.id,
+      actorEmail: user.email,
+      actorRole: adminAccess ? adminAccess.adminRole : 'user',
+      action: adminAccess ? 'ADMIN_ACCESS_ACTIVATED' : 'USER_EMAIL_VERIFIED',
+      targetType: adminAccess ? 'admin' : 'user',
+      targetId: user.id,
+      targetEmail: user.email,
+      ipAddress: getClientIp(req),
+    }).catch(() => {});
 
     const token = signAuthToken({
       sub: user.id,
       role: 'user',
       email: user.email,
+      tokenVersion: user.tokenVersion ?? 1,
     });
     setSessionCookie(req, res, USER_SESSION_COOKIE, token);
 
@@ -1910,11 +2034,13 @@ export async function createApp(
       saveDb();
     }
 
+    const verifyUrl = `${getAppBaseUrl(req)}/?action=verify-email&email=${encodeURIComponent(emailNorm)}&token=${encodeURIComponent(rawToken)}`;
+
     const mailRes = await sendEmailWithResend({
       to: emailNorm,
       subject: 'إعادة إرسال رمز تأكيد KRYPTON FF',
-      html: `<div style="background:#090D12;color:#F8FAFC;padding:24px;font-family:sans-serif;direction:rtl;"><h2>تأكيد البريد الإلكتروني</h2><p>رمز التحقق الجديد هو:</p><p style="font-size:20px;font-weight:bold;color:#18B982;">${rawToken}</p></div>`,
-      text: `رمز التحقق الجديد في KRYPTON FF هو: ${rawToken}`,
+      html: `<div style="background:#090D12;color:#F8FAFC;padding:24px;font-family:sans-serif;direction:rtl;"><h2>تأكيد البريد الإلكتروني</h2><p>اضغط على الرابط التالي أو أدخل الرمز في الموقع:</p><p style="margin:18px 0;"><a href="${verifyUrl}" style="display:inline-block;background:#18B982;color:#06090D;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:bold;">تأكيد الحساب الآن</a></p><p>رمز التحقق الجديد هو:</p><p style="font-size:20px;font-weight:bold;color:#18B982;">${rawToken}</p></div>`,
+      text: `رمز التحقق الجديد في KRYPTON FF هو: ${rawToken}\nرابط التفعيل المباشر:\n${verifyUrl}`,
     });
 
     if (!mailRes.ok) {
@@ -1925,7 +2051,7 @@ export async function createApp(
     }
 
     res.json({
-      message: 'تم إرسال رمز تحقق جديد إلى بريدك الإلكتروني.',
+      message: 'تم إرسال رمز تحقق ورابط تفعيل جديد إلى بريدك الإلكتروني.',
     });
   });
 
@@ -2010,18 +2136,16 @@ export async function createApp(
       userRecord,
       true
     );
-    if (adminAccess) {
-      await recordAuditLog({
-        actorUserId: userRecord.id,
-        actorEmail: userRecord.email,
-        actorRole: adminAccess.adminRole,
-        action: 'ADMIN_SIGN_IN',
-        targetType: 'session',
-        targetId: userRecord.id,
-        targetEmail: userRecord.email,
-        ipAddress: getClientIp(req),
-      });
-    }
+    await recordAuditLog({
+      actorUserId: userRecord.id,
+      actorEmail: userRecord.email,
+      actorRole: adminAccess ? adminAccess.adminRole : 'user',
+      action: adminAccess ? 'ADMIN_SIGN_IN' : 'USER_SIGN_IN',
+      targetType: 'session',
+      targetId: userRecord.id,
+      targetEmail: userRecord.email,
+      ipAddress: getClientIp(req),
+    }).catch(() => {});
 
     const secSettings = await getSecuritySettings();
     const ttlSeconds = parsed.data.rememberMe
@@ -2033,6 +2157,7 @@ export async function createApp(
         sub: userRecord.id,
         role: 'user',
         email: userRecord.email,
+        tokenVersion: userRecord.tokenVersion ?? 1,
       },
       ttlSeconds
     );
@@ -2100,15 +2225,17 @@ export async function createApp(
       saveDb();
     }
 
+    const resetUrl = `${getAppBaseUrl(req)}/?action=reset-password&email=${encodeURIComponent(emailNorm)}&token=${encodeURIComponent(rawResetToken)}`;
+
     await sendEmailWithResend({
       to: emailNorm,
       subject: 'استعادة كلمة مرور KRYPTON FF',
-      html: `<div style="background:#090D12;color:#F8FAFC;padding:24px;font-family:sans-serif;direction:rtl;"><h2>استعادة كلمة المرور</h2><p>رمز إعادة تعيين كلمة المرور هو:</p><p style="font-size:20px;font-weight:bold;color:#22D3EE;">${rawResetToken}</p></div>`,
-      text: `رمز إعادة تعيين كلمة مرور KRYPTON FF هو: ${rawResetToken}`,
+      html: `<div style="background:#090D12;color:#F8FAFC;padding:24px;font-family:sans-serif;direction:rtl;"><h2>استعادة كلمة المرور</h2><p>اضغط على الرابط التالي أو استخدم رمز الاستعادة في الموقع:</p><p style="margin:18px 0;"><a href="${resetUrl}" style="display:inline-block;background:#22D3EE;color:#06090D;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:bold;">إعادة تعيين كلمة المرور</a></p><p>رمز إعادة تعيين كلمة المرور هو:</p><p style="font-size:20px;font-weight:bold;color:#22D3EE;">${rawResetToken}</p></div>`,
+      text: `رمز إعادة تعيين كلمة مرور KRYPTON FF هو: ${rawResetToken}\nرابط إعادة التعيين:\n${resetUrl}`,
     }).catch(() => {});
 
     res.json({
-      message: 'إذا كان البريد مسجلاً لدينا، فقد تم إرسال رمز استعادة كلمة المرور.',
+      message: 'إذا كان البريد مسجلاً لدينا، فقد تم إرسال رمز ورابط استعادة كلمة المرور.',
     });
   });
 
@@ -2142,12 +2269,17 @@ export async function createApp(
     }
 
     const nextHash = hashPassword(parsed.data.newPassword);
+    const nextTokenVersion = (user.tokenVersion ?? 1) + 1;
+    const nowIso = new Date().toISOString();
+
     if (isSupabaseConfigured()) {
       const updated = await updateUserInSupabase(user.id, {
         passwordHash: nextHash,
         resetToken: null,
         resetExpiresAt: null,
         emailVerified: true,
+        tokenVersion: nextTokenVersion,
+        passwordChangedAt: nowIso,
       });
       if (!updated.ok) {
         res.status(500).json({ error: updated.error || 'تعذّر تحديث كلمة المرور.' });
@@ -2158,15 +2290,41 @@ export async function createApp(
       user.resetToken = null;
       user.resetExpiresAt = null;
       user.emailVerified = true;
+      user.tokenVersion = nextTokenVersion;
+      user.passwordChangedAt = nowIso;
       saveDb();
     }
 
+    clearSessionCookie(req, res, USER_SESSION_COOKIE);
+    await recordAuditLog({
+      actorUserId: user.id,
+      actorEmail: user.email,
+      actorRole: 'user',
+      action: 'USER_PASSWORD_RESET',
+      targetType: 'user',
+      targetId: user.id,
+      targetEmail: user.email,
+      ipAddress: getClientIp(req),
+    }).catch(() => {});
+
     res.json({
-      message: 'تم تحديث كلمة المرور بنجاح. يمكنك تسجيل الدخول الآن.',
+      message: 'تم تحديث كلمة المرور بنجاح وإلغاء الجلسات السابقة. يمكنك تسجيل الدخول الآن.',
     });
   });
 
-  app.post('/api/auth/logout', (req, res) => {
+  app.post('/api/auth/logout', optionalAuth, async (req: AuthenticatedRequest, res) => {
+    if (req.userRecord) {
+      await recordAuditLog({
+        actorUserId: req.userRecord.id,
+        actorEmail: req.userRecord.email,
+        actorRole: req.adminAccess ? req.adminAccess.adminRole : 'user',
+        action: 'USER_SIGN_OUT',
+        targetType: 'session',
+        targetId: req.userRecord.id,
+        targetEmail: req.userRecord.email,
+        ipAddress: getClientIp(req),
+      }).catch(() => {});
+    }
     clearSessionCookie(req, res, USER_SESSION_COOKIE);
     res.json({ ok: true });
   });
@@ -3663,9 +3821,12 @@ export async function createApp(
   app.get(
     '/api/admin/provider',
     requirePermission('providers'),
-    async (_req, res) => {
+    async (req: AuthenticatedRequest, res) => {
       const cfg = await resolveActiveProviderConfig();
-      res.json({ provider: toPublicProviderConfig(cfg) });
+      const isSuperAdmin = req.adminAccess?.adminRole === 'super_admin';
+      res.json({
+        provider: toPublicProviderConfig(cfg, { includeKeyMeta: isSuperAdmin }),
+      });
     }
   );
 
@@ -3678,6 +3839,17 @@ export async function createApp(
         res.status(400).json({
           error:
             parsed.error.issues[0]?.message ?? 'بيانات مزود Free Fire API غير صالحة.',
+        });
+        return;
+      }
+
+      const isSuperAdmin = req.adminAccess?.adminRole === 'super_admin';
+      if (
+        (parsed.data.apiKey !== undefined || parsed.data.clearApiKey) &&
+        !isSuperAdmin
+      ) {
+        res.status(403).json({
+          error: 'فقط Super Admin يملك صلاحية تعديل أو حذف مفتاح API.',
         });
         return;
       }
@@ -3705,7 +3877,11 @@ export async function createApp(
         ipAddress: getClientIp(req),
       });
 
-      res.json({ provider: toPublicProviderConfig(updated.config) });
+      res.json({
+        provider: toPublicProviderConfig(updated.config, {
+          includeKeyMeta: isSuperAdmin,
+        }),
+      });
     }
   );
 
@@ -3713,6 +3889,7 @@ export async function createApp(
     '/api/admin/provider/test',
     requirePermission('providers'),
     async (req: AuthenticatedRequest, res) => {
+      const isSuperAdmin = req.adminAccess?.adminRole === 'super_admin';
       const result = await testActiveProviderConnection();
       await recordAuditLog({
         actorUserId: req.userRecord?.id ?? null,
@@ -3720,18 +3897,166 @@ export async function createApp(
         actorRole: req.adminAccess?.adminRole ?? 'admin',
         action: 'PROVIDER_CONNECTION_TESTED',
         targetType: 'provider',
-        details: { status: result.status, latencyMs: result.latencyMs },
+        details: {
+          status: result.status,
+          statusLabel: result.statusLabel,
+          latencyMs: result.latencyMs,
+        },
         ipAddress: getClientIp(req),
       });
       res.json({
-        provider: toPublicProviderConfig(result.config),
+        provider: toPublicProviderConfig(result.config, {
+          includeKeyMeta: isSuperAdmin,
+        }),
         test: {
           ok: result.ok,
           status: result.status,
+          statusLabel: result.statusLabel,
+          httpStatus: result.httpStatus,
           message: result.message,
           capabilities: result.capabilities,
           latencyMs: result.latencyMs,
+          testedAt: result.testedAt,
         },
+      });
+    }
+  );
+
+  // Dedicated SUPER_ADMIN-only Free Fire API Key Manager
+  app.get(
+    '/api/admin/provider/key',
+    requireSuperAdmin,
+    async (_req, res) => {
+      const cfg = await resolveActiveProviderConfig();
+      const pub = toPublicProviderConfig(cfg, { includeKeyMeta: true });
+      res.json({
+        keyStatus: {
+          hasApiKey: pub.hasApiKey,
+          apiKeyLast4: pub.apiKeyLast4 ?? null,
+          apiKeyUpdatedAt: pub.apiKeyUpdatedAt ?? null,
+          apiKeyDisabled: Boolean(pub.apiKeyDisabled),
+          apiKeySource: pub.apiKeySource ?? 'none',
+          lastStatus: pub.lastStatus,
+          lastTestedAt: pub.lastTestedAt,
+          lastError: pub.lastError,
+          lastLatencyMs: pub.lastLatencyMs ?? null,
+        },
+      });
+    }
+  );
+
+  app.put(
+    '/api/admin/provider/key',
+    requireSuperAdmin,
+    async (req: AuthenticatedRequest, res) => {
+      const parsed = UpdateProviderApiKeySchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          error:
+            parsed.error.issues[0]?.message ?? 'يرجى إدخال مفتاح API صالح.',
+        });
+        return;
+      }
+
+      const updated = await updateActiveProviderConfig({
+        apiKey: parsed.data.apiKey,
+      });
+      if (!updated.ok) {
+        res.status(400).json({ error: updated.error });
+        return;
+      }
+
+      const pub = toPublicProviderConfig(updated.config, {
+        includeKeyMeta: true,
+      });
+      await recordAuditLog({
+        actorUserId: req.userRecord?.id ?? null,
+        actorEmail: req.userRecord?.email ?? 'super_admin',
+        actorRole: 'super_admin',
+        action: 'PROVIDER_API_KEY_UPDATED',
+        targetType: 'provider_key',
+        details: {
+          apiKeyLast4: pub.apiKeyLast4 ?? null,
+          apiKeySource: pub.apiKeySource,
+        },
+        ipAddress: getClientIp(req),
+      });
+
+      res.json({
+        ok: true,
+        message: 'تم تشفير وحفظ مفتاح API وتحديث المزود فوراً.',
+        provider: pub,
+      });
+    }
+  );
+
+  app.delete(
+    '/api/admin/provider/key',
+    requireSuperAdmin,
+    async (req: AuthenticatedRequest, res) => {
+      const updated = await updateActiveProviderConfig({ clearApiKey: true });
+      if (!updated.ok) {
+        res.status(400).json({ error: updated.error });
+        return;
+      }
+
+      const pub = toPublicProviderConfig(updated.config, {
+        includeKeyMeta: true,
+      });
+      await recordAuditLog({
+        actorUserId: req.userRecord?.id ?? null,
+        actorEmail: req.userRecord?.email ?? 'super_admin',
+        actorRole: 'super_admin',
+        action: 'PROVIDER_API_KEY_DELETED',
+        targetType: 'provider_key',
+        details: { hasApiKey: false, apiKeyDisabled: true },
+        ipAddress: getClientIp(req),
+      });
+
+      res.json({
+        ok: true,
+        message: 'تم حذف/تعطيل مفتاح API بنجاح وإلغاء الكاش المرتبط به.',
+        provider: pub,
+      });
+    }
+  );
+
+  app.post(
+    '/api/admin/provider/test-key',
+    requireSuperAdmin,
+    async (req: AuthenticatedRequest, res) => {
+      const parsed = TestProviderApiKeySchema.safeParse(req.body || {});
+      const draftKey = parsed.success ? parsed.data.apiKey : undefined;
+      const result = await testActiveProviderConnection(draftKey);
+      const pub = toPublicProviderConfig(result.config, {
+        includeKeyMeta: true,
+      });
+
+      await recordAuditLog({
+        actorUserId: req.userRecord?.id ?? null,
+        actorEmail: req.userRecord?.email ?? 'super_admin',
+        actorRole: 'super_admin',
+        action: 'PROVIDER_API_KEY_TESTED',
+        targetType: 'provider_key',
+        details: {
+          ok: result.ok,
+          statusLabel: result.statusLabel,
+          httpStatus: result.httpStatus,
+          latencyMs: result.latencyMs,
+          testedDraftKey: Boolean(draftKey?.trim()),
+        },
+        ipAddress: getClientIp(req),
+      });
+
+      res.json({
+        ok: result.ok,
+        status: result.status,
+        statusLabel: result.statusLabel,
+        httpStatus: result.httpStatus,
+        message: result.message,
+        latencyMs: result.latencyMs,
+        testedAt: result.testedAt,
+        provider: pub,
       });
     }
   );

@@ -15,6 +15,11 @@ import type {
   UserNotification,
 } from '../src/types/krypton.ts';
 import {
+  decryptSecret,
+  encryptSecret,
+  extractApiKeyLast4,
+} from './crypto.ts';
+import {
   ALL_ADMIN_PERMISSIONS,
   createSeedAllowlistFromEnv,
   DEFAULT_AI_SETTINGS,
@@ -321,6 +326,13 @@ function mapUserRow(row: Record<string, unknown>): StoredUserRecord {
       ? String(row.terms_accepted_at)
       : null,
     lastLoginAt: row.last_login_at ? String(row.last_login_at) : null,
+    tokenVersion:
+      typeof row.token_version === 'number' && Number.isFinite(row.token_version)
+        ? row.token_version
+        : 1,
+    passwordChangedAt: row.password_changed_at
+      ? String(row.password_changed_at)
+      : null,
     createdAt: String(row.created_at),
   };
 }
@@ -436,30 +448,49 @@ export async function createUserInSupabase(
 > {
   const client = getSupabaseAdmin();
   if (!client) return { ok: false, error: 'Supabase not configured.' };
-  const { data, error } = await client
+  const baseRow = {
+    id: user.id,
+    username: user.username,
+    full_name: user.fullName ?? user.username,
+    email: user.email.toLowerCase(),
+    phone: user.phone,
+    favorite_uid: user.favoriteUid ?? null,
+    role: 'user',
+    status: user.status ?? 'active',
+    password_hash: user.passwordHash,
+    email_verified: user.emailVerified,
+    verification_token_hash: user.verificationToken,
+    verification_expires_at: user.verificationExpiresAt,
+    reset_token_hash: user.resetToken,
+    reset_expires_at: user.resetExpiresAt,
+    auth_provider: user.authProvider,
+    terms_accepted_at: user.termsAcceptedAt ?? null,
+    last_login_at: user.lastLoginAt ?? null,
+    created_at: user.createdAt,
+  };
+  let { data, error } = await client
     .from('users')
     .insert({
-      id: user.id,
-      username: user.username,
-      full_name: user.fullName ?? user.username,
-      email: user.email.toLowerCase(),
-      phone: user.phone,
-      favorite_uid: user.favoriteUid ?? null,
-      role: 'user',
-      status: user.status ?? 'active',
-      password_hash: user.passwordHash,
-      email_verified: user.emailVerified,
-      verification_token_hash: user.verificationToken,
-      verification_expires_at: user.verificationExpiresAt,
-      reset_token_hash: user.resetToken,
-      reset_expires_at: user.resetExpiresAt,
-      auth_provider: user.authProvider,
-      terms_accepted_at: user.termsAcceptedAt ?? null,
-      last_login_at: user.lastLoginAt ?? null,
-      created_at: user.createdAt,
+      ...baseRow,
+      token_version: user.tokenVersion ?? 1,
+      password_changed_at: user.passwordChangedAt ?? null,
     })
     .select('*')
     .single();
+
+  if (
+    error &&
+    (error.message?.includes('token_version') ||
+      error.message?.includes('password_changed_at'))
+  ) {
+    const fallback = await client
+      .from('users')
+      .insert(baseRow)
+      .select('*')
+      .single();
+    data = fallback.data;
+    error = fallback.error;
+  }
 
   if (error) {
     if (error.code === '23505') {
@@ -491,6 +522,8 @@ export async function updateUserInSupabase(
       | 'favoriteUid'
       | 'status'
       | 'lastLoginAt'
+      | 'tokenVersion'
+      | 'passwordChangedAt'
     >
   >
 ): Promise<{ ok: boolean; error?: string }> {
@@ -518,8 +551,23 @@ export async function updateUserInSupabase(
   if (patch.status !== undefined) rowPatch.status = patch.status;
   if (patch.lastLoginAt !== undefined)
     rowPatch.last_login_at = patch.lastLoginAt ?? null;
+  if (patch.tokenVersion !== undefined)
+    rowPatch.token_version = patch.tokenVersion;
+  if (patch.passwordChangedAt !== undefined)
+    rowPatch.password_changed_at = patch.passwordChangedAt ?? null;
 
-  const { error } = await client.from('users').update(rowPatch).eq('id', id);
+  let { error } = await client.from('users').update(rowPatch).eq('id', id);
+  if (
+    error &&
+    (error.message?.includes('token_version') ||
+      error.message?.includes('password_changed_at'))
+  ) {
+    delete rowPatch.token_version;
+    delete rowPatch.password_changed_at;
+    if (Object.keys(rowPatch).length === 0) return { ok: true };
+    const retry = await client.from('users').update(rowPatch).eq('id', id);
+    error = retry.error;
+  }
   if (error) return { ok: false, error: error.message };
   return { ok: true };
 }
@@ -1226,15 +1274,21 @@ export async function getProviderConfigFromSupabase(): Promise<StoredApiProvider
     typeof saved.baseUrl === 'string' && saved.baseUrl.trim()
       ? saved.baseUrl.trim()
       : envCfg.baseUrl;
+  const allowEnv = saved.useEnvApiKeyFallback !== false;
+  const decryptedSavedKey =
+    decryptSecret(saved.encryptedApiKey) || decryptSecret(saved.apiKey);
   const resolvedApiKey =
-    typeof saved.apiKey === 'string' && saved.apiKey.trim()
-      ? saved.apiKey.trim()
-      : envCfg.apiKey;
+    decryptedSavedKey || (allowEnv ? envCfg.apiKey : null);
   return {
     ...envCfg,
     ...saved,
     baseUrl: resolvedBaseUrl,
+    useEnvApiKeyFallback: allowEnv,
     apiKey: resolvedApiKey,
+    encryptedApiKey: decryptedSavedKey ? encryptSecret(decryptedSavedKey) : null,
+    apiKeyLast4: saved.apiKeyLast4 ?? extractApiKeyLast4(resolvedApiKey),
+    apiKeyUpdatedAt: saved.apiKeyUpdatedAt ?? null,
+    apiKeyDisabled: !allowEnv && !resolvedApiKey,
     hasApiKey: Boolean(resolvedApiKey),
     rateLimitPerMinute:
       typeof saved.rateLimitPerMinute === 'number' && saved.rateLimitPerMinute >= 1
@@ -1246,7 +1300,15 @@ export async function getProviderConfigFromSupabase(): Promise<StoredApiProvider
 export async function saveProviderConfigToSupabase(
   cfg: StoredApiProviderConfig
 ): Promise<{ ok: boolean; error?: string }> {
-  return persistAppSettingToSupabase('api_provider', cfg);
+  const encryptedKey = cfg.apiKey ? encryptSecret(cfg.apiKey) : null;
+  const sanitizedForStorage: StoredApiProviderConfig = {
+    ...cfg,
+    apiKey: null,
+    encryptedApiKey: encryptedKey,
+    apiKeyLast4: cfg.apiKeyLast4 ?? extractApiKeyLast4(cfg.apiKey),
+    hasApiKey: Boolean(cfg.apiKey),
+  };
+  return persistAppSettingToSupabase('api_provider', sanitizedForStorage);
 }
 
 // ==================================================
@@ -1260,6 +1322,9 @@ function mapHumanChallengeRow(
     id: String(row.id),
     sessionId: String(row.session_id),
     challengeType: String(row.challenge_type) as KryptonChallengeType,
+    challengeKeyHash: row.challenge_key_hash
+      ? String(row.challenge_key_hash)
+      : null,
     correctAnswerJson: String(row.correct_answer_json),
     status: String(row.status) as StoredHumanChallengeRecord['status'],
     attempts: Number(row.attempts ?? 0),
@@ -1277,7 +1342,7 @@ export async function createHumanChallengeInSupabase(
 ): Promise<{ ok: boolean; error?: string }> {
   const client = getSupabaseAdmin();
   if (!client) return { ok: false, error: 'Supabase not configured.' };
-  const { error } = await client.from('human_challenges').insert({
+  const baseRow = {
     id: record.id,
     session_id: record.sessionId,
     challenge_type: record.challengeType,
@@ -1290,7 +1355,15 @@ export async function createHumanChallengeInSupabase(
     verified_at: record.verifiedAt,
     used_at: record.usedAt,
     created_at: record.createdAt,
+  };
+  let { error } = await client.from('human_challenges').insert({
+    ...baseRow,
+    challenge_key_hash: record.challengeKeyHash ?? null,
   });
+  if (error && error.message?.includes('challenge_key_hash')) {
+    const retry = await client.from('human_challenges').insert(baseRow);
+    error = retry.error;
+  }
   if (error) {
     console.error('[Supabase] createHumanChallengeInSupabase failed:', error.message);
     return { ok: false, error: error.message };
@@ -1331,41 +1404,75 @@ export async function updateChallengeAttemptInSupabase(
   id: string,
   expectedCurrentStatus: string,
   nextAttempts: number,
-  nextStatus: StoredHumanChallengeRecord['status']
+  nextStatus: StoredHumanChallengeRecord['status'],
+  nextChallengeKeyHash?: string
 ): Promise<boolean> {
   const client = getSupabaseAdmin();
   if (!client) return false;
-  const { data, error } = await client
+  const patch: Record<string, unknown> = {
+    attempts: nextAttempts,
+    status: nextStatus,
+  };
+  if (nextChallengeKeyHash !== undefined) {
+    patch.challenge_key_hash = nextChallengeKeyHash;
+  }
+  let { data, error } = await client
     .from('human_challenges')
-    .update({
-      attempts: nextAttempts,
-      status: nextStatus,
-    })
+    .update(patch)
     .eq('id', id)
     .eq('status', expectedCurrentStatus)
     .select('id')
     .maybeSingle();
+  if (error && error.message?.includes('challenge_key_hash')) {
+    delete patch.challenge_key_hash;
+    const retry = await client
+      .from('human_challenges')
+      .update(patch)
+      .eq('id', id)
+      .eq('status', expectedCurrentStatus)
+      .select('id')
+      .maybeSingle();
+    data = retry.data;
+    error = retry.error;
+  }
   return Boolean(!error && data?.id);
 }
 
 export async function markChallengeVerifiedInSupabase(
   id: string,
   proofTokenHash: string,
-  verifiedAtIso: string
+  verifiedAtIso: string,
+  rotatedKeyHash?: string
 ): Promise<boolean> {
   const client = getSupabaseAdmin();
   if (!client) return false;
-  const { data, error } = await client
+  const patch: Record<string, unknown> = {
+    status: 'verified',
+    proof_token_hash: proofTokenHash,
+    verified_at: verifiedAtIso,
+  };
+  if (rotatedKeyHash !== undefined) {
+    patch.challenge_key_hash = rotatedKeyHash;
+  }
+  let { data, error } = await client
     .from('human_challenges')
-    .update({
-      status: 'verified',
-      proof_token_hash: proofTokenHash,
-      verified_at: verifiedAtIso,
-    })
+    .update(patch)
     .eq('id', id)
     .eq('status', 'active')
     .select('id')
     .maybeSingle();
+  if (error && error.message?.includes('challenge_key_hash')) {
+    delete patch.challenge_key_hash;
+    const retry = await client
+      .from('human_challenges')
+      .update(patch)
+      .eq('id', id)
+      .eq('status', 'active')
+      .select('id')
+      .maybeSingle();
+    data = retry.data;
+    error = retry.error;
+  }
   return Boolean(!error && data?.id);
 }
 

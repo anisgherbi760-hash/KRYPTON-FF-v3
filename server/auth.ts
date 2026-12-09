@@ -402,7 +402,13 @@ export async function optionalAuth(
       const verified = verifyAuthToken(token);
       if (verified && verified.sub) {
         const userRecord = await resolveLiveUserBySub(verified.sub);
-        if (userRecord && userRecord.status !== 'suspended') {
+        const tokenVerMatches =
+          (verified.tokenVersion ?? 1) === (userRecord?.tokenVersion ?? 1);
+        if (
+          userRecord &&
+          userRecord.status !== 'suspended' &&
+          tokenVerMatches
+        ) {
           req.auth = verified;
           req.userRecord = userRecord;
           const access = await resolveLiveAdminAccess(userRecord);
@@ -441,6 +447,12 @@ export async function requireAuth(
     res.status(401).json({ error: 'الحساب غير موجود أو انتهت الجلسة.' });
     return;
   }
+  if ((verified.tokenVersion ?? 1) !== (userRecord.tokenVersion ?? 1)) {
+    res.status(401).json({
+      error: 'انتهت صلاحية هذه الجلسة بعد تحديث بيانات الأمان. يرجى تسجيل الدخول مجدداً.',
+    });
+    return;
+  }
   if (userRecord.status === 'suspended') {
     res.status(403).json({
       error: 'تم تعليق هذا الحساب مؤقتاً من قبل الإدارة.',
@@ -477,6 +489,22 @@ export async function requireAdmin(
       return;
     }
     req.adminAccess = adminAccess;
+    next();
+  });
+}
+
+export async function requireSuperAdmin(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  await requireAdmin(req, res, () => {
+    if (req.adminAccess?.adminRole !== 'super_admin') {
+      res.status(403).json({
+        error: 'هذا الإجراء مقتصر على Super Admin فقط.',
+      });
+      return;
+    }
     next();
   });
 }

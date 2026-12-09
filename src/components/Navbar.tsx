@@ -2,6 +2,7 @@ import { Bell, LayoutDashboard, Menu, User, X } from 'lucide-react';
 import { useState } from 'react';
 import type { AuthUser } from '../types/krypton.ts';
 import { BrandLogo } from './BrandLogo.tsx';
+import { PWAInstallButton } from './PwaManager.tsx';
 
 export type ActiveAppView =
   | 'home'
@@ -86,6 +87,10 @@ export function Navbar({
         </nav>
 
         <div className="flex items-center gap-2.5 shrink-0">
+          <div className="hidden sm:inline-flex">
+            <PWAInstallButton compact />
+          </div>
+
           {isAdmin && onOpenAdminDashboard && (
             <button
               type="button"
@@ -163,6 +168,7 @@ export function Navbar({
               )}
             </button>
           ))}
+          <PWAInstallButton />
           {isAdmin && onOpenAdminDashboard && (
             <button
               type="button"
