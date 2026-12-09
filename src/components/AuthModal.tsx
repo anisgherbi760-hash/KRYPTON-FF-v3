@@ -22,9 +22,9 @@ import type {
 } from '../types/krypton.ts';
 import { BrandLogo } from './BrandLogo.tsx';
 import {
-  HumanVerificationWidget,
-  type CaptchaPayload,
-} from './HumanVerificationWidget.tsx';
+  TurnstileWidget,
+  type TurnstilePayload,
+} from './TurnstileWidget.tsx';
 
 export type PublicAuthTab = 'login' | 'register' | 'verify' | 'forgot' | 'account';
 type AuthUiLang = 'ar' | 'en' | 'fr';
@@ -824,7 +824,7 @@ export function AuthModal({
                 </div>
 
                 {requireLoginCaptcha && (
-                  <HumanVerificationWidget
+                  <TurnstileWidget
                     config={publicConfig}
                     refreshSignal={captchaRefresh}
                     onChange={setCaptcha}
@@ -1032,7 +1032,7 @@ export function AuthModal({
                 </label>
 
                 {requireRegisterCaptcha && (
-                  <HumanVerificationWidget
+                  <TurnstileWidget
                     config={publicConfig}
                     refreshSignal={captchaRefresh}
                     onChange={setCaptcha}
@@ -1139,7 +1139,7 @@ export function AuthModal({
                     />
                   </div>
                   {requireForgotCaptcha && (
-                    <HumanVerificationWidget
+                    <TurnstileWidget
                       config={publicConfig}
                       refreshSignal={captchaRefresh}
                       onChange={setCaptcha}

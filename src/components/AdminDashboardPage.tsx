@@ -59,9 +59,9 @@ import { AdminAdminsManager } from './AdminAdminsManager.tsx';
 import { AdminCharts } from './AdminCharts.tsx';
 import { BrandLogo } from './BrandLogo.tsx';
 import {
-  HumanVerificationWidget,
-  type CaptchaPayload,
-} from './HumanVerificationWidget.tsx';
+  TurnstileWidget,
+  type TurnstilePayload,
+} from './TurnstileWidget.tsx';
 
 export type AdminSectionId = AdminPermission;
 
@@ -1578,7 +1578,7 @@ export function AdminDashboardPage({
                   </button>
                 </div>
                 {publicConfig?.humanVerificationEnabled !== false && (
-                  <HumanVerificationWidget
+                  <TurnstileWidget
                     config={publicConfig}
                     refreshSignal={testCaptchaRefresh}
                     onChange={setTestCaptcha}

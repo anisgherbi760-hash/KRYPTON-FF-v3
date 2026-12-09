@@ -18,9 +18,9 @@ import type {
   ServerRegion,
 } from '../types/krypton.ts';
 import {
-  HumanVerificationWidget,
-  type CaptchaPayload,
-} from './HumanVerificationWidget.tsx';
+  TurnstileWidget,
+  type TurnstilePayload,
+} from './TurnstileWidget.tsx';
 
 interface AccountCheckerSectionProps {
   initialUid?: string;
@@ -247,7 +247,7 @@ export function AccountCheckerSection({
                 </div>
               </div>
 
-              <HumanVerificationWidget
+              <TurnstileWidget
                 config={publicConfig ?? null}
                 refreshSignal={captchaRefresh}
                 onChange={setCaptcha}

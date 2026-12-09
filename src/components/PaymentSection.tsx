@@ -20,9 +20,9 @@ import type {
   TopUpOrder,
 } from '../types/krypton.ts';
 import {
-  HumanVerificationWidget,
-  type CaptchaPayload,
-} from './HumanVerificationWidget.tsx';
+  TurnstileWidget,
+  type TurnstilePayload,
+} from './TurnstileWidget.tsx';
 
 interface PaymentSectionProps {
   authToken: string | null;
@@ -511,11 +511,10 @@ export function PaymentSection({
                 </div>
 
                 {showVerifyCaptcha && (
-                  <HumanVerificationWidget
+                  <TurnstileWidget
                     config={publicConfig ?? null}
                     refreshSignal={captchaRefresh}
                     onChange={setCaptcha}
-                    required={false}
                   />
                 )}
 
