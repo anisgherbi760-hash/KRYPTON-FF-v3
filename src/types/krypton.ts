@@ -424,7 +424,7 @@ export interface PublicAppConfig {
   paymentMethod: 'flexy_ooredoo';
   flexyOoredooNumber: string;
   verificationMode: 'manual';
-  turnstileMode: 'cloudflare' | 'server-challenge';
+  turnstileMode: 'cloudflare';
   turnstileSiteKey: string | null;
   supabaseEnabled: boolean;
   freeFireApiConfigured: boolean;

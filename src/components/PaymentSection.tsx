@@ -22,6 +22,7 @@ import type {
 import {
   TurnstileWidget,
   type TurnstilePayload,
+  type CaptchaPayload,
 } from './TurnstileWidget.tsx';
 
 interface PaymentSectionProps {

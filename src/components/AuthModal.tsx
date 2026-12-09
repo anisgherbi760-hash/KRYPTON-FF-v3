@@ -24,6 +24,7 @@ import { BrandLogo } from './BrandLogo.tsx';
 import {
   TurnstileWidget,
   type TurnstilePayload,
+  type CaptchaPayload,
 } from './TurnstileWidget.tsx';
 
 export type PublicAuthTab = 'login' | 'register' | 'verify' | 'forgot' | 'account';

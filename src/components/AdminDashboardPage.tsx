@@ -45,7 +45,6 @@ import type {
   FreeFireAccountProfile,
   GalleryMediaItem,
   HumanVerificationSettings,
-  KryptonChallengeType,
   OrderStatus,
   PublicAppConfig,
   SecuritySettings,
@@ -61,6 +60,7 @@ import { BrandLogo } from './BrandLogo.tsx';
 import {
   TurnstileWidget,
   type TurnstilePayload,
+  type CaptchaPayload,
 } from './TurnstileWidget.tsx';
 
 export type AdminSectionId = AdminPermission;
@@ -2299,17 +2299,28 @@ export function AdminDashboardPage({
           {/* 9. HUMAN VERIFICATION */}
           {activeSection === 'verification' && verifSettings && (
             <div className="rounded-xl border border-white/10 bg-[#0B1117] p-5 space-y-5 text-xs">
-              <h3 className="font-display text-sm font-bold text-[#F8FAFC]">
-                KRYPTON HUMAN CHECK Policy
-              </h3>
+              <div className="flex items-center justify-between border-b border-white/10 pb-3">
+                <div>
+                  <h3 className="font-display text-sm font-bold text-[#F8FAFC]">
+                    Cloudflare Turnstile (Managed Mode)
+                  </h3>
+                  <p className="text-[11px] text-[#94A3B8]">
+                    التحقق البشري التلقائي الذكي بواسطة Cloudflare بدون أسئلة صور أو حسابات
+                  </p>
+                </div>
+                <span className="rounded-full bg-[#18B982]/20 border border-[#18B982]/40 px-2.5 py-1 text-[11px] font-semibold text-[#18B982]">
+                  Managed Active
+                </span>
+              </div>
+
               <div className="space-y-2.5">
                 {(
                   [
-                    ['enabled', 'Enable Human Verification Globally'],
-                    ['requireOnLogin', 'Require on Sign In'],
-                    ['requireOnRegister', 'Require on Create Account'],
-                    ['requireOnUidCheck', 'Require on Free Fire UID Checker'],
-                    ['requireOnForgotPassword', 'Require on Password Reset'],
+                    ['enabled', 'تفعيل التحقق البشري Cloudflare Turnstile عاماً'],
+                    ['requireOnLogin', 'إلزام التحقق عند تسجيل الدخول (Sign In)'],
+                    ['requireOnRegister', 'إلزام التحقق عند إنشاء حساب جديد (Register)'],
+                    ['requireOnUidCheck', 'إلزام التحقق عند فحص معرّف Free Fire UID'],
+                    ['requireOnForgotPassword', 'إلزام التحقق عند استعادة كلمة المرور'],
                   ] as const
                 ).map(([key, label]) => (
                   <label key={key} className="flex items-center gap-2.5 cursor-pointer">
@@ -2321,55 +2332,28 @@ export function AdminDashboardPage({
                       }
                       className="h-4 w-4 accent-[#18B982]"
                     />
-                    <span>{label}</span>
+                    <span className="text-[#F8FAFC]">{label}</span>
                   </label>
                 ))}
               </div>
 
-              <div className="pt-3 border-t border-white/10 space-y-2.5">
+              <div className="pt-3 border-t border-white/10 space-y-2 text-[#94A3B8]">
                 <div className="font-semibold text-[#F8FAFC]">
-                  Enabled Challenge Types (at least 1 required)
+                  إعدادات بيئة Cloudflare Turnstile:
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {(
-                    [
-                      ['image_select', '1. Image Select (Free Fire Vector Cards)'],
-                      ['color_match', '2. Color Match (High-Contrast Swatches)'],
-                      ['size_order', '3. Size Order (Smallest to Largest)'],
-                      ['pattern_sequence', '4. Pattern Sequence (Visual Progression)'],
-                      ['math', '5. Quick Math (Simple Arithmetic)'],
-                    ] as Array<[KryptonChallengeType, string]>
-                  ).map(([typeId, label]) => {
-                    const checked = verifSettings.allowedChallengeTypes.includes(typeId);
-                    return (
-                      <label
-                        key={typeId}
-                        className="flex items-center gap-2.5 rounded-lg border border-white/10 bg-[#06090D] px-3 py-2 cursor-pointer"
-                      >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={(e) => {
-                            const next = e.target.checked
-                              ? Array.from(
-                                  new Set([...verifSettings.allowedChallengeTypes, typeId])
-                                )
-                              : verifSettings.allowedChallengeTypes.filter(
-                                  (t) => t !== typeId
-                                );
-                            if (next.length > 0) {
-                              setVerifSettings({
-                                ...verifSettings,
-                                allowedChallengeTypes: next,
-                              });
-                            }
-                          }}
-                          className="h-4 w-4 accent-[#22D3EE]"
-                        />
-                        <span>{label}</span>
-                      </label>
-                    );
-                  })}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                  <div className="rounded-lg border border-white/10 bg-[#06090D] p-3">
+                    <span className="text-[#94A3B8] block mb-1">Site Key (الواجهة الأمامية):</span>
+                    <code className="text-[#22D3EE] font-mono">
+                      {publicConfig?.turnstileSiteKey || 'VITE_TURNSTILE_SITE_KEY'}
+                    </code>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-[#06090D] p-3">
+                    <span className="text-[#94A3B8] block mb-1">Secret Key (الخادم الخلفي):</span>
+                    <code className="text-[#18B982] font-mono">
+                      TURNSTILE_SECRET_KEY (مؤمّن في الخادم)
+                    </code>
+                  </div>
                 </div>
               </div>
 

@@ -4,7 +4,10 @@ import type { PublicAppConfig } from '../types/krypton.ts';
 
 export interface TurnstilePayload {
   turnstileToken?: string;
+  challengeProof?: string;
 }
+
+export type CaptchaPayload = TurnstilePayload;
 
 interface TurnstileWidgetProps {
   config?: PublicAppConfig | null;

@@ -252,11 +252,17 @@ export interface ResolvedAdminAccess {
   permissions: AdminPermission[];
 }
 
-export interface AuthenticatedRequest extends Request {
-  auth?: TokenPayload;
-  userRecord?: StoredUserRecord;
-  adminAccess?: ResolvedAdminAccess;
+declare global {
+  namespace Express {
+    interface Request {
+      auth?: TokenPayload;
+      userRecord?: StoredUserRecord;
+      adminAccess?: ResolvedAdminAccess | null;
+    }
+  }
 }
+
+export type AuthenticatedRequest = Request;
 
 function extractUserToken(req: Request): string | null {
   const header = req.headers.authorization;
