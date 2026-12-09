@@ -1,6 +1,9 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type {
   AccountCheckLog,
+  AdminAuditLog,
+  AdminPermission,
+  AdminRole,
   AiConversationRecord,
   AiSystemSettings,
   Complaint,
@@ -10,8 +13,11 @@ import type {
   UserNotification,
 } from '../src/types/krypton.ts';
 import {
+  ALL_ADMIN_PERMISSIONS,
+  createSeedAllowlistFromEnv,
   DEFAULT_AI_SETTINGS,
   DEFAULT_PACKAGES,
+  type StoredAdminAllowlistRecord,
   type StoredApiProviderConfig,
   type StoredUserRecord,
 } from './store.ts';
@@ -116,10 +122,12 @@ function mapUserRow(row: Record<string, unknown>): StoredUserRecord {
   return {
     id: String(row.id),
     username: String(row.username),
+    fullName: row.full_name ? String(row.full_name) : String(row.username),
     email: String(row.email).toLowerCase(),
     phone: String(row.phone),
     favoriteUid: row.favorite_uid ? String(row.favorite_uid) : undefined,
     role: 'user',
+    status: row.status === 'suspended' ? 'suspended' : 'active',
     passwordHash: String(row.password_hash),
     emailVerified: Boolean(row.email_verified),
     verificationToken: row.verification_token_hash
@@ -131,6 +139,10 @@ function mapUserRow(row: Record<string, unknown>): StoredUserRecord {
     resetToken: row.reset_token_hash ? String(row.reset_token_hash) : null,
     resetExpiresAt: row.reset_expires_at ? String(row.reset_expires_at) : null,
     authProvider: (row.auth_provider as StoredUserRecord['authProvider']) || 'local',
+    termsAcceptedAt: row.terms_accepted_at
+      ? String(row.terms_accepted_at)
+      : null,
+    lastLoginAt: row.last_login_at ? String(row.last_login_at) : null,
     createdAt: String(row.created_at),
   };
 }
@@ -251,10 +263,12 @@ export async function createUserInSupabase(
     .insert({
       id: user.id,
       username: user.username,
+      full_name: user.fullName ?? user.username,
       email: user.email.toLowerCase(),
       phone: user.phone,
       favorite_uid: user.favoriteUid ?? null,
       role: 'user',
+      status: user.status ?? 'active',
       password_hash: user.passwordHash,
       email_verified: user.emailVerified,
       verification_token_hash: user.verificationToken,
@@ -262,6 +276,8 @@ export async function createUserInSupabase(
       reset_token_hash: user.resetToken,
       reset_expires_at: user.resetExpiresAt,
       auth_provider: user.authProvider,
+      terms_accepted_at: user.termsAcceptedAt ?? null,
+      last_login_at: user.lastLoginAt ?? null,
       created_at: user.createdAt,
     })
     .select('*')
@@ -292,8 +308,11 @@ export async function updateUserInSupabase(
       | 'resetExpiresAt'
       | 'passwordHash'
       | 'username'
+      | 'fullName'
       | 'phone'
       | 'favoriteUid'
+      | 'status'
+      | 'lastLoginAt'
     >
   >
 ): Promise<{ ok: boolean; error?: string }> {
@@ -314,9 +333,13 @@ export async function updateUserInSupabase(
   if (patch.passwordHash !== undefined)
     rowPatch.password_hash = patch.passwordHash;
   if (patch.username !== undefined) rowPatch.username = patch.username;
+  if (patch.fullName !== undefined) rowPatch.full_name = patch.fullName;
   if (patch.phone !== undefined) rowPatch.phone = patch.phone;
   if (patch.favoriteUid !== undefined)
     rowPatch.favorite_uid = patch.favoriteUid ?? null;
+  if (patch.status !== undefined) rowPatch.status = patch.status;
+  if (patch.lastLoginAt !== undefined)
+    rowPatch.last_login_at = patch.lastLoginAt ?? null;
 
   const { error } = await client.from('users').update(rowPatch).eq('id', id);
   if (error) return { ok: false, error: error.message };
@@ -333,19 +356,24 @@ export async function upsertOAuthUserInSupabase(params: {
   { ok: true; user: StoredUserRecord } | { ok: false; error: string }
 > {
   const existing = await findUserByEmailFromSupabase(params.email);
+  const now = new Date().toISOString();
   if (existing) {
-    if (!existing.emailVerified) {
-      await updateUserInSupabase(existing.id, { emailVerified: true });
-      existing.emailVerified = true;
-    }
+    await updateUserInSupabase(existing.id, {
+      emailVerified: true,
+      lastLoginAt: now,
+    });
+    existing.emailVerified = true;
+    existing.lastLoginAt = now;
     return { ok: true, user: existing };
   }
   const newUser: StoredUserRecord = {
     id: params.id,
     username: params.username,
+    fullName: params.username,
     email: params.email.toLowerCase(),
     phone: '0550000000',
     role: 'user',
+    status: 'active',
     passwordHash: params.passwordHash,
     emailVerified: true,
     verificationToken: null,
@@ -353,7 +381,9 @@ export async function upsertOAuthUserInSupabase(params: {
     resetToken: null,
     resetExpiresAt: null,
     authProvider: params.authProvider,
-    createdAt: new Date().toISOString(),
+    termsAcceptedAt: now,
+    lastLoginAt: now,
+    createdAt: now,
   };
   const created = await createUserInSupabase(newUser);
   if (!created.ok) {
@@ -371,6 +401,20 @@ export async function countVerifiedUsersFromSupabase(): Promise<number> {
     .eq('email_verified', true);
   if (error) return 0;
   return count ?? 0;
+}
+
+export async function listAllUsersFromSupabase(
+  limit = 250
+): Promise<StoredUserRecord[]> {
+  const client = getSupabaseAdmin();
+  if (!client) return [];
+  const { data, error } = await client
+    .from('users')
+    .select('*')
+    .order('created_at', { ascending: false })
+    .limit(limit);
+  if (error || !data) return [];
+  return data.map((row) => mapUserRow(row as Record<string, unknown>));
 }
 
 // ==================================================
@@ -668,6 +712,8 @@ export async function persistCheckLogToSupabase(
     region: log.region,
     nickname: log.nickname,
     level: log.level,
+    success: log.success !== false,
+    error_message: log.errorMessage ?? null,
     checked_at: log.checkedAt,
   });
   if (error) {
@@ -676,7 +722,7 @@ export async function persistCheckLogToSupabase(
 }
 
 export async function listRecentCheckLogsFromSupabase(
-  limit = 15
+  limit = 150
 ): Promise<AccountCheckLog[]> {
   const client = getSupabaseAdmin();
   if (!client) return [];
@@ -692,6 +738,8 @@ export async function listRecentCheckLogsFromSupabase(
     region: String(row.region) as ServerRegion,
     nickname: String(row.nickname),
     level: Number(row.level),
+    success: row.success === undefined ? true : Boolean(row.success),
+    errorMessage: row.error_message ? String(row.error_message) : undefined,
     checkedAt: String(row.checked_at),
   }));
 }
@@ -990,6 +1038,202 @@ export async function downloadProofFromSupabaseStorage(
     buffer: Buffer.from(arrayBuf),
     contentType: data.type || 'image/jpeg',
   };
+}
+
+export async function getAppSettingFromSupabase<T>(
+  key: string,
+  fallback: T
+): Promise<T> {
+  const client = getSupabaseAdmin();
+  if (!client) return fallback;
+  const { data, error } = await client
+    .from('app_settings')
+    .select('value')
+    .eq('key', key)
+    .maybeSingle();
+  if (error || data?.value === undefined || data.value === null) {
+    return fallback;
+  }
+  return data.value as T;
+}
+
+// ==================================================
+// ADMIN ALLOWLIST & IMMUTABLE AUDIT LOGS
+// ==================================================
+
+function mapAllowlistRow(
+  row: Record<string, unknown>
+): StoredAdminAllowlistRecord {
+  const validPerms = new Set(ALL_ADMIN_PERMISSIONS);
+  const rawPerms = Array.isArray(row.permissions) ? row.permissions : [];
+  const permissions = rawPerms
+    .map((p) => String(p) as AdminPermission)
+    .filter((p) => validPerms.has(p));
+
+  return {
+    id: String(row.id),
+    email: String(row.email).toLowerCase(),
+    adminRole: (row.admin_role as AdminRole) || 'admin',
+    permissions,
+    inviteStatus:
+      (row.invite_status as StoredAdminAllowlistRecord['inviteStatus']) ||
+      'pending_invite',
+    accountStatus: row.account_status === 'suspended' ? 'suspended' : 'active',
+    inviteTokenHash: row.invite_token_hash
+      ? String(row.invite_token_hash)
+      : null,
+    inviteExpiresAt: row.invite_expires_at
+      ? String(row.invite_expires_at)
+      : null,
+    invitedByEmail: row.invited_by_email ? String(row.invited_by_email) : null,
+    addedAt: String(row.added_at),
+    acceptedAt: row.accepted_at ? String(row.accepted_at) : null,
+    lastLoginAt: row.last_login_at ? String(row.last_login_at) : null,
+  };
+}
+
+export async function ensureOwnerAdminsSeededInSupabase(): Promise<void> {
+  const client = getSupabaseAdmin();
+  if (!client) return;
+  const seeds = createSeedAllowlistFromEnv();
+  if (seeds.length === 0) return;
+
+  for (const seed of seeds) {
+    await client.from('admin_allowlist').upsert(
+      {
+        email: seed.email,
+        admin_role: seed.adminRole,
+        permissions: seed.permissions,
+        invite_status: seed.inviteStatus,
+        account_status: seed.accountStatus,
+        invited_by_email: seed.invitedByEmail,
+        added_at: seed.addedAt,
+        accepted_at: seed.acceptedAt,
+      },
+      { onConflict: 'email', ignoreDuplicates: true }
+    );
+  }
+}
+
+export async function listAdminAllowlistFromSupabase(): Promise<
+  StoredAdminAllowlistRecord[]
+> {
+  const client = getSupabaseAdmin();
+  if (!client) return [];
+  await ensureOwnerAdminsSeededInSupabase().catch(() => {});
+  const { data, error } = await client
+    .from('admin_allowlist')
+    .select('*')
+    .order('added_at', { ascending: false });
+  if (error || !data) return [];
+  return data.map((row) => mapAllowlistRow(row as Record<string, unknown>));
+}
+
+export async function findAdminAllowlistByEmailFromSupabase(
+  email: string
+): Promise<StoredAdminAllowlistRecord | null> {
+  const client = getSupabaseAdmin();
+  if (!client) return null;
+  await ensureOwnerAdminsSeededInSupabase().catch(() => {});
+  const { data, error } = await client
+    .from('admin_allowlist')
+    .select('*')
+    .eq('email', email.trim().toLowerCase())
+    .maybeSingle();
+  if (error || !data) return null;
+  return mapAllowlistRow(data as Record<string, unknown>);
+}
+
+export async function upsertAdminAllowlistInSupabase(
+  entry: StoredAdminAllowlistRecord
+): Promise<{ ok: boolean; record?: StoredAdminAllowlistRecord; error?: string }> {
+  const client = getSupabaseAdmin();
+  if (!client) return { ok: false, error: 'Supabase not configured.' };
+  const payload: Record<string, unknown> = {
+    email: entry.email.toLowerCase(),
+    admin_role: entry.adminRole,
+    permissions: entry.permissions,
+    invite_status: entry.inviteStatus,
+    account_status: entry.accountStatus,
+    invite_token_hash: entry.inviteTokenHash,
+    invite_expires_at: entry.inviteExpiresAt,
+    invited_by_email: entry.invitedByEmail,
+    added_at: entry.addedAt,
+    accepted_at: entry.acceptedAt,
+    last_login_at: entry.lastLoginAt,
+  };
+  if (/^[0-9a-f-]{36}$/i.test(entry.id)) {
+    payload.id = entry.id;
+  }
+  const { data, error } = await client
+    .from('admin_allowlist')
+    .upsert(payload, { onConflict: 'email' })
+    .select('*')
+    .single();
+  if (error) return { ok: false, error: error.message };
+  return { ok: true, record: mapAllowlistRow(data as Record<string, unknown>) };
+}
+
+export async function deleteAdminAllowlistInSupabase(
+  id: string
+): Promise<{ ok: boolean; error?: string }> {
+  const client = getSupabaseAdmin();
+  if (!client) return { ok: false, error: 'Supabase not configured.' };
+  const { error } = await client.from('admin_allowlist').delete().eq('id', id);
+  if (error) return { ok: false, error: error.message };
+  return { ok: true };
+}
+
+export async function appendAuditLogToSupabase(
+  log: AdminAuditLog
+): Promise<void> {
+  const client = getSupabaseAdmin();
+  if (!client) return;
+  const { error } = await client.from('admin_audit_logs').insert({
+    id: log.id,
+    actor_user_id: log.actorUserId,
+    actor_email: log.actorEmail,
+    actor_role: log.actorRole,
+    action: log.action,
+    target_type: log.targetType,
+    target_id: log.targetId ?? null,
+    target_email: log.targetEmail ?? null,
+    details: log.details ?? {},
+    ip_address: log.ipAddress ?? null,
+    created_at: log.createdAt,
+  });
+  if (error) {
+    console.error('[Supabase] appendAuditLogToSupabase failed:', error.message);
+  }
+}
+
+export async function listAuditLogsFromSupabase(
+  limit = 150
+): Promise<AdminAuditLog[]> {
+  const client = getSupabaseAdmin();
+  if (!client) return [];
+  const { data, error } = await client
+    .from('admin_audit_logs')
+    .select('*')
+    .order('created_at', { ascending: false })
+    .limit(limit);
+  if (error || !data) return [];
+  return data.map((row) => ({
+    id: String(row.id),
+    actorUserId: row.actor_user_id ? String(row.actor_user_id) : null,
+    actorEmail: String(row.actor_email),
+    actorRole: String(row.actor_role),
+    action: String(row.action),
+    targetType: String(row.target_type),
+    targetId: row.target_id ? String(row.target_id) : null,
+    targetEmail: row.target_email ? String(row.target_email) : null,
+    details:
+      row.details && typeof row.details === 'object'
+        ? (row.details as Record<string, unknown>)
+        : {},
+    ipAddress: row.ip_address ? String(row.ip_address) : null,
+    createdAt: String(row.created_at),
+  }));
 }
 
 let hydratedOnce = false;

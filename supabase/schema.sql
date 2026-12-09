@@ -14,14 +14,23 @@ create table if not exists public.users (
   favorite_uid text,
   role text not null default 'user' check (role in ('user')),
   password_hash text not null,
+  full_name text,
+  status text not null default 'active' check (status in ('active', 'suspended')),
   email_verified boolean not null default false,
   verification_token_hash text,
   verification_expires_at timestamptz,
   reset_token_hash text,
   reset_expires_at timestamptz,
   auth_provider text not null default 'local' check (auth_provider in ('local', 'supabase', 'google', 'tiktok')),
+  terms_accepted_at timestamptz,
+  last_login_at timestamptz,
   created_at timestamptz not null default now()
 );
+
+alter table public.users add column if not exists full_name text;
+alter table public.users add column if not exists status text not null default 'active';
+alter table public.users add column if not exists terms_accepted_at timestamptz;
+alter table public.users add column if not exists last_login_at timestamptz;
 
 create index if not exists idx_users_email on public.users(email);
 create index if not exists idx_users_created_at on public.users(created_at desc);
@@ -120,8 +129,13 @@ create table if not exists public.account_check_logs (
   region text not null,
   nickname text not null,
   level integer not null,
+  success boolean not null default true,
+  error_message text,
   checked_at timestamptz not null default now()
 );
+
+alter table public.account_check_logs add column if not exists success boolean not null default true;
+alter table public.account_check_logs add column if not exists error_message text;
 
 create index if not exists idx_account_check_logs_checked_at on public.account_check_logs(checked_at desc);
 
@@ -167,7 +181,7 @@ create index if not exists idx_complaints_updated_at on public.complaints(update
 create table if not exists public.user_notifications (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references public.users (id) on delete cascade,
-  type text not null check (type in ('complaint_reply', 'order_update')),
+  type text not null check (type in ('complaint_reply', 'order_update', 'system_notice')),
   title text not null,
   body text not null,
   complaint_code text,
@@ -242,6 +256,41 @@ create table if not exists public.rate_limits (
   reset_at timestamptz not null
 );
 
+-- 11. Protected Admin Allowlist (Server-side RBAC, Email-Verified Admins Only)
+create table if not exists public.admin_allowlist (
+  id uuid primary key default gen_random_uuid(),
+  email text not null unique,
+  admin_role text not null default 'admin' check (admin_role in ('super_admin', 'admin', 'moderator')),
+  permissions jsonb not null default '[]'::jsonb,
+  invite_status text not null default 'pending_invite' check (invite_status in ('active', 'pending_invite', 'revoked')),
+  account_status text not null default 'active' check (account_status in ('active', 'suspended')),
+  invite_token_hash text,
+  invite_expires_at timestamptz,
+  invited_by_email text,
+  added_at timestamptz not null default now(),
+  accepted_at timestamptz,
+  last_login_at timestamptz
+);
+
+create index if not exists idx_admin_allowlist_email on public.admin_allowlist(email);
+
+-- 12. Immutable Admin Audit Logs (Append-only)
+create table if not exists public.admin_audit_logs (
+  id uuid primary key default gen_random_uuid(),
+  actor_user_id text,
+  actor_email text not null,
+  actor_role text not null,
+  action text not null,
+  target_type text not null,
+  target_id text,
+  target_email text,
+  details jsonb not null default '{}'::jsonb,
+  ip_address text,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_admin_audit_logs_created_at on public.admin_audit_logs(created_at desc);
+
 create or replace function public.check_rate_limit(
   p_key text,
   p_max_requests integer,
@@ -302,6 +351,8 @@ alter table public.ai_conversations enable row level security;
 alter table public.app_settings enable row level security;
 alter table public.used_challenges enable row level security;
 alter table public.rate_limits enable row level security;
+alter table public.admin_allowlist enable row level security;
+alter table public.admin_audit_logs enable row level security;
 
 -- Policies (idempotent: safe to re-run)
 drop policy if exists "Public read active packages" on public.diamond_packages;

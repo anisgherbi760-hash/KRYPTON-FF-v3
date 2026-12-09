@@ -101,12 +101,37 @@ export interface ApiProviderPublicConfig {
   capabilities: string[];
 }
 
+export type AdminRole = 'super_admin' | 'admin' | 'moderator';
+
+export type AdminPermission =
+  | 'overview'
+  | 'users'
+  | 'admins'
+  | 'uid_checker'
+  | 'orders'
+  | 'payments'
+  | 'ai'
+  | 'providers'
+  | 'verification'
+  | 'gallery'
+  | 'faqs'
+  | 'content'
+  | 'notifications'
+  | 'analytics'
+  | 'logs'
+  | 'security'
+  | 'settings';
+
+export type AnalyticsTimeframe = 'daily' | 'weekly' | 'monthly' | 'yearly';
+
 export interface AccountCheckLog {
   id: string;
   uid: string;
   region: ServerRegion;
   nickname: string;
   level: number;
+  success?: boolean;
+  errorMessage?: string;
   checkedAt: string;
 }
 
@@ -182,7 +207,7 @@ export interface Complaint {
 export interface UserNotification {
   id: string;
   userId: string;
-  type: 'complaint_reply' | 'order_update';
+  type: 'complaint_reply' | 'order_update' | 'system_notice';
   title: string;
   body: string;
   complaintCode?: string;
@@ -215,13 +240,133 @@ export interface AiSystemSettings {
 export interface AuthUser {
   id: string;
   username: string;
+  fullName?: string;
   email: string;
   phone: string;
   favoriteUid?: string;
   emailVerified: boolean;
+  status?: 'active' | 'suspended';
   role: 'user' | 'admin';
+  adminRole?: AdminRole | null;
+  adminPermissions?: AdminPermission[];
   authProvider: 'local' | 'supabase' | 'google' | 'tiktok';
   createdAt: string;
+  lastLoginAt?: string | null;
+}
+
+export interface AdminAllowlistEntry {
+  id: string;
+  email: string;
+  adminRole: AdminRole;
+  permissions: AdminPermission[];
+  inviteStatus: 'active' | 'pending_invite' | 'revoked';
+  accountStatus: 'active' | 'suspended';
+  invitedByEmail: string | null;
+  addedAt: string;
+  acceptedAt: string | null;
+  lastLoginAt: string | null;
+}
+
+export interface AdminAuditLog {
+  id: string;
+  actorUserId: string | null;
+  actorEmail: string;
+  actorRole: string;
+  action: string;
+  targetType: string;
+  targetId?: string | null;
+  targetEmail?: string | null;
+  details?: Record<string, unknown>;
+  ipAddress?: string | null;
+  createdAt: string;
+}
+
+export interface AdminUserSummary {
+  id: string;
+  username: string;
+  fullName?: string;
+  email: string;
+  phone: string;
+  favoriteUid?: string;
+  emailVerified: boolean;
+  status: 'active' | 'suspended';
+  authProvider: 'local' | 'supabase' | 'google' | 'tiktok';
+  adminRole: AdminRole | null;
+  ordersCount: number;
+  totalSpentDzd: number;
+  complaintsCount: number;
+  createdAt: string;
+  lastLoginAt?: string | null;
+}
+
+export interface AnalyticsSeriesPoint {
+  label: string;
+  users: number;
+  orders: number;
+  revenueDzd: number;
+  uidChecks: number;
+  uidSuccess: number;
+  uidFailed: number;
+}
+
+export interface GalleryMediaItem {
+  id: string;
+  title: string;
+  category: 'banners' | 'characters';
+  src: string;
+  subtitle: string;
+  alt: string;
+  active: boolean;
+}
+
+export interface CmsFaqItem {
+  id: string;
+  active: boolean;
+  q: { ar: string; en: string; fr: string };
+  a: { ar: string; en: string; fr: string };
+}
+
+export interface WebsiteContentConfig {
+  heroEyebrow: string;
+  heroTitlePrefix: string;
+  heroTitleHighlight: string;
+  heroSubtitle: string;
+  announcementBanner: string;
+  announcementEnabled: boolean;
+  supportEmail: string;
+}
+
+export interface HumanVerificationSettings {
+  enabled: boolean;
+  requireOnLogin: boolean;
+  requireOnRegister: boolean;
+  requireOnUidCheck: boolean;
+  requireOnForgotPassword: boolean;
+  allowedChallengeTypes: KryptonChallengeType[];
+}
+
+export interface SecuritySettings {
+  maxLoginAttemptsPerMinute: number;
+  requireVerifiedEmailForOrders: boolean;
+  sessionDefaultHours: number;
+  rememberMeDays: number;
+  blockedIps: string[];
+}
+
+export interface SystemSettings {
+  maintenanceMode: boolean;
+  maintenanceMessage: string;
+  registrationEnabled: boolean;
+  topupEnabled: boolean;
+  checkerEnabled: boolean;
+}
+
+export interface PublicContentPayload {
+  gallery: GalleryMediaItem[];
+  faqs: CmsFaqItem[];
+  websiteContent: WebsiteContentConfig;
+  verification: HumanVerificationSettings;
+  system: SystemSettings;
 }
 
 export interface PublicAppConfig {
@@ -235,6 +380,8 @@ export interface PublicAppConfig {
   googleOAuthConfigured: boolean;
   tiktokOAuthConfigured: boolean;
   aiAssistantConfigured: boolean;
+  humanVerificationEnabled?: boolean;
+  maintenanceMode?: boolean;
 }
 
 export type KryptonChallengeType =
@@ -281,12 +428,22 @@ export interface AdminOverviewData {
     totalOrders: number;
     pendingOrders: number;
     completedOrders: number;
+    rejectedOrders: number;
     totalRevenueDzd: number;
     totalAccountChecks: number;
+    successfulAccountChecks: number;
+    failedAccountChecks: number;
     openComplaints: number;
+    totalUsers: number;
+    activeUsers: number;
     verifiedUsers: number;
+    newRegistrations24h: number;
+    newRegistrations7d: number;
     aiConversationsCount: number;
+    aiRequestsTotal: number;
+    providerAvailable: boolean;
   };
+  charts: Record<AnalyticsTimeframe, AnalyticsSeriesPoint[]>;
   orders: TopUpOrder[];
   packages: DiamondPackage[];
   recentChecks: AccountCheckLog[];
@@ -295,4 +452,14 @@ export interface AdminOverviewData {
   aiSettings: AiSystemSettings;
   apiProvider?: ApiProviderPublicConfig;
   supabaseConnected: boolean;
+  recentUsers: AdminUserSummary[];
+  recentAuditLogs: AdminAuditLog[];
+  systemHealth: {
+    freeFireApi: 'healthy' | 'unconfigured' | 'error';
+    supabase: 'healthy' | 'unconfigured' | 'error';
+    resendMail: 'healthy' | 'unconfigured';
+    aiAssistant: 'healthy' | 'unconfigured';
+    humanVerification: 'active' | 'disabled';
+    flexyPayment: 'configured' | 'unconfigured';
+  };
 }

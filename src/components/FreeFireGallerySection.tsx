@@ -1,5 +1,6 @@
 import { ImageOff, Loader2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import type { GalleryMediaItem } from '../types/krypton.ts';
 
 interface GalleryItem {
   id: string;
@@ -95,7 +96,11 @@ const GALLERY_ITEMS: GalleryItem[] = [
   },
 ];
 
-export function FreeFireGallerySection() {
+export function FreeFireGallerySection({
+  items,
+}: {
+  items?: GalleryMediaItem[];
+} = {}) {
   const [filter, setFilter] = useState<'all' | 'banners' | 'characters'>('all');
   const [lightboxItem, setLightboxItem] = useState<GalleryItem | null>(null);
   const [loadedMap, setLoadedMap] = useState<Record<string, boolean>>({});
@@ -120,7 +125,12 @@ export function FreeFireGallerySection() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [lightboxItem, fallbackMap, unavailableMap]);
 
-  const visibleItems = GALLERY_ITEMS.filter((item) => {
+  const sourceItems: GalleryItem[] =
+    items && items.length > 0
+      ? items.filter((it) => it.active !== false)
+      : GALLERY_ITEMS;
+
+  const visibleItems = sourceItems.filter((item) => {
     if (filter === 'all') return true;
     return item.category === filter;
   });

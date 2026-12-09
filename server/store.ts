@@ -3,15 +3,25 @@ import os from 'os';
 import path from 'path';
 import type {
   AccountCheckLog,
+  AdminAllowlistEntry,
+  AdminAuditLog,
+  AdminPermission,
+  AdminRole,
   AiConversationRecord,
   AiSystemSettings,
   ApiProviderPublicConfig,
+  CmsFaqItem,
   Complaint,
   DiamondPackage,
   FreeFireProviderType,
+  GalleryMediaItem,
+  HumanVerificationSettings,
+  SecuritySettings,
   ServerRegion,
+  SystemSettings,
   TopUpOrder,
   UserNotification,
+  WebsiteContentConfig,
 } from '../src/types/krypton.ts';
 
 export interface StoredApiProviderConfig extends ApiProviderPublicConfig {
@@ -21,10 +31,12 @@ export interface StoredApiProviderConfig extends ApiProviderPublicConfig {
 export interface StoredUserRecord {
   id: string;
   username: string;
+  fullName?: string;
   email: string;
   phone: string;
   favoriteUid?: string;
   role: 'user';
+  status: 'active' | 'suspended';
   passwordHash: string;
   emailVerified: boolean;
   verificationToken: string | null;
@@ -32,13 +44,22 @@ export interface StoredUserRecord {
   resetToken: string | null;
   resetExpiresAt: string | null;
   authProvider: 'local' | 'supabase' | 'google' | 'tiktok';
+  termsAcceptedAt?: string | null;
+  lastLoginAt?: string | null;
   createdAt: string;
+}
+
+export interface StoredAdminAllowlistRecord extends AdminAllowlistEntry {
+  inviteTokenHash: string | null;
+  inviteExpiresAt: string | null;
 }
 
 export interface KryptonDatabase {
   adminPasswordHash: string | null;
   packages: DiamondPackage[];
   users: StoredUserRecord[];
+  adminAllowlist: StoredAdminAllowlistRecord[];
+  adminAuditLogs: AdminAuditLog[];
   orders: TopUpOrder[];
   checkLogs: AccountCheckLog[];
   complaints: Complaint[];
@@ -46,7 +67,56 @@ export interface KryptonDatabase {
   aiConversations: AiConversationRecord[];
   aiSettings: AiSystemSettings;
   apiProvider: StoredApiProviderConfig;
+  siteGallery: GalleryMediaItem[];
+  siteFaqs: CmsFaqItem[];
+  websiteContent: WebsiteContentConfig;
+  verificationSettings: HumanVerificationSettings;
+  securitySettings: SecuritySettings;
+  systemSettings: SystemSettings;
 }
+
+export const ALL_ADMIN_PERMISSIONS: AdminPermission[] = [
+  'overview',
+  'users',
+  'admins',
+  'uid_checker',
+  'orders',
+  'payments',
+  'ai',
+  'providers',
+  'verification',
+  'gallery',
+  'faqs',
+  'content',
+  'notifications',
+  'analytics',
+  'logs',
+  'security',
+  'settings',
+];
+
+export const DEFAULT_ROLE_PERMISSIONS: Record<AdminRole, AdminPermission[]> = {
+  super_admin: [...ALL_ADMIN_PERMISSIONS],
+  admin: [
+    'overview',
+    'users',
+    'uid_checker',
+    'orders',
+    'payments',
+    'ai',
+    'providers',
+    'verification',
+    'gallery',
+    'faqs',
+    'content',
+    'notifications',
+    'analytics',
+    'logs',
+    'security',
+    'settings',
+  ],
+  moderator: ['overview', 'users', 'uid_checker', 'orders', 'notifications'],
+};
 
 function isProductionRuntime(): boolean {
   return Boolean(
@@ -176,6 +246,201 @@ export const DEFAULT_AI_SETTINGS: AiSystemSettings = {
     'مرحباً {name}، استلمنا شكواك حول "{title}" وتم تسجيلها برقم {code}.',
 };
 
+export const DEFAULT_GALLERY_ITEMS: GalleryMediaItem[] = [
+  {
+    id: 'ff-hero-banner',
+    title: 'Garena Free Fire Tactical Key Art',
+    category: 'banners',
+    src: '/assets/freefire/ff_hero_bg.jpg',
+    subtitle: 'Official Battle Royale Arena Panorama',
+    alt: 'Garena Free Fire tactical battle royale arena key art banner',
+    active: true,
+  },
+  {
+    id: 'ff-event-1',
+    title: 'Free Fire World Series & Championship',
+    category: 'banners',
+    src: '/assets/freefire/ff_event_1.jpg',
+    subtitle: 'Official Seasonal Drop-Zone Key Visual',
+    alt: 'Free Fire World Series championship seasonal drop-zone visual',
+    active: true,
+  },
+  {
+    id: 'ff-esports',
+    title: 'Free Fire Esports Main Stage',
+    category: 'banners',
+    src: '/assets/freefire/ff_esports_bg.jpg',
+    subtitle: 'Official Global Tournament Backdrop',
+    alt: 'Free Fire global esports tournament main stage arena backdrop',
+    active: true,
+  },
+  {
+    id: 'ff-event-3',
+    title: 'Booyah Day Battlegrounds',
+    category: 'banners',
+    src: '/assets/freefire/ff_event_3.jpg',
+    subtitle: 'Official Promotional Artwork',
+    alt: 'Free Fire Booyah Day battlegrounds promotional banner artwork',
+    active: true,
+  },
+  {
+    id: 'ff-event-4',
+    title: 'Squad Tactical Assault',
+    category: 'banners',
+    src: '/assets/freefire/ff_event_4.jpg',
+    subtitle: 'Official Free Fire Wallpaper',
+    alt: 'Free Fire tactical squad assault official high-resolution wallpaper',
+    active: true,
+  },
+  {
+    id: 'ff-promo-2025',
+    title: 'Free Fire Reloaded Showcase',
+    category: 'banners',
+    src: '/assets/freefire/ff_promo_2025.jpg',
+    subtitle: 'Official Campaign Artwork',
+    alt: 'Free Fire Reloaded official seasonal campaign showcase banner',
+    active: true,
+  },
+  {
+    id: 'ff-char-1',
+    title: 'Free Fire Operative I',
+    category: 'characters',
+    src: '/assets/freefire/ff_char_1.png',
+    subtitle: 'Official Character Render',
+    alt: 'Official Free Fire Operative I tactical character render',
+    active: true,
+  },
+  {
+    id: 'ff-char-2',
+    title: 'Free Fire Operative II',
+    category: 'characters',
+    src: '/assets/freefire/ff_char_2.png',
+    subtitle: 'Official Character Render',
+    alt: 'Official Free Fire Operative II character portrait render',
+    active: true,
+  },
+  {
+    id: 'ff-char-3',
+    title: 'Free Fire Operative III',
+    category: 'characters',
+    src: '/assets/freefire/ff_char_3.png',
+    subtitle: 'Official Character Render',
+    alt: 'Official Free Fire Operative III character portrait render',
+    active: true,
+  },
+  {
+    id: 'ff-char-4',
+    title: 'Free Fire Operative IV',
+    category: 'characters',
+    src: '/assets/freefire/ff_char_4.png',
+    subtitle: 'Official Character Render',
+    alt: 'Official Free Fire Operative IV character portrait render',
+    active: true,
+  },
+];
+
+export const DEFAULT_FAQS: CmsFaqItem[] = [
+  {
+    id: 'faq-password',
+    active: true,
+    q: {
+      en: 'Do I ever need to enter my Free Fire password or OTP?',
+      ar: 'هل أحتاج يوماً لإدخال كلمة مرور حساب Free Fire أو رمز OTP؟',
+      fr: 'Dois-je saisir mon mot de passe Free Fire ou un code OTP ?',
+    },
+    a: {
+      en: 'No. KRYPTON FF never asks for your Free Fire password, Facebook/Google game login, or OTP. Only your public Free Fire Player UID (6 to 12 digits) is used.',
+      ar: 'لا أبداً. منصة KRYPTON FF لا تطلب كلمة مرور Free Fire أو حساب فيسبوك/جوجل للعبة أو رمز OTP. نستخدم فقط معرف اللاعب العام UID (من 6 إلى 12 رقماً).',
+      fr: 'Non. KRYPTON FF ne demande jamais votre mot de passe Free Fire, connexion Facebook/Google du jeu ou code OTP. Seul votre UID public Free Fire (6 à 12 chiffres) est utilisé.',
+    },
+  },
+  {
+    id: 'faq-flexy',
+    active: true,
+    q: {
+      en: 'How does Flexy Ooredoo payment work?',
+      ar: 'كيف تعمل طريقة الدفع عبر Flexy Ooredoo؟',
+      fr: 'Comment fonctionne le paiement via Flexy Ooredoo ?',
+    },
+    a: {
+      en: 'Select your Free Fire Diamond pack (starting at 100 Diamonds for 270 DZD), transfer the exact DZD amount via Flexy Ooredoo to our merchant number, and submit your transaction reference or receipt screenshot. Our team manually verifies every payment before approving and delivering diamonds.',
+      ar: 'اختر باقة جواهر Free Fire (ابتداءً من 100 جوهرة بسعر 270 DZD)، ثم حوّل المبلغ الدقيق عبر Flexy Ooredoo إلى رقم التاجر الرسمي، وأرسل مرجع التحويل أو لقطة الإثبات. يقوم فريق الإدارة بمراجعة كل طلب يدوياً قبل التأكيد وشحن الجواهر.',
+      fr: 'Sélectionnez votre pack de diamants Free Fire (à partir de 100 Diamants pour 270 DZD), transférez le montant exact en DZD via Flexy Ooredoo vers notre ligne officielle, puis envoyez votre référence ou capture de preuve. Notre équipe vérifie chaque transfert manuellement avant validation.',
+    },
+  },
+  {
+    id: 'faq-complaints',
+    active: true,
+    q: {
+      en: 'How do complaints, AI auto-replies, and notifications work?',
+      ar: 'كيف تعمل الشكاوى والردود الآلية والإشعارات؟',
+      fr: 'Comment fonctionnent les réclamations, réponses IA et notifications ?',
+    },
+    a: {
+      en: 'Registered players can submit a complaint from the Complaints section. Your complaint is saved to the database with a CMP-XXXXXX tracking code and receives an immediate KRYPTON AI receipt message while waiting for Admin review and reply with a notification to your account.',
+      ar: 'يمكن للاعبين المسجلين إرسال شكوى من قسم الشكاوى. يتم حفظ الشكوى في قاعدة البيانات برقم متابعة CMP-XXXXXX مع رد استلام فوري من KRYPTON AI، وعندما يرد المشرف يصلك إشعار مباشر داخل حسابك.',
+      fr: 'Les joueurs connectés peuvent déposer une réclamation depuis la section Réclamations. Elle est enregistrée avec un code CMP-XXXXXX et reçoit un accusé instantané de KRYPTON AI en attendant la réponse de l’équipe accompagnée d’une notification sur votre compte.',
+    },
+  },
+  {
+    id: 'faq-apk',
+    active: true,
+    q: {
+      en: 'Can I compile KRYPTON FF into an Android APK?',
+      ar: 'هل يمكنني بناء تطبيق KRYPTON FF بصيغة Android APK؟',
+      fr: 'Puis-je compiler KRYPTON FF en application Android APK ?',
+    },
+    a: {
+      en: 'Yes. The repository includes Capacitor Android configuration, Gradle sync scripts, and build instructions in README.md so you can compile an installable Android APK using Android Studio.',
+      ar: 'نعم. يتضمن المشروع إعدادات Capacitor Android وسكربتات Gradle وتعليمات البناء في README.md لإنشاء ملف Android APK قابل للتثبيت عبر Android Studio.',
+      fr: 'Oui. Le projet inclut la configuration Capacitor Android, les scripts Gradle et les instructions dans README.md pour compiler un APK installable via Android Studio.',
+    },
+  },
+];
+
+export const DEFAULT_WEBSITE_CONTENT: WebsiteContentConfig = {
+  heroEyebrow: 'Algeria · Free Fire Account & Top-Up Hub',
+  heroTitlePrefix: 'UNLOCK YOUR',
+  heroTitleHighlight: 'GAMING IDENTITY',
+  heroSubtitle:
+    'Your ultimate Free Fire account information and diamond top-up platform in Algeria. Inspect player stats by UID and top up diamonds in DZD with Flexy Ooredoo manual verification.',
+  announcementBanner: '',
+  announcementEnabled: false,
+  supportEmail: 'support@krypton-ff.dz',
+};
+
+export const DEFAULT_VERIFICATION_SETTINGS: HumanVerificationSettings = {
+  enabled: true,
+  requireOnLogin: true,
+  requireOnRegister: true,
+  requireOnUidCheck: true,
+  requireOnForgotPassword: true,
+  allowedChallengeTypes: [
+    'math',
+    'color_match',
+    'odd_one_out',
+    'sequence',
+    'pattern_match',
+  ],
+};
+
+export const DEFAULT_SECURITY_SETTINGS: SecuritySettings = {
+  maxLoginAttemptsPerMinute: 20,
+  requireVerifiedEmailForOrders: false,
+  sessionDefaultHours: 24,
+  rememberMeDays: 30,
+  blockedIps: [],
+};
+
+export const DEFAULT_SYSTEM_SETTINGS: SystemSettings = {
+  maintenanceMode: false,
+  maintenanceMessage:
+    'المنصة في وضع الصيانة المجدولة حالياً. سنعود خلال دقائق.',
+  registrationEnabled: true,
+  topupEnabled: true,
+  checkerEnabled: true,
+};
+
 export function getEnvProviderConfig(): StoredApiProviderConfig {
   const envUrl = process.env.FREE_FIRE_API_URL?.trim() || '';
   const envKey = process.env.FREE_FIRE_API_KEY?.trim() || null;
@@ -235,11 +500,43 @@ export function toPublicProviderConfig(
   };
 }
 
+export function getOwnerAdminEmailsFromEnv(): string[] {
+  const raw =
+    process.env.OWNER_ADMIN_EMAIL?.trim() ||
+    process.env.ADMIN_EMAIL?.trim() ||
+    '';
+  if (!raw) return [];
+  return raw
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter((e) => Boolean(e) && e.includes('@'));
+}
+
+export function createSeedAllowlistFromEnv(): StoredAdminAllowlistRecord[] {
+  const now = new Date().toISOString();
+  return getOwnerAdminEmailsFromEnv().map((email, idx) => ({
+    id: `owner-seed-${idx + 1}`,
+    email,
+    adminRole: 'super_admin',
+    permissions: [...DEFAULT_ROLE_PERMISSIONS.super_admin],
+    inviteStatus: 'active',
+    accountStatus: 'active',
+    invitedByEmail: 'system-env',
+    addedAt: now,
+    acceptedAt: now,
+    lastLoginAt: null,
+    inviteTokenHash: null,
+    inviteExpiresAt: null,
+  }));
+}
+
 function createInitialDb(): KryptonDatabase {
   return {
     adminPasswordHash: null,
     packages: DEFAULT_PACKAGES,
     users: [],
+    adminAllowlist: createSeedAllowlistFromEnv(),
+    adminAuditLogs: [],
     orders: [],
     checkLogs: [],
     complaints: [],
@@ -247,6 +544,12 @@ function createInitialDb(): KryptonDatabase {
     aiConversations: [],
     aiSettings: DEFAULT_AI_SETTINGS,
     apiProvider: getEnvProviderConfig(),
+    siteGallery: DEFAULT_GALLERY_ITEMS,
+    siteFaqs: DEFAULT_FAQS,
+    websiteContent: DEFAULT_WEBSITE_CONTENT,
+    verificationSettings: DEFAULT_VERIFICATION_SETTINGS,
+    securitySettings: DEFAULT_SECURITY_SETTINGS,
+    systemSettings: DEFAULT_SYSTEM_SETTINGS,
   };
 }
 
@@ -289,22 +592,63 @@ export function getDb(): KryptonDatabase {
       const normalizedUsers: StoredUserRecord[] = Array.isArray(parsed.users)
         ? parsed.users.map((u) => ({
             ...u,
+            fullName: u.fullName ?? u.username,
             role: 'user' as const,
+            status: u.status === 'suspended' ? 'suspended' : 'active',
             emailVerified: Boolean(u.emailVerified ?? true),
             verificationToken: u.verificationToken ?? null,
             verificationExpiresAt: u.verificationExpiresAt ?? null,
             resetToken: u.resetToken ?? null,
             resetExpiresAt: u.resetExpiresAt ?? null,
+            termsAcceptedAt: u.termsAcceptedAt ?? u.createdAt ?? null,
+            lastLoginAt: u.lastLoginAt ?? null,
             authProvider: u.authProvider ?? 'local',
           }))
         : [];
+
+      const existingAllowlist: StoredAdminAllowlistRecord[] = Array.isArray(
+        parsed.adminAllowlist
+      )
+        ? parsed.adminAllowlist
+        : [];
+
+      // Ensure env-configured owner admin email is always present if allowlist has no matching active super_admin
+      for (const ownerEmail of getOwnerAdminEmailsFromEnv()) {
+        const match = existingAllowlist.find((a) => a.email === ownerEmail);
+        if (!match) {
+          const now = new Date().toISOString();
+          existingAllowlist.unshift({
+            id: `owner-env-${ownerEmail}`,
+            email: ownerEmail,
+            adminRole: 'super_admin',
+            permissions: [...DEFAULT_ROLE_PERMISSIONS.super_admin],
+            inviteStatus: 'active',
+            accountStatus: 'active',
+            invitedByEmail: 'system-env',
+            addedAt: now,
+            acceptedAt: now,
+            lastLoginAt: null,
+            inviteTokenHash: null,
+            inviteExpiresAt: null,
+          });
+        }
+      }
 
       dbCache = {
         adminPasswordHash: parsed.adminPasswordHash ?? null,
         packages: existingPackages,
         users: normalizedUsers,
+        adminAllowlist: existingAllowlist,
+        adminAuditLogs: Array.isArray(parsed.adminAuditLogs)
+          ? parsed.adminAuditLogs
+          : [],
         orders: Array.isArray(parsed.orders) ? parsed.orders : [],
-        checkLogs: Array.isArray(parsed.checkLogs) ? parsed.checkLogs : [],
+        checkLogs: Array.isArray(parsed.checkLogs)
+          ? parsed.checkLogs.map((c) => ({
+              ...c,
+              success: c.success !== false,
+            }))
+          : [],
         complaints: Array.isArray(parsed.complaints) ? parsed.complaints : [],
         notifications: Array.isArray(parsed.notifications)
           ? parsed.notifications
@@ -314,6 +658,30 @@ export function getDb(): KryptonDatabase {
           : [],
         aiSettings: parsed.aiSettings ?? DEFAULT_AI_SETTINGS,
         apiProvider: getEnvProviderConfig(),
+        siteGallery:
+          Array.isArray(parsed.siteGallery) && parsed.siteGallery.length > 0
+            ? parsed.siteGallery
+            : DEFAULT_GALLERY_ITEMS,
+        siteFaqs:
+          Array.isArray(parsed.siteFaqs) && parsed.siteFaqs.length > 0
+            ? parsed.siteFaqs
+            : DEFAULT_FAQS,
+        websiteContent: {
+          ...DEFAULT_WEBSITE_CONTENT,
+          ...(parsed.websiteContent || {}),
+        },
+        verificationSettings: {
+          ...DEFAULT_VERIFICATION_SETTINGS,
+          ...(parsed.verificationSettings || {}),
+        },
+        securitySettings: {
+          ...DEFAULT_SECURITY_SETTINGS,
+          ...(parsed.securitySettings || {}),
+        },
+        systemSettings: {
+          ...DEFAULT_SYSTEM_SETTINGS,
+          ...(parsed.systemSettings || {}),
+        },
       };
       return dbCache;
     } catch {
@@ -339,3 +707,4 @@ export function saveDb(): void {
   fs.writeFileSync(tmpPath, JSON.stringify(persistable, null, 2), 'utf8');
   fs.renameSync(tmpPath, DB_FILE);
 }
+

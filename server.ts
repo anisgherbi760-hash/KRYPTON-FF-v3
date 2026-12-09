@@ -11,28 +11,23 @@ import {
   isAiAssistantConfigured,
 } from './server/ai.ts';
 import {
-  ADMIN_SESSION_COOKIE,
-  claimInitialAdminPasscode,
+  activatePendingAdminInviteForVerifiedUser,
+  buildPublicUserWithAccess,
   clearSessionCookie,
-  getSingleAdminEmail,
   getTrustedOrigins,
   hashPassword,
-  isAdminClaimed,
-  isAdminEnvConfigured,
   isProductionRuntime,
   isSessionSecretConfigured,
   optionalAuth,
   requireAdmin,
   requireAuth,
+  requirePermission,
   setSessionCookie,
   signAuthToken,
-  SINGLE_ADMIN_ID,
   USER_SESSION_COOKIE,
-  verifyAdminPasscode,
   verifyAuthToken,
   verifyPassword,
   type AuthenticatedRequest,
-  type TokenPayload,
 } from './server/auth.ts';
 import {
   isFreeFireApiConfigured,
@@ -47,23 +42,28 @@ import {
 } from './server/mailer.ts';
 import { createRateLimiter } from './server/rateLimit.ts';
 import {
+  ALL_ADMIN_PERMISSIONS,
   DEFAULT_PACKAGES,
+  DEFAULT_ROLE_PERMISSIONS,
   getDb,
   getEnvProviderConfig,
+  getOwnerAdminEmailsFromEnv,
   getProofsDir,
   saveDb,
   toPublicProviderConfig,
+  type StoredAdminAllowlistRecord,
   type StoredUserRecord,
 } from './server/store.ts';
 import {
   checkSupabaseHealth,
-  countVerifiedUsersFromSupabase,
   createOrderInSupabase,
   createUserInSupabase,
+  deleteAdminAllowlistInSupabase,
   downloadProofFromSupabaseStorage,
   fetchActivePackagesFromSupabase,
   fetchAllPackagesFromSupabase,
   findActiveOrderByReferenceInSupabase,
+  findAdminAllowlistByEmailFromSupabase,
   findAiConversationBySessionInSupabase,
   findComplaintByIdInSupabase,
   findOrderByCodeInSupabase,
@@ -72,9 +72,12 @@ import {
   findUserByIdFromSupabase,
   getAiSettingsFromSupabase,
   isSupabaseConfigured,
+  listAdminAllowlistFromSupabase,
   listAiConversationsFromSupabase,
   listAllComplaintsInSupabase,
   listAllOrdersInSupabase,
+  listAllUsersFromSupabase,
+  listAuditLogsFromSupabase,
   listComplaintsByUserInSupabase,
   listNotificationsByUserInSupabase,
   listOrdersByUserInSupabase,
@@ -89,9 +92,29 @@ import {
   updateOrderStatusInSupabase,
   updateUserInSupabase,
   uploadProofToSupabaseStorage,
+  upsertAdminAllowlistInSupabase,
   upsertOAuthUserInSupabase,
   upsertPackageInSupabase,
 } from './server/supabase.ts';
+import {
+  buildAdminUserSummaries,
+  buildChartsPayload,
+  computeOverviewStats,
+  getCmsFaqs,
+  getCmsGallery,
+  getSecuritySettings,
+  getSystemSettings,
+  getVerificationSettings,
+  getWebsiteContent,
+  recordAuditLog,
+  saveCmsFaqs,
+  saveCmsGallery,
+  saveSecuritySettings,
+  saveSystemSettings,
+  saveVerificationSettings,
+  saveWebsiteContent,
+  toPublicAllowlistEntry,
+} from './server/adminAnalytics.ts';
 import {
   createServerHumanChallenge,
   getTurnstileSiteKey,
@@ -100,10 +123,11 @@ import {
 } from './server/turnstile.ts';
 import type {
   AdminOverviewData,
-  AuthUser,
+  AdminPermission,
   Complaint,
   DiamondPackage,
   PublicAppConfig,
+  PublicContentPayload,
   TopUpOrder,
   UserNotification,
 } from './src/types/krypton.ts';
@@ -222,32 +246,45 @@ const AiChatSchema = z.object({
   message: z.string().trim().min(1).max(1200),
 });
 
-const RegisterSchema = z.object({
-  username: z.string().trim().min(3, 'اسم المستخدم قصير جداً.').max(32),
-  email: z.string().trim().email('البريد الإلكتروني غير صالح.').max(120),
-  phone: z
-    .string()
-    .trim()
-    .regex(
-      /^(\+?213|0)(5|6|7)\d{8}$/,
-      'أدخل رقم هاتف جزائري صحيح (05/06/07...).'
-    ),
-  favoriteUid: z
-    .string()
-    .trim()
-    .regex(/^\d{6,12}$/, 'معرف UID المفضل يجب أن يكون من 6 إلى 12 رقماً.')
-    .optional()
-    .or(z.literal('')),
-  password: z
-    .string()
-    .min(8, 'كلمة المرور يجب أن تتكوّن من 8 أحرف على الأقل.')
-    .max(100),
-  ...CaptchaFieldsSchema,
-});
+const RegisterSchema = z
+  .object({
+    fullName: z.string().trim().min(2, 'الاسم الكامل مطلوب.').max(80).optional(),
+    username: z.string().trim().min(2, 'اسم المستخدم قصير جداً.').max(32).optional(),
+    email: z.string().trim().email('البريد الإلكتروني غير صالح.').max(120),
+    phone: z
+      .string()
+      .trim()
+      .regex(
+        /^(\+?213|0)(5|6|7)\d{8}$/,
+        'أدخل رقم هاتف جزائري صحيح (05/06/07...).'
+      )
+      .optional()
+      .or(z.literal('')),
+    favoriteUid: z
+      .string()
+      .trim()
+      .regex(/^\d{6,12}$/, 'معرف UID المفضل يجب أن يكون من 6 إلى 12 رقماً.')
+      .optional()
+      .or(z.literal('')),
+    password: z
+      .string()
+      .min(8, 'كلمة المرور يجب أن تتكوّن من 8 أحرف على الأقل.')
+      .max(100),
+    confirmPassword: z.string().min(1, 'تأكيد كلمة المرور مطلوب.').max(100),
+    acceptTerms: z.literal(true, {
+      error: 'يجب الموافقة على الشروط والأحكام لإنشاء الحساب.',
+    }),
+    ...CaptchaFieldsSchema,
+  })
+  .refine((data) => data.password === data.confirmPassword, {
+    message: 'كلمتا المرور غير متطابقتين.',
+    path: ['confirmPassword'],
+  });
 
 const LoginSchema = z.object({
   email: z.string().trim().email('البريد الإلكتروني غير صالح.'),
   password: z.string().min(1, 'كلمة المرور مطلوبة.').max(100),
+  rememberMe: z.boolean().optional().default(false),
   ...CaptchaFieldsSchema,
 });
 
@@ -270,8 +307,47 @@ const ResetPasswordSchema = z.object({
     .max(100),
 });
 
-const AdminPasscodeSchema = z.object({
-  passcode: z.string().min(12, 'رمز مرور الإدارة يجب أن لا يقل عن 12 حرفاً.').max(100),
+const AdminPermissionEnum = z.enum([
+  'overview',
+  'users',
+  'admins',
+  'uid_checker',
+  'orders',
+  'payments',
+  'ai',
+  'providers',
+  'verification',
+  'gallery',
+  'faqs',
+  'content',
+  'notifications',
+  'analytics',
+  'logs',
+  'security',
+  'settings',
+]);
+
+const InviteAdminSchema = z.object({
+  email: z.string().trim().email('أدخل بريداً إلكترونياً صحيحاً.').max(120),
+  adminRole: z.enum(['super_admin', 'admin', 'moderator']).default('admin'),
+  permissions: z.array(AdminPermissionEnum).optional(),
+});
+
+const UpdateAdminSchema = z.object({
+  adminRole: z.enum(['super_admin', 'admin', 'moderator']).optional(),
+  permissions: z.array(AdminPermissionEnum).optional(),
+  accountStatus: z.enum(['active', 'suspended']).optional(),
+});
+
+const UpdateUserStatusSchema = z.object({
+  status: z.enum(['active', 'suspended']),
+});
+
+const BroadcastNotificationSchema = z.object({
+  target: z.enum(['all', 'user']).default('all'),
+  userId: z.string().trim().optional(),
+  title: z.string().trim().min(2).max(120),
+  body: z.string().trim().min(2).max(600),
 });
 
 const UpdateOrderStatusSchema = z.object({
@@ -312,20 +388,6 @@ const UpdatePackageSchema = z.object({
   popular: z.boolean().optional(),
   active: z.boolean().optional(),
 });
-
-function toPublicUser(user: StoredUserRecord): AuthUser {
-  return {
-    id: user.id,
-    username: user.username,
-    email: user.email,
-    phone: user.phone,
-    favoriteUid: user.favoriteUid,
-    emailVerified: user.emailVerified,
-    role: 'user',
-    authProvider: user.authProvider,
-    createdAt: user.createdAt,
-  };
-}
 
 function getClientIp(req: express.Request): string | undefined {
   return req.ip || req.socket.remoteAddress || undefined;
@@ -385,21 +447,10 @@ function getAppBaseUrl(req: express.Request): string {
 }
 
 async function resolveAuthenticatedUser(
-  auth: TokenPayload | undefined
-): Promise<AuthUser | null> {
-  if (!auth || auth.role !== 'user' || !auth.sub) return null;
-
-  if (isSupabaseConfigured()) {
-    const supaUser = await findUserByIdFromSupabase(auth.sub);
-    if (supaUser) {
-      return toPublicUser(supaUser);
-    }
-    return null;
-  }
-
-  const db = getDb();
-  const local = db.users.find((u) => u.id === auth.sub);
-  return local ? toPublicUser(local) : null;
+  req: AuthenticatedRequest
+): Promise<Awaited<ReturnType<typeof buildPublicUserWithAccess>> | null> {
+  if (!req.userRecord) return null;
+  return buildPublicUserWithAccess(req.userRecord);
 }
 
 function isGoogleOAuthConfigured(): boolean {
@@ -619,7 +670,11 @@ export async function createApp(
   });
 
   // Public runtime configuration (no secrets, authoritative FLEXY_OOREDOO_NUMBER from env)
-  app.get('/api/config/public', (_req, res) => {
+  app.get('/api/config/public', async (_req, res) => {
+    const [verif, sys] = await Promise.all([
+      getVerificationSettings(),
+      getSystemSettings(),
+    ]);
     const config: PublicAppConfig = {
       paymentMethod: 'flexy_ooredoo',
       flexyOoredooNumber: getFlexyOoredooNumber(),
@@ -631,8 +686,30 @@ export async function createApp(
       googleOAuthConfigured: isGoogleOAuthConfigured(),
       tiktokOAuthConfigured: isTikTokOAuthConfigured(),
       aiAssistantConfigured: isAiAssistantConfigured(),
+      humanVerificationEnabled: verif.enabled,
+      maintenanceMode: sys.maintenanceMode,
     };
     res.json(config);
+  });
+
+  // Public CMS & runtime display settings endpoint (active items only)
+  app.get('/api/content/public', async (_req, res) => {
+    const [gallery, faqs, websiteContent, verification, system] =
+      await Promise.all([
+        getCmsGallery(),
+        getCmsFaqs(),
+        getWebsiteContent(),
+        getVerificationSettings(),
+        getSystemSettings(),
+      ]);
+    const payload: PublicContentPayload = {
+      gallery: gallery.filter((g) => g.active !== false),
+      faqs: faqs.filter((f) => f.active !== false),
+      websiteContent,
+      verification,
+      system,
+    };
+    res.json(payload);
   });
 
   // Dedicated public Flexy Ooredoo display configuration endpoint
@@ -705,6 +782,14 @@ export async function createApp(
     req: express.Request,
     res: express.Response
   ) => {
+    const sys = await getSystemSettings();
+    if (!sys.checkerEnabled) {
+      res.status(503).json({
+        error: 'خدمة فحص حسابات Free Fire متوقفة مؤقتاً من قبل الإدارة.',
+      });
+      return;
+    }
+
     const parsed = AccountCheckSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({
@@ -714,20 +799,41 @@ export async function createApp(
       return;
     }
 
-    const captcha = await verifyHumanCaptcha({
-      turnstileToken: parsed.data.turnstileToken,
-      challengeToken: parsed.data.challengeToken,
-      challengeAnswer: parsed.data.challengeAnswer,
-      remoteIp: getClientIp(req),
-    });
-    if (!captcha.ok) {
-      res.status(400).json({ error: captcha.error });
-      return;
+    const verif = await getVerificationSettings();
+    if (verif.enabled && verif.requireOnUidCheck) {
+      const captcha = await verifyHumanCaptcha({
+        turnstileToken: parsed.data.turnstileToken,
+        challengeToken: parsed.data.challengeToken,
+        challengeAnswer: parsed.data.challengeAnswer,
+        remoteIp: getClientIp(req),
+      });
+      if (!captcha.ok) {
+        res.status(400).json({ error: captcha.error });
+        return;
+      }
     }
 
     const { uid, region } = parsed.data;
     const result = await lookupFreeFireAccount(uid, region);
     if (!result.ok) {
+      const failedLog = {
+        id: crypto.randomUUID(),
+        uid,
+        region,
+        nickname: 'Lookup Failed',
+        level: 0,
+        success: false,
+        errorMessage: result.error,
+        checkedAt: new Date().toISOString(),
+      };
+      if (isSupabaseConfigured()) {
+        await persistCheckLogToSupabase(failedLog).catch(() => {});
+      } else {
+        const db = getDb();
+        db.checkLogs.unshift(failedLog);
+        if (db.checkLogs.length > 200) db.checkLogs.length = 200;
+        saveDb();
+      }
       res.status(result.status).json({ error: result.error });
       return;
     }
@@ -739,6 +845,7 @@ export async function createApp(
       region: profile.region,
       nickname: profile.nickname,
       level: profile.level,
+      success: true,
       checkedAt: profile.checkedAt,
     };
 
@@ -747,8 +854,8 @@ export async function createApp(
     } else {
       const db = getDb();
       db.checkLogs.unshift(logEntry);
-      if (db.checkLogs.length > 50) {
-        db.checkLogs.length = 50;
+      if (db.checkLogs.length > 200) {
+        db.checkLogs.length = 200;
       }
       saveDb();
     }
@@ -763,17 +870,21 @@ export async function createApp(
   );
   app.post('/api/account/check', accountCheckLimiter, handleFreeFireAccountCheck);
 
-  app.get('/api/account/recent', requireAdmin, async (_req, res) => {
-    if (isSupabaseConfigured()) {
-      const recent = await listRecentCheckLogsFromSupabase(6);
-      res.json({ recent });
-      return;
+  app.get(
+    '/api/account/recent',
+    requirePermission('uid_checker'),
+    async (_req, res) => {
+      if (isSupabaseConfigured()) {
+        const recent = await listRecentCheckLogsFromSupabase(25);
+        res.json({ recent });
+        return;
+      }
+      const db = getDb();
+      res.json({
+        recent: db.checkLogs.slice(0, 25),
+      });
     }
-    const db = getDb();
-    res.json({
-      recent: db.checkLogs.slice(0, 6),
-    });
-  });
+  );
 
   // Safe image proxy for Free Fire avatars, banners & item icons via active provider
   app.get('/api/freefire/image', async (req, res) => {
@@ -801,8 +912,11 @@ export async function createApp(
     res.send(result.buffer);
   });
 
-  // Protected proof image retrieval for single admin only
-  app.get('/api/proofs/:fileName', requireAdmin, async (req, res) => {
+  // Protected proof image retrieval for authorized admin/moderator only
+  app.get(
+    '/api/proofs/:fileName',
+    requirePermission('orders'),
+    async (req, res) => {
     const rawName = path.basename(String(req.params.fileName || ''));
     if (!/^[A-Za-z0-9_-]+\.(png|jpg|webp)$/.test(rawName)) {
       res.status(400).json({ error: 'اسم ملف الإثبات غير صالح.' });
@@ -839,6 +953,30 @@ export async function createApp(
     orderLimiter,
     optionalAuth,
     async (req: AuthenticatedRequest, res) => {
+      const [sys, secSettings] = await Promise.all([
+        getSystemSettings(),
+        getSecuritySettings(),
+      ]);
+      if (!sys.topupEnabled) {
+        res.status(503).json({
+          error: 'خدمة شحن الجواهر متوقفة مؤقتاً للصيانة من قبل الإدارة.',
+        });
+        return;
+      }
+      const reqIp = getClientIp(req);
+      if (reqIp && secSettings.blockedIps.includes(reqIp)) {
+        res.status(403).json({ error: 'تم حظر هذا العنوان مؤقتاً من إرسال الطلبات.' });
+        return;
+      }
+      if (secSettings.requireVerifiedEmailForOrders) {
+        if (!req.userRecord || !req.userRecord.emailVerified) {
+          res.status(403).json({
+            error: 'يجب تسجيل الدخول بحساب مؤكد البريد الإلكتروني لإتمام طلبات الشحن.',
+          });
+          return;
+        }
+      }
+
       const parsed = CreateOrderSchema.safeParse(req.body);
       if (!parsed.success) {
         res.status(400).json({
@@ -953,7 +1091,7 @@ export async function createApp(
       const order: TopUpOrder = {
         id: crypto.randomUUID(),
         orderCode,
-        userId: req.auth?.role === 'user' ? req.auth.sub : null,
+        userId: req.userRecord?.id ?? null,
         playerUid: parsed.data.playerUid,
         playerNickname,
         region: parsed.data.region,
@@ -1143,12 +1281,9 @@ export async function createApp(
         }
 
         const emailNorm = profile.email.toLowerCase();
-        if (emailNorm === getSingleAdminEmail()) {
-          throw new Error('لا يمكن استخدام بريد الإدارة لتسجيل دخول المستخدمين.');
-        }
-
         const username = (profile.name || emailNorm.split('@')[0]).slice(0, 32);
         const randomHash = hashPassword(crypto.randomBytes(24).toString('hex'));
+        const nowIso = new Date().toISOString();
 
         let resolvedUser: StoredUserRecord;
         if (isSupabaseConfigured()) {
@@ -1168,9 +1303,11 @@ export async function createApp(
             user = {
               id: crypto.randomUUID(),
               username,
+              fullName: profile.name || username,
               email: emailNorm,
               phone: '0550000000',
               role: 'user',
+              status: 'active',
               passwordHash: randomHash,
               emailVerified: true,
               verificationToken: null,
@@ -1178,15 +1315,24 @@ export async function createApp(
               resetToken: null,
               resetExpiresAt: null,
               authProvider: 'google',
-              createdAt: new Date().toISOString(),
+              termsAcceptedAt: nowIso,
+              lastLoginAt: nowIso,
+              createdAt: nowIso,
             };
             db.users.push(user);
           } else {
             user.emailVerified = true;
+            user.lastLoginAt = nowIso;
           }
           saveDb();
           resolvedUser = user;
         }
+
+        if (resolvedUser.status === 'suspended') {
+          throw new Error('تم تعليق هذا الحساب من قبل الإدارة.');
+        }
+
+        await activatePendingAdminInviteForVerifiedUser(resolvedUser, true);
 
         const sessionToken = signAuthToken({
           sub: resolvedUser.id,
@@ -1327,13 +1473,16 @@ export async function createApp(
         } else {
           const db = getDb();
           let user = db.users.find((u) => u.email === syntheticEmail);
+          const nowIso = new Date().toISOString();
           if (!user) {
             user = {
               id: crypto.randomUUID(),
               username: displayName,
+              fullName: displayName,
               email: syntheticEmail,
               phone: '0550000000',
               role: 'user',
+              status: 'active',
               passwordHash: randomHash,
               emailVerified: true,
               verificationToken: null,
@@ -1341,12 +1490,21 @@ export async function createApp(
               resetToken: null,
               resetExpiresAt: null,
               authProvider: 'tiktok',
-              createdAt: new Date().toISOString(),
+              termsAcceptedAt: nowIso,
+              lastLoginAt: nowIso,
+              createdAt: nowIso,
             };
             db.users.push(user);
             saveDb();
+          } else {
+            user.lastLoginAt = nowIso;
+            saveDb();
           }
           resolvedUser = user;
+        }
+
+        if (resolvedUser.status === 'suspended') {
+          throw new Error('تم تعليق هذا الحساب من قبل الإدارة.');
         }
 
         const sessionToken = signAuthToken({
@@ -1369,9 +1527,17 @@ export async function createApp(
   );
 
   // ==================================================
-  // USER AUTHENTICATION (Supabase public.users + Cookie + Bearer)
+  // USER AUTHENTICATION (Email-Verified Public Auth + Server Allowlist RBAC)
   // ==================================================
   app.post('/api/auth/register', authLimiter, async (req, res) => {
+    const sys = await getSystemSettings();
+    if (!sys.registrationEnabled) {
+      res.status(403).json({
+        error: 'تم إيقاف إنشاء الحسابات الجديدة مؤقتاً من قبل الإدارة.',
+      });
+      return;
+    }
+
     const parsed = RegisterSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({
@@ -1381,15 +1547,18 @@ export async function createApp(
       return;
     }
 
-    const captcha = await verifyHumanCaptcha({
-      turnstileToken: parsed.data.turnstileToken,
-      challengeToken: parsed.data.challengeToken,
-      challengeAnswer: parsed.data.challengeAnswer,
-      remoteIp: getClientIp(req),
-    });
-    if (!captcha.ok) {
-      res.status(400).json({ error: captcha.error });
-      return;
+    const verif = await getVerificationSettings();
+    if (verif.enabled && verif.requireOnRegister) {
+      const captcha = await verifyHumanCaptcha({
+        turnstileToken: parsed.data.turnstileToken,
+        challengeToken: parsed.data.challengeToken,
+        challengeAnswer: parsed.data.challengeAnswer,
+        remoteIp: getClientIp(req),
+      });
+      if (!captcha.ok) {
+        res.status(400).json({ error: captcha.error });
+        return;
+      }
     }
 
     if (isProductionRuntime() && !isSupabaseConfigured()) {
@@ -1409,10 +1578,14 @@ export async function createApp(
     }
 
     const emailNorm = parsed.data.email.toLowerCase();
-    if (emailNorm === getSingleAdminEmail()) {
-      res.status(403).json({ error: 'هذا البريد الإلكتروني محجوز للإدارة.' });
-      return;
-    }
+    const displayFullName = (
+      parsed.data.fullName ||
+      parsed.data.username ||
+      emailNorm.split('@')[0]
+    ).trim();
+    const usernameValue = (
+      parsed.data.username || displayFullName.replace(/\s+/g, '_')
+    ).slice(0, 32);
 
     if (isSupabaseConfigured()) {
       const existing = await findUserByEmailFromSupabase(emailNorm);
@@ -1434,14 +1607,17 @@ export async function createApp(
     const verificationExpiresAt = new Date(
       Date.now() + 1000 * 60 * 60 * 24
     ).toISOString();
+    const nowIso = new Date().toISOString();
 
     const userRecord: StoredUserRecord = {
       id: crypto.randomUUID(),
-      username: parsed.data.username,
+      username: usernameValue,
+      fullName: displayFullName,
       email: emailNorm,
-      phone: parsed.data.phone,
+      phone: parsed.data.phone || '0550000000',
       favoriteUid: parsed.data.favoriteUid || undefined,
       role: 'user',
+      status: 'active',
       passwordHash: hashPassword(parsed.data.password),
       emailVerified: false,
       verificationToken: hashedVerificationToken,
@@ -1449,7 +1625,9 @@ export async function createApp(
       resetToken: null,
       resetExpiresAt: null,
       authProvider: 'local',
-      createdAt: new Date().toISOString(),
+      termsAcceptedAt: nowIso,
+      lastLoginAt: null,
+      createdAt: nowIso,
     };
 
     const emailResult = await sendEmailWithResend({
@@ -1476,7 +1654,7 @@ export async function createApp(
       }
       res.status(201).json({
         requiresEmailVerification: true,
-        user: toPublicUser(created.user),
+        user: await buildPublicUserWithAccess(created.user),
         message:
           'تم إنشاء الحساب وإرسال رمز التحقق إلى بريدك الإلكتروني.',
       });
@@ -1489,7 +1667,7 @@ export async function createApp(
 
     res.status(201).json({
       requiresEmailVerification: true,
-      user: toPublicUser(userRecord),
+      user: await buildPublicUserWithAccess(userRecord),
       message: 'تم إنشاء الحساب وإرسال رمز التحقق إلى بريدك الإلكتروني.',
     });
   });
@@ -1519,15 +1697,20 @@ export async function createApp(
       res.status(404).json({ error: 'الحساب غير موجود.' });
       return;
     }
+    if (user.status === 'suspended') {
+      res.status(403).json({ error: 'تم تعليق هذا الحساب من قبل الإدارة.' });
+      return;
+    }
 
     if (user.emailVerified) {
+      await activatePendingAdminInviteForVerifiedUser(user, true);
       const token = signAuthToken({
         sub: user.id,
         role: 'user',
         email: user.email,
       });
       setSessionCookie(req, res, USER_SESSION_COOKIE, token);
-      res.json({ token, user: toPublicUser(user) });
+      res.json({ token, user: await buildPublicUserWithAccess(user) });
       return;
     }
 
@@ -1543,22 +1726,39 @@ export async function createApp(
       return;
     }
 
+    const nowIso = new Date().toISOString();
     if (isSupabaseConfigured()) {
       const updated = await updateUserInSupabase(user.id, {
         emailVerified: true,
         verificationToken: null,
         verificationExpiresAt: null,
+        lastLoginAt: nowIso,
       });
       if (!updated.ok) {
         res.status(500).json({ error: updated.error || 'تعذّر تحديث حالة التحقق.' });
         return;
       }
       user.emailVerified = true;
+      user.lastLoginAt = nowIso;
     } else {
       user.emailVerified = true;
       user.verificationToken = null;
       user.verificationExpiresAt = null;
+      user.lastLoginAt = nowIso;
       saveDb();
+    }
+
+    const adminAccess = await activatePendingAdminInviteForVerifiedUser(user, true);
+    if (adminAccess) {
+      await recordAuditLog({
+        actorUserId: user.id,
+        actorEmail: user.email,
+        actorRole: adminAccess.adminRole,
+        action: 'ADMIN_ACCESS_ACTIVATED',
+        targetType: 'admin',
+        targetEmail: user.email,
+        ipAddress: getClientIp(req),
+      });
     }
 
     const token = signAuthToken({
@@ -1570,7 +1770,7 @@ export async function createApp(
 
     res.json({
       token,
-      user: toPublicUser(user),
+      user: await buildPublicUserWithAccess(user),
       message: 'تم تأكيد البريد الإلكتروني وتفعيل الجلسة بنجاح.',
     });
   });
@@ -1639,6 +1839,15 @@ export async function createApp(
   });
 
   app.post('/api/auth/login', authLimiter, async (req, res) => {
+    const secPreCheck = await getSecuritySettings();
+    const clientIp = getClientIp(req);
+    if (clientIp && secPreCheck.blockedIps.includes(clientIp)) {
+      res.status(403).json({
+        error: 'تم حظر عنوان IP الخاص بك من تسجيل الدخول مؤقتاً.',
+      });
+      return;
+    }
+
     const parsed = LoginSchema.safeParse(req.body);
     if (!parsed.success) {
       res
@@ -1647,15 +1856,18 @@ export async function createApp(
       return;
     }
 
-    const captcha = await verifyHumanCaptcha({
-      turnstileToken: parsed.data.turnstileToken,
-      challengeToken: parsed.data.challengeToken,
-      challengeAnswer: parsed.data.challengeAnswer,
-      remoteIp: getClientIp(req),
-    });
-    if (!captcha.ok) {
-      res.status(400).json({ error: captcha.error });
-      return;
+    const verif = await getVerificationSettings();
+    if (verif.enabled && verif.requireOnLogin) {
+      const captcha = await verifyHumanCaptcha({
+        turnstileToken: parsed.data.turnstileToken,
+        challengeToken: parsed.data.challengeToken,
+        challengeAnswer: parsed.data.challengeAnswer,
+        remoteIp: getClientIp(req),
+      });
+      if (!captcha.ok) {
+        res.status(400).json({ error: captcha.error });
+        return;
+      }
     }
 
     if (isProductionRuntime() && !isSupabaseConfigured()) {
@@ -1680,6 +1892,13 @@ export async function createApp(
       return;
     }
 
+    if (userRecord.status === 'suspended') {
+      res.status(403).json({
+        error: 'تم تعليق هذا الحساب من قبل الإدارة.',
+      });
+      return;
+    }
+
     if (!userRecord.emailVerified) {
       res.status(403).json({
         error: 'البريد الإلكتروني غير مؤكد بعد. أدخل رمز التحقق أولاً.',
@@ -1688,16 +1907,49 @@ export async function createApp(
       return;
     }
 
-    const token = signAuthToken({
-      sub: userRecord.id,
-      role: 'user',
-      email: userRecord.email,
-    });
-    setSessionCookie(req, res, USER_SESSION_COOKIE, token);
+    const nowIso = new Date().toISOString();
+    userRecord.lastLoginAt = nowIso;
+    if (isSupabaseConfigured()) {
+      await updateUserInSupabase(userRecord.id, { lastLoginAt: nowIso }).catch(() => {});
+    } else {
+      saveDb();
+    }
+
+    const adminAccess = await activatePendingAdminInviteForVerifiedUser(
+      userRecord,
+      true
+    );
+    if (adminAccess) {
+      await recordAuditLog({
+        actorUserId: userRecord.id,
+        actorEmail: userRecord.email,
+        actorRole: adminAccess.adminRole,
+        action: 'ADMIN_SIGN_IN',
+        targetType: 'session',
+        targetId: userRecord.id,
+        targetEmail: userRecord.email,
+        ipAddress: getClientIp(req),
+      });
+    }
+
+    const secSettings = await getSecuritySettings();
+    const ttlSeconds = parsed.data.rememberMe
+      ? secSettings.rememberMeDays * 24 * 60 * 60
+      : secSettings.sessionDefaultHours * 60 * 60;
+
+    const token = signAuthToken(
+      {
+        sub: userRecord.id,
+        role: 'user',
+        email: userRecord.email,
+      },
+      ttlSeconds
+    );
+    setSessionCookie(req, res, USER_SESSION_COOKIE, token, ttlSeconds);
 
     res.json({
       token,
-      user: toPublicUser(userRecord),
+      user: await buildPublicUserWithAccess(userRecord),
     });
   });
 
@@ -1708,15 +1960,18 @@ export async function createApp(
       return;
     }
 
-    const captcha = await verifyHumanCaptcha({
-      turnstileToken: parsed.data.turnstileToken,
-      challengeToken: parsed.data.challengeToken,
-      challengeAnswer: parsed.data.challengeAnswer,
-      remoteIp: getClientIp(req),
-    });
-    if (!captcha.ok) {
-      res.status(400).json({ error: captcha.error });
-      return;
+    const verif = await getVerificationSettings();
+    if (verif.enabled && verif.requireOnForgotPassword) {
+      const captcha = await verifyHumanCaptcha({
+        turnstileToken: parsed.data.turnstileToken,
+        challengeToken: parsed.data.challengeToken,
+        challengeAnswer: parsed.data.challengeAnswer,
+        remoteIp: getClientIp(req),
+      });
+      if (!captcha.ok) {
+        res.status(400).json({ error: captcha.error });
+        return;
+      }
     }
 
     if (!process.env.RESEND_API_KEY?.trim()) {
@@ -1826,28 +2081,11 @@ export async function createApp(
   });
 
   app.get('/api/auth/me', requireAuth, async (req: AuthenticatedRequest, res) => {
-    if (req.auth?.role === 'admin' && req.auth.sub === SINGLE_ADMIN_ID) {
-      res.json({
-        user: {
-          id: SINGLE_ADMIN_ID,
-          username: 'KRYPTON Single Admin',
-          email: getSingleAdminEmail(),
-          phone: '0550000000',
-          emailVerified: true,
-          role: 'admin',
-          authProvider: 'local',
-          createdAt: new Date().toISOString(),
-        } satisfies AuthUser,
-      });
-      return;
-    }
-
-    const user = await resolveAuthenticatedUser(req.auth);
+    const user = await resolveAuthenticatedUser(req);
     if (user) {
       res.json({ user });
       return;
     }
-
     res.status(404).json({ error: 'المستخدم غير موجود.' });
   });
 
@@ -1855,7 +2093,7 @@ export async function createApp(
   // USER COMPLAINTS & NOTIFICATIONS SYSTEM
   // ==================================================
   app.post('/api/complaints', requireAuth, async (req: AuthenticatedRequest, res) => {
-    if (req.auth?.role !== 'user') {
+    if (!req.userRecord) {
       res.status(403).json({ error: 'يتطلب تسجيل دخول حساب مستخدم لتقديم شكوى.' });
       return;
     }
@@ -1867,7 +2105,7 @@ export async function createApp(
       return;
     }
 
-    const user = await resolveAuthenticatedUser(req.auth);
+    const user = await resolveAuthenticatedUser(req);
     if (!user) {
       res.status(404).json({ error: 'الحساب غير موجود.' });
       return;
@@ -1969,7 +2207,7 @@ export async function createApp(
         return;
       }
 
-      const user = await resolveAuthenticatedUser(req.auth);
+      const user = await resolveAuthenticatedUser(req);
       const now = new Date().toISOString();
       complaint.messages.push({
         id: crypto.randomUUID(),
@@ -2062,9 +2300,8 @@ export async function createApp(
 
       const sessionId =
         parsed.data.sessionId || `ai-${crypto.randomBytes(6).toString('hex')}`;
-      const isSignedInUser = req.auth?.role === 'user' && Boolean(req.auth.sub);
-      const userRecord = isSignedInUser
-        ? await resolveAuthenticatedUser(req.auth)
+      const userRecord = req.userRecord
+        ? await resolveAuthenticatedUser(req)
         : null;
 
       const db = getDb();
@@ -2154,499 +2391,1348 @@ export async function createApp(
   );
 
   // ==================================================
-  // SINGLE ADMIN ACCOUNT BOOTSTRAP & CONSOLE ROUTES
+  // PROTECTED MULTI-ADMIN RBAC DASHBOARD ROUTES (EMAIL ALLOWLIST)
   // ==================================================
-  app.get('/api/admin/bootstrap-status', (_req, res) => {
-    res.json({
-      claimed: isAdminClaimed(),
-      envConfigured: isAdminEnvConfigured(),
-      singleAdminOnly: true,
-    });
-  });
 
-  app.get('/api/admin/session', requireAdmin, (_req, res) => {
-    res.json({ authenticated: true, role: 'admin', sub: SINGLE_ADMIN_ID });
-  });
+  app.get(
+    '/api/admin/overview',
+    requirePermission('overview'),
+    async (_req: AuthenticatedRequest, res) => {
+      const supaHealth = await checkSupabaseHealth();
+      const providerCfg = getEnvProviderConfig();
+      const verifSettings = await getVerificationSettings();
 
-  app.post('/api/admin/claim', authLimiter, (req, res) => {
-    if (isProductionRuntime()) {
-      res.status(403).json({
-        error:
-          'تم تعطيل إنشاء رمز المدير عبر الواجهة في الإنتاج. اضبط ADMIN_PASSCODE (12 حرفاً على الأقل) في متغيرات البيئة.',
-      });
-      return;
-    }
-    const parsed = AdminPasscodeSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({
-        error: 'رمز مرور الإدارة يجب أن يتكون من 12 حرفاً على الأقل.',
-      });
-      return;
-    }
-    const ok = claimInitialAdminPasscode(parsed.data.passcode);
-    if (!ok) {
-      res.status(409).json({
-        error: 'حساب المدير مهيأ مسبقاً. لا يُسمح بإنشاء حساب مدير إضافي.',
-      });
-      return;
-    }
-    const token = signAuthToken(
-      {
-        sub: SINGLE_ADMIN_ID,
-        role: 'admin',
-        email: getSingleAdminEmail(),
-      },
-      60 * 60 * 2
-    );
-    setSessionCookie(req, res, ADMIN_SESSION_COOKIE, token, 60 * 60 * 2);
-    res.status(201).json({ token });
-  });
+      if (isSupabaseConfigured()) {
+        const pkgRes = await fetchAllPackagesFromSupabase();
+        const packages =
+          pkgRes.ok && pkgRes.packages.length > 0
+            ? pkgRes.packages
+            : DEFAULT_PACKAGES;
+        const pkgMap = new Map(packages.map((p) => [p.id, p]));
 
-  app.post('/api/admin/login', authLimiter, (req, res) => {
-    const passcode =
-      typeof req.body?.passcode === 'string' ? req.body.passcode : '';
-    if (!passcode || passcode.length < 6) {
-      res.status(400).json({ error: 'يرجى إدخال رمز مرور الإدارة.' });
-      return;
-    }
-    if (!isAdminClaimed()) {
-      res.status(409).json({
-        error:
-          'لم يتم ضبط رمز مرور الإدارة (ADMIN_PASSCODE بحد أدنى 12 حرفاً) على الخادم.',
-      });
-      return;
-    }
-    if (!verifyAdminPasscode(passcode)) {
-      res.status(401).json({ error: 'رمز مرور الإدارة غير صحيح.' });
-      return;
-    }
-    const token = signAuthToken(
-      {
-        sub: SINGLE_ADMIN_ID,
-        role: 'admin',
-        email: getSingleAdminEmail(),
-      },
-      60 * 60 * 2
-    );
-    setSessionCookie(req, res, ADMIN_SESSION_COOKIE, token, 60 * 60 * 2);
-    res.json({ token });
-  });
+        const [
+          users,
+          allowlist,
+          orders,
+          recentChecks,
+          complaints,
+          aiConversations,
+          aiSettings,
+          auditLogs,
+        ] = await Promise.all([
+          listAllUsersFromSupabase(500),
+          listAdminAllowlistFromSupabase(),
+          listAllOrdersInSupabase(pkgMap),
+          listRecentCheckLogsFromSupabase(200),
+          listAllComplaintsInSupabase(),
+          listAiConversationsFromSupabase(80),
+          getAiSettingsFromSupabase(),
+          listAuditLogsFromSupabase(50),
+        ]);
 
-  app.post('/api/admin/logout', (req, res) => {
-    clearSessionCookie(req, res, ADMIN_SESSION_COOKIE);
-    res.json({ ok: true });
-  });
-
-  app.get('/api/admin/overview', requireAdmin, async (_req, res) => {
-    const supaHealth = await checkSupabaseHealth();
-    const providerCfg = getEnvProviderConfig();
-
-    if (isSupabaseConfigured()) {
-      const pkgRes = await fetchAllPackagesFromSupabase();
-      const packages =
-        pkgRes.ok && pkgRes.packages.length > 0
-          ? pkgRes.packages
-          : DEFAULT_PACKAGES;
-      const pkgMap = new Map(packages.map((p) => [p.id, p]));
-
-      const [
-        orders,
-        recentChecks,
-        complaints,
-        aiConversations,
-        aiSettings,
-        verifiedUsers,
-      ] = await Promise.all([
-        listAllOrdersInSupabase(pkgMap),
-        listRecentCheckLogsFromSupabase(15),
-        listAllComplaintsInSupabase(),
-        listAiConversationsFromSupabase(60),
-        getAiSettingsFromSupabase(),
-        countVerifiedUsersFromSupabase(),
-      ]);
-
-      const completedOrders = orders.filter((o) => o.status === 'completed');
-      const overview: AdminOverviewData = {
-        stats: {
-          totalOrders: orders.length,
-          pendingOrders: orders.filter(
-            (o) => o.status === 'awaiting_verification'
-          ).length,
-          completedOrders: completedOrders.length,
-          totalRevenueDzd: completedOrders.reduce(
-            (sum, o) => sum + o.amountDzd,
-            0
-          ),
-          totalAccountChecks: recentChecks.length,
-          openComplaints: complaints.filter((c) => c.status !== 'closed').length,
-          verifiedUsers,
-          aiConversationsCount: aiConversations.length,
-        },
-        orders,
-        packages,
-        recentChecks,
-        complaints,
-        aiConversations,
-        aiSettings,
-        apiProvider: toPublicProviderConfig(providerCfg),
-        supabaseConnected: supaHealth.connected,
-      };
-      res.json(overview);
-      return;
-    }
-
-    const db = getDb();
-    const completedOrders = db.orders.filter((o) => o.status === 'completed');
-    const overview: AdminOverviewData = {
-      stats: {
-        totalOrders: db.orders.length,
-        pendingOrders: db.orders.filter(
-          (o) => o.status === 'awaiting_verification'
-        ).length,
-        completedOrders: completedOrders.length,
-        totalRevenueDzd: completedOrders.reduce(
-          (sum, o) => sum + o.amountDzd,
+        const aiRequestsTotal = aiConversations.reduce(
+          (sum, c) =>
+            sum + c.turns.filter((t) => t.role === 'user').length,
           0
-        ),
-        totalAccountChecks: db.checkLogs.length,
-        openComplaints: db.complaints.filter((c) => c.status !== 'closed').length,
-        verifiedUsers: db.users.filter((u) => u.emailVerified).length,
-        aiConversationsCount: db.aiConversations.length,
-      },
-      orders: db.orders,
-      packages: db.packages,
-      recentChecks: db.checkLogs.slice(0, 15),
-      complaints: db.complaints,
-      aiConversations: db.aiConversations,
-      aiSettings: db.aiSettings,
-      apiProvider: toPublicProviderConfig(providerCfg),
-      supabaseConnected: supaHealth.connected,
-    };
-    res.json(overview);
-  });
+        );
 
-  // Protected Admin-only Supabase Diagnostic Endpoint
-  app.get('/api/admin/supabase-status', requireAdmin, async (_req, res) => {
-    const health = await checkSupabaseHealth();
-    res.json({
-      configured: health.configured,
-      connected: health.connected,
-      error: health.error || null,
-      timestamp: new Date().toISOString(),
-    });
-  });
-
-  // Admin External Free Fire API Provider Management (env-configured)
-  app.get('/api/admin/provider', requireAdmin, (_req, res) => {
-    res.json({ provider: toPublicProviderConfig(getEnvProviderConfig()) });
-  });
-
-  app.put('/api/admin/provider', requireAdmin, (_req, res) => {
-    res.status(400).json({
-      error:
-        'يتم ضبط مزود Free Fire API بشكل آمن عبر متغيرات البيئة (FREE_FIRE_API_URL و FREE_FIRE_API_KEY) على الخادم.',
-    });
-  });
-
-  app.post('/api/admin/provider/test', requireAdmin, async (_req, res) => {
-    const result = await testActiveProviderConnection();
-    const cfg = getEnvProviderConfig();
-    cfg.lastStatus = result.status;
-    cfg.lastError = result.ok ? null : result.message;
-    cfg.lastTestedAt = new Date().toISOString();
-    cfg.capabilities = result.capabilities;
-    res.json({
-      provider: toPublicProviderConfig(cfg),
-      test: result,
-    });
-  });
-
-  app.patch('/api/admin/orders/:id', requireAdmin, async (req, res) => {
-    const parsed = UpdateOrderStatusSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: 'بيانات تحديث الطلب غير صالحة.' });
-      return;
-    }
-
-    const orderId = String(req.params.id || '');
-    const db = getDb();
-    const order = isSupabaseConfigured()
-      ? await findOrderByIdInSupabase(orderId)
-      : db.orders.find((o) => o.id === orderId) || null;
-
-    if (!order) {
-      res.status(404).json({ error: 'الطلب غير موجود.' });
-      return;
-    }
-    if (order.status === 'completed' && parsed.data.status !== 'completed') {
-      res.status(409).json({
-        error: 'لا يمكن التراجع عن طلب مكتمل أو رفضه بعد التأكيد.',
-      });
-      return;
-    }
-
-    const statusChanged = order.status !== parsed.data.status;
-    order.status = parsed.data.status;
-    if (parsed.data.adminNote !== undefined) {
-      order.adminNote = parsed.data.adminNote;
-    }
-    if (parsed.data.status === 'completed' && !order.verifiedByAdminAt) {
-      order.verifiedByAdminAt = new Date().toISOString();
-    }
-    order.updatedAt = new Date().toISOString();
-
-    if (isSupabaseConfigured()) {
-      const updated = await updateOrderStatusInSupabase(order);
-      if (!updated.ok) {
-        res.status(500).json({ error: updated.error || 'تعذّر تحديث الطلب.' });
+        const overview: AdminOverviewData = {
+          stats: computeOverviewStats({
+            users,
+            orders,
+            checkLogs: recentChecks,
+            complaints,
+            aiConversationsCount: aiConversations.length,
+            aiRequestsTotal,
+            providerAvailable: providerCfg.enabled,
+          }),
+          charts: buildChartsPayload({
+            users,
+            orders,
+            checkLogs: recentChecks,
+          }),
+          orders,
+          packages,
+          recentChecks: recentChecks.slice(0, 40),
+          complaints,
+          aiConversations,
+          aiSettings,
+          apiProvider: toPublicProviderConfig(providerCfg),
+          supabaseConnected: supaHealth.connected,
+          recentUsers: buildAdminUserSummaries({
+            users,
+            orders,
+            complaints,
+            allowlist,
+          }).slice(0, 10),
+          recentAuditLogs: auditLogs.slice(0, 15),
+          systemHealth: {
+            freeFireApi: providerCfg.enabled
+              ? providerCfg.lastStatus === 'error'
+                ? 'error'
+                : 'healthy'
+              : 'unconfigured',
+            supabase: supaHealth.connected
+              ? 'healthy'
+              : supaHealth.configured
+              ? 'error'
+              : 'unconfigured',
+            resendMail: process.env.RESEND_API_KEY?.trim()
+              ? 'healthy'
+              : 'unconfigured',
+            aiAssistant: isAiAssistantConfigured() ? 'healthy' : 'unconfigured',
+            humanVerification: verifSettings.enabled ? 'active' : 'disabled',
+            flexyPayment: getFlexyOoredooNumber() ? 'configured' : 'unconfigured',
+          },
+        };
+        res.json(overview);
         return;
       }
-    } else {
-      saveDb();
-    }
 
-    if (order.userId && statusChanged) {
+      const db = getDb();
+      const aiRequestsTotal = db.aiConversations.reduce(
+        (sum, c) => sum + c.turns.filter((t) => t.role === 'user').length,
+        0
+      );
+      const overview: AdminOverviewData = {
+        stats: computeOverviewStats({
+          users: db.users,
+          orders: db.orders,
+          checkLogs: db.checkLogs,
+          complaints: db.complaints,
+          aiConversationsCount: db.aiConversations.length,
+          aiRequestsTotal,
+          providerAvailable: providerCfg.enabled,
+        }),
+        charts: buildChartsPayload({
+          users: db.users,
+          orders: db.orders,
+          checkLogs: db.checkLogs,
+        }),
+        orders: db.orders,
+        packages: db.packages,
+        recentChecks: db.checkLogs.slice(0, 40),
+        complaints: db.complaints,
+        aiConversations: db.aiConversations,
+        aiSettings: db.aiSettings,
+        apiProvider: toPublicProviderConfig(providerCfg),
+        supabaseConnected: supaHealth.connected,
+        recentUsers: buildAdminUserSummaries({
+          users: db.users,
+          orders: db.orders,
+          complaints: db.complaints,
+          allowlist: db.adminAllowlist,
+        }).slice(0, 10),
+        recentAuditLogs: db.adminAuditLogs.slice(0, 15),
+        systemHealth: {
+          freeFireApi: providerCfg.enabled
+            ? providerCfg.lastStatus === 'error'
+              ? 'error'
+              : 'healthy'
+            : 'unconfigured',
+          supabase: supaHealth.connected
+            ? 'healthy'
+            : supaHealth.configured
+            ? 'error'
+            : 'unconfigured',
+          resendMail: process.env.RESEND_API_KEY?.trim()
+            ? 'healthy'
+            : 'unconfigured',
+          aiAssistant: isAiAssistantConfigured() ? 'healthy' : 'unconfigured',
+          humanVerification: verifSettings.enabled ? 'active' : 'disabled',
+          flexyPayment: getFlexyOoredooNumber() ? 'configured' : 'unconfigured',
+        },
+      };
+      res.json(overview);
+    }
+  );
+
+  // User Management Endpoints
+  app.get(
+    '/api/admin/users',
+    requirePermission('users'),
+    async (_req, res) => {
+      if (isSupabaseConfigured()) {
+        const [users, orders, complaints, allowlist] = await Promise.all([
+          listAllUsersFromSupabase(500),
+          listAllOrdersInSupabase(),
+          listAllComplaintsInSupabase(),
+          listAdminAllowlistFromSupabase(),
+        ]);
+        res.json({
+          users: buildAdminUserSummaries({
+            users,
+            orders,
+            complaints,
+            allowlist,
+          }),
+        });
+        return;
+      }
+      const db = getDb();
+      res.json({
+        users: buildAdminUserSummaries({
+          users: db.users,
+          orders: db.orders,
+          complaints: db.complaints,
+          allowlist: db.adminAllowlist,
+        }),
+      });
+    }
+  );
+
+  app.patch(
+    '/api/admin/users/:id/status',
+    requirePermission('users'),
+    async (req: AuthenticatedRequest, res) => {
+      const parsed = UpdateUserStatusSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'حالة الحساب غير صالحة.' });
+        return;
+      }
+      const targetId = String(req.params.id || '');
+      if (req.userRecord?.id === targetId) {
+        res.status(403).json({ error: 'لا يمكنك تعليق حسابك الشخصي.' });
+        return;
+      }
+
+      let targetUser: StoredUserRecord | null = null;
+      if (isSupabaseConfigured()) {
+        targetUser = await findUserByIdFromSupabase(targetId);
+        if (!targetUser) {
+          res.status(404).json({ error: 'المستخدم غير موجود.' });
+          return;
+        }
+        const resUpdate = await updateUserInSupabase(targetId, {
+          status: parsed.data.status,
+        });
+        if (!resUpdate.ok) {
+          res.status(500).json({ error: resUpdate.error || 'تعذّر التحديث.' });
+          return;
+        }
+        targetUser.status = parsed.data.status;
+      } else {
+        const db = getDb();
+        targetUser = db.users.find((u) => u.id === targetId) || null;
+        if (!targetUser) {
+          res.status(404).json({ error: 'المستخدم غير موجود.' });
+          return;
+        }
+        targetUser.status = parsed.data.status;
+        saveDb();
+      }
+
+      await recordAuditLog({
+        actorUserId: req.userRecord?.id ?? null,
+        actorEmail: req.userRecord?.email ?? 'admin',
+        actorRole: req.adminAccess?.adminRole ?? 'admin',
+        action:
+          parsed.data.status === 'suspended'
+            ? 'USER_SUSPENDED'
+            : 'USER_REACTIVATED',
+        targetType: 'user',
+        targetId: targetUser.id,
+        targetEmail: targetUser.email,
+        ipAddress: getClientIp(req),
+      });
+
+      res.json({
+        user: await buildPublicUserWithAccess(targetUser),
+      });
+    }
+  );
+
+  // Multi-Admin Email Allowlist & Invitations (Super Admin / 'admins' permission)
+  app.get(
+    '/api/admin/admins',
+    requirePermission('admins'),
+    async (req: AuthenticatedRequest, res) => {
+      const list = isSupabaseConfigured()
+        ? await listAdminAllowlistFromSupabase()
+        : getDb().adminAllowlist;
+      res.json({
+        admins: list.map(toPublicAllowlistEntry),
+        ownerEmails: getOwnerAdminEmailsFromEnv(),
+        currentAdminEmail: req.userRecord?.email ?? null,
+        allPermissions: ALL_ADMIN_PERMISSIONS,
+        defaultRolePermissions: DEFAULT_ROLE_PERMISSIONS,
+      });
+    }
+  );
+
+  app.post(
+    '/api/admin/admins/invite',
+    requirePermission('admins'),
+    async (req: AuthenticatedRequest, res) => {
+      const parsed = InviteAdminSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          error:
+            parsed.error.issues[0]?.message ?? 'بيانات دعوة المشرف غير صالحة.',
+        });
+        return;
+      }
+
+      const emailNorm = parsed.data.email.toLowerCase();
+      if (emailNorm === req.userRecord?.email.toLowerCase()) {
+        res.status(400).json({ error: 'لا يمكنك دعوة بريدك الحالي.' });
+        return;
+      }
+      if (
+        parsed.data.adminRole === 'super_admin' &&
+        req.adminAccess?.adminRole !== 'super_admin'
+      ) {
+        res.status(403).json({
+          error: 'فقط Super Admin يمكنه تعيين مستوى Super Admin.',
+        });
+        return;
+      }
+
+      const existing = isSupabaseConfigured()
+        ? await findAdminAllowlistByEmailFromSupabase(emailNorm)
+        : getDb().adminAllowlist.find((a) => a.email === emailNorm) || null;
+
+      if (existing && existing.inviteStatus !== 'revoked') {
+        res.status(409).json({
+          error: 'هذا البريد الإلكتروني مضاف مسبقاً في قائمة الإدارة.',
+        });
+        return;
+      }
+
+      const rawInviteToken = crypto.randomBytes(24).toString('hex');
+      const nowIso = new Date().toISOString();
+      const expiresIso = new Date(
+        Date.now() + 7 * 24 * 60 * 60 * 1000
+      ).toISOString();
+      const assignedPerms: AdminPermission[] =
+        parsed.data.adminRole === 'super_admin'
+          ? [...ALL_ADMIN_PERMISSIONS]
+          : parsed.data.permissions && parsed.data.permissions.length > 0
+          ? parsed.data.permissions
+          : [...DEFAULT_ROLE_PERMISSIONS[parsed.data.adminRole]];
+
+      const record: StoredAdminAllowlistRecord = {
+        id: existing?.id || crypto.randomUUID(),
+        email: emailNorm,
+        adminRole: parsed.data.adminRole,
+        permissions: assignedPerms,
+        inviteStatus: 'pending_invite',
+        accountStatus: 'active',
+        inviteTokenHash: hashToken(rawInviteToken),
+        inviteExpiresAt: expiresIso,
+        invitedByEmail: req.userRecord?.email || null,
+        addedAt: existing?.addedAt || nowIso,
+        acceptedAt: null,
+        lastLoginAt: existing?.lastLoginAt || null,
+      };
+
+      if (isSupabaseConfigured()) {
+        const upserted = await upsertAdminAllowlistInSupabase(record);
+        if (!upserted.ok || !upserted.record) {
+          res.status(500).json({
+            error: upserted.error || 'تعذّر حفظ دعوة المشرف.',
+          });
+          return;
+        }
+        Object.assign(record, upserted.record);
+      } else {
+        const db = getDb();
+        if (existing) {
+          const idx = db.adminAllowlist.findIndex((a) => a.id === existing.id);
+          if (idx >= 0) db.adminAllowlist[idx] = record;
+        } else {
+          db.adminAllowlist.unshift(record);
+        }
+        saveDb();
+      }
+
+      const inviteUrl = `${getAppBaseUrl(req)}/admin`;
+      let emailSent = false;
+      if (process.env.RESEND_API_KEY?.trim()) {
+        const mailRes = await sendEmailWithResend({
+          to: emailNorm,
+          subject: 'دعوة انضمام إلى إدارة KRYPTON FF',
+          html: `<div style="background:#090D12;color:#F8FAFC;padding:24px;font-family:sans-serif;direction:rtl;"><h2>دعوة إدارية — KRYPTON FF</h2><p>تمت دعوتك بصلاحية <strong>${record.adminRole}</strong> بواسطة ${req.userRecord?.email || 'Super Admin'}.</p><p>قم بإنشاء حساب أو تسجيل الدخول بنفس هذا البريد وتأكيده، ثم افتح لوحة الإدارة عبر الرابط التالي:</p><p><a href="${inviteUrl}" style="color:#18B982;">${inviteUrl}</a></p></div>`,
+          text: `تمت دعوتك لإدارة KRYPTON FF بصلاحية ${record.adminRole}. سجّل الدخول وأكّد بريدك الإلكتروني ثم افتح: ${inviteUrl}`,
+        });
+        emailSent = mailRes.ok;
+      }
+
+      await recordAuditLog({
+        actorUserId: req.userRecord?.id ?? null,
+        actorEmail: req.userRecord?.email ?? 'super_admin',
+        actorRole: req.adminAccess?.adminRole ?? 'super_admin',
+        action: 'ADMIN_INVITED',
+        targetType: 'admin',
+        targetId: record.id,
+        targetEmail: record.email,
+        details: {
+          adminRole: record.adminRole,
+          permissions: record.permissions,
+          emailSent,
+        },
+        ipAddress: getClientIp(req),
+      });
+
+      res.status(201).json({
+        entry: toPublicAllowlistEntry(record),
+        emailSent,
+        message: emailSent
+          ? 'تم إرسال دعوة الإدارة إلى البريد الإلكتروني بنجاح.'
+          : 'تمت إضافة البريد إلى قائمة الدعوات المعلقة (فعّل RESEND_API_KEY لإرسال البريد تلقائياً).',
+      });
+    }
+  );
+
+  app.post(
+    '/api/admin/admins/:id/resend-invite',
+    requirePermission('admins'),
+    async (req: AuthenticatedRequest, res) => {
+      const targetId = String(req.params.id || '');
+      const list = isSupabaseConfigured()
+        ? await listAdminAllowlistFromSupabase()
+        : getDb().adminAllowlist;
+      const target = list.find((a) => a.id === targetId);
+      if (!target) {
+        res.status(404).json({ error: 'سجل المشرف غير موجود.' });
+        return;
+      }
+      if (target.inviteStatus !== 'pending_invite') {
+        res.status(400).json({ error: 'الدعوة تم تفعيلها أو إلغاؤها مسبقاً.' });
+        return;
+      }
+
+      const rawToken = crypto.randomBytes(24).toString('hex');
+      target.inviteTokenHash = hashToken(rawToken);
+      target.inviteExpiresAt = new Date(
+        Date.now() + 7 * 24 * 60 * 60 * 1000
+      ).toISOString();
+
+      if (isSupabaseConfigured()) {
+        await upsertAdminAllowlistInSupabase(target);
+      } else {
+        saveDb();
+      }
+
+      const inviteUrl = `${getAppBaseUrl(req)}/admin`;
+      let emailSent = false;
+      if (process.env.RESEND_API_KEY?.trim()) {
+        const mailRes = await sendEmailWithResend({
+          to: target.email,
+          subject: 'تذكير: دعوة إدارة KRYPTON FF',
+          html: `<div style="background:#090D12;color:#F8FAFC;padding:24px;font-family:sans-serif;direction:rtl;"><h2>تذكير بالدعوة الإدارية</h2><p>سجّل الدخول ببريدك المؤكد ثم ادخل إلى لوحة الإدارة:</p><p><a href="${inviteUrl}" style="color:#18B982;">${inviteUrl}</a></p></div>`,
+        });
+        emailSent = mailRes.ok;
+      }
+
+      await recordAuditLog({
+        actorUserId: req.userRecord?.id ?? null,
+        actorEmail: req.userRecord?.email ?? 'super_admin',
+        actorRole: req.adminAccess?.adminRole ?? 'super_admin',
+        action: 'ADMIN_INVITE_RESENT',
+        targetType: 'admin',
+        targetId: target.id,
+        targetEmail: target.email,
+        details: { emailSent },
+        ipAddress: getClientIp(req),
+      });
+
+      res.json({
+        entry: toPublicAllowlistEntry(target),
+        emailSent,
+        message: emailSent
+          ? 'تمت إعادة إرسال الدعوة بالبريد الإلكتروني.'
+          : 'تم تجديد صلاحية الدعوة (RESEND_API_KEY غير مفعّل).',
+      });
+    }
+  );
+
+  app.patch(
+    '/api/admin/admins/:id',
+    requirePermission('admins'),
+    async (req: AuthenticatedRequest, res) => {
+      const parsed = UpdateAdminSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'بيانات تحديث المشرف غير صالحة.' });
+        return;
+      }
+
+      const targetId = String(req.params.id || '');
+      const list = isSupabaseConfigured()
+        ? await listAdminAllowlistFromSupabase()
+        : getDb().adminAllowlist;
+      const target = list.find((a) => a.id === targetId);
+      if (!target) {
+        res.status(404).json({ error: 'سجل المشرف غير موجود.' });
+        return;
+      }
+
+      if (target.email === req.userRecord?.email.toLowerCase()) {
+        res.status(403).json({
+          error: 'لا يمكنك تعديل صلاحياتك أو تعليق حسابك بنفسك.',
+        });
+        return;
+      }
+
+      if (
+        (target.adminRole === 'super_admin' ||
+          parsed.data.adminRole === 'super_admin') &&
+        req.adminAccess?.adminRole !== 'super_admin'
+      ) {
+        res.status(403).json({
+          error: 'فقط Super Admin يمكنه إدارة حسابات Super Admin.',
+        });
+        return;
+      }
+
+      const activeSuperAdmins = list.filter(
+        (a) =>
+          a.adminRole === 'super_admin' &&
+          a.inviteStatus === 'active' &&
+          a.accountStatus === 'active'
+      );
+      const isTargetLastSuperAdmin =
+        target.adminRole === 'super_admin' &&
+        target.inviteStatus === 'active' &&
+        target.accountStatus === 'active' &&
+        activeSuperAdmins.length <= 1;
+
+      if (
+        isTargetLastSuperAdmin &&
+        ((parsed.data.adminRole && parsed.data.adminRole !== 'super_admin') ||
+          parsed.data.accountStatus === 'suspended')
+      ) {
+        res.status(409).json({
+          error: 'لا يمكن تعليق أو تخفيض رتبة آخر Super Admin نشط في النظام.',
+        });
+        return;
+      }
+
+      if (parsed.data.adminRole) {
+        target.adminRole = parsed.data.adminRole;
+        target.permissions =
+          parsed.data.adminRole === 'super_admin'
+            ? [...ALL_ADMIN_PERMISSIONS]
+            : parsed.data.permissions?.length
+            ? parsed.data.permissions
+            : [...DEFAULT_ROLE_PERMISSIONS[parsed.data.adminRole]];
+      } else if (parsed.data.permissions) {
+        target.permissions =
+          target.adminRole === 'super_admin'
+            ? [...ALL_ADMIN_PERMISSIONS]
+            : parsed.data.permissions;
+      }
+
+      if (parsed.data.accountStatus) {
+        target.accountStatus = parsed.data.accountStatus;
+      }
+
+      if (isSupabaseConfigured()) {
+        const saved = await upsertAdminAllowlistInSupabase(target);
+        if (!saved.ok) {
+          res.status(500).json({ error: saved.error || 'تعذّر التحديث.' });
+          return;
+        }
+      } else {
+        saveDb();
+      }
+
+      await recordAuditLog({
+        actorUserId: req.userRecord?.id ?? null,
+        actorEmail: req.userRecord?.email ?? 'super_admin',
+        actorRole: req.adminAccess?.adminRole ?? 'super_admin',
+        action: 'ADMIN_UPDATED',
+        targetType: 'admin',
+        targetId: target.id,
+        targetEmail: target.email,
+        details: {
+          adminRole: target.adminRole,
+          accountStatus: target.accountStatus,
+          permissions: target.permissions,
+        },
+        ipAddress: getClientIp(req),
+      });
+
+      res.json({ entry: toPublicAllowlistEntry(target) });
+    }
+  );
+
+  app.delete(
+    '/api/admin/admins/:id',
+    requirePermission('admins'),
+    async (req: AuthenticatedRequest, res) => {
+      const targetId = String(req.params.id || '');
+      const list = isSupabaseConfigured()
+        ? await listAdminAllowlistFromSupabase()
+        : getDb().adminAllowlist;
+      const target = list.find((a) => a.id === targetId);
+      if (!target) {
+        res.status(404).json({ error: 'سجل المشرف غير موجود.' });
+        return;
+      }
+
+      if (target.email === req.userRecord?.email.toLowerCase()) {
+        res.status(403).json({
+          error: 'لا يمكنك سحب صلاحيات الإدارة من نفسك.',
+        });
+        return;
+      }
+
+      if (
+        target.adminRole === 'super_admin' &&
+        req.adminAccess?.adminRole !== 'super_admin'
+      ) {
+        res.status(403).json({
+          error: 'فقط Super Admin يمكنه سحب صلاحيات Super Admin.',
+        });
+        return;
+      }
+
+      const activeSuperAdmins = list.filter(
+        (a) =>
+          a.adminRole === 'super_admin' &&
+          a.inviteStatus === 'active' &&
+          a.accountStatus === 'active'
+      );
+      if (
+        target.adminRole === 'super_admin' &&
+        target.inviteStatus === 'active' &&
+        target.accountStatus === 'active' &&
+        activeSuperAdmins.length <= 1
+      ) {
+        res.status(409).json({
+          error: 'حماية النظام: لا يمكن حذف أو سحب صلاحيات آخر Super Admin نشط.',
+        });
+        return;
+      }
+
+      if (target.inviteStatus === 'revoked') {
+        if (isSupabaseConfigured()) {
+          await deleteAdminAllowlistInSupabase(target.id);
+        } else {
+          const db = getDb();
+          db.adminAllowlist = db.adminAllowlist.filter((a) => a.id !== target.id);
+          saveDb();
+        }
+      } else {
+        target.inviteStatus = 'revoked';
+        target.accountStatus = 'suspended';
+        target.inviteTokenHash = null;
+        target.inviteExpiresAt = null;
+        if (isSupabaseConfigured()) {
+          await upsertAdminAllowlistInSupabase(target);
+        } else {
+          saveDb();
+        }
+      }
+
+      await recordAuditLog({
+        actorUserId: req.userRecord?.id ?? null,
+        actorEmail: req.userRecord?.email ?? 'super_admin',
+        actorRole: req.adminAccess?.adminRole ?? 'super_admin',
+        action: 'ADMIN_PRIVILEGES_REVOKED',
+        targetType: 'admin',
+        targetId: target.id,
+        targetEmail: target.email,
+        ipAddress: getClientIp(req),
+      });
+
+      res.json({ ok: true });
+    }
+  );
+
+  // Immutable Activity & Audit Logs (Read-only)
+  app.get(
+    '/api/admin/logs',
+    requirePermission('logs'),
+    async (_req, res) => {
+      const logs = isSupabaseConfigured()
+        ? await listAuditLogsFromSupabase(200)
+        : getDb().adminAuditLogs;
+      res.json({ logs });
+    }
+  );
+
+  // CMS & Platform Management Endpoints
+  app.get(
+    '/api/admin/cms/gallery',
+    requirePermission('gallery'),
+    async (_req, res) => {
+      res.json({ gallery: await getCmsGallery() });
+    }
+  );
+
+  app.put(
+    '/api/admin/cms/gallery',
+    requirePermission('gallery'),
+    async (req: AuthenticatedRequest, res) => {
+      const raw = req.body?.gallery;
+      if (!Array.isArray(raw) || raw.length === 0) {
+        res.status(400).json({ error: 'قائمة صور المعرض مطلوبة.' });
+        return;
+      }
+      const saved = await saveCmsGallery(raw);
+      await recordAuditLog({
+        actorUserId: req.userRecord?.id ?? null,
+        actorEmail: req.userRecord?.email ?? 'admin',
+        actorRole: req.adminAccess?.adminRole ?? 'admin',
+        action: 'CMS_GALLERY_UPDATED',
+        targetType: 'cms_gallery',
+        details: { count: saved.length },
+        ipAddress: getClientIp(req),
+      });
+      res.json({ gallery: saved });
+    }
+  );
+
+  app.get(
+    '/api/admin/cms/faqs',
+    requirePermission('faqs'),
+    async (_req, res) => {
+      res.json({ faqs: await getCmsFaqs() });
+    }
+  );
+
+  app.put(
+    '/api/admin/cms/faqs',
+    requirePermission('faqs'),
+    async (req: AuthenticatedRequest, res) => {
+      const raw = req.body?.faqs;
+      if (!Array.isArray(raw) || raw.length === 0) {
+        res.status(400).json({ error: 'قائمة الأسئلة الشائعة مطلوبة.' });
+        return;
+      }
+      const saved = await saveCmsFaqs(raw);
+      await recordAuditLog({
+        actorUserId: req.userRecord?.id ?? null,
+        actorEmail: req.userRecord?.email ?? 'admin',
+        actorRole: req.adminAccess?.adminRole ?? 'admin',
+        action: 'CMS_FAQS_UPDATED',
+        targetType: 'cms_faqs',
+        details: { count: saved.length },
+        ipAddress: getClientIp(req),
+      });
+      res.json({ faqs: saved });
+    }
+  );
+
+  app.get(
+    '/api/admin/cms/content',
+    requirePermission('content'),
+    async (_req, res) => {
+      res.json({ websiteContent: await getWebsiteContent() });
+    }
+  );
+
+  app.put(
+    '/api/admin/cms/content',
+    requirePermission('content'),
+    async (req: AuthenticatedRequest, res) => {
+      const current = await getWebsiteContent();
+      const next = { ...current, ...(req.body?.websiteContent || req.body || {}) };
+      const saved = await saveWebsiteContent(next);
+      await recordAuditLog({
+        actorUserId: req.userRecord?.id ?? null,
+        actorEmail: req.userRecord?.email ?? 'admin',
+        actorRole: req.adminAccess?.adminRole ?? 'admin',
+        action: 'WEBSITE_CONTENT_UPDATED',
+        targetType: 'website_content',
+        ipAddress: getClientIp(req),
+      });
+      res.json({ websiteContent: saved });
+    }
+  );
+
+  app.get(
+    '/api/admin/settings/verification',
+    requirePermission('verification'),
+    async (_req, res) => {
+      res.json({ verification: await getVerificationSettings() });
+    }
+  );
+
+  app.put(
+    '/api/admin/settings/verification',
+    requirePermission('verification'),
+    async (req: AuthenticatedRequest, res) => {
+      const current = await getVerificationSettings();
+      const body = req.body?.verification || req.body || {};
+      const next = {
+        ...current,
+        ...body,
+        enabled:
+          typeof body.enabled === 'boolean' ? body.enabled : current.enabled,
+      };
+      const saved = await saveVerificationSettings(next);
+      await recordAuditLog({
+        actorUserId: req.userRecord?.id ?? null,
+        actorEmail: req.userRecord?.email ?? 'admin',
+        actorRole: req.adminAccess?.adminRole ?? 'admin',
+        action: 'VERIFICATION_SETTINGS_UPDATED',
+        targetType: 'settings',
+        details: { enabled: saved.enabled },
+        ipAddress: getClientIp(req),
+      });
+      res.json({ verification: saved });
+    }
+  );
+
+  app.get(
+    '/api/admin/settings/security',
+    requirePermission('security'),
+    async (_req, res) => {
+      res.json({ security: await getSecuritySettings() });
+    }
+  );
+
+  app.put(
+    '/api/admin/settings/security',
+    requirePermission('security'),
+    async (req: AuthenticatedRequest, res) => {
+      const current = await getSecuritySettings();
+      const body = req.body?.security || req.body || {};
+      const next = { ...current, ...body };
+      const saved = await saveSecuritySettings(next);
+      await recordAuditLog({
+        actorUserId: req.userRecord?.id ?? null,
+        actorEmail: req.userRecord?.email ?? 'admin',
+        actorRole: req.adminAccess?.adminRole ?? 'admin',
+        action: 'SECURITY_SETTINGS_UPDATED',
+        targetType: 'settings',
+        ipAddress: getClientIp(req),
+      });
+      res.json({ security: saved });
+    }
+  );
+
+  app.get(
+    '/api/admin/settings/system',
+    requirePermission('settings'),
+    async (_req, res) => {
+      res.json({ system: await getSystemSettings() });
+    }
+  );
+
+  app.put(
+    '/api/admin/settings/system',
+    requirePermission('settings'),
+    async (req: AuthenticatedRequest, res) => {
+      const current = await getSystemSettings();
+      const body = req.body?.system || req.body || {};
+      const next = { ...current, ...body };
+      const saved = await saveSystemSettings(next);
+      await recordAuditLog({
+        actorUserId: req.userRecord?.id ?? null,
+        actorEmail: req.userRecord?.email ?? 'admin',
+        actorRole: req.adminAccess?.adminRole ?? 'admin',
+        action: 'SYSTEM_SETTINGS_UPDATED',
+        targetType: 'settings',
+        details: { maintenanceMode: saved.maintenanceMode },
+        ipAddress: getClientIp(req),
+      });
+      res.json({ system: saved });
+    }
+  );
+
+  app.post(
+    '/api/admin/notifications/broadcast',
+    requirePermission('notifications'),
+    async (req: AuthenticatedRequest, res) => {
+      const parsed = BroadcastNotificationSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'بيانات الإشعار غير صالحة.' });
+        return;
+      }
+
+      const db = getDb();
+      const users = isSupabaseConfigured()
+        ? await listAllUsersFromSupabase(500)
+        : db.users;
+
+      const targets =
+        parsed.data.target === 'user' && parsed.data.userId
+          ? users.filter((u) => u.id === parsed.data.userId)
+          : users.filter((u) => u.status !== 'suspended');
+
+      const nowIso = new Date().toISOString();
+      let sentCount = 0;
+
+      for (const u of targets) {
+        const note: UserNotification = {
+          id: crypto.randomUUID(),
+          userId: u.id,
+          type: 'system_notice',
+          title: parsed.data.title,
+          body: parsed.data.body,
+          read: false,
+          createdAt: nowIso,
+        };
+        if (isSupabaseConfigured()) {
+          await persistNotificationToSupabase(note).catch(() => {});
+        } else {
+          db.notifications.unshift(note);
+        }
+        sentCount += 1;
+      }
+      if (!isSupabaseConfigured()) {
+        saveDb();
+      }
+
+      await recordAuditLog({
+        actorUserId: req.userRecord?.id ?? null,
+        actorEmail: req.userRecord?.email ?? 'admin',
+        actorRole: req.adminAccess?.adminRole ?? 'admin',
+        action: 'NOTIFICATION_BROADCAST',
+        targetType: 'notification',
+        details: { target: parsed.data.target, sentCount },
+        ipAddress: getClientIp(req),
+      });
+
+      res.json({ ok: true, sentCount });
+    }
+  );
+
+  // Protected Admin-only Supabase Diagnostic Endpoint
+  app.get(
+    '/api/admin/supabase-status',
+    requirePermission('settings'),
+    async (_req, res) => {
+      const health = await checkSupabaseHealth();
+      res.json({
+        configured: health.configured,
+        connected: health.connected,
+        error: health.error || null,
+        timestamp: new Date().toISOString(),
+      });
+    }
+  );
+
+  // Admin External Free Fire API Provider Management (env-configured)
+  app.get(
+    '/api/admin/provider',
+    requirePermission('providers'),
+    (_req, res) => {
+      res.json({ provider: toPublicProviderConfig(getEnvProviderConfig()) });
+    }
+  );
+
+  app.put(
+    '/api/admin/provider',
+    requirePermission('providers'),
+    (_req, res) => {
+      res.status(400).json({
+        error:
+          'يتم ضبط مزود Free Fire API بشكل آمن عبر متغيرات البيئة (FREE_FIRE_API_URL و FREE_FIRE_API_KEY) على الخادم.',
+      });
+    }
+  );
+
+  app.post(
+    '/api/admin/provider/test',
+    requirePermission('providers'),
+    async (req: AuthenticatedRequest, res) => {
+      const result = await testActiveProviderConnection();
+      const cfg = getEnvProviderConfig();
+      cfg.lastStatus = result.status;
+      cfg.lastError = result.ok ? null : result.message;
+      cfg.lastTestedAt = new Date().toISOString();
+      cfg.capabilities = result.capabilities;
+      await recordAuditLog({
+        actorUserId: req.userRecord?.id ?? null,
+        actorEmail: req.userRecord?.email ?? 'admin',
+        actorRole: req.adminAccess?.adminRole ?? 'admin',
+        action: 'PROVIDER_CONNECTION_TESTED',
+        targetType: 'provider',
+        details: { status: result.status, latencyMs: result.latencyMs },
+        ipAddress: getClientIp(req),
+      });
+      res.json({
+        provider: toPublicProviderConfig(cfg),
+        test: result,
+      });
+    }
+  );
+
+  app.patch(
+    '/api/admin/orders/:id',
+    requirePermission('orders'),
+    async (req: AuthenticatedRequest, res) => {
+      const parsed = UpdateOrderStatusSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'بيانات تحديث الطلب غير صالحة.' });
+        return;
+      }
+
+      const orderId = String(req.params.id || '');
+      const db = getDb();
+      const order = isSupabaseConfigured()
+        ? await findOrderByIdInSupabase(orderId)
+        : db.orders.find((o) => o.id === orderId) || null;
+
+      if (!order) {
+        res.status(404).json({ error: 'الطلب غير موجود.' });
+        return;
+      }
+      if (order.status === 'completed' && parsed.data.status !== 'completed') {
+        res.status(409).json({
+          error: 'لا يمكن التراجع عن طلب مكتمل أو رفضه بعد التأكيد.',
+        });
+        return;
+      }
+
+      const statusChanged = order.status !== parsed.data.status;
+      order.status = parsed.data.status;
+      if (parsed.data.adminNote !== undefined) {
+        order.adminNote = parsed.data.adminNote;
+      }
+      if (parsed.data.status === 'completed' && !order.verifiedByAdminAt) {
+        order.verifiedByAdminAt = new Date().toISOString();
+      }
+      order.updatedAt = new Date().toISOString();
+
+      if (isSupabaseConfigured()) {
+        const updated = await updateOrderStatusInSupabase(order);
+        if (!updated.ok) {
+          res.status(500).json({ error: updated.error || 'تعذّر تحديث الطلب.' });
+          return;
+        }
+      } else {
+        saveDb();
+      }
+
+      if (order.userId && statusChanged) {
+        const note: UserNotification = {
+          id: crypto.randomUUID(),
+          userId: order.userId,
+          type: 'order_update',
+          title: `تحديث حالة الطلب ${order.orderCode}`,
+          body:
+            order.status === 'completed'
+              ? `تمت الموافقة على دفع Flexy Ooredoo وشحن ${order.totalDiamonds} جوهرة لحساب ${order.playerUid}.`
+              : order.status === 'rejected'
+              ? `تم رفض الطلب ${order.orderCode} بعد مراجعة مرجع الدفع.`
+              : `الطلب ${order.orderCode} قيد المراجعة اليدوية.`,
+          orderCode: order.orderCode,
+          read: false,
+          createdAt: new Date().toISOString(),
+        };
+        if (isSupabaseConfigured()) {
+          await persistNotificationToSupabase(note);
+        } else {
+          db.notifications.unshift(note);
+          saveDb();
+        }
+      }
+
+      await recordAuditLog({
+        actorUserId: req.userRecord?.id ?? null,
+        actorEmail: req.userRecord?.email ?? 'admin',
+        actorRole: req.adminAccess?.adminRole ?? 'admin',
+        action: 'ORDER_STATUS_UPDATED',
+        targetType: 'order',
+        targetId: order.id,
+        details: { orderCode: order.orderCode, status: order.status },
+        ipAddress: getClientIp(req),
+      });
+
+      res.json({ order });
+    }
+  );
+
+  app.post(
+    '/api/admin/packages',
+    requirePermission('payments'),
+    async (req: AuthenticatedRequest, res) => {
+      const parsed = CreatePackageSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          error: parsed.error.issues[0]?.message ?? 'بيانات الباقة غير صالحة.',
+        });
+        return;
+      }
+
+      const newPkg: DiamondPackage = {
+        id: parsed.data.id,
+        name: parsed.data.name,
+        category: parsed.data.category,
+        diamonds: parsed.data.diamonds,
+        bonusDiamonds: parsed.data.bonusDiamonds,
+        priceDzd: parsed.data.priceDzd,
+        deliveryEta: parsed.data.deliveryEta,
+        popular: Boolean(parsed.data.popular),
+        active: parsed.data.active,
+      };
+
+      if (isSupabaseConfigured()) {
+        const existingRes = await fetchAllPackagesFromSupabase();
+        if (
+          existingRes.ok &&
+          existingRes.packages.some((p) => p.id === newPkg.id)
+        ) {
+          res.status(409).json({ error: 'يوجد باقة بنفس المعرّف مسبقاً.' });
+          return;
+        }
+        const saved = await upsertPackageInSupabase(newPkg);
+        if (!saved.ok) {
+          res.status(500).json({ error: saved.error || 'تعذّر حفظ الباقة.' });
+          return;
+        }
+      } else {
+        const db = getDb();
+        if (db.packages.some((p) => p.id === newPkg.id)) {
+          res.status(409).json({ error: 'يوجد باقة بنفس المعرّف مسبقاً.' });
+          return;
+        }
+        db.packages.push(newPkg);
+        saveDb();
+      }
+
+      await recordAuditLog({
+        actorUserId: req.userRecord?.id ?? null,
+        actorEmail: req.userRecord?.email ?? 'admin',
+        actorRole: req.adminAccess?.adminRole ?? 'admin',
+        action: 'PACKAGE_CREATED',
+        targetType: 'package',
+        targetId: newPkg.id,
+        details: { priceDzd: newPkg.priceDzd },
+        ipAddress: getClientIp(req),
+      });
+
+      res.status(201).json({ package: newPkg });
+    }
+  );
+
+  app.patch(
+    '/api/admin/packages/:id',
+    requirePermission('payments'),
+    async (req: AuthenticatedRequest, res) => {
+      const parsed = UpdatePackageSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'بيانات تحديث الباقة غير صالحة.' });
+        return;
+      }
+
+      const pkgId = String(req.params.id || '');
+      let updatedPkg: DiamondPackage | undefined;
+      if (isSupabaseConfigured()) {
+        const allRes = await fetchAllPackagesFromSupabase();
+        const pkg = allRes.ok
+          ? allRes.packages.find((p) => p.id === pkgId)
+          : undefined;
+        if (!pkg) {
+          res.status(404).json({ error: 'الباقة غير موجودة.' });
+          return;
+        }
+        if (parsed.data.name !== undefined) pkg.name = parsed.data.name;
+        if (parsed.data.category !== undefined)
+          pkg.category = parsed.data.category;
+        if (parsed.data.diamonds !== undefined)
+          pkg.diamonds = parsed.data.diamonds;
+        if (parsed.data.bonusDiamonds !== undefined)
+          pkg.bonusDiamonds = parsed.data.bonusDiamonds;
+        if (parsed.data.priceDzd !== undefined)
+          pkg.priceDzd = parsed.data.priceDzd;
+        if (parsed.data.deliveryEta !== undefined)
+          pkg.deliveryEta = parsed.data.deliveryEta;
+        if (parsed.data.popular !== undefined) pkg.popular = parsed.data.popular;
+        if (parsed.data.active !== undefined) pkg.active = parsed.data.active;
+
+        const saved = await upsertPackageInSupabase(pkg);
+        if (!saved.ok) {
+          res.status(500).json({ error: saved.error || 'تعذّر تحديث الباقة.' });
+          return;
+        }
+        updatedPkg = pkg;
+      } else {
+        const db = getDb();
+        const pkg = db.packages.find((p) => p.id === pkgId);
+        if (!pkg) {
+          res.status(404).json({ error: 'الباقة غير موجودة.' });
+          return;
+        }
+        if (parsed.data.name !== undefined) pkg.name = parsed.data.name;
+        if (parsed.data.category !== undefined) pkg.category = parsed.data.category;
+        if (parsed.data.diamonds !== undefined) pkg.diamonds = parsed.data.diamonds;
+        if (parsed.data.bonusDiamonds !== undefined) {
+          pkg.bonusDiamonds = parsed.data.bonusDiamonds;
+        }
+        if (parsed.data.priceDzd !== undefined) pkg.priceDzd = parsed.data.priceDzd;
+        if (parsed.data.deliveryEta !== undefined) {
+          pkg.deliveryEta = parsed.data.deliveryEta;
+        }
+        if (parsed.data.popular !== undefined) pkg.popular = parsed.data.popular;
+        if (parsed.data.active !== undefined) pkg.active = parsed.data.active;
+        saveDb();
+        updatedPkg = pkg;
+      }
+
+      await recordAuditLog({
+        actorUserId: req.userRecord?.id ?? null,
+        actorEmail: req.userRecord?.email ?? 'admin',
+        actorRole: req.adminAccess?.adminRole ?? 'admin',
+        action: 'PACKAGE_UPDATED',
+        targetType: 'package',
+        targetId: updatedPkg.id,
+        details: { priceDzd: updatedPkg.priceDzd, active: updatedPkg.active },
+        ipAddress: getClientIp(req),
+      });
+
+      res.json({ package: updatedPkg });
+    }
+  );
+
+  app.post(
+    '/api/admin/complaints/:id/reply',
+    requirePermission('orders'),
+    async (req: AuthenticatedRequest, res) => {
+      const parsed = AdminComplaintReplySchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'نص رد الإدارة مطلوب.' });
+        return;
+      }
+
+      const complaintId = String(req.params.id || '');
+      const db = getDb();
+      const complaint = isSupabaseConfigured()
+        ? await findComplaintByIdInSupabase(complaintId)
+        : db.complaints.find((c) => c.id === complaintId) || null;
+
+      if (!complaint) {
+        res.status(404).json({ error: 'الشكوى غير موجودة.' });
+        return;
+      }
+      const now = new Date().toISOString();
+      complaint.messages.push({
+        id: crypto.randomUUID(),
+        senderRole: 'admin',
+        senderName: req.userRecord?.fullName || req.userRecord?.username || 'KRYPTON Admin',
+        body: parsed.data.reply,
+        createdAt: now,
+      });
+      complaint.status = parsed.data.status ?? 'replied';
+      complaint.unreadByUser = true;
+      complaint.updatedAt = now;
+
       const note: UserNotification = {
         id: crypto.randomUUID(),
-        userId: order.userId,
-        type: 'order_update',
-        title: `تحديث حالة الطلب ${order.orderCode}`,
-        body:
-          order.status === 'completed'
-            ? `تمت الموافقة على دفع Flexy Ooredoo وشحن ${order.totalDiamonds} جوهرة لحساب ${order.playerUid}.`
-            : order.status === 'rejected'
-            ? `تم رفض الطلب ${order.orderCode} بعد مراجعة مرجع الدفع.`
-            : `الطلب ${order.orderCode} قيد المراجعة اليدوية.`,
-        orderCode: order.orderCode,
+        userId: complaint.userId,
+        type: 'complaint_reply',
+        title: `رد الإدارة على الشكوى ${complaint.complaintCode}`,
+        body: parsed.data.reply.slice(0, 180),
+        complaintCode: complaint.complaintCode,
         read: false,
-        createdAt: new Date().toISOString(),
+        createdAt: now,
       };
+
       if (isSupabaseConfigured()) {
-        await persistNotificationToSupabase(note);
+        await Promise.all([
+          persistComplaintToSupabase(complaint),
+          persistNotificationToSupabase(note),
+        ]);
       } else {
         db.notifications.unshift(note);
         saveDb();
       }
-    }
 
-    res.json({ order });
-  });
-
-  app.post('/api/admin/packages', requireAdmin, async (req, res) => {
-    const parsed = CreatePackageSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({
-        error: parsed.error.issues[0]?.message ?? 'بيانات الباقة غير صالحة.',
+      await recordAuditLog({
+        actorUserId: req.userRecord?.id ?? null,
+        actorEmail: req.userRecord?.email ?? 'admin',
+        actorRole: req.adminAccess?.adminRole ?? 'admin',
+        action: 'COMPLAINT_REPLIED',
+        targetType: 'complaint',
+        targetId: complaint.id,
+        targetEmail: complaint.userEmail,
+        details: { complaintCode: complaint.complaintCode, status: complaint.status },
+        ipAddress: getClientIp(req),
       });
-      return;
+
+      res.json({ complaint, notification: note });
     }
+  );
 
-    const newPkg: DiamondPackage = {
-      id: parsed.data.id,
-      name: parsed.data.name,
-      category: parsed.data.category,
-      diamonds: parsed.data.diamonds,
-      bonusDiamonds: parsed.data.bonusDiamonds,
-      priceDzd: parsed.data.priceDzd,
-      deliveryEta: parsed.data.deliveryEta,
-      popular: Boolean(parsed.data.popular),
-      active: parsed.data.active,
-    };
-
-    if (isSupabaseConfigured()) {
-      const existingRes = await fetchAllPackagesFromSupabase();
-      if (
-        existingRes.ok &&
-        existingRes.packages.some((p) => p.id === newPkg.id)
-      ) {
-        res.status(409).json({ error: 'يوجد باقة بنفس المعرّف مسبقاً.' });
+  app.patch(
+    '/api/admin/complaints/:id/status',
+    requirePermission('orders'),
+    async (req: AuthenticatedRequest, res) => {
+      const parsed = AdminComplaintStatusSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'حالة الشكوى غير صالحة.' });
         return;
       }
-      const saved = await upsertPackageInSupabase(newPkg);
-      if (!saved.ok) {
-        res.status(500).json({ error: saved.error || 'تعذّر حفظ الباقة.' });
+
+      const complaintId = String(req.params.id || '');
+      const db = getDb();
+      const complaint = isSupabaseConfigured()
+        ? await findComplaintByIdInSupabase(complaintId)
+        : db.complaints.find((c) => c.id === complaintId) || null;
+
+      if (!complaint) {
+        res.status(404).json({ error: 'الشكوى غير موجودة.' });
         return;
       }
-      res.status(201).json({ package: newPkg });
-      return;
-    }
+      complaint.status = parsed.data.status;
+      complaint.updatedAt = new Date().toISOString();
+      if (isSupabaseConfigured()) {
+        await persistComplaintToSupabase(complaint);
+      } else {
+        saveDb();
+      }
 
-    const db = getDb();
-    if (db.packages.some((p) => p.id === newPkg.id)) {
-      res.status(409).json({ error: 'يوجد باقة بنفس المعرّف مسبقاً.' });
-      return;
-    }
-    db.packages.push(newPkg);
-    saveDb();
-    res.status(201).json({ package: newPkg });
-  });
+      await recordAuditLog({
+        actorUserId: req.userRecord?.id ?? null,
+        actorEmail: req.userRecord?.email ?? 'admin',
+        actorRole: req.adminAccess?.adminRole ?? 'admin',
+        action: 'COMPLAINT_STATUS_UPDATED',
+        targetType: 'complaint',
+        targetId: complaint.id,
+        details: { status: complaint.status },
+        ipAddress: getClientIp(req),
+      });
 
-  app.patch('/api/admin/packages/:id', requireAdmin, async (req, res) => {
-    const parsed = UpdatePackageSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: 'بيانات تحديث الباقة غير صالحة.' });
-      return;
+      res.json({ complaint });
     }
+  );
 
-    const pkgId = String(req.params.id || '');
-    if (isSupabaseConfigured()) {
-      const allRes = await fetchAllPackagesFromSupabase();
-      const pkg = allRes.ok
-        ? allRes.packages.find((p) => p.id === pkgId)
-        : undefined;
-      if (!pkg) {
-        res.status(404).json({ error: 'الباقة غير موجودة.' });
+  app.patch(
+    '/api/admin/ai-settings',
+    requirePermission('ai'),
+    async (req: AuthenticatedRequest, res) => {
+      const parsed = AdminAiSettingsSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'إعدادات الذكاء الاصطناعي غير صالحة.' });
         return;
       }
-      if (parsed.data.name !== undefined) pkg.name = parsed.data.name;
-      if (parsed.data.category !== undefined)
-        pkg.category = parsed.data.category;
-      if (parsed.data.diamonds !== undefined)
-        pkg.diamonds = parsed.data.diamonds;
-      if (parsed.data.bonusDiamonds !== undefined)
-        pkg.bonusDiamonds = parsed.data.bonusDiamonds;
-      if (parsed.data.priceDzd !== undefined)
-        pkg.priceDzd = parsed.data.priceDzd;
-      if (parsed.data.deliveryEta !== undefined)
-        pkg.deliveryEta = parsed.data.deliveryEta;
-      if (parsed.data.popular !== undefined) pkg.popular = parsed.data.popular;
-      if (parsed.data.active !== undefined) pkg.active = parsed.data.active;
 
-      const saved = await upsertPackageInSupabase(pkg);
-      if (!saved.ok) {
-        res.status(500).json({ error: saved.error || 'تعذّر تحديث الباقة.' });
-        return;
+      const aiSettings = isSupabaseConfigured()
+        ? await getAiSettingsFromSupabase()
+        : getDb().aiSettings;
+
+      if (parsed.data.autoReplyEnabled !== undefined) {
+        aiSettings.autoReplyEnabled = parsed.data.autoReplyEnabled;
       }
-      res.json({ package: pkg });
-      return;
-    }
+      if (parsed.data.autoReplyTemplate !== undefined) {
+        aiSettings.autoReplyTemplate = parsed.data.autoReplyTemplate;
+      }
 
-    const db = getDb();
-    const pkg = db.packages.find((p) => p.id === pkgId);
-    if (!pkg) {
-      res.status(404).json({ error: 'الباقة غير موجودة.' });
-      return;
-    }
-    if (parsed.data.name !== undefined) pkg.name = parsed.data.name;
-    if (parsed.data.category !== undefined) pkg.category = parsed.data.category;
-    if (parsed.data.diamonds !== undefined) pkg.diamonds = parsed.data.diamonds;
-    if (parsed.data.bonusDiamonds !== undefined) {
-      pkg.bonusDiamonds = parsed.data.bonusDiamonds;
-    }
-    if (parsed.data.priceDzd !== undefined) pkg.priceDzd = parsed.data.priceDzd;
-    if (parsed.data.deliveryEta !== undefined) {
-      pkg.deliveryEta = parsed.data.deliveryEta;
-    }
-    if (parsed.data.popular !== undefined) pkg.popular = parsed.data.popular;
-    if (parsed.data.active !== undefined) pkg.active = parsed.data.active;
-    saveDb();
-    res.json({ package: pkg });
-  });
+      if (isSupabaseConfigured()) {
+        await persistAppSettingToSupabase('ai_settings', aiSettings);
+      } else {
+        saveDb();
+      }
 
-  app.post('/api/admin/complaints/:id/reply', requireAdmin, async (req, res) => {
-    const parsed = AdminComplaintReplySchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: 'نص رد الإدارة مطلوب.' });
-      return;
+      await recordAuditLog({
+        actorUserId: req.userRecord?.id ?? null,
+        actorEmail: req.userRecord?.email ?? 'admin',
+        actorRole: req.adminAccess?.adminRole ?? 'admin',
+        action: 'AI_SETTINGS_UPDATED',
+        targetType: 'ai_settings',
+        details: { autoReplyEnabled: aiSettings.autoReplyEnabled },
+        ipAddress: getClientIp(req),
+      });
+
+      res.json({ aiSettings });
     }
-
-    const complaintId = String(req.params.id || '');
-    const db = getDb();
-    const complaint = isSupabaseConfigured()
-      ? await findComplaintByIdInSupabase(complaintId)
-      : db.complaints.find((c) => c.id === complaintId) || null;
-
-    if (!complaint) {
-      res.status(404).json({ error: 'الشكوى غير موجودة.' });
-      return;
-    }
-    const now = new Date().toISOString();
-    complaint.messages.push({
-      id: crypto.randomUUID(),
-      senderRole: 'admin',
-      senderName: 'KRYPTON Admin',
-      body: parsed.data.reply,
-      createdAt: now,
-    });
-    complaint.status = parsed.data.status ?? 'replied';
-    complaint.unreadByUser = true;
-    complaint.updatedAt = now;
-
-    const note: UserNotification = {
-      id: crypto.randomUUID(),
-      userId: complaint.userId,
-      type: 'complaint_reply',
-      title: `رد الإدارة على الشكوى ${complaint.complaintCode}`,
-      body: parsed.data.reply.slice(0, 180),
-      complaintCode: complaint.complaintCode,
-      read: false,
-      createdAt: now,
-    };
-
-    if (isSupabaseConfigured()) {
-      await Promise.all([
-        persistComplaintToSupabase(complaint),
-        persistNotificationToSupabase(note),
-      ]);
-    } else {
-      db.notifications.unshift(note);
-      saveDb();
-    }
-    res.json({ complaint, notification: note });
-  });
-
-  app.patch('/api/admin/complaints/:id/status', requireAdmin, async (req, res) => {
-    const parsed = AdminComplaintStatusSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: 'حالة الشكوى غير صالحة.' });
-      return;
-    }
-
-    const complaintId = String(req.params.id || '');
-    const db = getDb();
-    const complaint = isSupabaseConfigured()
-      ? await findComplaintByIdInSupabase(complaintId)
-      : db.complaints.find((c) => c.id === complaintId) || null;
-
-    if (!complaint) {
-      res.status(404).json({ error: 'الشكوى غير موجودة.' });
-      return;
-    }
-    complaint.status = parsed.data.status;
-    complaint.updatedAt = new Date().toISOString();
-    if (isSupabaseConfigured()) {
-      await persistComplaintToSupabase(complaint);
-    } else {
-      saveDb();
-    }
-    res.json({ complaint });
-  });
-
-  app.patch('/api/admin/ai-settings', requireAdmin, async (req, res) => {
-    const parsed = AdminAiSettingsSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: 'إعدادات الذكاء الاصطناعي غير صالحة.' });
-      return;
-    }
-
-    const aiSettings = isSupabaseConfigured()
-      ? await getAiSettingsFromSupabase()
-      : getDb().aiSettings;
-
-    if (parsed.data.autoReplyEnabled !== undefined) {
-      aiSettings.autoReplyEnabled = parsed.data.autoReplyEnabled;
-    }
-    if (parsed.data.autoReplyTemplate !== undefined) {
-      aiSettings.autoReplyTemplate = parsed.data.autoReplyTemplate;
-    }
-
-    if (isSupabaseConfigured()) {
-      await persistAppSettingToSupabase('ai_settings', aiSettings);
-    } else {
-      saveDb();
-    }
-    res.json({ aiSettings });
-  });
+  );
 
   // API 404 handler
   app.use('/api/*', (_req, res) => {

@@ -6,13 +6,14 @@ import {
   Smartphone,
 } from 'lucide-react';
 import { useState } from 'react';
+import type { CmsFaqItem } from '../types/krypton.ts';
 import { BrandLogo } from './BrandLogo.tsx';
 import type { ActiveAppView } from './Navbar.tsx';
 
 interface FeaturesAndFaqSectionProps {
-  onOpenAdmin: () => void;
   onSelectView: (view: ActiveAppView) => void;
   showMainFeatures?: boolean;
+  faqs?: CmsFaqItem[];
 }
 
 type FaqLang = 'en' | 'ar' | 'fr';
@@ -103,14 +104,18 @@ const FAQS: LocalizedFaqItem[] = [
 ];
 
 export function FeaturesAndFaqSection({
-  onOpenAdmin,
   onSelectView,
   showMainFeatures = true,
+  faqs,
 }: FeaturesAndFaqSectionProps) {
   const [squadImgError, setSquadImgError] = useState(false);
   const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
   const [faqLang, setFaqLang] = useState<FaqLang>('en');
   const faqCopy = FAQ_UI_COPY[faqLang];
+  const activeFaqs: LocalizedFaqItem[] =
+    faqs && faqs.length > 0
+      ? faqs.filter((f) => f.active !== false)
+      : FAQS;
 
   return (
     <>
@@ -258,7 +263,7 @@ export function FeaturesAndFaqSection({
                   </div>
 
                   <div className="space-y-2.5">
-                    {FAQS.map((item, idx) => {
+                    {activeFaqs.map((item, idx) => {
                       const isOpen = openFaqIdx === idx;
                       const buttonId = `krypton-faq-trigger-${idx}`;
                       const panelId = `krypton-faq-panel-${idx}`;
@@ -387,13 +392,6 @@ export function FeaturesAndFaqSection({
               className="hover:text-[#F8FAFC] cursor-pointer"
             >
               Complaints
-            </button>
-            <button
-              type="button"
-              onClick={onOpenAdmin}
-              className="text-[#18B982] hover:underline cursor-pointer"
-            >
-              Single Admin
             </button>
           </div>
         </div>

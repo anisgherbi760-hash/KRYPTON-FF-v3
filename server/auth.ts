@@ -1,10 +1,26 @@
 import crypto from 'crypto';
 import type { NextFunction, Request, Response } from 'express';
-import { getDb, saveDb } from './store.ts';
+import type {
+  AdminPermission,
+  AdminRole,
+  AuthUser,
+} from '../src/types/krypton.ts';
+import {
+  ALL_ADMIN_PERMISSIONS,
+  DEFAULT_ROLE_PERMISSIONS,
+  getDb,
+  saveDb,
+  type StoredAdminAllowlistRecord,
+  type StoredUserRecord,
+} from './store.ts';
+import {
+  findAdminAllowlistByEmailFromSupabase,
+  findUserByIdFromSupabase,
+  isSupabaseConfigured,
+  upsertAdminAllowlistInSupabase,
+} from './supabase.ts';
 
-export const SINGLE_ADMIN_ID = 'admin-single';
 export const USER_SESSION_COOKIE = 'krypton_session';
-export const ADMIN_SESSION_COOKIE = 'krypton_admin_session';
 
 export function isProductionRuntime(): boolean {
   return Boolean(
@@ -30,10 +46,6 @@ export function getSessionSecret(): string {
     );
   }
   return 'krypton-ff-local-dev-secret-32-chars-minimum-only!';
-}
-
-export function getSingleAdminEmail(): string {
-  return process.env.ADMIN_EMAIL?.trim().toLowerCase() || 'admin@krypton-ff.dz';
 }
 
 export function hashPassword(password: string): string {
@@ -63,7 +75,7 @@ export interface TokenPayload {
 
 export function signAuthToken(
   payload: Omit<TokenPayload, 'exp'>,
-  expiresInSeconds = 60 * 60 * 24 * 7
+  expiresInSeconds = 60 * 60 * 24
 ): string {
   const fullPayload: TokenPayload = {
     ...payload,
@@ -143,7 +155,7 @@ export function setSessionCookie(
   res: Response,
   cookieName: string,
   token: string,
-  maxAgeSeconds = 60 * 60 * 24 * 7
+  maxAgeSeconds = 60 * 60 * 24
 ): void {
   const attrs = [
     `${cookieName}=${encodeURIComponent(token)}`,
@@ -234,9 +246,16 @@ function verifySameOriginForCookieMutation(req: Request): boolean {
   }
 }
 
+export interface ResolvedAdminAccess {
+  allowlistId: string;
+  adminRole: AdminRole;
+  permissions: AdminPermission[];
+}
+
 export interface AuthenticatedRequest extends Request {
   auth?: TokenPayload;
-  adminAuth?: TokenPayload;
+  userRecord?: StoredUserRecord;
+  adminAccess?: ResolvedAdminAccess;
 }
 
 function extractUserToken(req: Request): string | null {
@@ -247,34 +266,161 @@ function extractUserToken(req: Request): string | null {
   return parseCookieHeader(req.headers.cookie, USER_SESSION_COOKIE);
 }
 
-function extractAdminToken(req: Request): string | null {
-  const header = req.headers.authorization;
-  if (header && header.startsWith('Bearer ')) {
-    return header.slice(7).trim();
+export async function findAllowlistByEmail(
+  email: string
+): Promise<StoredAdminAllowlistRecord | null> {
+  const norm = email.trim().toLowerCase();
+  if (!norm) return null;
+  if (isSupabaseConfigured()) {
+    return findAdminAllowlistByEmailFromSupabase(norm);
   }
-  return parseCookieHeader(req.headers.cookie, ADMIN_SESSION_COOKIE);
+  return getDb().adminAllowlist.find((a) => a.email === norm) || null;
 }
 
-export function optionalAuth(
+export async function activatePendingAdminInviteForVerifiedUser(
+  user: StoredUserRecord,
+  markLogin = false
+): Promise<ResolvedAdminAccess | null> {
+  if (!user.emailVerified || user.status === 'suspended') {
+    return null;
+  }
+  const entry = await findAllowlistByEmail(user.email);
+  if (!entry) return null;
+  if (entry.inviteStatus === 'revoked' || entry.accountStatus === 'suspended') {
+    return null;
+  }
+
+  const now = new Date().toISOString();
+  let changed = false;
+
+  // Activate pending invite automatically once user verifies their email
+  if (entry.inviteStatus === 'pending_invite') {
+    const notExpired =
+      !entry.inviteExpiresAt ||
+      new Date(entry.inviteExpiresAt).getTime() >= Date.now();
+    if (!notExpired) {
+      return null;
+    }
+    entry.inviteStatus = 'active';
+    entry.acceptedAt = now;
+    entry.inviteTokenHash = null;
+    entry.inviteExpiresAt = null;
+    changed = true;
+  }
+
+  if (markLogin) {
+    entry.lastLoginAt = now;
+    changed = true;
+  }
+
+  if (changed) {
+    if (isSupabaseConfigured()) {
+      await upsertAdminAllowlistInSupabase(entry).catch(() => {});
+    } else {
+      saveDb();
+    }
+  }
+
+  const permissions =
+    entry.adminRole === 'super_admin'
+      ? [...ALL_ADMIN_PERMISSIONS]
+      : entry.permissions?.length > 0
+      ? entry.permissions
+      : DEFAULT_ROLE_PERMISSIONS[entry.adminRole];
+
+  return {
+    allowlistId: entry.id,
+    adminRole: entry.adminRole,
+    permissions,
+  };
+}
+
+export async function resolveLiveAdminAccess(
+  user: StoredUserRecord
+): Promise<ResolvedAdminAccess | null> {
+  if (!user.emailVerified || user.status === 'suspended') {
+    return null;
+  }
+  const entry = await findAllowlistByEmail(user.email);
+  if (!entry) return null;
+  if (entry.inviteStatus !== 'active' || entry.accountStatus !== 'active') {
+    return null;
+  }
+  const permissions =
+    entry.adminRole === 'super_admin'
+      ? [...ALL_ADMIN_PERMISSIONS]
+      : entry.permissions?.length > 0
+      ? entry.permissions
+      : DEFAULT_ROLE_PERMISSIONS[entry.adminRole];
+  return {
+    allowlistId: entry.id,
+    adminRole: entry.adminRole,
+    permissions,
+  };
+}
+
+export async function buildPublicUserWithAccess(
+  user: StoredUserRecord
+): Promise<AuthUser> {
+  const adminAccess = await resolveLiveAdminAccess(user);
+  return {
+    id: user.id,
+    username: user.username,
+    fullName: user.fullName || user.username,
+    email: user.email,
+    phone: user.phone,
+    favoriteUid: user.favoriteUid,
+    emailVerified: user.emailVerified,
+    status: user.status || 'active',
+    role: adminAccess ? 'admin' : 'user',
+    adminRole: adminAccess ? adminAccess.adminRole : null,
+    adminPermissions: adminAccess ? adminAccess.permissions : [],
+    authProvider: user.authProvider,
+    createdAt: user.createdAt,
+    lastLoginAt: user.lastLoginAt ?? null,
+  };
+}
+
+async function resolveLiveUserBySub(
+  sub: string
+): Promise<StoredUserRecord | null> {
+  if (!sub) return null;
+  if (isSupabaseConfigured()) {
+    return findUserByIdFromSupabase(sub);
+  }
+  return getDb().users.find((u) => u.id === sub) || null;
+}
+
+export async function optionalAuth(
   req: AuthenticatedRequest,
   _res: Response,
   next: NextFunction
-): void {
-  const token = extractUserToken(req);
-  if (token) {
-    const verified = verifyAuthToken(token);
-    if (verified && verified.role === 'user') {
-      req.auth = verified;
+): Promise<void> {
+  try {
+    const token = extractUserToken(req);
+    if (token) {
+      const verified = verifyAuthToken(token);
+      if (verified && verified.sub) {
+        const userRecord = await resolveLiveUserBySub(verified.sub);
+        if (userRecord && userRecord.status !== 'suspended') {
+          req.auth = verified;
+          req.userRecord = userRecord;
+          const access = await resolveLiveAdminAccess(userRecord);
+          if (access) req.adminAccess = access;
+        }
+      }
     }
+  } catch {
+    // ignore invalid optional auth
   }
   next();
 }
 
-export function requireAuth(
+export async function requireAuth(
   req: AuthenticatedRequest,
   res: Response,
   next: NextFunction
-): void {
+): Promise<void> {
   const usesBearer = Boolean(req.headers.authorization?.startsWith('Bearer '));
   if (!usesBearer && !verifySameOriginForCookieMutation(req)) {
     res.status(403).json({ error: 'فشل التحقق من مصدر الطلب (CSRF).' });
@@ -286,81 +432,78 @@ export function requireAuth(
     return;
   }
   const verified = verifyAuthToken(token);
-  if (!verified) {
+  if (!verified || !verified.sub) {
     res.status(401).json({ error: 'انتهت صلاحية الجلسة أو الرمز غير صالح.' });
     return;
   }
+  const userRecord = await resolveLiveUserBySub(verified.sub);
+  if (!userRecord) {
+    res.status(401).json({ error: 'الحساب غير موجود أو انتهت الجلسة.' });
+    return;
+  }
+  if (userRecord.status === 'suspended') {
+    res.status(403).json({
+      error: 'تم تعليق هذا الحساب مؤقتاً من قبل الإدارة.',
+    });
+    return;
+  }
   req.auth = verified;
+  req.userRecord = userRecord;
+  const adminAccess = await resolveLiveAdminAccess(userRecord);
+  if (adminAccess) {
+    req.adminAccess = adminAccess;
+  }
   next();
 }
 
-export function requireAdmin(
+export async function requireAdmin(
   req: AuthenticatedRequest,
   res: Response,
   next: NextFunction
-): void {
-  const usesBearer = Boolean(req.headers.authorization?.startsWith('Bearer '));
-  if (!usesBearer && !verifySameOriginForCookieMutation(req)) {
-    res.status(403).json({ error: 'فشل التحقق من مصدر طلب الإدارة (CSRF).' });
-    return;
-  }
-  const token = extractAdminToken(req);
-  if (!token) {
-    res.status(401).json({ error: 'يتطلب تسجيل دخول الإدارة أولاً.' });
-    return;
-  }
-  const verified = verifyAuthToken(token);
-  if (
-    !verified ||
-    verified.role !== 'admin' ||
-    verified.sub !== SINGLE_ADMIN_ID
-  ) {
-    res.status(403).json({ error: 'صلاحيات المدير الوحيد مطلوبة.' });
-    return;
-  }
-  req.adminAuth = verified;
-  req.auth = verified;
-  next();
+): Promise<void> {
+  await requireAuth(req, res, async () => {
+    if (!req.userRecord || !req.userRecord.emailVerified) {
+      res.status(403).json({
+        error: 'يتطلب الوصول الإداري بريداً إلكترونياً مؤكداً.',
+      });
+      return;
+    }
+    const adminAccess =
+      req.adminAccess ?? (await resolveLiveAdminAccess(req.userRecord));
+    if (!adminAccess) {
+      res.status(403).json({
+        error: 'صلاحيات الإدارة غير متوفرة أو تم سحبها لهذا الحساب.',
+      });
+      return;
+    }
+    req.adminAccess = adminAccess;
+    next();
+  });
 }
 
-export function isAdminEnvConfigured(): boolean {
-  const envPass = process.env.ADMIN_PASSCODE?.trim();
-  return Boolean(envPass && envPass.length >= 12);
+export function requirePermission(permission: AdminPermission) {
+  return async (
+    req: AuthenticatedRequest,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> => {
+    await requireAdmin(req, res, () => {
+      const access = req.adminAccess;
+      if (!access) {
+        res.status(403).json({ error: 'صلاحيات الإدارة مطلوبة.' });
+        return;
+      }
+      if (
+        access.adminRole === 'super_admin' ||
+        access.permissions.includes(permission)
+      ) {
+        next();
+        return;
+      }
+      res.status(403).json({
+        error: `ليست لديك الصلاحية المطلوبة (${permission}) لتنفيذ هذا الإجراء.`,
+      });
+    });
+  };
 }
 
-export function isAdminClaimed(): boolean {
-  if (isProductionRuntime()) {
-    return isAdminEnvConfigured();
-  }
-  const db = getDb();
-  return isAdminEnvConfigured() || Boolean(db.adminPasswordHash);
-}
-
-export function verifyAdminPasscode(candidate: string): boolean {
-  const envPass = process.env.ADMIN_PASSCODE?.trim();
-  if (envPass && envPass.length >= 12) {
-    const a = crypto.createHash('sha256').update(candidate).digest();
-    const b = crypto.createHash('sha256').update(envPass).digest();
-    return crypto.timingSafeEqual(a, b);
-  }
-  if (isProductionRuntime()) {
-    return false;
-  }
-  const db = getDb();
-  if (!db.adminPasswordHash) return false;
-  return verifyPassword(candidate, db.adminPasswordHash);
-}
-
-export function claimInitialAdminPasscode(passcode: string): boolean {
-  if (isProductionRuntime()) {
-    return false;
-  }
-  if (passcode.length < 12) return false;
-  const db = getDb();
-  if (isAdminEnvConfigured() || db.adminPasswordHash) {
-    return false;
-  }
-  db.adminPasswordHash = hashPassword(passcode);
-  saveDb();
-  return true;
-}

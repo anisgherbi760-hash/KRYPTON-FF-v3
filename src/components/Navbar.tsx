@@ -1,4 +1,4 @@
-import { Bell, Menu, User, X } from 'lucide-react';
+import { Bell, LayoutDashboard, Menu, User, X } from 'lucide-react';
 import { useState } from 'react';
 import type { AuthUser } from '../types/krypton.ts';
 import { BrandLogo } from './BrandLogo.tsx';
@@ -15,8 +15,9 @@ interface NavbarProps {
   activeView: ActiveAppView;
   currentUser: AuthUser | null;
   unreadNotifications: number;
-  onOpenAuth: (mode: 'login' | 'register' | 'account' | 'admin') => void;
+  onOpenAuth: (mode: 'login' | 'register' | 'account') => void;
   onSelectView: (view: ActiveAppView) => void;
+  onOpenAdminDashboard?: () => void;
 }
 
 const NAV_LINKS: { id: ActiveAppView; label: string }[] = [
@@ -34,6 +35,7 @@ export function Navbar({
   unreadNotifications,
   onOpenAuth,
   onSelectView,
+  onOpenAdminDashboard,
 }: NavbarProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -41,6 +43,8 @@ export function Navbar({
     setMobileMenuOpen(false);
     onSelectView(view);
   };
+
+  const isAdmin = currentUser?.role === 'admin';
 
   return (
     <header className="sticky top-0 z-40 border-b border-white/10 bg-[#090D12]/90 backdrop-blur-md">
@@ -82,6 +86,20 @@ export function Navbar({
         </nav>
 
         <div className="flex items-center gap-2.5 shrink-0">
+          {isAdmin && onOpenAdminDashboard && (
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                onOpenAdminDashboard();
+              }}
+              className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-[#22D3EE]/45 bg-[#111820] px-3 py-2 text-xs font-semibold text-[#22D3EE] hover:border-[#22D3EE] hover:bg-[#16202b] transition-colors whitespace-nowrap shrink-0 min-h-[40px] cursor-pointer"
+            >
+              <LayoutDashboard className="h-3.5 w-3.5 shrink-0" />
+              <span>Admin Dashboard</span>
+            </button>
+          )}
+
           {currentUser && unreadNotifications > 0 && (
             <button
               type="button"
@@ -145,6 +163,19 @@ export function Navbar({
               )}
             </button>
           ))}
+          {isAdmin && onOpenAdminDashboard && (
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                onOpenAdminDashboard();
+              }}
+              className="w-full text-left flex items-center gap-2 rounded-lg border border-[#22D3EE]/40 bg-[#111820] px-3 py-2.5 text-sm font-semibold text-[#22D3EE] cursor-pointer"
+            >
+              <LayoutDashboard className="h-4 w-4" />
+              <span>Admin Dashboard</span>
+            </button>
+          )}
           {!currentUser && (
             <div className="pt-2 border-t border-white/10 flex gap-3">
               <button
@@ -155,7 +186,7 @@ export function Navbar({
                 }}
                 className="flex-1 rounded-lg border border-white/15 py-2.5 text-sm font-medium text-[#F8FAFC] cursor-pointer"
               >
-                Login
+                Sign In
               </button>
               <button
                 type="button"
@@ -165,7 +196,7 @@ export function Navbar({
                 }}
                 className="flex-1 rounded-lg bg-[#18B982] py-2.5 text-sm font-semibold text-[#06090D] cursor-pointer"
               >
-                Register
+                Create Account
               </button>
             </div>
           )}

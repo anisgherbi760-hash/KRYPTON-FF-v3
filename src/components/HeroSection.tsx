@@ -1,21 +1,35 @@
 import { ArrowRight, Gem, Search, ShieldCheck } from 'lucide-react';
 import { useState } from 'react';
+import type { WebsiteContentConfig } from '../types/krypton.ts';
 import { BrandLogo } from './BrandLogo.tsx';
 
 interface HeroSectionProps {
   onGoToChecker: () => void;
   onGoToTopUp: () => void;
+  content?: WebsiteContentConfig | null;
 }
 
 export function HeroSection({
   onGoToChecker,
   onGoToTopUp,
+  content,
 }: HeroSectionProps) {
   const [heroImgError, setHeroImgError] = useState(false);
+  const eyebrow = content?.heroEyebrow?.trim() || 'Free Fire Account & Top-Up Hub';
+  const titlePrefix = content?.heroTitlePrefix?.trim() || 'UNLOCK YOUR';
+  const titleHighlight = content?.heroTitleHighlight?.trim() || 'GAMING IDENTITY';
+  const subtitle =
+    content?.heroSubtitle?.trim() ||
+    'Your ultimate Free Fire account information and diamond top-up platform in Algeria. Inspect player stats by UID and top up diamonds in DZD with Flexy Ooredoo manual verification.';
 
   return (
     <section id="home" className="relative z-10 pt-8 pb-12 sm:pt-12 sm:pb-16">
       <div className="mx-auto max-w-7xl px-4 sm:px-6">
+        {content?.announcementEnabled && content.announcementBanner?.trim() && (
+          <div className="mb-5 rounded-xl border border-[#18B982]/35 bg-[#111820]/90 px-4 py-2.5 text-xs sm:text-sm text-[#F8FAFC] flex items-center justify-center text-center">
+            {content.announcementBanner}
+          </div>
+        )}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-stretch">
           {/* Left column: Value proposition and primary actions */}
           <div className="lg:col-span-6 flex flex-col justify-between rounded-2xl krypton-surface-elevated p-6 sm:p-10">
@@ -27,19 +41,17 @@ export function HeroSection({
                   <span className="mx-2 text-white/25" aria-hidden="true">
                     ·
                   </span>
-                  <span>Free Fire Account & Top-Up Hub</span>
+                  <span>{eyebrow}</span>
                 </div>
               </div>
 
               <h1 className="font-display text-[clamp(2.1rem,4vw,3.5rem)] font-extrabold leading-[1.08] tracking-tight text-[#F8FAFC] text-balance">
-                UNLOCK YOUR{' '}
-                <span className="text-[#18B982]">GAMING IDENTITY</span>
+                {titlePrefix}{' '}
+                <span className="text-[#18B982]">{titleHighlight}</span>
               </h1>
 
               <p className="max-w-xl text-base sm:text-lg leading-relaxed text-[#94A3B8]">
-                Your ultimate Free Fire account information and diamond top-up
-                platform in Algeria. Inspect player stats by UID and top up
-                diamonds in DZD with Flexy Ooredoo manual verification.
+                {subtitle}
               </p>
 
               <div className="flex flex-col sm:flex-row gap-3 pt-2">

@@ -1,0 +1,387 @@
+import { useState } from 'react';
+import type {
+  AnalyticsSeriesPoint,
+  AnalyticsTimeframe,
+} from '../types/krypton.ts';
+
+interface AdminChartsProps {
+  charts: Record<AnalyticsTimeframe, AnalyticsSeriesPoint[]>;
+  lang?: 'ar' | 'en' | 'fr';
+}
+
+const TIMEFRAME_LABELS: Record<
+  AnalyticsTimeframe,
+  { ar: string; en: string; fr: string }
+> = {
+  daily: { ar: 'يومي', en: 'Daily', fr: 'Jour' },
+  weekly: { ar: 'أسبوعي', en: 'Weekly', fr: 'Semaine' },
+  monthly: { ar: 'شهري', en: 'Monthly', fr: 'Mois' },
+  yearly: { ar: 'سنوي', en: 'Yearly', fr: 'Année' },
+};
+
+const METRIC_LABELS = {
+  revenue: {
+    ar: 'الإيرادات والطلبات (DZD)',
+    en: 'Revenue & Orders (DZD)',
+    fr: 'Revenus & Commandes (DZD)',
+  },
+  users: {
+    ar: 'نمو المستخدمين الجدد',
+    en: 'New User Registrations',
+    fr: 'Nouvelles Inscriptions',
+  },
+  uid: {
+    ar: 'فحص حسابات UID (ناجح مقابل فاشل)',
+    en: 'UID Checks (Success vs Failed)',
+    fr: 'Vérifications UID (Succès / Échec)',
+  },
+};
+
+export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
+  const [timeframe, setTimeframe] = useState<AnalyticsTimeframe>('daily');
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+
+  const series = charts[timeframe] || [];
+  const maxRevenue = Math.max(1, ...series.map((p) => p.revenueDzd));
+  const maxUsers = Math.max(1, ...series.map((p) => p.users));
+  const maxUidChecks = Math.max(1, ...series.map((p) => p.uidChecks));
+
+  const chartWidth = 560;
+  const chartHeight = 170;
+  const padX = 28;
+  const padY = 18;
+  const plotW = chartWidth - padX * 2;
+  const plotH = chartHeight - padY * 2;
+
+  const buildPolyline = (values: number[], maxVal: number) => {
+    if (values.length === 0) return '';
+    return values
+      .map((val, idx) => {
+        const x =
+          values.length === 1
+            ? padX + plotW / 2
+            : padX + (idx / (values.length - 1)) * plotW;
+        const y = padY + plotH - (val / maxVal) * plotH;
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      })
+      .join(' ');
+  };
+
+  const buildAreaPath = (values: number[], maxVal: number) => {
+    if (values.length === 0) return '';
+    const pts = values.map((val, idx) => {
+      const x =
+        values.length === 1
+          ? padX + plotW / 2
+          : padX + (idx / (values.length - 1)) * plotW;
+      const y = padY + plotH - (val / maxVal) * plotH;
+      return { x, y };
+    });
+    const linePart = pts
+      .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
+      .join(' ');
+    const last = pts[pts.length - 1];
+    const first = pts[0];
+    return `${linePart} L ${last.x.toFixed(1)} ${(padY + plotH).toFixed(1)} L ${first.x.toFixed(1)} ${(padY + plotH).toFixed(1)} Z`;
+  };
+
+  const hoveredPoint =
+    hoveredIdx !== null && series[hoveredIdx] ? series[hoveredIdx] : null;
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="font-display text-base font-bold text-[#F8FAFC]">
+            {lang === 'ar'
+              ? 'الرسوم البيانية التفاعلية'
+              : lang === 'fr'
+              ? 'Analytiques Interactives'
+              : 'Interactive Growth & Activity Charts'}
+          </h3>
+          {hoveredPoint ? (
+            <p className="text-xs text-[#22D3EE] font-mono-tabular mt-0.5">
+              {hoveredPoint.label} · {hoveredPoint.revenueDzd.toLocaleString()} DZD ·{' '}
+              {hoveredPoint.orders} orders · {hoveredPoint.users} users ·{' '}
+              {hoveredPoint.uidChecks} UID checks
+            </p>
+          ) : (
+            <p className="text-xs text-[#94A3B8] mt-0.5">
+              {lang === 'ar'
+                ? 'مرّر فوق أي نقطة لعرض الأرقام التفصيلية'
+                : lang === 'fr'
+                ? 'Survolez un point pour inspecter les métriques'
+                : 'Hover any data point to inspect detailed period metrics'}
+            </p>
+          )}
+        </div>
+
+        <div
+          role="group"
+          aria-label="Chart timeframe"
+          className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#06090D] p-1"
+        >
+          {(['daily', 'weekly', 'monthly', 'yearly'] as AnalyticsTimeframe[]).map(
+            (tf) => (
+              <button
+                key={tf}
+                type="button"
+                onClick={() => {
+                  setTimeframe(tf);
+                  setHoveredIdx(null);
+                }}
+                className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                  timeframe === tf
+                    ? 'bg-[#18B982] text-[#06090D]'
+                    : 'text-[#94A3B8] hover:text-[#F8FAFC]'
+                }`}
+              >
+                {TIMEFRAME_LABELS[tf][lang]}
+              </button>
+            )
+          )}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
+        {/* Revenue & Orders Area Chart */}
+        <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4 space-y-3">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-semibold text-[#F8FAFC]">
+              {METRIC_LABELS.revenue[lang]}
+            </span>
+            <span className="font-mono-tabular text-[#18B982] font-bold">
+              {series
+                .reduce((acc, item) => acc + item.revenueDzd, 0)
+                .toLocaleString()}{' '}
+              DZD
+            </span>
+          </div>
+          <svg
+            viewBox={`0 0 ${chartWidth} ${chartHeight}`}
+            className="w-full h-44 overflow-visible"
+            role="img"
+            aria-label={METRIC_LABELS.revenue[lang]}
+          >
+            <defs>
+              <linearGradient id="revGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#18B982" stopOpacity="0.35" />
+                <stop offset="100%" stopColor="#18B982" stopOpacity="0.02" />
+              </linearGradient>
+            </defs>
+            {[0, 0.5, 1].map((t) => {
+              const y = padY + plotH - t * plotH;
+              return (
+                <line
+                  key={t}
+                  x1={padX}
+                  x2={padX + plotW}
+                  y1={y}
+                  y2={y}
+                  stroke="rgba(255,255,255,0.07)"
+                  strokeDasharray="3 3"
+                />
+              );
+            })}
+            <path
+              d={buildAreaPath(
+                series.map((s) => s.revenueDzd),
+                maxRevenue
+              )}
+              fill="url(#revGrad)"
+            />
+            <polyline
+              fill="none"
+              stroke="#18B982"
+              strokeWidth="2.5"
+              strokeLinejoin="round"
+              strokeLinecap="round"
+              points={buildPolyline(
+                series.map((s) => s.revenueDzd),
+                maxRevenue
+              )}
+            />
+            {series.map((pt, idx) => {
+              const x =
+                series.length === 1
+                  ? padX + plotW / 2
+                  : padX + (idx / (series.length - 1)) * plotW;
+              const y = padY + plotH - (pt.revenueDzd / maxRevenue) * plotH;
+              const isHov = hoveredIdx === idx;
+              return (
+                <g
+                  key={pt.label}
+                  onMouseEnter={() => setHoveredIdx(idx)}
+                  onMouseLeave={() => setHoveredIdx(null)}
+                  className="cursor-pointer"
+                >
+                  <circle
+                    cx={x}
+                    cy={y}
+                    r={isHov ? 5.5 : 3.2}
+                    fill={isHov ? '#22D3EE' : '#18B982'}
+                  />
+                  <text
+                    x={x}
+                    y={chartHeight - 2}
+                    textAnchor="middle"
+                    fontSize="10"
+                    fill="#94A3B8"
+                  >
+                    {pt.label}
+                  </text>
+                </g>
+              );
+            })}
+          </svg>
+        </div>
+
+        {/* User Growth Bar Chart */}
+        <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4 space-y-3">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-semibold text-[#F8FAFC]">
+              {METRIC_LABELS.users[lang]}
+            </span>
+            <span className="font-mono-tabular text-[#22D3EE] font-bold">
+              +{series.reduce((acc, item) => acc + item.users, 0)}
+            </span>
+          </div>
+          <svg
+            viewBox={`0 0 ${chartWidth} ${chartHeight}`}
+            className="w-full h-44 overflow-visible"
+            role="img"
+            aria-label={METRIC_LABELS.users[lang]}
+          >
+            {[0, 0.5, 1].map((t) => {
+              const y = padY + plotH - t * plotH;
+              return (
+                <line
+                  key={t}
+                  x1={padX}
+                  x2={padX + plotW}
+                  y1={y}
+                  y2={y}
+                  stroke="rgba(255,255,255,0.07)"
+                  strokeDasharray="3 3"
+                />
+              );
+            })}
+            {series.map((pt, idx) => {
+              const slotW = plotW / Math.max(1, series.length);
+              const barW = Math.min(34, slotW * 0.54);
+              const x = padX + idx * slotW + (slotW - barW) / 2;
+              const h = Math.max(2, (pt.users / maxUsers) * plotH);
+              const y = padY + plotH - h;
+              const isHov = hoveredIdx === idx;
+              return (
+                <g
+                  key={pt.label}
+                  onMouseEnter={() => setHoveredIdx(idx)}
+                  onMouseLeave={() => setHoveredIdx(null)}
+                  className="cursor-pointer"
+                >
+                  <rect
+                    x={x}
+                    y={y}
+                    width={barW}
+                    height={h}
+                    rx={4}
+                    fill={isHov ? '#18B982' : '#22D3EE'}
+                    opacity={isHov ? 1 : 0.85}
+                  />
+                  <text
+                    x={x + barW / 2}
+                    y={chartHeight - 2}
+                    textAnchor="middle"
+                    fontSize="10"
+                    fill="#94A3B8"
+                  >
+                    {pt.label}
+                  </text>
+                </g>
+              );
+            })}
+          </svg>
+        </div>
+
+        {/* UID Checks Stacked Bar Chart (Success vs Failed) */}
+        <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4 space-y-3">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-semibold text-[#F8FAFC]">
+              {METRIC_LABELS.uid[lang]}
+            </span>
+            <span className="font-mono-tabular text-[#9333EA] font-bold">
+              {series.reduce((acc, item) => acc + item.uidChecks, 0)} checks
+            </span>
+          </div>
+          <svg
+            viewBox={`0 0 ${chartWidth} ${chartHeight}`}
+            className="w-full h-44 overflow-visible"
+            role="img"
+            aria-label={METRIC_LABELS.uid[lang]}
+          >
+            {[0, 0.5, 1].map((t) => {
+              const y = padY + plotH - t * plotH;
+              return (
+                <line
+                  key={t}
+                  x1={padX}
+                  x2={padX + plotW}
+                  y1={y}
+                  y2={y}
+                  stroke="rgba(255,255,255,0.07)"
+                  strokeDasharray="3 3"
+                />
+              );
+            })}
+            {series.map((pt, idx) => {
+              const slotW = plotW / Math.max(1, series.length);
+              const barW = Math.min(34, slotW * 0.54);
+              const x = padX + idx * slotW + (slotW - barW) / 2;
+              const successH = (pt.uidSuccess / maxUidChecks) * plotH;
+              const failH = (pt.uidFailed / maxUidChecks) * plotH;
+              const ySuccess = padY + plotH - successH;
+              const yFail = ySuccess - failH;
+              return (
+                <g
+                  key={pt.label}
+                  onMouseEnter={() => setHoveredIdx(idx)}
+                  onMouseLeave={() => setHoveredIdx(null)}
+                  className="cursor-pointer"
+                >
+                  <rect
+                    x={x}
+                    y={ySuccess}
+                    width={barW}
+                    height={Math.max(1, successH)}
+                    rx={3}
+                    fill="#18B982"
+                  />
+                  {pt.uidFailed > 0 && (
+                    <rect
+                      x={x}
+                      y={yFail}
+                      width={barW}
+                      height={Math.max(2, failH)}
+                      rx={3}
+                      fill="#F43F5E"
+                    />
+                  )}
+                  <text
+                    x={x + barW / 2}
+                    y={chartHeight - 2}
+                    textAnchor="middle"
+                    fontSize="10"
+                    fill="#94A3B8"
+                  >
+                    {pt.label}
+                  </text>
+                </g>
+              );
+            })}
+          </svg>
+        </div>
+      </div>
+    </div>
+  );
+}

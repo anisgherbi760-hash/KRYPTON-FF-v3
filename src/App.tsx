@@ -1,16 +1,16 @@
 import {
+  AlertTriangle,
   CreditCard,
   Gem,
   Image,
+  Loader2,
   MessageSquare,
   Search,
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { AccountCheckerSection } from './components/AccountCheckerSection.tsx';
-import {
-  AuthAndAdminModal,
-  type AuthModalTab,
-} from './components/AuthAndAdminModal.tsx';
+import { AdminDashboardPage } from './components/AdminDashboardPage.tsx';
+import { AuthModal, type PublicAuthTab } from './components/AuthModal.tsx';
 import { ComplaintsSection } from './components/ComplaintsSection.tsx';
 import { DiamondTopUpSection } from './components/DiamondTopUpSection.tsx';
 import { DnaBackground3D } from './components/DnaBackground3D.tsx';
@@ -35,6 +35,7 @@ import type {
   DiamondPackage,
   DiamondPackagesResponse,
   PublicAppConfig,
+  PublicContentPayload,
   ServerRegion,
 } from './types/krypton.ts';
 
@@ -183,8 +184,17 @@ const SERVICE_CARDS: {
   },
 ];
 
+function checkIsAdminPath(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.location.pathname.toLowerCase().startsWith('/admin');
+}
+
 export default function App() {
+  const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() =>
+    checkIsAdminPath()
+  );
   const [enteredPlatform, setEnteredPlatform] = useState<boolean>(() => {
+    if (checkIsAdminPath()) return true;
     try {
       return window.sessionStorage.getItem('krypton_entered') === '1';
     } catch {
@@ -194,14 +204,17 @@ export default function App() {
   const [activeView, setActiveView] = useState<ActiveAppView>('home');
 
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+  const [authChecked, setAuthChecked] = useState<boolean>(false);
   const [authToken, setAuthToken] = useState<string | null>(() =>
     getStoredAuthToken()
   );
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [authModalOpen, setAuthModalOpen] = useState(false);
-  const [authModalTab, setAuthModalTab] = useState<AuthModalTab>('login');
+  const [authModalTab, setAuthModalTab] = useState<PublicAuthTab>('login');
 
   const [publicConfig, setPublicConfig] = useState<PublicAppConfig | null>(null);
+  const [publicContent, setPublicContent] =
+    useState<PublicContentPayload | null>(null);
   const [packages, setPackages] = useState<DiamondPackage[]>(
     FALLBACK_DIAMOND_PACKAGES
   );
@@ -218,11 +231,18 @@ export default function App() {
     nickname?: string;
   }>({});
 
+  useEffect(() => {
+    const onPopState = () => {
+      setIsAdminRoute(checkIsAdminPath());
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
   const loadCatalogAndConfig = useCallback(async () => {
     setPackagesLoading(true);
     setPackagesError(null);
 
-    // Fetch public runtime configuration (including authoritative FLEXY_OOREDOO_NUMBER) independently
     apiJson<PublicAppConfig>('/api/config/public')
       .then((cfg) => {
         if (cfg && typeof cfg === 'object') {
@@ -240,6 +260,15 @@ export default function App() {
           // ignore
         }
       });
+
+    fetch(apiUrl('/api/content/public'))
+      .then((res) => readJsonSafe<PublicContentPayload>(res))
+      .then((parsed) => {
+        if (parsed.ok && parsed.data) {
+          setPublicContent(parsed.data);
+        }
+      })
+      .catch(() => {});
 
     try {
       const pkgRes = await fetch(apiUrl('/api/packages'));
@@ -284,7 +313,7 @@ export default function App() {
           headers,
         });
         const meParsed = await readJsonSafe<{ user?: AuthUser }>(meRes);
-        if (meParsed.ok && meParsed.data?.user?.role === 'user') {
+        if (meParsed.ok && meParsed.data?.user) {
           setCurrentUser(meParsed.data.user);
           const noteRes = await fetch(apiUrl('/api/notifications/my'), {
             credentials: 'include',
@@ -296,12 +325,15 @@ export default function App() {
           if (noteParsed.ok && noteParsed.data) {
             setUnreadNotifications(noteParsed.data.unreadCount || 0);
           }
-        } else if (meRes.status === 401) {
+        } else if (meRes.status === 401 || meRes.status === 403) {
           clearStoredAuthToken();
           setAuthToken(null);
+          setCurrentUser(null);
         }
       } catch {
         // ignore unauthenticated / offline bootstrap
+      } finally {
+        setAuthChecked(true);
       }
     },
     [authToken]
@@ -311,6 +343,40 @@ export default function App() {
     void loadCatalogAndConfig();
     void hydrateSession();
   }, [loadCatalogAndConfig, hydrateSession]);
+
+  // Enforce private /admin route protection: non-admin or unauthenticated visitors are redirected silently to /
+  useEffect(() => {
+    if (!authChecked || !isAdminRoute) return;
+    if (!currentUser || currentUser.role !== 'admin') {
+      try {
+        window.history.replaceState(null, '', '/');
+      } catch {
+        // ignore history error
+      }
+      setIsAdminRoute(false);
+    }
+  }, [authChecked, isAdminRoute, currentUser]);
+
+  const openAdminDashboardRoute = () => {
+    if (!currentUser || currentUser.role !== 'admin') return;
+    try {
+      window.history.pushState(null, '', '/admin');
+    } catch {
+      // ignore
+    }
+    setIsAdminRoute(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const exitAdminDashboardRoute = () => {
+    try {
+      window.history.pushState(null, '', '/');
+    } catch {
+      // ignore
+    }
+    setIsAdminRoute(false);
+    setActiveView('home');
+  };
 
   const handleEnterPlatform = () => {
     try {
@@ -327,7 +393,7 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleOpenAuth = (tab: AuthModalTab) => {
+  const handleOpenAuth = (tab: PublicAuthTab) => {
     setAuthModalTab(tab);
     setAuthModalOpen(true);
   };
@@ -360,7 +426,34 @@ export default function App() {
     setAuthToken(null);
     setUnreadNotifications(0);
     setAuthModalTab('login');
+    if (isAdminRoute) {
+      exitAdminDashboardRoute();
+    }
   };
+
+  // Show loading guard while resolving admin session on direct /admin navigation
+  if (isAdminRoute) {
+    if (!authChecked) {
+      return (
+        <div className="min-h-screen bg-[#090D12] text-[#F8FAFC] flex items-center justify-center gap-3 text-sm">
+          <Loader2 className="h-5 w-5 animate-spin text-[#18B982]" />
+          <span>Verifying session...</span>
+        </div>
+      );
+    }
+    if (currentUser?.role === 'admin') {
+      return (
+        <AdminDashboardPage
+          currentUser={currentUser}
+          authToken={authToken}
+          publicConfig={publicConfig}
+          onBackToSite={exitAdminDashboardRoute}
+          onLogout={() => void handleLogout()}
+          onCatalogUpdated={() => void loadCatalogAndConfig()}
+        />
+      );
+    }
+  }
 
   if (!enteredPlatform) {
     return <WelcomeGate onEnterPlatform={handleEnterPlatform} />;
@@ -380,12 +473,24 @@ export default function App() {
           unreadNotifications={unreadNotifications}
           onOpenAuth={(mode) => handleOpenAuth(mode)}
           onSelectView={navigateView}
+          onOpenAdminDashboard={openAdminDashboardRoute}
         />
+
+        {publicContent?.system?.maintenanceMode && (
+          <div className="border-b border-amber-400/35 bg-amber-500/10 px-4 py-2.5 text-center text-xs text-amber-200 flex items-center justify-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span>
+              {publicContent.system.maintenanceMessage ||
+                'تعمل المنصة حالياً في وضع الصيانة المجدولة.'}
+            </span>
+          </div>
+        )}
 
         <main className="flex-1 flex flex-col">
           {activeView === 'home' && (
             <>
               <HeroSection
+                content={publicContent?.websiteContent}
                 onGoToChecker={() => navigateView('checker')}
                 onGoToTopUp={() => navigateView('topup')}
               />
@@ -438,7 +543,7 @@ export default function App() {
 
               <FeaturesAndFaqSection
                 showMainFeatures
-                onOpenAdmin={() => handleOpenAuth('admin')}
+                faqs={publicContent?.faqs}
                 onSelectView={navigateView}
               />
             </>
@@ -454,7 +559,7 @@ export default function App() {
               />
               <FeaturesAndFaqSection
                 showMainFeatures={false}
-                onOpenAdmin={() => handleOpenAuth('admin')}
+                faqs={publicContent?.faqs}
                 onSelectView={navigateView}
               />
             </>
@@ -476,7 +581,7 @@ export default function App() {
               />
               <FeaturesAndFaqSection
                 showMainFeatures={false}
-                onOpenAdmin={() => handleOpenAuth('admin')}
+                faqs={publicContent?.faqs}
                 onSelectView={navigateView}
               />
             </>
@@ -499,7 +604,7 @@ export default function App() {
               />
               <FeaturesAndFaqSection
                 showMainFeatures={false}
-                onOpenAdmin={() => handleOpenAuth('admin')}
+                faqs={publicContent?.faqs}
                 onSelectView={navigateView}
               />
             </>
@@ -507,10 +612,10 @@ export default function App() {
 
           {activeView === 'gallery' && (
             <>
-              <FreeFireGallerySection />
+              <FreeFireGallerySection items={publicContent?.gallery} />
               <FeaturesAndFaqSection
                 showMainFeatures={false}
-                onOpenAdmin={() => handleOpenAuth('admin')}
+                faqs={publicContent?.faqs}
                 onSelectView={navigateView}
               />
             </>
@@ -526,7 +631,7 @@ export default function App() {
               />
               <FeaturesAndFaqSection
                 showMainFeatures={false}
-                onOpenAdmin={() => handleOpenAuth('admin')}
+                faqs={publicContent?.faqs}
                 onSelectView={navigateView}
               />
             </>
@@ -540,10 +645,11 @@ export default function App() {
         onGoToComplaints={() => navigateView('complaints')}
       />
 
-      <AuthAndAdminModal
+      <AuthModal
         open={authModalOpen}
         initialTab={authModalTab}
         publicConfig={publicConfig}
+        verificationSettings={publicContent?.verification}
         currentUser={currentUser}
         authToken={authToken}
         onClose={() => setAuthModalOpen(false)}
@@ -557,8 +663,8 @@ export default function App() {
         }}
         onLogout={() => void handleLogout()}
         onQuickCheckUid={handleQuickCheckUid}
-        onPackagesUpdated={() => void loadCatalogAndConfig()}
         onOpenComplaints={() => navigateView('complaints')}
+        onOpenAdminDashboard={openAdminDashboardRoute}
       />
     </div>
   );
