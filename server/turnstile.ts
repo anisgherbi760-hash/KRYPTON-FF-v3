@@ -6,8 +6,8 @@ import type {
   KryptonChallengeOption,
   KryptonChallengeType,
 } from '../src/types/krypton.ts';
-import { getSessionSecret } from './auth.js';
-import { getSupabaseAdmin, isSupabaseConfigured } from './supabase.js';
+import { getSessionSecret } from './auth.ts';
+import { getSupabaseAdmin, isSupabaseConfigured } from './supabase.ts';
 
 const usedNoncesMemory = new Map<string, number>();
 

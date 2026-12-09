@@ -8,8 +8,9 @@ import {
   Search,
   ShieldCheck,
   Smartphone,
+  X,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { apiJson, apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
 import type {
   DiamondPackage,
@@ -79,6 +80,7 @@ export function PaymentSection({
   const [customerPhone, setCustomerPhone] = useState('');
   const [proofBase64, setProofBase64] = useState<string | null>(null);
   const [proofName, setProofName] = useState<string | null>(null);
+  const proofInputRef = useRef<HTMLInputElement | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -151,11 +153,13 @@ export function PaymentSection({
     const file = e.target.files?.[0];
     if (!file) return;
     if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
-      setError('Payment proof must be a PNG, JPEG, or WEBP image.');
+      setError('يجب أن تكون صورة إثبات الدفع بصيغة PNG أو JPEG أو WEBP فقط.');
+      e.target.value = '';
       return;
     }
     if (file.size > 2 * 1024 * 1024) {
-      setError('Payment proof image must be smaller than 2MB.');
+      setError('حجم صورة إثبات الدفع يجب ألا يتجاوز 2MB.');
+      e.target.value = '';
       return;
     }
     setError(null);
@@ -172,7 +176,22 @@ export function PaymentSection({
   const handleSubmitOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedPackage) {
-      setError('Select a Free Fire diamond package above first.');
+      setError('اختر باقة جواهر Free Fire من القائمة أعلاه أولاً.');
+      return;
+    }
+    const cleanUid = playerUid.trim();
+    if (!/^\d{6,12}$/.test(cleanUid)) {
+      setError('معرف Free Fire UID يجب أن يكون من 6 إلى 12 رقماً.');
+      return;
+    }
+    const cleanRef = paymentReference.trim();
+    if (cleanRef.length < 4 || cleanRef.length > 80) {
+      setError('أدخل مرجع تحويل Flexy Ooredoo بشكل صحيح (4 أحرف على الأقل).');
+      return;
+    }
+    const cleanPhone = customerPhone.trim().replace(/[\s-]/g, '');
+    if (!/^(?:\+?213|0)(?:5|6|7)\d{8}$/.test(cleanPhone)) {
+      setError('أدخل رقم هاتف جزائري صالح (مثل 0550123456 أو 0770123456).');
       return;
     }
     setError(null);
@@ -188,12 +207,12 @@ export function PaymentSection({
         credentials: 'include',
         headers,
         body: JSON.stringify({
-          playerUid: playerUid.trim(),
+          playerUid: cleanUid,
           region,
           packageId: selectedPackage.id,
           paymentMethod: 'flexy_ooredoo',
-          paymentReference: paymentReference.trim(),
-          customerPhone: customerPhone.trim(),
+          paymentReference: cleanRef,
+          customerPhone: cleanPhone,
           proofImageBase64: proofBase64 ?? undefined,
         }),
       });
@@ -211,6 +230,7 @@ export function PaymentSection({
         setPaymentReference('');
         setProofBase64(null);
         setProofName(null);
+        if (proofInputRef.current) proofInputRef.current.value = '';
         setTrackCode(parsed.data.order.orderCode);
         setTrackedOrder(parsed.data.order);
       }
@@ -226,8 +246,8 @@ export function PaymentSection({
     setTrackError(null);
     setTrackedOrder(null);
     const code = trackCode.trim().toUpperCase();
-    if (!code) {
-      setTrackError('أدخل كود الطلب مثل KFF-A1B2C3.');
+    if (!/^KFF-[A-F0-9]{6}$/.test(code)) {
+      setTrackError('كود الطلب يجب أن يكون بالصيغة KFF-XXXXXX.');
       return;
     }
     try {
@@ -461,7 +481,7 @@ export function PaymentSection({
                       setPlayerUid(e.target.value.replace(/[^\d]/g, ''));
                       setVerifiedNickname(null);
                     }}
-                    placeholder="Enter 5-15 digit UID"
+                    placeholder="Enter 6-12 digit UID"
                     className="flex-1 min-w-0 rounded-xl border border-white/15 bg-[#06090D] px-3.5 py-3 text-sm font-mono-tabular text-[#F8FAFC] focus:border-[#18B982] focus:outline-none"
                   />
                   <select
@@ -563,21 +583,38 @@ export function PaymentSection({
                 >
                   4. Upload Payment Proof Screenshot (Optional, PNG/JPG/WEBP ≤ 2MB)
                 </label>
-                <label
-                  htmlFor="flexy-proof"
-                  className="flex items-center justify-between gap-3 rounded-xl border border-dashed border-white/20 bg-[#06090D] px-4 py-3 text-xs text-[#94A3B8] hover:border-[#18B982]/60 cursor-pointer"
-                >
-                  <span className="inline-flex items-center gap-2 truncate">
-                    <ImagePlus className="h-4 w-4 text-[#22D3EE] shrink-0" />
-                    <span className="truncate">
-                      {proofName || 'Attach Flexy Ooredoo transfer receipt screenshot'}
+                <div className="flex items-center gap-2">
+                  <label
+                    htmlFor="flexy-proof"
+                    className="flex-1 min-w-0 flex items-center justify-between gap-3 rounded-xl border border-dashed border-white/20 bg-[#06090D] px-4 py-3 text-xs text-[#94A3B8] hover:border-[#18B982]/60 cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-2 truncate">
+                      <ImagePlus className="h-4 w-4 text-[#22D3EE] shrink-0" />
+                      <span className="truncate">
+                        {proofName || 'Attach Flexy Ooredoo transfer receipt screenshot'}
+                      </span>
                     </span>
-                  </span>
-                  <span className="text-[#18B982] font-semibold shrink-0">
-                    Choose File
-                  </span>
-                </label>
+                    <span className="text-[#18B982] font-semibold shrink-0">
+                      Choose File
+                    </span>
+                  </label>
+                  {proofName && (
+                    <button
+                      type="button"
+                      aria-label="Remove attached proof"
+                      onClick={() => {
+                        setProofBase64(null);
+                        setProofName(null);
+                        if (proofInputRef.current) proofInputRef.current.value = '';
+                      }}
+                      className="rounded-xl border border-white/15 bg-[#06090D] p-3 text-[#94A3B8] hover:text-red-300 cursor-pointer"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  )}
+                </div>
                 <input
+                  ref={proofInputRef}
                   id="flexy-proof"
                   type="file"
                   accept="image/png,image/jpeg,image/webp"

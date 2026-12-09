@@ -60,7 +60,19 @@ export function AccountCheckerSection({
   const runCheck = async (targetUid: string, targetRegion: ServerRegion) => {
     const cleanUid = targetUid.trim();
     if (!/^\d{6,12}$/.test(cleanUid)) {
-      setError('أدخل معرف Free Fire UID صحيح مكوّن من 6 إلى 12 رقماً.');
+      setError(
+        'أدخل معرف Free Fire UID صحيح (6–12 رقماً) · Enter a valid 6–12 digit Free Fire UID · Entrez un UID Free Fire valide (6 à 12 chiffres).'
+      );
+      return;
+    }
+    const hasCaptcha = Boolean(
+      captcha.turnstileToken ||
+        (captcha.challengeToken && captcha.challengeAnswer?.trim())
+    );
+    if (!hasCaptcha) {
+      setError(
+        'أكمل تحدي التحقق البشري (KRYPTON HUMAN CHECK) أولاً · Complete the human check first · Complétez la vérification humaine d’abord.'
+      );
       return;
     }
     setLoading(true);
@@ -84,11 +96,18 @@ export function AccountCheckerSection({
         error?: string;
       }>(res);
       if (!parsed.ok || !parsed.data?.profile) {
-        setError(
-          parsed.error ||
+        if (res.status === 503) {
+          setError(
             parsed.data?.error ||
-            'تعذّر جلب بيانات الحساب من مزود API.'
-        );
+              'خدمة فحص Free Fire API غير متوفرة حالياً · Free Fire API provider unavailable · Service API Free Fire indisponible.'
+          );
+        } else {
+          setError(
+            parsed.error ||
+              parsed.data?.error ||
+              'تعذّر جلب بيانات الحساب من مزود API · Unable to fetch account data · Impossible de récupérer les données du compte.'
+          );
+        }
       } else {
         const fetchedProfile = parsed.data.profile;
         setProfile(fetchedProfile);
@@ -105,7 +124,9 @@ export function AccountCheckerSection({
         ].slice(0, 4));
       }
     } catch {
-      setError('خطأ في الشبكة أثناء الاتصال بخادم فحص UID.');
+      setError(
+        'خطأ في الشبكة أثناء الاتصال بخادم فحص UID · Network error contacting UID checker · Erreur réseau lors de la vérification UID.'
+      );
     } finally {
       setLoading(false);
       setCaptchaRefresh((n) => n + 1);
@@ -156,11 +177,10 @@ export function AccountCheckerSection({
                 <AlertTriangle className="h-4 w-4 text-amber-300 shrink-0 mt-0.5" />
                 <div className="space-y-1">
                   <div className="font-bold">
-                    مزود فحص Free Fire API الخارجي غير مربوط أو معطل حالياً
+                    مزود فحص Free Fire API غير مربوط حالياً · External Free Fire API Provider Unavailable · Fournisseur API Free Fire non configuré
                   </div>
                   <p className="text-amber-100/85">
-                    لضمان المصداقية الكاملة، لا يعرض النظام أي نتائج تجريبية أو وهمية.
-                    فعّل المزود من لوحة المدير أو أضف <code className="font-mono-tabular">FREE_FIRE_API_URL</code>.
+                    لا يعرض النظام أي نتائج وهمية. اضبط <code className="font-mono-tabular">FREE_FIRE_API_URL</code> على الخادم لتفعيل الفحص المباشر (No mock data is ever fabricated / Aucune donnée fictive).
                   </p>
                 </div>
               </div>
@@ -187,7 +207,7 @@ export function AccountCheckerSection({
                     inputMode="numeric"
                     value={uid}
                     onChange={(e) => setUid(e.target.value.replace(/[^\d]/g, ''))}
-                    placeholder="Enter 5-15 digit UID"
+                    placeholder="Enter 6-12 digit UID"
                     className="w-full rounded-xl border border-white/15 bg-[#06090D] px-4 py-3 text-sm font-mono-tabular text-[#F8FAFC] placeholder:text-[#94A3B8]/50 focus:border-[#18B982] focus:outline-none"
                   />
                 </div>

@@ -1,5 +1,5 @@
 import { AlertCircle, Bot, Loader2, Send, Sparkles, X } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
 
 interface ChatMessage {
@@ -30,12 +30,18 @@ export function KryptonAiChat({
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       role: 'assistant',
       text: 'مرحباً بك في مساعد KRYPTON AI! أسألني بالعربية، الدارجة الجزائرية، الفرنسية أو الإنجليزية حول شحن Free Fire، دفع Flexy Ooredoo، فحص UID، أو متابعة طلباتك.',
     },
   ]);
+
+  useEffect(() => {
+    if (!open) return;
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [open, messages, loading, error]);
 
   const sendMessage = async (text: string) => {
     const trimmed = text.trim();
@@ -108,7 +114,7 @@ export function KryptonAiChat({
       ) : (
         <div
           dir="rtl"
-          className="w-[calc(100vw-2rem)] sm:w-96 rounded-2xl border border-white/15 bg-[#090D12] shadow-2xl overflow-hidden flex flex-col max-h-[78vh]"
+          className="w-[calc(100vw-2rem)] sm:w-96 rounded-2xl border border-white/15 bg-[#090D12] shadow-2xl overflow-hidden flex flex-col max-h-[min(78vh,560px)]"
         >
           <div className="flex items-center justify-between gap-2 border-b border-white/10 bg-[#111820] px-4 py-3">
             <div className="flex items-center gap-2.5">
@@ -139,8 +145,9 @@ export function KryptonAiChat({
               <div className="rounded-xl border border-amber-400/30 bg-amber-500/10 p-3 text-xs text-amber-200 flex items-start gap-2">
                 <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
                 <span>
-                  خدمة KRYPTON AI غير مفعّلة بعد على الخادم. يرجى ضبط إعدادات الذكاء
-                  الاصطناعي على الخادم لتفعيل الردود الفورية.
+                  خدمة KRYPTON AI غير مفعّلة بعد على الخادم (GEMINI_API_KEY غير
+                  مضبوط). أضف مفتاح الذكاء الاصطناعي في إعدادات البيئة على الخادم
+                  لتفعيل الردود الفورية.
                 </span>
               </div>
             )}
@@ -182,6 +189,8 @@ export function KryptonAiChat({
                 {error}
               </div>
             )}
+
+            <div ref={messagesEndRef} />
           </div>
 
           <div className="px-3 pb-2 flex flex-wrap gap-1.5">

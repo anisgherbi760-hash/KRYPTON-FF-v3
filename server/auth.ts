@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import type { NextFunction, Request, Response } from 'express';
-import { getDb, saveDb } from './store.js';
+import { getDb, saveDb } from './store.ts';
 
 export const SINGLE_ADMIN_ID = 'admin-single';
 export const USER_SESSION_COOKIE = 'krypton_session';
@@ -339,9 +339,8 @@ export function isAdminClaimed(): boolean {
 export function verifyAdminPasscode(candidate: string): boolean {
   const envPass = process.env.ADMIN_PASSCODE?.trim();
   if (envPass && envPass.length >= 12) {
-    const a = Buffer.from(candidate);
-    const b = Buffer.from(envPass);
-    if (a.length !== b.length) return false;
+    const a = crypto.createHash('sha256').update(candidate).digest();
+    const b = crypto.createHash('sha256').update(envPass).digest();
     return crypto.timingSafeEqual(a, b);
   }
   if (isProductionRuntime()) {

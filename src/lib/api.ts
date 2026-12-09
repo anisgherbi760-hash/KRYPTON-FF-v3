@@ -32,11 +32,9 @@ export function getApiBaseUrl(): string {
 }
 
 export function getStoredAuthToken(): string | null {
+  if (!isCapacitorNative()) return null;
   try {
-    return (
-      window.sessionStorage.getItem(AUTH_TOKEN_KEY) ||
-      window.localStorage.getItem(AUTH_TOKEN_KEY)
-    );
+    return window.localStorage.getItem(AUTH_TOKEN_KEY);
   } catch {
     return null;
   }
@@ -44,15 +42,12 @@ export function getStoredAuthToken(): string | null {
 
 export function setStoredAuthToken(token: string | null): void {
   try {
-    if (!token) {
+    if (!token || !isCapacitorNative()) {
       window.sessionStorage.removeItem(AUTH_TOKEN_KEY);
       window.localStorage.removeItem(AUTH_TOKEN_KEY);
       return;
     }
-    window.sessionStorage.setItem(AUTH_TOKEN_KEY, token);
-    if (isCapacitorNative()) {
-      window.localStorage.setItem(AUTH_TOKEN_KEY, token);
-    }
+    window.localStorage.setItem(AUTH_TOKEN_KEY, token);
   } catch {
     // ignore storage restrictions
   }

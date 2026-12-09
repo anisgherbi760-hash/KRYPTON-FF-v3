@@ -140,6 +140,12 @@ const challengeLimiter = createRateLimiter({
   keyPrefix: 'krypton-challenge',
 });
 
+const trackLimiter = createRateLimiter({
+  windowMs: 60_000,
+  maxRequests: 40,
+  keyPrefix: 'order-track',
+});
+
 const RegionSchema = z.enum(['ME', 'EU', 'BR', 'IND', 'SG', 'ID', 'TH']);
 
 const CaptchaFieldsSchema = {
@@ -419,7 +425,12 @@ function renderOAuthPopupResultHtml(params: {
     type: params.ok ? 'OAUTH_AUTH_SUCCESS' : 'OAUTH_AUTH_ERROR',
     provider: params.provider,
     error: params.error,
-  }).replace(/</g, '\\u003c');
+  })
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
   return `<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><title>KRYPTON FF OAuth</title></head>
@@ -543,6 +554,15 @@ export async function createApp(
 ): Promise<express.Express> {
   const app = express();
   app.set('trust proxy', 1);
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader(
+      'Permissions-Policy',
+      'camera=(), microphone=(), geolocation=()'
+    );
+    next();
+  });
   app.use(express.json({ limit: '4mb' }));
 
   // Explicit CORS & Trusted Origin headers for /api/*
@@ -794,6 +814,7 @@ export async function createApp(
       if (fromSupa) {
         res.setHeader('Content-Type', fromSupa.contentType);
         res.setHeader('Cache-Control', 'private, max-age=300');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
         res.send(fromSupa.buffer);
         return;
       }
@@ -803,6 +824,7 @@ export async function createApp(
       const proofsDir = getProofsDir();
       const resolved = path.resolve(proofsDir, rawName);
       if (resolved.startsWith(proofsDir + path.sep) && fs.existsSync(resolved)) {
+        res.setHeader('X-Content-Type-Options', 'nosniff');
         res.sendFile(resolved);
         return;
       }
@@ -969,7 +991,7 @@ export async function createApp(
   );
 
   // Track order by code
-  app.get('/api/orders/track/:orderCode', async (req, res) => {
+  app.get('/api/orders/track/:orderCode', trackLimiter, async (req, res) => {
     const rawCode = String(req.params.orderCode ?? '').trim().toUpperCase();
     if (!/^KFF-[A-F0-9]{6}$/.test(rawCode)) {
       res

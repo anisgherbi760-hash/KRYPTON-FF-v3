@@ -49,7 +49,7 @@ function ShapeSvg({
   switch (shape) {
     case 'square':
       return (
-        <svg viewBox="0 0 32 32" className={className} fill="none">
+        <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true" className={className} fill="none">
           <rect
             x="4"
             y="4"
@@ -65,7 +65,7 @@ function ShapeSvg({
       );
     case 'triangle':
       return (
-        <svg viewBox="0 0 32 32" className={className} fill="none">
+        <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true" className={className} fill="none">
           <polygon
             points="16,4 28,27 4,27"
             fill={fillColor}
@@ -78,7 +78,7 @@ function ShapeSvg({
       );
     case 'diamond':
       return (
-        <svg viewBox="0 0 32 32" className={className} fill="none">
+        <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true" className={className} fill="none">
           <polygon
             points="16,3 29,16 16,29 3,16"
             fill={fillColor}
@@ -91,7 +91,7 @@ function ShapeSvg({
       );
     case 'star':
       return (
-        <svg viewBox="0 0 32 32" className={className} fill="none">
+        <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true" className={className} fill="none">
           <polygon
             points="16,2 20.5,11.5 30.5,12.5 23,19.5 25.5,29.5 16,24 6.5,29.5 9,19.5 1.5,12.5 11.5,11.5"
             fill={fillColor}
@@ -105,7 +105,7 @@ function ShapeSvg({
     case 'circle':
     default:
       return (
-        <svg viewBox="0 0 32 32" className={className} fill="none">
+        <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true" className={className} fill="none">
           <circle
             cx="16"
             cy="16"
@@ -134,19 +134,19 @@ function IconGlyph({
 
   switch (icon) {
     case 'gem':
-      return <Gem className={className} style={style} />;
+      return <Gem aria-hidden="true" className={className} style={style} />;
     case 'shield':
-      return <ShieldCheck className={className} style={style} />;
+      return <ShieldCheck aria-hidden="true" className={className} style={style} />;
     case 'flame':
-      return <Flame className={className} style={style} />;
+      return <Flame aria-hidden="true" className={className} style={style} />;
     case 'zap':
-      return <Zap className={className} style={style} />;
+      return <Zap aria-hidden="true" className={className} style={style} />;
     case 'crosshair':
-      return <Crosshair className={className} style={style} />;
+      return <Crosshair aria-hidden="true" className={className} style={style} />;
     case 'crown':
-      return <Crown className={className} style={style} />;
+      return <Crown aria-hidden="true" className={className} style={style} />;
     default:
-      return <HelpCircle className={className} style={style} />;
+      return <HelpCircle aria-hidden="true" className={className} style={style} />;
   }
 }
 
@@ -235,7 +235,7 @@ export function HumanVerificationWidget({
       className="rounded-2xl border border-white/10 bg-[#06090D] p-3.5 sm:p-4 space-y-3.5 transition-all shadow-inner hover:border-white/20"
     >
       {/* Header bar: Brand, Status, Language Switcher, Refresh */}
-      <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5">
         <div className="flex items-center gap-2">
           <div
             className={`flex h-7 w-7 items-center justify-center rounded-lg border transition-colors ${
@@ -325,7 +325,7 @@ export function HumanVerificationWidget({
             onClick={() => void loadChallenge()}
             className="rounded-lg bg-[#18B982] px-3 py-1 text-xs font-bold text-[#06090D] cursor-pointer"
           >
-            {lang === 'ar' ? 'إعادة المحاولة' : 'Retry'}
+            {lang === 'ar' ? 'إعادة المحاولة' : lang === 'fr' ? 'Réessayer' : 'Retry'}
           </button>
         </div>
       ) : challenge ? (
@@ -386,15 +386,21 @@ export function HumanVerificationWidget({
           )}
 
           {/* Interactive Options Grid */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-2.5">
-            {challenge.options.map((opt) => {
+          <div
+            role="group"
+            aria-label={getInstruction()}
+            className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-2.5"
+          >
+            {challenge.options.map((opt, idx) => {
               const isSelected = selectedOptionId === opt.id;
               return (
                 <button
                   key={opt.id}
                   type="button"
+                  aria-pressed={isSelected}
+                  aria-label={opt.label || `Option ${idx + 1}`}
                   onClick={() => handleSelectOption(opt)}
-                  className={`group relative flex flex-col items-center justify-center gap-2 rounded-xl border p-3 text-center transition-all cursor-pointer select-none ${
+                  className={`group relative flex flex-col items-center justify-center gap-2 rounded-xl border p-3 text-center transition-all cursor-pointer select-none min-h-[60px] ${
                     isSelected
                       ? 'border-[#18B982] bg-[#18B982]/15 ring-2 ring-[#18B982]/30 shadow-lg shadow-[#18B982]/10'
                       : 'border-white/10 bg-[#111820] hover:border-white/25 hover:bg-[#16202b]'

@@ -1,5 +1,5 @@
-import { X } from 'lucide-react';
-import { useState } from 'react';
+import { ImageOff, Loader2, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
 
 interface GalleryItem {
   id: string;
@@ -7,7 +7,10 @@ interface GalleryItem {
   category: 'banners' | 'characters';
   src: string;
   subtitle: string;
+  alt: string;
 }
+
+const GALLERY_FALLBACK_SRC = '/assets/freefire/ff_hero_bg.jpg';
 
 const GALLERY_ITEMS: GalleryItem[] = [
   {
@@ -16,6 +19,7 @@ const GALLERY_ITEMS: GalleryItem[] = [
     category: 'banners',
     src: '/assets/freefire/ff_hero_bg.jpg',
     subtitle: 'Official Battle Royale Arena Panorama',
+    alt: 'Garena Free Fire tactical battle royale arena key art banner',
   },
   {
     id: 'ff-event-1',
@@ -23,6 +27,7 @@ const GALLERY_ITEMS: GalleryItem[] = [
     category: 'banners',
     src: '/assets/freefire/ff_event_1.jpg',
     subtitle: 'Official Seasonal Drop-Zone Key Visual',
+    alt: 'Free Fire World Series championship seasonal drop-zone visual',
   },
   {
     id: 'ff-esports',
@@ -30,6 +35,7 @@ const GALLERY_ITEMS: GalleryItem[] = [
     category: 'banners',
     src: '/assets/freefire/ff_esports_bg.jpg',
     subtitle: 'Official Global Tournament Backdrop',
+    alt: 'Free Fire global esports tournament main stage arena backdrop',
   },
   {
     id: 'ff-event-3',
@@ -37,6 +43,7 @@ const GALLERY_ITEMS: GalleryItem[] = [
     category: 'banners',
     src: '/assets/freefire/ff_event_3.jpg',
     subtitle: 'Official Promotional Artwork',
+    alt: 'Free Fire Booyah Day battlegrounds promotional banner artwork',
   },
   {
     id: 'ff-event-4',
@@ -44,6 +51,7 @@ const GALLERY_ITEMS: GalleryItem[] = [
     category: 'banners',
     src: '/assets/freefire/ff_event_4.jpg',
     subtitle: 'Official Free Fire Wallpaper',
+    alt: 'Free Fire tactical squad assault official high-resolution wallpaper',
   },
   {
     id: 'ff-promo-2025',
@@ -51,6 +59,7 @@ const GALLERY_ITEMS: GalleryItem[] = [
     category: 'banners',
     src: '/assets/freefire/ff_promo_2025.jpg',
     subtitle: 'Official Campaign Artwork',
+    alt: 'Free Fire Reloaded official seasonal campaign showcase banner',
   },
   {
     id: 'ff-char-1',
@@ -58,6 +67,7 @@ const GALLERY_ITEMS: GalleryItem[] = [
     category: 'characters',
     src: '/assets/freefire/ff_char_1.png',
     subtitle: 'Official Character Render',
+    alt: 'Official Free Fire Operative I tactical character render',
   },
   {
     id: 'ff-char-2',
@@ -65,6 +75,7 @@ const GALLERY_ITEMS: GalleryItem[] = [
     category: 'characters',
     src: '/assets/freefire/ff_char_2.png',
     subtitle: 'Official Character Render',
+    alt: 'Official Free Fire Operative II character portrait render',
   },
   {
     id: 'ff-char-3',
@@ -72,6 +83,7 @@ const GALLERY_ITEMS: GalleryItem[] = [
     category: 'characters',
     src: '/assets/freefire/ff_char_3.png',
     subtitle: 'Official Character Render',
+    alt: 'Official Free Fire Operative III character portrait render',
   },
   {
     id: 'ff-char-4',
@@ -79,17 +91,48 @@ const GALLERY_ITEMS: GalleryItem[] = [
     category: 'characters',
     src: '/assets/freefire/ff_char_4.png',
     subtitle: 'Official Character Render',
+    alt: 'Official Free Fire Operative IV character portrait render',
   },
 ];
 
 export function FreeFireGallerySection() {
   const [filter, setFilter] = useState<'all' | 'banners' | 'characters'>('all');
   const [lightboxItem, setLightboxItem] = useState<GalleryItem | null>(null);
+  const [loadedMap, setLoadedMap] = useState<Record<string, boolean>>({});
+  const [fallbackMap, setFallbackMap] = useState<Record<string, boolean>>({});
+  const [unavailableMap, setUnavailableMap] = useState<Record<string, boolean>>({});
+  const [lightboxLoaded, setLightboxLoaded] = useState(false);
+  const [lightboxFallback, setLightboxFallback] = useState(false);
+  const [lightboxUnavailable, setLightboxUnavailable] = useState(false);
+
+  useEffect(() => {
+    if (!lightboxItem) return;
+    setLightboxLoaded(false);
+    setLightboxFallback(Boolean(fallbackMap[lightboxItem.id]));
+    setLightboxUnavailable(Boolean(unavailableMap[lightboxItem.id]));
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setLightboxItem(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [lightboxItem, fallbackMap, unavailableMap]);
 
   const visibleItems = GALLERY_ITEMS.filter((item) => {
     if (filter === 'all') return true;
     return item.category === filter;
   });
+
+  const handleCardImageError = (item: GalleryItem) => {
+    if (!fallbackMap[item.id] && item.src !== GALLERY_FALLBACK_SRC) {
+      setFallbackMap((prev) => ({ ...prev, [item.id]: true }));
+      return;
+    }
+    setUnavailableMap((prev) => ({ ...prev, [item.id]: true }));
+    setLoadedMap((prev) => ({ ...prev, [item.id]: true }));
+  };
 
   return (
     <section id="gallery" className="relative z-10 py-14 sm:py-20">
@@ -129,50 +172,76 @@ export function FreeFireGallerySection() {
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-          {visibleItems.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setLightboxItem(item)}
-              className="group relative rounded-2xl overflow-hidden border border-white/10 bg-[#111820] text-left cursor-pointer hover:border-[#18B982]/60 transition-colors"
-            >
-              <div
-                className={`relative w-full overflow-hidden bg-[#06090D] ${
-                  item.category === 'characters'
-                    ? 'aspect-[4/3] flex items-center justify-center p-4'
-                    : 'aspect-video'
-                }`}
+          {visibleItems.map((item) => {
+            const isLoaded = Boolean(loadedMap[item.id]);
+            const isUnavailable = Boolean(unavailableMap[item.id]);
+            const activeSrc = fallbackMap[item.id] ? GALLERY_FALLBACK_SRC : item.src;
+
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setLightboxItem(item)}
+                className="group relative rounded-2xl overflow-hidden border border-white/10 bg-[#111820] text-left cursor-pointer hover:border-[#18B982]/60 transition-colors"
               >
-                {item.category === 'characters' && (
-                  <img
-                    src="/assets/freefire/ff_chars_bg.jpg"
-                    alt=""
-                    aria-hidden="true"
-                    className="absolute inset-0 h-full w-full object-cover opacity-35"
-                  />
-                )}
-                <img
-                  src={item.src}
-                  alt={item.title}
-                  referrerPolicy="no-referrer"
-                  className={
+                <div
+                  className={`relative w-full overflow-hidden bg-[#06090D] ${
                     item.category === 'characters'
-                      ? 'relative z-10 h-full w-auto object-contain transition-transform duration-200 group-hover:scale-105'
-                      : 'h-full w-full object-cover transition-transform duration-200 group-hover:scale-105'
-                  }
-                />
-                <div className="absolute inset-0 z-10 bg-gradient-to-t from-[#06090D] via-transparent to-transparent" />
-              </div>
-              <div className="p-4">
-                <div className="text-[11px] text-[#22D3EE]">
-                  {item.subtitle}
+                      ? 'aspect-[4/3] flex items-center justify-center p-4'
+                      : 'aspect-video'
+                  }`}
+                >
+                  {item.category === 'characters' && (
+                    <img
+                      src="/assets/freefire/ff_chars_bg.jpg"
+                      alt=""
+                      aria-hidden="true"
+                      className="absolute inset-0 h-full w-full object-cover opacity-35"
+                    />
+                  )}
+                  {!isLoaded && !isUnavailable && (
+                    <div
+                      aria-hidden="true"
+                      className="absolute inset-0 z-20 flex items-center justify-center bg-[#06090D]/70"
+                    >
+                      <Loader2 className="h-5 w-5 animate-spin text-[#18B982]" />
+                    </div>
+                  )}
+                  {isUnavailable ? (
+                    <div className="relative z-10 flex flex-col items-center justify-center gap-2 p-4 text-center text-xs text-[#94A3B8]">
+                      <ImageOff className="h-5 w-5 text-amber-300" />
+                      <span>Image unavailable</span>
+                    </div>
+                  ) : (
+                    <img
+                      src={activeSrc}
+                      alt={item.alt}
+                      loading="lazy"
+                      referrerPolicy="no-referrer"
+                      onLoad={() =>
+                        setLoadedMap((prev) => ({ ...prev, [item.id]: true }))
+                      }
+                      onError={() => handleCardImageError(item)}
+                      className={
+                        item.category === 'characters'
+                          ? 'relative z-10 h-full w-auto object-contain transition-transform duration-200 group-hover:scale-105'
+                          : 'h-full w-full object-cover transition-transform duration-200 group-hover:scale-105'
+                      }
+                    />
+                  )}
+                  <div className="pointer-events-none absolute inset-0 z-10 bg-gradient-to-t from-[#06090D] via-transparent to-transparent" />
                 </div>
-                <div className="mt-1 font-display text-sm font-bold text-[#F8FAFC]">
-                  {item.title}
+                <div className="p-4">
+                  <div className="text-[11px] text-[#22D3EE]">
+                    {item.subtitle}
+                  </div>
+                  <div className="mt-1 font-display text-sm font-bold text-[#F8FAFC]">
+                    {item.title}
+                  </div>
                 </div>
-              </div>
-            </button>
-          ))}
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -206,13 +275,42 @@ export function FreeFireGallerySection() {
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="bg-[#06090D] flex items-center justify-center p-4 max-h-[75vh]">
-              <img
-                src={lightboxItem.src}
-                alt={lightboxItem.title}
-                referrerPolicy="no-referrer"
-                className="max-h-[68vh] w-auto object-contain rounded-lg"
-              />
+            <div className="relative bg-[#06090D] flex items-center justify-center p-4 min-h-[240px] max-h-[75vh]">
+              {!lightboxLoaded && !lightboxUnavailable && (
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 flex items-center justify-center"
+                >
+                  <Loader2 className="h-6 w-6 animate-spin text-[#18B982]" />
+                </div>
+              )}
+              {lightboxUnavailable ? (
+                <div className="flex flex-col items-center gap-2 py-8 text-xs text-[#94A3B8]">
+                  <ImageOff className="h-6 w-6 text-amber-300" />
+                  <span>Failed to load gallery media asset.</span>
+                </div>
+              ) : (
+                <img
+                  src={
+                    lightboxFallback ? GALLERY_FALLBACK_SRC : lightboxItem.src
+                  }
+                  alt={lightboxItem.alt}
+                  referrerPolicy="no-referrer"
+                  onLoad={() => setLightboxLoaded(true)}
+                  onError={() => {
+                    if (
+                      !lightboxFallback &&
+                      lightboxItem.src !== GALLERY_FALLBACK_SRC
+                    ) {
+                      setLightboxFallback(true);
+                    } else {
+                      setLightboxUnavailable(true);
+                      setLightboxLoaded(true);
+                    }
+                  }}
+                  className="max-h-[68vh] w-auto object-contain rounded-lg"
+                />
+              )}
             </div>
           </div>
         </div>

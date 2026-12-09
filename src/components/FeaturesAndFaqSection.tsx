@@ -15,22 +15,90 @@ interface FeaturesAndFaqSectionProps {
   showMainFeatures?: boolean;
 }
 
-const FAQS = [
+type FaqLang = 'en' | 'ar' | 'fr';
+
+interface LocalizedFaqItem {
+  q: Record<FaqLang, string>;
+  a: Record<FaqLang, string>;
+}
+
+const FAQ_UI_COPY: Record<
+  FaqLang,
   {
-    q: 'Do I ever need to enter my Free Fire password or OTP?',
-    a: 'No. KRYPTON FF never asks for your Free Fire password, Facebook/Google game login, or OTP. Only your public Free Fire Player UID (8 to 12 digits) is used.',
+    eyebrow: string;
+    heading: string;
+    supportPrompt: string;
+    ctaLabel: string;
+  }
+> = {
+  en: {
+    eyebrow: 'FAQ & SUPPORT DESK',
+    heading: 'Answers & Complaints',
+    supportPrompt: 'Need Admin support?',
+    ctaLabel: 'Open Complaints Center',
+  },
+  ar: {
+    eyebrow: 'الأسئلة الشائعة والدعم',
+    heading: 'الإجابات والشكاوى',
+    supportPrompt: 'هل تحتاج لدعم الإدارة؟',
+    ctaLabel: 'فتح مركز الشكاوى',
+  },
+  fr: {
+    eyebrow: 'FAQ & ASSISTANCE',
+    heading: 'Réponses & Réclamations',
+    supportPrompt: "Besoin d'aide admin ?",
+    ctaLabel: 'Ouvrir les réclamations',
+  },
+};
+
+const FAQS: LocalizedFaqItem[] = [
+  {
+    q: {
+      en: 'Do I ever need to enter my Free Fire password or OTP?',
+      ar: 'هل أحتاج يوماً لإدخال كلمة مرور حساب Free Fire أو رمز OTP؟',
+      fr: 'Dois-je saisir mon mot de passe Free Fire ou un code OTP ?',
+    },
+    a: {
+      en: 'No. KRYPTON FF never asks for your Free Fire password, Facebook/Google game login, or OTP. Only your public Free Fire Player UID (6 to 12 digits) is used.',
+      ar: 'لا أبداً. منصة KRYPTON FF لا تطلب كلمة مرور Free Fire أو حساب فيسبوك/جوجل للعبة أو رمز OTP. نستخدم فقط معرف اللاعب العام UID (من 6 إلى 12 رقماً).',
+      fr: 'Non. KRYPTON FF ne demande jamais votre mot de passe Free Fire, connexion Facebook/Google du jeu ou code OTP. Seul votre UID public Free Fire (6 à 12 chiffres) est utilisé.',
+    },
   },
   {
-    q: 'How does Flexy Ooredoo payment work?',
-    a: 'Select your Free Fire Diamond pack (starting at 100 Diamonds for 270 DZD), transfer the exact DZD amount via Flexy Ooredoo to our merchant number, and submit your transaction reference or receipt screenshot. Our admin manually verifies every payment before approving and delivering diamonds.',
+    q: {
+      en: 'How does Flexy Ooredoo payment work?',
+      ar: 'كيف تعمل طريقة الدفع عبر Flexy Ooredoo؟',
+      fr: 'Comment fonctionne le paiement via Flexy Ooredoo ?',
+    },
+    a: {
+      en: 'Select your Free Fire Diamond pack (starting at 100 Diamonds for 270 DZD), transfer the exact DZD amount via Flexy Ooredoo to our merchant number, and submit your transaction reference or receipt screenshot. Our admin manually verifies every payment before approving and delivering diamonds.',
+      ar: 'اختر باقة جواهر Free Fire (ابتداءً من 100 جوهرة بسعر 270 DZD)، ثم حوّل المبلغ الدقيق عبر Flexy Ooredoo إلى رقم التاجر الرسمي، وأرسل مرجع التحويل أو لقطة الإثبات. يقوم المدير بمراجعة كل طلب يدوياً قبل التأكيد وشحن الجواهر.',
+      fr: 'Sélectionnez votre pack de diamants Free Fire (à partir de 100 Diamants pour 270 DZD), transférez le montant exact en DZD via Flexy Ooredoo vers notre ligne officielle, puis envoyez votre référence ou capture de preuve. Notre administrateur vérifie chaque transfert manuellement avant validation.',
+    },
   },
   {
-    q: 'How do complaints, AI auto-replies, and notifications work?',
-    a: 'Registered players can submit a complaint from the Complaints section. Your complaint is saved to the database with a CMP-XXXXXX tracking code and receives an immediate KRYPTON AI receipt message while waiting for the Admin to review and reply directly with a notification to your account.',
+    q: {
+      en: 'How do complaints, AI auto-replies, and notifications work?',
+      ar: 'كيف تعمل الشكاوى والردود الآلية والإشعارات؟',
+      fr: 'Comment fonctionnent les réclamations, réponses IA et notifications ?',
+    },
+    a: {
+      en: 'Registered players can submit a complaint from the Complaints section. Your complaint is saved to the database with a CMP-XXXXXX tracking code and receives an immediate KRYPTON AI receipt message while waiting for the Admin to review and reply directly with a notification to your account.',
+      ar: 'يمكن للاعبين المسجلين إرسال شكوى من قسم الشكاوى. يتم حفظ الشكوى في قاعدة البيانات برقم متابعة CMP-XXXXXX مع رد استلام فوري من KRYPTON AI، وعندما يرد المدير يصلك إشعار مباشر داخل حسابك.',
+      fr: 'Les joueurs connectés peuvent déposer une réclamation depuis la section Réclamations. Elle est enregistrée avec un code CMP-XXXXXX et reçoit un accusé instantané de KRYPTON AI en attendant la réponse de l’administrateur accompagnée d’une notification sur votre compte.',
+    },
   },
   {
-    q: 'Can I compile KRYPTON FF into an Android APK?',
-    a: 'Yes. The repository includes Capacitor Android configuration, Gradle sync scripts, and build instructions in README.md so you can compile an installable Android APK using Android Studio.',
+    q: {
+      en: 'Can I compile KRYPTON FF into an Android APK?',
+      ar: 'هل يمكنني بناء تطبيق KRYPTON FF بصيغة Android APK؟',
+      fr: 'Puis-je compiler KRYPTON FF en application Android APK ?',
+    },
+    a: {
+      en: 'Yes. The repository includes Capacitor Android configuration, Gradle sync scripts, and build instructions in README.md so you can compile an installable Android APK using Android Studio.',
+      ar: 'نعم. يتضمن المشروع إعدادات Capacitor Android وسكربتات Gradle وتعليمات البناء في README.md لإنشاء ملف Android APK قابل للتثبيت عبر Android Studio.',
+      fr: 'Oui. Le projet inclut la configuration Capacitor Android, les scripts Gradle et les instructions dans README.md pour compiler un APK installable via Android Studio.',
+    },
   },
 ];
 
@@ -41,6 +109,8 @@ export function FeaturesAndFaqSection({
 }: FeaturesAndFaqSectionProps) {
   const [squadImgError, setSquadImgError] = useState(false);
   const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
+  const [faqLang, setFaqLang] = useState<FaqLang>('en');
+  const faqCopy = FAQ_UI_COPY[faqLang];
 
   return (
     <>
@@ -62,7 +132,7 @@ export function FeaturesAndFaqSection({
                     ) : (
                       <div className="h-full w-full bg-[#111820] min-h-[240px]" />
                     )}
-                    <div className="absolute inset-0 bg-gradient-to-r from-transparent via-transparent to-[#090D12]/90 hidden lg:block" />
+                    <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-transparent via-transparent to-[#090D12]/90 hidden lg:block" />
                   </div>
 
                   <div className="lg:col-span-5 p-6 sm:p-10 flex flex-col justify-center gap-4 bg-[#090D12]/95">
@@ -150,41 +220,90 @@ export function FeaturesAndFaqSection({
                   </div>
                 </div>
 
-                <div className="lg:col-span-5 rounded-2xl krypton-surface-elevated p-6 sm:p-8 space-y-5">
-                  <div>
-                    <p className="text-xs font-semibold tracking-wider text-[#22D3EE]">
-                      FAQ & SUPPORT DESK
-                    </p>
-                    <h3 className="mt-1 font-display text-2xl font-bold text-[#F8FAFC]">
-                      Answers & Complaints
-                    </h3>
+                <div
+                  dir={faqLang === 'ar' ? 'rtl' : 'ltr'}
+                  className="lg:col-span-5 rounded-2xl krypton-surface-elevated p-6 sm:p-8 space-y-5"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <p className="text-xs font-semibold tracking-wider text-[#22D3EE]">
+                        {faqCopy.eyebrow}
+                      </p>
+                      <h3 className="mt-1 font-display text-2xl font-bold text-[#F8FAFC]">
+                        {faqCopy.heading}
+                      </h3>
+                    </div>
+
+                    <div
+                      role="group"
+                      aria-label="FAQ Language"
+                      className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#06090D] p-1"
+                    >
+                      {(['ar', 'en', 'fr'] as const).map((langOpt) => (
+                        <button
+                          key={langOpt}
+                          type="button"
+                          onClick={() => setFaqLang(langOpt)}
+                          aria-pressed={faqLang === langOpt}
+                          className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase transition-colors cursor-pointer ${
+                            faqLang === langOpt
+                              ? 'bg-[#18B982] text-[#06090D]'
+                              : 'text-[#94A3B8] hover:text-[#F8FAFC]'
+                          }`}
+                        >
+                          {langOpt}
+                        </button>
+                      ))}
+                    </div>
                   </div>
 
                   <div className="space-y-2.5">
                     {FAQS.map((item, idx) => {
                       const isOpen = openFaqIdx === idx;
+                      const buttonId = `krypton-faq-trigger-${idx}`;
+                      const panelId = `krypton-faq-panel-${idx}`;
                       return (
                         <div
-                          key={item.q}
+                          key={idx}
                           className="rounded-xl border border-white/10 bg-[#06090D] overflow-hidden"
                         >
                           <button
+                            id={buttonId}
                             type="button"
-                            onClick={() => setOpenFaqIdx(isOpen ? null : idx)}
-                            className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left text-xs font-semibold text-[#F8FAFC] hover:text-[#18B982] cursor-pointer"
+                            aria-expanded={isOpen}
+                            aria-controls={panelId}
+                            onClick={() =>
+                              setOpenFaqIdx((prev) => (prev === idx ? null : idx))
+                            }
+                            className={`w-full px-4 py-3 flex items-center justify-between gap-3 text-xs font-semibold text-[#F8FAFC] hover:text-[#18B982] cursor-pointer ${
+                              faqLang === 'ar' ? 'text-right' : 'text-left'
+                            }`}
                           >
-                            <span>{item.q}</span>
+                            <span>{item.q[faqLang]}</span>
                             <ChevronDown
-                              className={`h-4 w-4 shrink-0 text-[#94A3B8] transition-transform ${
+                              aria-hidden="true"
+                              className={`h-4 w-4 shrink-0 text-[#94A3B8] transition-transform duration-200 ${
                                 isOpen ? 'rotate-180 text-[#18B982]' : ''
                               }`}
                             />
                           </button>
-                          {isOpen && (
-                            <div className="px-4 pb-3 text-xs leading-relaxed text-[#94A3B8] border-t border-white/10 pt-2.5">
-                              {item.a}
+                          <div
+                            id={panelId}
+                            role="region"
+                            aria-labelledby={buttonId}
+                            aria-hidden={!isOpen}
+                            className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
+                              isOpen
+                                ? 'grid-rows-[1fr] opacity-100'
+                                : 'grid-rows-[0fr] opacity-0'
+                            }`}
+                          >
+                            <div className="overflow-hidden">
+                              <div className="px-4 pb-3 text-xs leading-relaxed text-[#94A3B8] border-t border-white/10 pt-2.5">
+                                {item.a[faqLang]}
+                              </div>
                             </div>
-                          )}
+                          </div>
                         </div>
                       );
                     })}
@@ -193,7 +312,7 @@ export function FeaturesAndFaqSection({
                   <div className="pt-2 flex flex-wrap items-center justify-between gap-3 border-t border-white/10">
                     <span className="inline-flex items-center gap-2 text-xs text-[#94A3B8]">
                       <ShieldCheck className="h-4 w-4 text-[#18B982]" />
-                      <span>Need Admin support?</span>
+                      <span>{faqCopy.supportPrompt}</span>
                     </span>
                     <button
                       type="button"
@@ -201,7 +320,7 @@ export function FeaturesAndFaqSection({
                       className="inline-flex items-center gap-2 rounded-xl bg-[#18B982] px-4 py-2 text-xs font-bold text-[#06090D] hover:bg-[#1fd195] cursor-pointer"
                     >
                       <MessageSquare className="h-3.5 w-3.5" />
-                      <span>Open Complaints Center</span>
+                      <span>{faqCopy.ctaLabel}</span>
                       <ArrowRight className="h-3.5 w-3.5" />
                     </button>
                   </div>

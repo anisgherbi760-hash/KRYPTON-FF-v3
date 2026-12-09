@@ -33,7 +33,8 @@ export async function lookupFreeFireAccount(
     return {
       ok: false,
       status: 503,
-      error: 'خدمة الفحص غير مفعّلة حاليًا',
+      error:
+        'خدمة فحص Free Fire غير مفعّلة حاليًا على الخادم · Free Fire UID API provider is currently unavailable or not configured · Le service de vérification UID Free Fire est actuellement indisponible.',
     };
   }
   const cfg = getEnvProviderConfig();
@@ -49,7 +50,8 @@ export async function fetchActiveProviderImage(params: {
     return {
       ok: false as const,
       status: 503,
-      error: 'خدمة الفحص غير مفعّلة حاليًا',
+      error:
+        'خدمة صور Free Fire غير مفعّلة حاليًا · Free Fire image provider is not configured · Service image Free Fire non configuré.',
     };
   }
   const cfg = getEnvProviderConfig();
@@ -61,7 +63,8 @@ export async function testActiveProviderConnection() {
     return {
       ok: false,
       status: 'error' as const,
-      message: 'خدمة الفحص غير مفعّلة حاليًا. اضبط متغير البيئة FREE_FIRE_API_URL.',
+      message:
+        'خدمة الفحص غير مفعّلة حاليًا. اضبط متغير البيئة FREE_FIRE_API_URL · Configure FREE_FIRE_API_URL on the server.',
       capabilities: [],
       latencyMs: 0,
     };

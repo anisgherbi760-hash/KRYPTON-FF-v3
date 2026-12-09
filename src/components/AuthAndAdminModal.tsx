@@ -12,7 +12,7 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiUrl, getApiBaseUrl, readJsonSafe } from '../lib/api.ts';
 import type {
   AdminOverviewData,
@@ -114,6 +114,20 @@ export function AuthAndAdminModal({
     null
   );
   const [previewProofSrc, setPreviewProofSrc] = useState<string | null>(null);
+  const proofObjectUrlRef = useRef<string | null>(null);
+
+  const revokeActiveProofUrl = useCallback(() => {
+    if (proofObjectUrlRef.current) {
+      URL.revokeObjectURL(proofObjectUrlRef.current);
+      proofObjectUrlRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      revokeActiveProofUrl();
+    };
+  }, [revokeActiveProofUrl]);
 
   // Admin support & AI controls
   const [adminReplyMap, setAdminReplyMap] = useState<Record<string, string>>({});
@@ -187,9 +201,9 @@ export function AuthAndAdminModal({
             credentials: 'include',
           });
           if (meRes.ok) {
-            const meData = (await meRes.json()) as { user?: AuthUser };
-            if (meData.user) {
-              onAuthSuccess(meData.user, null);
+            const meParsed = await readJsonSafe<{ user?: AuthUser }>(meRes);
+            if (meParsed.ok && meParsed.data?.user) {
+              onAuthSuccess(meParsed.data.user, null);
               setTab('account');
               setNotice('تم تسجيل الدخول وحفظ الجلسة بنجاح.');
             }
@@ -217,8 +231,10 @@ export function AuthAndAdminModal({
           headers,
         });
         if (res.ok) {
-          const data = (await res.json()) as { orders: TopUpOrder[] };
-          setMyOrders(data.orders || []);
+          const parsed = await readJsonSafe<{ orders?: TopUpOrder[] }>(res);
+          if (parsed.ok && parsed.data) {
+            setMyOrders(parsed.data.orders || []);
+          }
         }
       } catch {
         // ignore transient error
@@ -298,8 +314,10 @@ export function AuthAndAdminModal({
           fetch(apiUrl('/api/admin/session'), { credentials: 'include' }),
         ]);
         if (bootRes.ok) {
-          const boot = (await bootRes.json()) as { claimed: boolean };
-          setAdminClaimed(boot.claimed);
+          const bootParsed = await readJsonSafe<{ claimed?: boolean }>(bootRes);
+          if (bootParsed.ok && typeof bootParsed.data?.claimed === 'boolean') {
+            setAdminClaimed(bootParsed.data.claimed);
+          }
         }
         if (sessRes.ok) {
           setAdminAuthenticated(true);
@@ -355,8 +373,18 @@ export function AuthAndAdminModal({
     }
   };
 
+  const hasCompletedHumanCheck = () =>
+    Boolean(
+      captcha.turnstileToken ||
+        (captcha.challengeToken && captcha.challengeAnswer?.trim())
+    );
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!hasCompletedHumanCheck()) {
+      setError('يرجى إكمال التحقق البشري KRYPTON HUMAN CHECK قبل تسجيل الدخول.');
+      return;
+    }
     setLoading(true);
     setError(null);
     setNotice(null);
@@ -401,6 +429,10 @@ export function AuthAndAdminModal({
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!hasCompletedHumanCheck()) {
+      setError('يرجى إكمال التحقق البشري KRYPTON HUMAN CHECK قبل إنشاء الحساب.');
+      return;
+    }
     setLoading(true);
     setError(null);
     setNotice(null);
@@ -523,6 +555,10 @@ export function AuthAndAdminModal({
 
   const handleForgotRequest = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!hasCompletedHumanCheck()) {
+      setError('يرجى إكمال التحقق البشري KRYPTON HUMAN CHECK قبل طلب الاستعادة.');
+      return;
+    }
     setLoading(true);
     setError(null);
     setNotice(null);
@@ -764,6 +800,7 @@ export function AuthAndAdminModal({
   const handleInspectProof = async (proofUrl: string) => {
     if (!adminAuthenticated) return;
     if (proofUrl.startsWith('http')) {
+      revokeActiveProofUrl();
       setPreviewProofSrc(proofUrl);
       return;
     }
@@ -776,7 +813,10 @@ export function AuthAndAdminModal({
       });
       if (res.ok) {
         const blob = await res.blob();
-        setPreviewProofSrc(URL.createObjectURL(blob));
+        revokeActiveProofUrl();
+        const objectUrl = URL.createObjectURL(blob);
+        proofObjectUrlRef.current = objectUrl;
+        setPreviewProofSrc(objectUrl);
       }
     } catch {
       // ignore
@@ -962,8 +1002,8 @@ export function AuthAndAdminModal({
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
           )}
           <span>Google OAuth</span>
-          {!publicConfig?.googleOAuthConfigured && (
-            <span className="text-[10px] text-[#94A3B8]">(Setup)</span>
+          {publicConfig !== null && !publicConfig.googleOAuthConfigured && (
+            <span className="text-[10px] text-[#94A3B8]">(Not configured)</span>
           )}
         </button>
 
@@ -977,8 +1017,8 @@ export function AuthAndAdminModal({
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
           )}
           <span>TikTok OAuth</span>
-          {!publicConfig?.tiktokOAuthConfigured && (
-            <span className="text-[10px] text-[#94A3B8]">(Setup)</span>
+          {publicConfig !== null && !publicConfig.tiktokOAuthConfigured && (
+            <span className="text-[10px] text-[#94A3B8]">(Not configured)</span>
           )}
         </button>
       </div>
@@ -1175,7 +1215,7 @@ export function AuthAndAdminModal({
                   Create Player Account
                 </h3>
                 <p className="text-xs text-[#94A3B8] mt-1">
-                  Protected by server-side CAPTCHA and email verification.
+                  Protected by KRYPTON HUMAN CHECK and email verification.
                 </p>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1526,7 +1566,7 @@ export function AuthAndAdminModal({
                   <p className="text-xs text-[#94A3B8] mt-1">
                     {adminClaimed
                       ? 'Restricted strictly to the single platform administrator. Verify Flexy Ooredoo payments, manage complaints, and control AI settings.'
-                      : 'Claim the single administrator passcode (min 6 chars). Additional admin accounts are blocked by the server.'}
+                      : 'Claim the single administrator passcode (min 12 chars). Additional admin accounts are blocked by the server.'}
                   </p>
                 </div>
               </div>
@@ -1538,7 +1578,7 @@ export function AuthAndAdminModal({
                 <input
                   type="password"
                   required
-                  minLength={6}
+                  minLength={12}
                   value={adminPasscode}
                   onChange={(e) => setAdminPasscode(e.target.value)}
                   placeholder="Enter admin passcode"
@@ -1705,7 +1745,10 @@ export function AuthAndAdminModal({
                         <span>Payment Proof Preview</span>
                         <button
                           type="button"
-                          onClick={() => setPreviewProofSrc(null)}
+                          onClick={() => {
+                            revokeActiveProofUrl();
+                            setPreviewProofSrc(null);
+                          }}
                           className="text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
                         >
                           Close

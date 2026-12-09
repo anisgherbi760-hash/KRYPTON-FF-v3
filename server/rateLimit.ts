@@ -1,5 +1,5 @@
 import type { NextFunction, Request, Response } from 'express';
-import { getSupabaseAdmin, isSupabaseConfigured } from './supabase.js';
+import { getSupabaseAdmin, isSupabaseConfigured } from './supabase.ts';
 
 interface Bucket {
   count: number;
