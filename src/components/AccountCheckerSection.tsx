@@ -65,13 +65,10 @@ export function AccountCheckerSection({
       );
       return;
     }
-    const hasCaptcha = Boolean(
-      captcha.turnstileToken ||
-        (captcha.challengeToken && captcha.challengeAnswer?.trim())
-    );
+    const hasCaptcha = Boolean(captcha.challengeProof);
     if (!hasCaptcha) {
       setError(
-        'أكمل تحدي التحقق البشري (KRYPTON HUMAN CHECK) أولاً · Complete the human check first · Complétez la vérification humaine d’abord.'
+        'أكمل تحدي التحقق البشري (KRYPTON HUMAN CHECK) واضغط «تحقق الآن» أولاً · Complete the human check and click Verify first · Complétez la vérification humaine et cliquez sur Vérifier d’abord.'
       );
       return;
     }
@@ -84,6 +81,7 @@ export function AccountCheckerSection({
     try {
       const res = await fetch(apiUrl('/api/freefire/check-account'), {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           uid: cleanUid,

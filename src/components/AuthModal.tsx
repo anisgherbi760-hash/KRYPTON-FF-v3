@@ -336,6 +336,10 @@ export function AuthModal({
     e.preventDefault();
     setError(null);
     setNotice(null);
+    if (requireLoginCaptcha && !captcha.challengeProof) {
+      setError('يرجى إكمال التحقق البشري والضغط على «تحقق الآن» أولاً.');
+      return;
+    }
     setLoading(true);
     try {
       const res = await fetch(apiUrl('/api/auth/login'), {
@@ -391,6 +395,10 @@ export function AuthModal({
     }
     if (!acceptTerms) {
       setError(c.termsRequired);
+      return;
+    }
+    if (requireRegisterCaptcha && !captcha.challengeProof) {
+      setError('يرجى إكمال التحقق البشري والضغط على «تحقق الآن» أولاً.');
       return;
     }
 
@@ -500,10 +508,15 @@ export function AuthModal({
     e.preventDefault();
     setError(null);
     setNotice(null);
+    if (requireForgotCaptcha && !captcha.challengeProof) {
+      setError('يرجى إكمال التحقق البشري والضغط على «تحقق الآن» أولاً.');
+      return;
+    }
     setLoading(true);
     try {
       const res = await fetch(apiUrl('/api/auth/forgot-password'), {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           email: forgotEmail.trim(),

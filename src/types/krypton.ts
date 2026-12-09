@@ -95,9 +95,14 @@ export interface ApiProviderPublicConfig {
   supportedRegions: ServerRegion[];
   timeoutMs: number;
   cacheTtlSeconds: number;
+  rateLimitPerMinute: number;
   lastStatus: 'untested' | 'ok' | 'degraded' | 'error';
   lastError: string | null;
   lastTestedAt: string | null;
+  requestsTotal?: number;
+  errorsTotal?: number;
+  lastLatencyMs?: number | null;
+  avgLatencyMs?: number;
   capabilities: string[];
 }
 
@@ -126,6 +131,7 @@ export type AnalyticsTimeframe = 'daily' | 'weekly' | 'monthly' | 'yearly';
 
 export interface AccountCheckLog {
   id: string;
+  userId?: string | null;
   uid: string;
   region: ServerRegion;
   nickname: string;
@@ -232,9 +238,25 @@ export interface AiConversationRecord {
   updatedAt: string;
 }
 
+export interface AiRuntimeMetrics {
+  requestsTotal: number;
+  successTotal: number;
+  errorsTotal: number;
+  avgLatencyMs: number;
+  lastLatencyMs: number | null;
+  lastError: string | null;
+  lastErrorAt: string | null;
+  lastTestedAt: string | null;
+  lastTestOk: boolean | null;
+  model: string;
+}
+
 export interface AiSystemSettings {
+  aiEnabled: boolean;
   autoReplyEnabled: boolean;
   autoReplyTemplate: string;
+  rateLimitPerMinute: number;
+  metrics?: AiRuntimeMetrics;
 }
 
 export interface AuthUser {
@@ -297,6 +319,31 @@ export interface AdminUserSummary {
   complaintsCount: number;
   createdAt: string;
   lastLoginAt?: string | null;
+}
+
+export interface AdminUserDetail {
+  user: AdminUserSummary;
+  orders: TopUpOrder[];
+  checkLogs: AccountCheckLog[];
+  complaints: Complaint[];
+}
+
+export interface SupabaseDiagnosticStatus {
+  configured: boolean;
+  connected: boolean;
+  status:
+    | 'healthy'
+    | 'missing_env'
+    | 'schema_error'
+    | 'auth_or_rls_error'
+    | 'connection_error';
+  latencyMs: number | null;
+  missingEnvVars: string[];
+  missingTables: string[];
+  storageBucketOk: boolean | null;
+  error: string | null;
+  details: string | null;
+  timestamp: string;
 }
 
 export interface AnalyticsSeriesPoint {
@@ -385,41 +432,65 @@ export interface PublicAppConfig {
 }
 
 export type KryptonChallengeType =
-  | 'math'
+  | 'image_select'
   | 'color_match'
-  | 'odd_one_out'
-  | 'sequence'
-  | 'pattern_match';
+  | 'size_order'
+  | 'pattern_sequence'
+  | 'math';
 
 export type ChallengeShape = 'circle' | 'square' | 'triangle' | 'diamond' | 'star';
 export type ChallengeIcon = 'gem' | 'shield' | 'flame' | 'zap' | 'crosshair' | 'crown';
+export type ChallengeImageKind =
+  | 'diamond'
+  | 'car'
+  | 'shield'
+  | 'flame'
+  | 'crown'
+  | 'parachute';
 
 export interface KryptonChallengeOption {
   id: string;
   label?: string;
+  labels?: { ar: string; en: string; fr: string };
   shape?: ChallengeShape;
   color?: string;
   icon?: ChallengeIcon;
+  imageKind?: ChallengeImageKind;
+  sizePx?: number;
+}
+
+export interface ChallengeSequenceToken {
+  shape?: ChallengeShape;
+  color?: string;
+  icon?: ChallengeIcon;
+  label?: string;
+  isPlaceholder?: boolean;
 }
 
 export interface HumanChallenge {
   challengeId: string;
-  prompt: string;
-  token: string;
   type: KryptonChallengeType;
   title: string;
+  prompt: string;
   instruction: {
     ar: string;
     en: string;
     fr: string;
   };
+  expiresAt: string;
+  expiresInSeconds: number;
+  maxAttempts: number;
+  multiSelect?: boolean;
+  orderMode?: 'smallest_to_largest';
   target?: {
     shape?: ChallengeShape;
     color?: string;
     icon?: ChallengeIcon;
+    imageKind?: ChallengeImageKind;
     label?: string;
+    labels?: { ar: string; en: string; fr: string };
   };
-  sequence?: string[];
+  sequence?: Array<string | ChallengeSequenceToken>;
   options: KryptonChallengeOption[];
 }
 

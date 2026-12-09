@@ -103,13 +103,10 @@ export function PaymentSection({
       setError('أدخل معرف Free Fire UID مكوّن من 6 إلى 12 رقماً أولاً.');
       return;
     }
-    const hasCaptcha = Boolean(
-      captcha.turnstileToken ||
-        (captcha.challengeToken && captcha.challengeAnswer?.trim())
-    );
+    const hasCaptcha = Boolean(captcha.challengeProof);
     if (!showVerifyCaptcha || !hasCaptcha) {
       setShowVerifyCaptcha(true);
-      setError('أكمل التحقق البشري أدناه ثم اضغط Verify UID.');
+      setError('أكمل التحقق البشري واضغط «تحقق الآن» ثم Verify UID.');
       return;
     }
     setVerifyingUid(true);

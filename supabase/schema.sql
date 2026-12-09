@@ -125,6 +125,7 @@ create index if not exists idx_topup_orders_created_at on public.topup_orders(cr
 -- 4. Account Check Logs Table
 create table if not exists public.account_check_logs (
   id uuid primary key default gen_random_uuid(),
+  user_id uuid references public.users (id) on delete set null,
   uid text not null,
   region text not null,
   nickname text not null,
@@ -134,10 +135,12 @@ create table if not exists public.account_check_logs (
   checked_at timestamptz not null default now()
 );
 
+alter table public.account_check_logs add column if not exists user_id uuid references public.users (id) on delete set null;
 alter table public.account_check_logs add column if not exists success boolean not null default true;
 alter table public.account_check_logs add column if not exists error_message text;
 
 create index if not exists idx_account_check_logs_checked_at on public.account_check_logs(checked_at desc);
+create index if not exists idx_account_check_logs_user_id on public.account_check_logs(user_id);
 
 -- 5. Complaints Table
 create table if not exists public.complaints (
@@ -241,13 +244,32 @@ create table if not exists public.app_settings (
   updated_at timestamptz not null default now()
 );
 
--- 9. Used Human Verification Challenge Nonces (Stateless Replay Protection)
+-- 9. Used Human Verification Challenge Nonces (Legacy Replay Protection)
 create table if not exists public.used_challenges (
   nonce text primary key,
   expires_at timestamptz not null default (now() + interval '10 minutes')
 );
 
 create index if not exists idx_used_challenges_expires_at on public.used_challenges(expires_at);
+
+-- 9b. Server-Persisted KRYPTON HUMAN CHECK Challenges (service_role only)
+create table if not exists public.human_challenges (
+  id text primary key,
+  session_id text not null,
+  challenge_type text not null,
+  correct_answer_json text not null,
+  status text not null default 'active' check (status in ('active', 'verified', 'locked', 'expired', 'revoked', 'used')),
+  attempts integer not null default 0,
+  max_attempts integer not null default 3,
+  proof_token_hash text,
+  expires_at timestamptz not null,
+  verified_at timestamptz,
+  used_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_human_challenges_session_status on public.human_challenges(session_id, status);
+create index if not exists idx_human_challenges_expires_at on public.human_challenges(expires_at);
 
 -- 10. Distributed Rate Limits Table & Atomic RPC
 create table if not exists public.rate_limits (
@@ -350,6 +372,7 @@ alter table public.user_notifications enable row level security;
 alter table public.ai_conversations enable row level security;
 alter table public.app_settings enable row level security;
 alter table public.used_challenges enable row level security;
+alter table public.human_challenges enable row level security;
 alter table public.rate_limits enable row level security;
 alter table public.admin_allowlist enable row level security;
 alter table public.admin_audit_logs enable row level security;

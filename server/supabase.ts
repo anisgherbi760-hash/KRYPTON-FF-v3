@@ -8,7 +8,9 @@ import type {
   AiSystemSettings,
   Complaint,
   DiamondPackage,
+  KryptonChallengeType,
   ServerRegion,
+  SupabaseDiagnosticStatus,
   TopUpOrder,
   UserNotification,
 } from '../src/types/krypton.ts';
@@ -17,8 +19,10 @@ import {
   createSeedAllowlistFromEnv,
   DEFAULT_AI_SETTINGS,
   DEFAULT_PACKAGES,
+  getEnvProviderConfig,
   type StoredAdminAllowlistRecord,
   type StoredApiProviderConfig,
+  type StoredHumanChallengeRecord,
   type StoredUserRecord,
 } from './store.ts';
 
@@ -64,31 +68,205 @@ export function getSupabasePublic(): SupabaseClient | null {
   return publicClient;
 }
 
-export async function checkSupabaseHealth(): Promise<{
-  configured: boolean;
-  connected: boolean;
-  error?: string;
-}> {
+const REQUIRED_CORE_TABLES = [
+  'users',
+  'diamond_packages',
+  'topup_orders',
+  'account_check_logs',
+  'complaints',
+  'user_notifications',
+  'app_settings',
+  'human_challenges',
+  'admin_allowlist',
+  'admin_audit_logs',
+] as const;
+
+export async function getSupabaseDiagnostics(): Promise<SupabaseDiagnosticStatus> {
+  const missingEnvVars: string[] = [];
+  if (!process.env.SUPABASE_URL?.trim()) missingEnvVars.push('SUPABASE_URL');
+  if (!process.env.SUPABASE_SERVICE_ROLE_KEY?.trim()) {
+    missingEnvVars.push('SUPABASE_SERVICE_ROLE_KEY');
+  }
+
+  const timestamp = new Date().toISOString();
+  if (missingEnvVars.length > 0) {
+    return {
+      configured: false,
+      connected: false,
+      status: 'missing_env',
+      latencyMs: null,
+      missingEnvVars,
+      missingTables: [],
+      storageBucketOk: null,
+      error: `متغيرات اتصال قاعدة البيانات مفقودة: ${missingEnvVars.join(', ')}`,
+      details: `Missing required environment variable(s): ${missingEnvVars.join(', ')}`,
+      timestamp,
+    };
+  }
+
   const client = getSupabaseAdmin();
   if (!client) {
-    return { configured: false, connected: false };
+    return {
+      configured: false,
+      connected: false,
+      status: 'missing_env',
+      latencyMs: null,
+      missingEnvVars: ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY'],
+      missingTables: [],
+      storageBucketOk: null,
+      error: 'تعذّر إنشاء عميل Supabase على الخادم.',
+      details: 'Supabase client initialization failed.',
+      timestamp,
+    };
   }
+
+  const started = Date.now();
   try {
-    const { error } = await client
-      .from('diamond_packages')
-      .select('id')
-      .limit(1);
-    if (error) {
-      return { configured: true, connected: false, error: error.message };
+    const missingTables: string[] = [];
+    let authOrRlsError: string | null = null;
+    let connError: string | null = null;
+
+    const checks = await Promise.all(
+      REQUIRED_CORE_TABLES.map(async (tableName) => {
+        const res = await client.from(tableName).select('*', { head: true, count: 'exact' });
+        return { tableName, error: res.error };
+      })
+    );
+
+    for (const item of checks) {
+      if (!item.error) continue;
+      const msg = item.error.message || '';
+      const code = (item.error as { code?: string }).code || '';
+      const lower = msg.toLowerCase();
+      if (
+        code === '42P01' ||
+        code === 'PGRST205' ||
+        lower.includes('could not find the table') ||
+        lower.includes('relation') && lower.includes('does not exist')
+      ) {
+        missingTables.push(item.tableName);
+      } else if (
+        lower.includes('invalid api key') ||
+        lower.includes('jwt') ||
+        lower.includes('permission denied') ||
+        code === '42501'
+      ) {
+        authOrRlsError = msg;
+      } else {
+        connError = msg;
+      }
     }
-    return { configured: true, connected: true };
+
+    let storageBucketOk: boolean | null = null;
+    try {
+      const { data: buckets, error: bucketErr } = await client.storage.listBuckets();
+      if (!bucketErr && Array.isArray(buckets)) {
+        storageBucketOk = buckets.some((b) => b.id === 'payment-proofs' || b.name === 'payment-proofs');
+      }
+    } catch {
+      storageBucketOk = false;
+    }
+
+    const latencyMs = Date.now() - started;
+
+    if (authOrRlsError) {
+      return {
+        configured: true,
+        connected: false,
+        status: 'auth_or_rls_error',
+        latencyMs,
+        missingEnvVars: [],
+        missingTables,
+        storageBucketOk,
+        error: 'فشل التحقق من صلاحيات SUPABASE_SERVICE_ROLE_KEY أو سياسات RLS.',
+        details: authOrRlsError,
+        timestamp,
+      };
+    }
+
+    if (missingTables.length > 0) {
+      return {
+        configured: true,
+        connected: false,
+        status: 'schema_error',
+        latencyMs,
+        missingEnvVars: [],
+        missingTables,
+        storageBucketOk,
+        error: `الاتصال يعمل لكن جداول SQL مفقودة: ${missingTables.join(', ')}. شغّل supabase/schema.sql في Supabase SQL Editor.`,
+        details: `Missing tables: ${missingTables.join(', ')}`,
+        timestamp,
+      };
+    }
+
+    if (connError) {
+      return {
+        configured: true,
+        connected: false,
+        status: 'connection_error',
+        latencyMs,
+        missingEnvVars: [],
+        missingTables: [],
+        storageBucketOk,
+        error: `خطأ اتصال Supabase: ${connError}`,
+        details: connError,
+        timestamp,
+      };
+    }
+
+    return {
+      configured: true,
+      connected: true,
+      status: 'healthy',
+      latencyMs,
+      missingEnvVars: [],
+      missingTables: [],
+      storageBucketOk,
+      error: null,
+      details: storageBucketOk === false
+        ? 'All core tables reachable; storage bucket "payment-proofs" not found yet.'
+        : 'All core tables and schema checks passed.',
+      timestamp,
+    };
   } catch (err) {
+    const latencyMs = Date.now() - started;
+    const msg = err instanceof Error ? err.message : 'Connection failed';
     return {
       configured: true,
       connected: false,
-      error: err instanceof Error ? err.message : 'Connection failed',
+      status: 'connection_error',
+      latencyMs,
+      missingEnvVars: [],
+      missingTables: [],
+      storageBucketOk: null,
+      error: `تعذّر الاتصال بخادم Supabase: ${msg}`,
+      details: msg,
+      timestamp,
     };
   }
+}
+
+export async function checkSupabaseHealth(): Promise<{
+  configured: boolean;
+  connected: boolean;
+  status?: SupabaseDiagnosticStatus['status'];
+  missingEnvVars?: string[];
+  missingTables?: string[];
+  latencyMs?: number | null;
+  storageBucketOk?: boolean | null;
+  error?: string;
+}> {
+  const diag = await getSupabaseDiagnostics();
+  return {
+    configured: diag.configured,
+    connected: diag.connected,
+    status: diag.status,
+    missingEnvVars: diag.missingEnvVars,
+    missingTables: diag.missingTables,
+    latencyMs: diag.latencyMs,
+    storageBucketOk: diag.storageBucketOk,
+    error: diag.error || undefined,
+  };
 }
 
 function sortPackages(mapped: DiamondPackage[]): DiamondPackage[] {
@@ -706,7 +884,7 @@ export async function persistCheckLogToSupabase(
 ): Promise<void> {
   const client = getSupabaseAdmin();
   if (!client) return;
-  const { error } = await client.from('account_check_logs').insert({
+  const payload: Record<string, unknown> = {
     id: log.id,
     uid: log.uid,
     region: log.region,
@@ -715,8 +893,22 @@ export async function persistCheckLogToSupabase(
     success: log.success !== false,
     error_message: log.errorMessage ?? null,
     checked_at: log.checkedAt,
-  });
+  };
+  if (log.userId) {
+    payload.user_id = log.userId;
+  }
+  const { error } = await client.from('account_check_logs').insert(payload);
   if (error) {
+    // Retry without user_id in case legacy schema has not run alter table yet
+    if (error.message?.toLowerCase().includes('user_id') && 'user_id' in payload) {
+      delete payload.user_id;
+      try {
+        await client.from('account_check_logs').insert(payload);
+      } catch {
+        // ignore fallback insert error
+      }
+      return;
+    }
     console.error('[Supabase] persistCheckLogToSupabase failed:', error.message);
   }
 }
@@ -731,9 +923,14 @@ export async function listRecentCheckLogsFromSupabase(
     .select('*')
     .order('checked_at', { ascending: false })
     .limit(limit);
-  if (error || !data) return [];
+  if (error) {
+    console.error('[Supabase] listRecentCheckLogsFromSupabase failed:', error.message);
+    return [];
+  }
+  if (!data) return [];
   return data.map((row) => ({
     id: String(row.id),
+    userId: row.user_id ? String(row.user_id) : null,
     uid: String(row.uid),
     region: String(row.region) as ServerRegion,
     nickname: String(row.nickname),
@@ -993,6 +1190,10 @@ export async function getAiSettingsFromSupabase(): Promise<AiSystemSettings> {
   if (error || !data?.value) return { ...DEFAULT_AI_SETTINGS };
   const val = data.value as Partial<AiSystemSettings>;
   return {
+    aiEnabled:
+      typeof val.aiEnabled === 'boolean'
+        ? val.aiEnabled
+        : DEFAULT_AI_SETTINGS.aiEnabled,
     autoReplyEnabled:
       typeof val.autoReplyEnabled === 'boolean'
         ? val.autoReplyEnabled
@@ -1001,7 +1202,193 @@ export async function getAiSettingsFromSupabase(): Promise<AiSystemSettings> {
       typeof val.autoReplyTemplate === 'string' && val.autoReplyTemplate.trim()
         ? val.autoReplyTemplate
         : DEFAULT_AI_SETTINGS.autoReplyTemplate,
+    rateLimitPerMinute:
+      typeof val.rateLimitPerMinute === 'number' && val.rateLimitPerMinute >= 1
+        ? Math.min(val.rateLimitPerMinute, 200)
+        : DEFAULT_AI_SETTINGS.rateLimitPerMinute,
   };
+}
+
+export async function getProviderConfigFromSupabase(): Promise<StoredApiProviderConfig> {
+  const envCfg = getEnvProviderConfig();
+  const client = getSupabaseAdmin();
+  if (!client) return envCfg;
+  const { data, error } = await client
+    .from('app_settings')
+    .select('value')
+    .eq('key', 'api_provider')
+    .maybeSingle();
+  if (error || !data?.value || typeof data.value !== 'object') {
+    return envCfg;
+  }
+  const saved = data.value as Partial<StoredApiProviderConfig>;
+  const resolvedBaseUrl =
+    typeof saved.baseUrl === 'string' && saved.baseUrl.trim()
+      ? saved.baseUrl.trim()
+      : envCfg.baseUrl;
+  const resolvedApiKey =
+    typeof saved.apiKey === 'string' && saved.apiKey.trim()
+      ? saved.apiKey.trim()
+      : envCfg.apiKey;
+  return {
+    ...envCfg,
+    ...saved,
+    baseUrl: resolvedBaseUrl,
+    apiKey: resolvedApiKey,
+    hasApiKey: Boolean(resolvedApiKey),
+    rateLimitPerMinute:
+      typeof saved.rateLimitPerMinute === 'number' && saved.rateLimitPerMinute >= 1
+        ? saved.rateLimitPerMinute
+        : envCfg.rateLimitPerMinute,
+  };
+}
+
+export async function saveProviderConfigToSupabase(
+  cfg: StoredApiProviderConfig
+): Promise<{ ok: boolean; error?: string }> {
+  return persistAppSettingToSupabase('api_provider', cfg);
+}
+
+// ==================================================
+// SERVER-PERSISTED HUMAN CHALLENGES (public.human_challenges)
+// ==================================================
+
+function mapHumanChallengeRow(
+  row: Record<string, unknown>
+): StoredHumanChallengeRecord {
+  return {
+    id: String(row.id),
+    sessionId: String(row.session_id),
+    challengeType: String(row.challenge_type) as KryptonChallengeType,
+    correctAnswerJson: String(row.correct_answer_json),
+    status: String(row.status) as StoredHumanChallengeRecord['status'],
+    attempts: Number(row.attempts ?? 0),
+    maxAttempts: Number(row.max_attempts ?? 3),
+    proofTokenHash: row.proof_token_hash ? String(row.proof_token_hash) : null,
+    expiresAt: String(row.expires_at),
+    verifiedAt: row.verified_at ? String(row.verified_at) : null,
+    usedAt: row.used_at ? String(row.used_at) : null,
+    createdAt: String(row.created_at),
+  };
+}
+
+export async function createHumanChallengeInSupabase(
+  record: StoredHumanChallengeRecord
+): Promise<{ ok: boolean; error?: string }> {
+  const client = getSupabaseAdmin();
+  if (!client) return { ok: false, error: 'Supabase not configured.' };
+  const { error } = await client.from('human_challenges').insert({
+    id: record.id,
+    session_id: record.sessionId,
+    challenge_type: record.challengeType,
+    correct_answer_json: record.correctAnswerJson,
+    status: record.status,
+    attempts: record.attempts,
+    max_attempts: record.maxAttempts,
+    proof_token_hash: record.proofTokenHash,
+    expires_at: record.expiresAt,
+    verified_at: record.verifiedAt,
+    used_at: record.usedAt,
+    created_at: record.createdAt,
+  });
+  if (error) {
+    console.error('[Supabase] createHumanChallengeInSupabase failed:', error.message);
+    return { ok: false, error: error.message };
+  }
+  // Opportunistically clean up old expired/used challenges older than 1 hour
+  const cutoffIso = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  void client.from('human_challenges').delete().lt('expires_at', cutoffIso).then(() => {});
+  return { ok: true };
+}
+
+export async function revokePendingChallengesInSupabase(
+  sessionId: string
+): Promise<void> {
+  const client = getSupabaseAdmin();
+  if (!client) return;
+  await client
+    .from('human_challenges')
+    .update({ status: 'revoked' })
+    .eq('session_id', sessionId)
+    .in('status', ['active', 'verified']);
+}
+
+export async function findHumanChallengeByIdInSupabase(
+  id: string
+): Promise<StoredHumanChallengeRecord | null> {
+  const client = getSupabaseAdmin();
+  if (!client) return null;
+  const { data, error } = await client
+    .from('human_challenges')
+    .select('*')
+    .eq('id', id)
+    .maybeSingle();
+  if (error || !data) return null;
+  return mapHumanChallengeRow(data as Record<string, unknown>);
+}
+
+export async function updateChallengeAttemptInSupabase(
+  id: string,
+  expectedCurrentStatus: string,
+  nextAttempts: number,
+  nextStatus: StoredHumanChallengeRecord['status']
+): Promise<boolean> {
+  const client = getSupabaseAdmin();
+  if (!client) return false;
+  const { data, error } = await client
+    .from('human_challenges')
+    .update({
+      attempts: nextAttempts,
+      status: nextStatus,
+    })
+    .eq('id', id)
+    .eq('status', expectedCurrentStatus)
+    .select('id')
+    .maybeSingle();
+  return Boolean(!error && data?.id);
+}
+
+export async function markChallengeVerifiedInSupabase(
+  id: string,
+  proofTokenHash: string,
+  verifiedAtIso: string
+): Promise<boolean> {
+  const client = getSupabaseAdmin();
+  if (!client) return false;
+  const { data, error } = await client
+    .from('human_challenges')
+    .update({
+      status: 'verified',
+      proof_token_hash: proofTokenHash,
+      verified_at: verifiedAtIso,
+    })
+    .eq('id', id)
+    .eq('status', 'active')
+    .select('id')
+    .maybeSingle();
+  return Boolean(!error && data?.id);
+}
+
+export async function consumeVerifiedChallengeInSupabase(
+  id: string,
+  proofTokenHash: string,
+  usedAtIso: string
+): Promise<boolean> {
+  const client = getSupabaseAdmin();
+  if (!client) return false;
+  const { data, error } = await client
+    .from('human_challenges')
+    .update({
+      status: 'used',
+      used_at: usedAtIso,
+    })
+    .eq('id', id)
+    .eq('status', 'verified')
+    .eq('proof_token_hash', proofTokenHash)
+    .gt('expires_at', usedAtIso)
+    .select('id')
+    .maybeSingle();
+  return Boolean(!error && data?.id);
 }
 
 export async function uploadProofToSupabaseStorage(

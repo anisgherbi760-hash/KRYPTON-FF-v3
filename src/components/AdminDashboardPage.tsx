@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   CreditCard,
   Database,
+  Download,
   Eye,
   FileText,
   Globe,
@@ -35,6 +36,7 @@ import type {
   AdminAuditLog,
   AdminOverviewData,
   AdminPermission,
+  AdminUserDetail,
   AdminUserSummary,
   ApiProviderPublicConfig,
   AuthUser,
@@ -43,10 +45,12 @@ import type {
   FreeFireAccountProfile,
   GalleryMediaItem,
   HumanVerificationSettings,
+  KryptonChallengeType,
   OrderStatus,
   PublicAppConfig,
   SecuritySettings,
   ServerRegion,
+  SupabaseDiagnosticStatus,
   SystemSettings,
   TopUpOrder,
   WebsiteContentConfig,
@@ -127,6 +131,8 @@ export function AdminDashboardPage({
   const [userSearch, setUserSearch] = useState('');
   const [userStatusFilter, setUserStatusFilter] = useState<'all' | 'active' | 'suspended'>('all');
   const [confirmUserToggle, setConfirmUserToggle] = useState<AdminUserSummary | null>(null);
+  const [userDetail, setUserDetail] = useState<AdminUserDetail | null>(null);
+  const [loadingUserDetail, setLoadingUserDetail] = useState(false);
 
   // UID checker section state
   const [testUid, setTestUid] = useState('');
@@ -153,12 +159,23 @@ export function AdminDashboardPage({
   const [newPkgBonus, setNewPkgBonus] = useState('0');
   const [newPkgPrice, setNewPkgPrice] = useState('');
 
-  // AI settings
+  // AI settings & test
+  const [aiEnabled, setAiEnabled] = useState(true);
   const [autoReplyEnabled, setAutoReplyEnabled] = useState(true);
   const [autoReplyTemplate, setAutoReplyTemplate] = useState('');
+  const [aiRateLimit, setAiRateLimit] = useState(25);
+  const [testingAi, setTestingAi] = useState(false);
+  const [aiTestMsg, setAiTestMsg] = useState<string | null>(null);
 
   // Provider state
   const [providerInfo, setProviderInfo] = useState<ApiProviderPublicConfig | null>(null);
+  const [providerNameDraft, setProviderNameDraft] = useState('');
+  const [providerBaseUrlDraft, setProviderBaseUrlDraft] = useState('');
+  const [providerApiKeyDraft, setProviderApiKeyDraft] = useState('');
+  const [providerEnabledDraft, setProviderEnabledDraft] = useState(false);
+  const [providerTimeoutDraft, setProviderTimeoutDraft] = useState(8000);
+  const [providerRateLimitDraft, setProviderRateLimitDraft] = useState(25);
+  const [providerCacheTtlDraft, setProviderCacheTtlDraft] = useState(90);
   const [testingProvider, setTestingProvider] = useState(false);
   const [providerTestMsg, setProviderTestMsg] = useState<string | null>(null);
 
@@ -201,6 +218,7 @@ export function AdminDashboardPage({
   // System Settings
   const [systemSettings, setSystemSettings] = useState<SystemSettings | null>(null);
   const [supabaseHealthMsg, setSupabaseHealthMsg] = useState<string | null>(null);
+  const [supabaseDiag, setSupabaseDiag] = useState<SupabaseDiagnosticStatus | null>(null);
 
   const [savingFlag, setSavingFlag] = useState(false);
 
@@ -211,6 +229,16 @@ export function AdminDashboardPage({
       }
     };
   }, []);
+
+  const syncProviderDrafts = (prov: ApiProviderPublicConfig) => {
+    setProviderInfo(prov);
+    setProviderNameDraft(prov.name);
+    setProviderBaseUrlDraft(prov.baseUrl || '');
+    setProviderEnabledDraft(prov.enabled);
+    setProviderTimeoutDraft(prov.timeoutMs);
+    setProviderRateLimitDraft(prov.rateLimitPerMinute || 25);
+    setProviderCacheTtlDraft(prov.cacheTtlSeconds);
+  };
 
   const loadOverview = useCallback(async () => {
     setLoadingOverview(true);
@@ -226,9 +254,11 @@ export function AdminDashboardPage({
         return;
       }
       setOverview(parsed.data);
+      setAiEnabled(parsed.data.aiSettings.aiEnabled !== false);
       setAutoReplyEnabled(parsed.data.aiSettings.autoReplyEnabled);
       setAutoReplyTemplate(parsed.data.aiSettings.autoReplyTemplate);
-      if (parsed.data.apiProvider) setProviderInfo(parsed.data.apiProvider);
+      setAiRateLimit(parsed.data.aiSettings.rateLimitPerMinute || 25);
+      if (parsed.data.apiProvider) syncProviderDrafts(parsed.data.apiProvider);
       const drafts: Record<string, string> = {};
       for (const p of parsed.data.packages) drafts[p.id] = String(p.priceDzd);
       setPkgPriceDrafts(drafts);
@@ -333,15 +363,69 @@ export function AdminDashboardPage({
     }
   };
 
+  const handleOpenUserDetail = async (userId: string) => {
+    setLoadingUserDetail(true);
+    setUserDetail(null);
+    setError(null);
+    try {
+      const res = await fetch(
+        apiUrl(`/api/admin/users/${encodeURIComponent(userId)}/detail`),
+        {
+          credentials: 'include',
+          headers: getAuthHeaders(authToken),
+        }
+      );
+      const parsed = await readJsonSafe<AdminUserDetail & { error?: string }>(res);
+      if (!parsed.ok || !parsed.data?.user) {
+        setError(parsed.error || 'تعذّر تحميل تفاصيل المستخدم.');
+        return;
+      }
+      setUserDetail(parsed.data);
+    } finally {
+      setLoadingUserDetail(false);
+    }
+  };
+
+  const handleExportDownload = async (endpoint: string, fallbackFilename: string) => {
+    setError(null);
+    try {
+      const res = await fetch(apiUrl(endpoint), {
+        credentials: 'include',
+        headers: getAuthHeaders(authToken),
+      });
+      if (!res.ok) {
+        setError('تعذّر تصدير البيانات من الخادم.');
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = fallbackFilename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showNotice(`Exported ${fallbackFilename}`);
+    } catch {
+      setError('فشل تحميل ملف التصدير.');
+    }
+  };
+
   const handleRunAdminUidCheck = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (publicConfig?.humanVerificationEnabled !== false && !testCaptcha.challengeProof) {
+      setError('يرجى إكمال التحقق البشري والضغط على «تحقق الآن» أولاً.');
+      return;
+    }
     setUidCheckLoading(true);
     setError(null);
     setUidCheckProfile(null);
     try {
       const res = await fetch(apiUrl('/api/freefire/check-account'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           uid: testUid.trim(),
           region: testRegion,
@@ -352,8 +436,8 @@ export function AdminDashboardPage({
         profile?: FreeFireAccountProfile;
         error?: string;
       }>(res);
+      setTestCaptchaRefresh((n) => n + 1);
       if (!parsed.ok || !parsed.data?.profile) {
-        setTestCaptchaRefresh((n) => n + 1);
         setError(parsed.error || 'Lookup failed.');
         await loadOverview();
         return;
@@ -529,12 +613,18 @@ export function AdminDashboardPage({
   const handleSaveAiSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingFlag(true);
+    setError(null);
     try {
       const res = await fetch(apiUrl('/api/admin/ai-settings'), {
         method: 'PATCH',
         headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
         credentials: 'include',
-        body: JSON.stringify({ autoReplyEnabled, autoReplyTemplate }),
+        body: JSON.stringify({
+          aiEnabled,
+          autoReplyEnabled,
+          autoReplyTemplate,
+          rateLimitPerMinute: aiRateLimit,
+        }),
       });
       const parsed = await readJsonSafe<{ error?: string }>(res);
       if (!parsed.ok) {
@@ -543,6 +633,72 @@ export function AdminDashboardPage({
       }
       showNotice('AI settings updated.');
       await loadOverview();
+    } finally {
+      setSavingFlag(false);
+    }
+  };
+
+  const handleTestAi = async () => {
+    setTestingAi(true);
+    setAiTestMsg(null);
+    try {
+      const res = await fetch(apiUrl('/api/admin/ai/test'), {
+        method: 'POST',
+        headers: getAuthHeaders(authToken),
+        credentials: 'include',
+      });
+      const parsed = await readJsonSafe<{
+        test?: { ok: boolean; model: string; latencyMs: number; message: string };
+        error?: string;
+      }>(res);
+      if (parsed.ok && parsed.data?.test) {
+        const t = parsed.data.test;
+        setAiTestMsg(
+          `${t.ok ? 'OK' : 'Error'} · ${t.model} · ${t.latencyMs}ms · ${t.message}`
+        );
+      } else {
+        setAiTestMsg(parsed.error || 'AI test failed.');
+      }
+      await loadOverview();
+    } finally {
+      setTestingAi(false);
+    }
+  };
+
+  const handleSaveProvider = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingFlag(true);
+    setError(null);
+    try {
+      const payload: Record<string, unknown> = {
+        name: providerNameDraft.trim() || 'Free Fire Provider',
+        baseUrl: providerBaseUrlDraft.trim(),
+        enabled: providerEnabledDraft,
+        timeoutMs: providerTimeoutDraft,
+        rateLimitPerMinute: providerRateLimitDraft,
+        cacheTtlSeconds: providerCacheTtlDraft,
+      };
+      if (providerApiKeyDraft.trim()) {
+        payload.apiKey = providerApiKeyDraft.trim();
+      }
+      const res = await fetch(apiUrl('/api/admin/provider'), {
+        method: 'PUT',
+        headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
+        credentials: 'include',
+        body: JSON.stringify(payload),
+      });
+      const parsed = await readJsonSafe<{
+        provider?: ApiProviderPublicConfig;
+        error?: string;
+      }>(res);
+      if (!parsed.ok || !parsed.data?.provider) {
+        setError(parsed.error || 'تعذّر تحديث إعدادات مزود API.');
+        return;
+      }
+      syncProviderDrafts(parsed.data.provider);
+      setProviderApiKeyDraft('');
+      onCatalogUpdated();
+      showNotice('Free Fire provider configuration saved.');
     } finally {
       setSavingFlag(false);
     }
@@ -562,7 +718,7 @@ export function AdminDashboardPage({
         test?: { ok: boolean; status: string; message: string; latencyMs: number };
       }>(res);
       if (parsed.ok && parsed.data?.provider) {
-        setProviderInfo(parsed.data.provider);
+        syncProviderDrafts(parsed.data.provider);
         setProviderTestMsg(
           `${parsed.data.test?.message || 'Checked'} (${parsed.data.test?.latencyMs ?? 0}ms)`
         );
@@ -635,17 +791,14 @@ export function AdminDashboardPage({
       credentials: 'include',
       headers: getAuthHeaders(authToken),
     });
-    const parsed = await readJsonSafe<{
-      configured?: boolean;
-      connected?: boolean;
-      error?: string | null;
-    }>(res);
+    const parsed = await readJsonSafe<SupabaseDiagnosticStatus>(res);
     if (parsed.ok && parsed.data) {
+      setSupabaseDiag(parsed.data);
       setSupabaseHealthMsg(
         parsed.data.connected
-          ? 'Connected & Healthy'
+          ? `Healthy (${parsed.data.latencyMs ?? 0}ms)`
           : parsed.data.configured
-          ? `Error: ${parsed.data.error || 'Unreachable'}`
+          ? `${parsed.data.status}: ${parsed.data.error || 'Unreachable'}`
           : 'Not configured (Local JSON store active)'
       );
     }
@@ -1015,24 +1168,54 @@ export function AdminDashboardPage({
           {activeSection === 'users' && (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <input
-                  type="text"
-                  value={userSearch}
-                  onChange={(e) => setUserSearch(e.target.value)}
-                  placeholder="Search by email, name, phone, or UID..."
-                  className="flex-1 min-w-[220px] max-w-md rounded-xl border border-white/15 bg-[#06090D] px-3.5 py-2 text-xs text-[#F8FAFC]"
-                />
-                <select
-                  value={userStatusFilter}
-                  onChange={(e) =>
-                    setUserStatusFilter(e.target.value as 'all' | 'active' | 'suspended')
-                  }
-                  className="rounded-xl border border-white/15 bg-[#06090D] px-3 py-2 text-xs text-[#F8FAFC]"
-                >
-                  <option value="all">All Statuses</option>
-                  <option value="active">Active</option>
-                  <option value="suspended">Suspended</option>
-                </select>
+                <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[240px]">
+                  <input
+                    type="text"
+                    value={userSearch}
+                    onChange={(e) => setUserSearch(e.target.value)}
+                    placeholder="Search by email, name, phone, or UID..."
+                    className="flex-1 min-w-[200px] max-w-md rounded-xl border border-white/15 bg-[#06090D] px-3.5 py-2 text-xs text-[#F8FAFC]"
+                  />
+                  <select
+                    value={userStatusFilter}
+                    onChange={(e) =>
+                      setUserStatusFilter(e.target.value as 'all' | 'active' | 'suspended')
+                    }
+                    className="rounded-xl border border-white/15 bg-[#06090D] px-3 py-2 text-xs text-[#F8FAFC]"
+                  >
+                    <option value="all">All Statuses</option>
+                    <option value="active">Active</option>
+                    <option value="suspended">Suspended</option>
+                  </select>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleExportDownload(
+                        '/api/admin/export/users?format=csv',
+                        'krypton-users.csv'
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#18B982]/40 bg-[#06090D] px-3 py-2 text-xs font-semibold text-[#18B982] hover:bg-[#18B982]/10 cursor-pointer"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Export CSV</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleExportDownload(
+                        '/api/admin/export/users?format=json',
+                        'krypton-users.json'
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-[#06090D] px-3 py-2 text-xs font-semibold text-[#F8FAFC] hover:border-[#22D3EE] cursor-pointer"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Export JSON</span>
+                  </button>
+                </div>
               </div>
 
               <div className="rounded-xl border border-white/10 bg-[#0B1117] overflow-hidden">
@@ -1111,19 +1294,29 @@ export function AdminDashboardPage({
                                 </span>
                               </td>
                               <td className="px-4 py-3 text-right">
-                                {u.id !== currentUser.id && (
+                                <div className="inline-flex items-center gap-1.5">
                                   <button
                                     type="button"
-                                    onClick={() => setConfirmUserToggle(u)}
-                                    className={`rounded-lg border px-3 py-1 text-[11px] cursor-pointer ${
-                                      u.status === 'active'
-                                        ? 'border-red-400/35 text-red-300'
-                                        : 'border-[#18B982]/35 text-[#18B982]'
-                                    }`}
+                                    onClick={() => void handleOpenUserDetail(u.id)}
+                                    className="rounded-lg border border-[#22D3EE]/35 px-2.5 py-1 text-[11px] text-[#22D3EE] hover:bg-[#22D3EE]/10 cursor-pointer inline-flex items-center gap-1"
                                   >
-                                    {u.status === 'active' ? 'Suspend' : 'Reactivate'}
+                                    <Eye className="h-3 w-3" />
+                                    <span>Details</span>
                                   </button>
-                                )}
+                                  {u.id !== currentUser.id && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmUserToggle(u)}
+                                      className={`rounded-lg border px-2.5 py-1 text-[11px] cursor-pointer ${
+                                        u.status === 'active'
+                                          ? 'border-red-400/35 text-red-300'
+                                          : 'border-[#18B982]/35 text-[#18B982]'
+                                      }`}
+                                    >
+                                      {u.status === 'active' ? 'Suspend' : 'Reactivate'}
+                                    </button>
+                                  )}
+                                </div>
                               </td>
                             </tr>
                           ))}
@@ -1132,6 +1325,170 @@ export function AdminDashboardPage({
                   </div>
                 )}
               </div>
+
+              {(loadingUserDetail || userDetail) && (
+                <div
+                  onClick={() => setUserDetail(null)}
+                  className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+                >
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="w-full max-w-2xl max-h-[85vh] overflow-y-auto rounded-2xl border border-white/15 bg-[#090D12] p-5 space-y-4 text-xs"
+                  >
+                    <div className="flex items-center justify-between border-b border-white/10 pb-3">
+                      <h4 className="font-display text-sm font-bold text-[#F8FAFC]">
+                        User Account Activity & Details
+                      </h4>
+                      <button
+                        type="button"
+                        onClick={() => setUserDetail(null)}
+                        className="text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+                    {loadingUserDetail ? (
+                      <div className="py-8 text-center text-[#94A3B8]">
+                        <Loader2 className="h-4 w-4 animate-spin inline mr-2 text-[#18B982]" />
+                        Loading user history...
+                      </div>
+                    ) : userDetail ? (
+                      <div className="space-y-4">
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 rounded-xl border border-white/10 bg-[#0B1117] p-3.5 font-mono-tabular">
+                          <div>
+                            <div className="text-[#94A3B8]">Name</div>
+                            <div className="font-bold text-[#F8FAFC]">
+                              {userDetail.user.fullName || userDetail.user.username}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[#94A3B8]">Email</div>
+                            <div className="text-[#22D3EE] truncate">
+                              {userDetail.user.email}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[#94A3B8]">Phone / UID</div>
+                            <div>
+                              {userDetail.user.phone} ·{' '}
+                              {userDetail.user.favoriteUid || '-'}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[#94A3B8]">Status</div>
+                            <div
+                              className={
+                                userDetail.user.status === 'active'
+                                  ? 'text-[#18B982]'
+                                  : 'text-red-300'
+                              }
+                            >
+                              {userDetail.user.status}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[#94A3B8]">Total Spent</div>
+                            <div className="text-[#18B982] font-bold">
+                              {userDetail.user.totalSpentDzd.toLocaleString()} DZD
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[#94A3B8]">Last Login</div>
+                            <div>
+                              {userDetail.user.lastLoginAt
+                                ? userDetail.user.lastLoginAt
+                                    .slice(0, 16)
+                                    .replace('T', ' ')
+                                : 'Never'}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="space-y-2">
+                          <h5 className="font-bold text-[#F8FAFC]">
+                            Orders ({userDetail.orders.length})
+                          </h5>
+                          {userDetail.orders.length === 0 ? (
+                            <p className="text-[#94A3B8]">No top-up orders recorded.</p>
+                          ) : (
+                            <div className="space-y-1.5 max-h-36 overflow-y-auto">
+                              {userDetail.orders.map((o) => (
+                                <div
+                                  key={o.id}
+                                  className="flex justify-between rounded-lg border border-white/10 bg-[#0B1117] px-3 py-2 font-mono-tabular"
+                                >
+                                  <span>
+                                    {o.orderCode} · UID {o.playerUid} · {o.packageName}
+                                  </span>
+                                  <span className="text-[#18B982]">
+                                    {o.amountDzd} DZD ({o.status})
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="space-y-2">
+                          <h5 className="font-bold text-[#F8FAFC]">
+                            UID Check History ({userDetail.checkLogs.length})
+                          </h5>
+                          {userDetail.checkLogs.length === 0 ? (
+                            <p className="text-[#94A3B8]">No UID check history linked.</p>
+                          ) : (
+                            <div className="space-y-1.5 max-h-36 overflow-y-auto">
+                              {userDetail.checkLogs.map((l) => (
+                                <div
+                                  key={l.id}
+                                  className="flex justify-between rounded-lg border border-white/10 bg-[#0B1117] px-3 py-2 font-mono-tabular"
+                                >
+                                  <span>
+                                    {l.uid} ({l.region}) · {l.nickname}
+                                  </span>
+                                  <span
+                                    className={
+                                      l.success === false
+                                        ? 'text-red-300'
+                                        : 'text-[#18B982]'
+                                    }
+                                  >
+                                    {l.success === false ? 'FAILED' : `Lv.${l.level}`}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="space-y-2">
+                          <h5 className="font-bold text-[#F8FAFC]">
+                            Complaints ({userDetail.complaints.length})
+                          </h5>
+                          {userDetail.complaints.length === 0 ? (
+                            <p className="text-[#94A3B8]">No complaints submitted.</p>
+                          ) : (
+                            <div className="space-y-1.5 max-h-32 overflow-y-auto">
+                              {userDetail.complaints.map((cmp) => (
+                                <div
+                                  key={cmp.id}
+                                  className="flex justify-between rounded-lg border border-white/10 bg-[#0B1117] px-3 py-2"
+                                >
+                                  <span>
+                                    {cmp.complaintCode} · {cmp.title}
+                                  </span>
+                                  <span className="text-[#22D3EE] font-mono-tabular">
+                                    {cmp.status}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              )}
 
               {confirmUserToggle && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
@@ -1317,18 +1674,46 @@ export function AdminDashboardPage({
                 <h3 className="font-display text-sm font-bold text-[#F8FAFC]">
                   Top-Up Orders ({overview.orders.length})
                 </h3>
-                <select
-                  value={orderStatusFilter}
-                  onChange={(e) =>
-                    setOrderStatusFilter(e.target.value as 'all' | OrderStatus)
-                  }
-                  className="rounded-xl border border-white/15 bg-[#06090D] px-3 py-2 text-xs text-[#F8FAFC]"
-                >
-                  <option value="all">All Orders</option>
-                  <option value="awaiting_verification">Awaiting Verification</option>
-                  <option value="completed">Completed</option>
-                  <option value="rejected">Rejected</option>
-                </select>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleExportDownload(
+                        '/api/admin/export/orders?format=csv',
+                        'krypton-orders.csv'
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#18B982]/40 bg-[#06090D] px-3 py-2 text-xs font-semibold text-[#18B982] cursor-pointer"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Export CSV</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleExportDownload(
+                        '/api/admin/export/orders?format=json',
+                        'krypton-orders.json'
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-[#06090D] px-3 py-2 text-xs font-semibold text-[#F8FAFC] cursor-pointer"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Export JSON</span>
+                  </button>
+                  <select
+                    value={orderStatusFilter}
+                    onChange={(e) =>
+                      setOrderStatusFilter(e.target.value as 'all' | OrderStatus)
+                    }
+                    className="rounded-xl border border-white/15 bg-[#06090D] px-3 py-2 text-xs text-[#F8FAFC]"
+                  >
+                    <option value="all">All Orders</option>
+                    <option value="awaiting_verification">Awaiting Verification</option>
+                    <option value="completed">Completed</option>
+                    <option value="rejected">Rejected</option>
+                  </select>
+                </div>
               </div>
 
               <div className="space-y-3">
@@ -1606,20 +1991,97 @@ export function AdminDashboardPage({
 
           {/* 7. AI MANAGEMENT */}
           {activeSection === 'ai' && overview && (
-            <div className="space-y-6">
+            <div className="space-y-6 text-xs">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 font-mono-tabular">
+                <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4">
+                  <div className="text-[#94A3B8]">Active Gemini Model</div>
+                  <div className="mt-1 font-bold text-[#22D3EE]">
+                    {overview.aiSettings.metrics?.model || 'gemini-4-hydrogen'}
+                  </div>
+                  <div className="mt-1 text-[11px] text-[#94A3B8]">
+                    API Key:{' '}
+                    {overview.systemHealth.aiAssistant === 'healthy'
+                      ? 'Configured'
+                      : 'Missing GEMINI_API_KEY'}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4">
+                  <div className="text-[#94A3B8]">AI Requests / Errors</div>
+                  <div className="mt-1 font-bold text-[#F8FAFC]">
+                    {overview.aiSettings.metrics?.requestsTotal ?? 0} req ·{' '}
+                    <span className="text-red-300">
+                      {overview.aiSettings.metrics?.errorsTotal ?? 0} err
+                    </span>
+                  </div>
+                </div>
+                <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4">
+                  <div className="text-[#94A3B8]">Avg / Last Latency</div>
+                  <div className="mt-1 font-bold text-[#18B982]">
+                    {overview.aiSettings.metrics?.avgLatencyMs ?? 0}ms /{' '}
+                    {overview.aiSettings.metrics?.lastLatencyMs ?? '-'}ms
+                  </div>
+                </div>
+                <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4 flex flex-col justify-between gap-2">
+                  <div className="text-[#94A3B8]">Health Probe</div>
+                  <button
+                    type="button"
+                    disabled={testingAi}
+                    onClick={() => void handleTestAi()}
+                    className="rounded-lg bg-[#22D3EE] px-3 py-1.5 font-bold text-[#06090D] cursor-pointer disabled:opacity-60"
+                  >
+                    {testingAi ? 'Testing...' : 'Test KRYPTON AI'}
+                  </button>
+                </div>
+              </div>
+
+              {aiTestMsg && (
+                <div className="rounded-xl border border-[#22D3EE]/35 bg-[#0B1117] px-4 py-2.5 font-mono-tabular text-[#22D3EE]">
+                  {aiTestMsg}
+                </div>
+              )}
+              {overview.aiSettings.metrics?.lastError && (
+                <div className="rounded-xl border border-red-400/30 bg-red-500/10 px-4 py-2.5 text-red-200">
+                  Last AI Error: {overview.aiSettings.metrics.lastError}
+                </div>
+              )}
+
               <form
                 onSubmit={handleSaveAiSettings}
-                className="rounded-xl border border-white/10 bg-[#0B1117] p-5 space-y-4 text-xs"
+                className="rounded-xl border border-white/10 bg-[#0B1117] p-5 space-y-4"
               >
-                <label className="flex items-center gap-2.5 text-sm font-semibold cursor-pointer">
+                <div className="flex flex-wrap gap-6">
+                  <label className="flex items-center gap-2.5 text-sm font-semibold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={aiEnabled}
+                      onChange={(e) => setAiEnabled(e.target.checked)}
+                      className="h-4 w-4 accent-[#18B982]"
+                    />
+                    <span>Enable KRYPTON AI Assistant</span>
+                  </label>
+                  <label className="flex items-center gap-2.5 text-sm font-semibold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={autoReplyEnabled}
+                      onChange={(e) => setAutoReplyEnabled(e.target.checked)}
+                      className="h-4 w-4 accent-[#18B982]"
+                    />
+                    <span>Enable Automatic Receipt Reply on Complaints</span>
+                  </label>
+                </div>
+                <div className="max-w-xs">
+                  <label className="block text-[#94A3B8] mb-1">
+                    Rate Limit (Requests / Minute)
+                  </label>
                   <input
-                    type="checkbox"
-                    checked={autoReplyEnabled}
-                    onChange={(e) => setAutoReplyEnabled(e.target.checked)}
-                    className="h-4 w-4 accent-[#18B982]"
+                    type="number"
+                    min={1}
+                    max={200}
+                    value={aiRateLimit}
+                    onChange={(e) => setAiRateLimit(Number(e.target.value) || 25)}
+                    className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 font-mono-tabular"
                   />
-                  <span>Enable Automatic KRYPTON AI Receipt Reply on Complaints</span>
-                </label>
+                </div>
                 <div>
                   <label className="block text-[#94A3B8] mb-1">
                     Auto-Reply Template (supports {'{{complaintCode}}'})
@@ -1640,7 +2102,7 @@ export function AdminDashboardPage({
                 </button>
               </form>
 
-              <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4 space-y-3 text-xs">
+              <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4 space-y-3">
                 <h4 className="font-bold text-[#F8FAFC]">
                   Recent KRYPTON AI Sessions ({overview.aiConversations.length})
                 </h4>
@@ -1666,67 +2128,251 @@ export function AdminDashboardPage({
 
           {/* 8. API PROVIDERS */}
           {activeSection === 'providers' && (
-            <div className="rounded-xl border border-white/10 bg-[#0B1117] p-5 space-y-4 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h3 className="font-display text-sm font-bold text-[#F8FAFC]">
-                    {providerInfo?.name || 'Free Fire External API Provider'}
-                  </h3>
-                  <p className="text-[#94A3B8] font-mono-tabular mt-1">
-                    URL: {providerInfo?.baseUrl || 'Not configured'} · Key:{' '}
-                    {providerInfo?.hasApiKey ? 'Configured' : 'Not set'} · Status:{' '}
-                    {providerInfo?.lastStatus || 'untested'}
-                  </p>
+            <div className="space-y-5 text-xs">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 font-mono-tabular">
+                <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4">
+                  <div className="text-[#94A3B8]">Provider Status</div>
+                  <div className="mt-1 font-bold text-[#18B982] uppercase">
+                    {providerInfo?.lastStatus || 'untested'} (
+                    {providerInfo?.enabled ? 'Active' : 'Disabled'})
+                  </div>
                 </div>
-                <button
-                  type="button"
-                  disabled={testingProvider}
-                  onClick={() => void handleTestProvider()}
-                  className="rounded-xl bg-[#22D3EE] px-4 py-2 font-bold text-[#06090D] cursor-pointer"
-                >
-                  {testingProvider ? 'Testing...' : 'Test Connection'}
-                </button>
+                <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4">
+                  <div className="text-[#94A3B8]">API Key Status</div>
+                  <div className="mt-1 font-bold text-[#22D3EE]">
+                    {providerInfo?.hasApiKey ? 'Configured (Secret Protected)' : 'Not Set'}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4">
+                  <div className="text-[#94A3B8]">Requests / Errors</div>
+                  <div className="mt-1 font-bold text-[#F8FAFC]">
+                    {providerInfo?.requestsTotal ?? 0} /{' '}
+                    <span className="text-red-300">{providerInfo?.errorsTotal ?? 0}</span>
+                  </div>
+                </div>
+                <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4">
+                  <div className="text-[#94A3B8]">Avg / Last Latency</div>
+                  <div className="mt-1 font-bold text-[#22D3EE]">
+                    {providerInfo?.avgLatencyMs ?? 0}ms /{' '}
+                    {providerInfo?.lastLatencyMs ?? '-'}ms
+                  </div>
+                </div>
               </div>
-              {providerTestMsg && (
-                <div className="rounded-lg border border-[#18B982]/35 bg-[#06090D] px-3.5 py-2 font-mono-tabular text-[#18B982]">
-                  {providerTestMsg}
+
+              <form
+                onSubmit={handleSaveProvider}
+                className="rounded-xl border border-white/10 bg-[#0B1117] p-5 space-y-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <h3 className="font-display text-sm font-bold text-[#F8FAFC]">
+                    Free Fire External API Provider Configuration
+                  </h3>
+                  <button
+                    type="button"
+                    disabled={testingProvider}
+                    onClick={() => void handleTestProvider()}
+                    className="rounded-xl bg-[#22D3EE] px-4 py-2 font-bold text-[#06090D] cursor-pointer"
+                  >
+                    {testingProvider ? 'Testing...' : 'Test Connection'}
+                  </button>
                 </div>
-              )}
-              {providerInfo?.capabilities && (
-                <div className="text-[#94A3B8]">
-                  Capabilities: {providerInfo.capabilities.join(' · ')}
+
+                {providerTestMsg && (
+                  <div className="rounded-lg border border-[#18B982]/35 bg-[#06090D] px-3.5 py-2 font-mono-tabular text-[#18B982]">
+                    {providerTestMsg}
+                  </div>
+                )}
+                {providerInfo?.lastError && (
+                  <div className="rounded-lg border border-red-400/30 bg-red-500/10 px-3.5 py-2 text-red-200">
+                    Last Error: {providerInfo.lastError}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[#94A3B8] mb-1">Provider Name</label>
+                    <input
+                      value={providerNameDraft}
+                      onChange={(e) => setProviderNameDraft(e.target.value)}
+                      className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[#94A3B8] mb-1">
+                      HTTPS Base URL (SSRF Protected)
+                    </label>
+                    <input
+                      type="url"
+                      value={providerBaseUrlDraft}
+                      onChange={(e) => setProviderBaseUrlDraft(e.target.value)}
+                      placeholder="https://api.example.com"
+                      className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 font-mono-tabular"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[#94A3B8] mb-1">
+                      API Key (Write-Only, leave blank to preserve existing)
+                    </label>
+                    <input
+                      type="password"
+                      autoComplete="new-password"
+                      value={providerApiKeyDraft}
+                      onChange={(e) => setProviderApiKeyDraft(e.target.value)}
+                      placeholder={
+                        providerInfo?.hasApiKey
+                          ? '•••••••••••• (configured)'
+                          : 'Enter new secret key'
+                      }
+                      className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 font-mono-tabular"
+                    />
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <label className="block text-[#94A3B8] mb-1">Timeout ms</label>
+                      <input
+                        type="number"
+                        min={1500}
+                        max={30000}
+                        value={providerTimeoutDraft}
+                        onChange={(e) =>
+                          setProviderTimeoutDraft(Number(e.target.value) || 8000)
+                        }
+                        className="w-full rounded-lg border border-white/15 bg-[#06090D] px-2.5 py-2 font-mono-tabular"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[#94A3B8] mb-1">Rate/Min</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={300}
+                        value={providerRateLimitDraft}
+                        onChange={(e) =>
+                          setProviderRateLimitDraft(Number(e.target.value) || 25)
+                        }
+                        className="w-full rounded-lg border border-white/15 bg-[#06090D] px-2.5 py-2 font-mono-tabular"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[#94A3B8] mb-1">Cache Sec</label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={3600}
+                        value={providerCacheTtlDraft}
+                        onChange={(e) =>
+                          setProviderCacheTtlDraft(Number(e.target.value) || 90)
+                        }
+                        className="w-full rounded-lg border border-white/15 bg-[#06090D] px-2.5 py-2 font-mono-tabular"
+                      />
+                    </div>
+                  </div>
                 </div>
-              )}
+
+                <label className="flex items-center gap-2.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={providerEnabledDraft}
+                    onChange={(e) => setProviderEnabledDraft(e.target.checked)}
+                    className="h-4 w-4 accent-[#18B982]"
+                  />
+                  <span>Enable External Free Fire UID Lookup Provider</span>
+                </label>
+
+                {providerInfo?.capabilities && providerInfo.capabilities.length > 0 && (
+                  <div className="text-[#94A3B8]">
+                    Capabilities: {providerInfo.capabilities.join(' · ')}
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={savingFlag}
+                  className="rounded-xl bg-[#18B982] px-4 py-2 font-bold text-[#06090D] cursor-pointer"
+                >
+                  Save Provider Configuration
+                </button>
+              </form>
             </div>
           )}
 
           {/* 9. HUMAN VERIFICATION */}
           {activeSection === 'verification' && verifSettings && (
-            <div className="rounded-xl border border-white/10 bg-[#0B1117] p-5 space-y-4 text-xs">
+            <div className="rounded-xl border border-white/10 bg-[#0B1117] p-5 space-y-5 text-xs">
               <h3 className="font-display text-sm font-bold text-[#F8FAFC]">
                 KRYPTON HUMAN CHECK Policy
               </h3>
-              {(
-                [
-                  ['enabled', 'Enable Human Verification Globally'],
-                  ['requireOnLogin', 'Require on Sign In'],
-                  ['requireOnRegister', 'Require on Create Account'],
-                  ['requireOnUidCheck', 'Require on Free Fire UID Checker'],
-                  ['requireOnForgotPassword', 'Require on Password Reset'],
-                ] as const
-              ).map(([key, label]) => (
-                <label key={key} className="flex items-center gap-2.5 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(verifSettings[key])}
-                    onChange={(e) =>
-                      setVerifSettings({ ...verifSettings, [key]: e.target.checked })
-                    }
-                    className="h-4 w-4 accent-[#18B982]"
-                  />
-                  <span>{label}</span>
-                </label>
-              ))}
+              <div className="space-y-2.5">
+                {(
+                  [
+                    ['enabled', 'Enable Human Verification Globally'],
+                    ['requireOnLogin', 'Require on Sign In'],
+                    ['requireOnRegister', 'Require on Create Account'],
+                    ['requireOnUidCheck', 'Require on Free Fire UID Checker'],
+                    ['requireOnForgotPassword', 'Require on Password Reset'],
+                  ] as const
+                ).map(([key, label]) => (
+                  <label key={key} className="flex items-center gap-2.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(verifSettings[key])}
+                      onChange={(e) =>
+                        setVerifSettings({ ...verifSettings, [key]: e.target.checked })
+                      }
+                      className="h-4 w-4 accent-[#18B982]"
+                    />
+                    <span>{label}</span>
+                  </label>
+                ))}
+              </div>
+
+              <div className="pt-3 border-t border-white/10 space-y-2.5">
+                <div className="font-semibold text-[#F8FAFC]">
+                  Enabled Challenge Types (at least 1 required)
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {(
+                    [
+                      ['image_select', '1. Image Select (Free Fire Vector Cards)'],
+                      ['color_match', '2. Color Match (High-Contrast Swatches)'],
+                      ['size_order', '3. Size Order (Smallest to Largest)'],
+                      ['pattern_sequence', '4. Pattern Sequence (Visual Progression)'],
+                      ['math', '5. Quick Math (Simple Arithmetic)'],
+                    ] as Array<[KryptonChallengeType, string]>
+                  ).map(([typeId, label]) => {
+                    const checked = verifSettings.allowedChallengeTypes.includes(typeId);
+                    return (
+                      <label
+                        key={typeId}
+                        className="flex items-center gap-2.5 rounded-lg border border-white/10 bg-[#06090D] px-3 py-2 cursor-pointer"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            const next = e.target.checked
+                              ? Array.from(
+                                  new Set([...verifSettings.allowedChallengeTypes, typeId])
+                                )
+                              : verifSettings.allowedChallengeTypes.filter(
+                                  (t) => t !== typeId
+                                );
+                            if (next.length > 0) {
+                              setVerifSettings({
+                                ...verifSettings,
+                                allowedChallengeTypes: next,
+                              });
+                            }
+                          }}
+                          className="h-4 w-4 accent-[#22D3EE]"
+                        />
+                        <span>{label}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
               <button
                 type="button"
                 disabled={savingFlag}
@@ -2441,28 +3087,58 @@ export function AdminDashboardPage({
                 </button>
               </div>
 
-              <div className="rounded-xl border border-white/10 bg-[#0B1117] p-5 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <Database className="h-5 w-5 text-[#22D3EE]" />
-                  <div>
-                    <div className="font-bold text-[#F8FAFC]">
-                      Supabase Connection Diagnostic
-                    </div>
-                    <div className="text-[#94A3B8] font-mono-tabular">
-                      {supabaseHealthMsg ||
-                        (overview?.supabaseConnected
-                          ? 'Connected'
-                          : 'Click to verify live connection')}
+              <div className="rounded-xl border border-white/10 bg-[#0B1117] p-5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <Database className="h-5 w-5 text-[#22D3EE]" />
+                    <div>
+                      <div className="font-bold text-[#F8FAFC]">
+                        Supabase Connection & Schema Diagnostics
+                      </div>
+                      <div className="text-[#94A3B8] font-mono-tabular">
+                        {supabaseHealthMsg ||
+                          (overview?.supabaseConnected
+                            ? 'Connected'
+                            : 'Click to verify live database tables & bucket')}
+                      </div>
                     </div>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleCheckSupabaseHealth()}
+                    className="rounded-xl border border-[#22D3EE]/40 px-4 py-2 text-[#22D3EE] cursor-pointer"
+                  >
+                    Run Check
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void handleCheckSupabaseHealth()}
-                  className="rounded-xl border border-[#22D3EE]/40 px-4 py-2 text-[#22D3EE] cursor-pointer"
-                >
-                  Run Check
-                </button>
+
+                {supabaseDiag && (
+                  <div className="rounded-lg border border-white/10 bg-[#06090D] p-3 space-y-1.5 font-mono-tabular text-[11px]">
+                    <div>
+                      Status: <strong className="text-[#22D3EE]">{supabaseDiag.status}</strong> ·
+                      Latency: {supabaseDiag.latencyMs ?? '-'}ms · Storage Bucket:{' '}
+                      {supabaseDiag.storageBucketOk === null
+                        ? 'N/A'
+                        : supabaseDiag.storageBucketOk
+                        ? 'OK'
+                        : 'Missing/Inaccessible'}
+                    </div>
+                    {supabaseDiag.missingEnvVars.length > 0 && (
+                      <div className="text-amber-300">
+                        Missing Env: {supabaseDiag.missingEnvVars.join(', ')}
+                      </div>
+                    )}
+                    {supabaseDiag.missingTables.length > 0 && (
+                      <div className="text-red-300">
+                        Missing Tables (run supabase/schema.sql):{' '}
+                        {supabaseDiag.missingTables.join(', ')}
+                      </div>
+                    )}
+                    {supabaseDiag.details && (
+                      <div className="text-[#94A3B8]">{supabaseDiag.details}</div>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           )}

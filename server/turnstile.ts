@@ -1,29 +1,47 @@
 import crypto from 'crypto';
+import type { Request, Response } from 'express';
 import type {
-  ChallengeIcon,
+  ChallengeImageKind,
+  ChallengeSequenceToken,
   ChallengeShape,
   HumanChallenge,
   KryptonChallengeOption,
   KryptonChallengeType,
 } from '../src/types/krypton.ts';
-import { getSessionSecret } from './auth.ts';
-import { getSupabaseAdmin, isSupabaseConfigured } from './supabase.ts';
+import {
+  getSessionSecret,
+  parseCookieHeader,
+  setSessionCookie,
+} from './auth.ts';
+import {
+  getDb,
+  saveDb,
+  type StoredHumanChallengeRecord,
+} from './store.ts';
+import {
+  consumeVerifiedChallengeInSupabase,
+  createHumanChallengeInSupabase,
+  findHumanChallengeByIdInSupabase,
+  isSupabaseConfigured,
+  markChallengeVerifiedInSupabase,
+  revokePendingChallengesInSupabase,
+  updateChallengeAttemptInSupabase,
+} from './supabase.ts';
 
-const usedNoncesMemory = new Map<string, number>();
+export const CHALLENGE_SESSION_COOKIE = 'krypton_hc_sid';
+const CHALLENGE_TTL_MS = 3 * 60 * 1000; // 3 minutes
+const CHALLENGE_MAX_ATTEMPTS = 3;
 
-function pruneMemoryNonces(now: number): void {
-  if (usedNoncesMemory.size > 5000) {
-    usedNoncesMemory.clear();
-    return;
-  }
-  for (const [nonce, exp] of usedNoncesMemory.entries()) {
-    if (exp <= now) {
-      usedNoncesMemory.delete(nonce);
-    }
-  }
-}
+export const VALID_CHALLENGE_TYPES: KryptonChallengeType[] = [
+  'image_select',
+  'color_match',
+  'size_order',
+  'pattern_sequence',
+  'math',
+];
 
-// Backward compatibility helper
+const inFlightChallengeIds = new Set<string>();
+
 export function isTurnstileConfigured(): boolean {
   return false;
 }
@@ -32,11 +50,54 @@ export function getTurnstileSiteKey(): string | null {
   return null;
 }
 
-function hashAnswer(nonce: string, answer: string, secret: string): string {
-  return crypto
-    .createHmac('sha256', secret)
-    .update(`${nonce}:${answer.trim().toLowerCase()}`)
-    .digest('hex');
+function sha256Hex(value: string): string {
+  return crypto.createHash('sha256').update(value).digest('hex');
+}
+
+function signSessionId(sessionId: string): string {
+  const sig = crypto
+    .createHmac('sha256', getSessionSecret())
+    .update(`hc:${sessionId}`)
+    .digest('base64url');
+  return `${sessionId}.${sig}`;
+}
+
+export function readChallengeSessionFromReq(req?: Request): string | null {
+  if (!req) return null;
+  const raw = parseCookieHeader(req.headers.cookie, CHALLENGE_SESSION_COOKIE);
+  if (!raw) return null;
+  const dotIdx = raw.indexOf('.');
+  if (dotIdx <= 0) return null;
+  const sessionId = raw.slice(0, dotIdx);
+  const sig = raw.slice(dotIdx + 1);
+  if (!sessionId || !sig || sessionId.length > 80) return null;
+
+  let expectedSig: string;
+  try {
+    expectedSig = crypto
+      .createHmac('sha256', getSessionSecret())
+      .update(`hc:${sessionId}`)
+      .digest('base64url');
+  } catch {
+    return null;
+  }
+
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expBuf.length) return null;
+  if (!crypto.timingSafeEqual(sigBuf, expBuf)) return null;
+  return sessionId;
+}
+
+function getOrCreateChallengeSession(req: Request, res: Response): string {
+  const existing = readChallengeSessionFromReq(req);
+  if (existing) {
+    return existing;
+  }
+  const sessionId = crypto.randomUUID();
+  const signed = signSessionId(sessionId);
+  setSessionCookie(req, res, CHALLENGE_SESSION_COOKIE, signed, 60 * 60 * 6);
+  return sessionId;
 }
 
 function shuffle<T>(arr: T[]): T[] {
@@ -48,17 +109,55 @@ function shuffle<T>(arr: T[]): T[] {
   return result;
 }
 
-interface ColorDef {
+interface ImageKindDef {
+  kind: ChallengeImageKind;
+  color: string;
+  labels: { ar: string; en: string; fr: string };
+}
+
+const IMAGE_KIND_DEFS: ImageKindDef[] = [
+  {
+    kind: 'diamond',
+    color: '#22D3EE',
+    labels: { ar: 'الجواهر', en: 'Diamonds', fr: 'Diamants' },
+  },
+  {
+    kind: 'car',
+    color: '#F59E0B',
+    labels: { ar: 'السيارات', en: 'Cars', fr: 'Voitures' },
+  },
+  {
+    kind: 'shield',
+    color: '#18B982',
+    labels: { ar: 'الدروع', en: 'Shields', fr: 'Boucliers' },
+  },
+  {
+    kind: 'flame',
+    color: '#EF4444',
+    labels: { ar: 'الشعلات', en: 'Flames', fr: 'Flammes' },
+  },
+  {
+    kind: 'crown',
+    color: '#FACC15',
+    labels: { ar: 'التيجان', en: 'Crowns', fr: 'Couronnes' },
+  },
+  {
+    kind: 'parachute',
+    color: '#A855F7',
+    labels: { ar: 'المظلات', en: 'Parachutes', fr: 'Parachutes' },
+  },
+];
+
+interface HighContrastColorDef {
   hex: string;
   names: { ar: string; en: string; fr: string };
 }
 
-const COLOR_PALETTE: ColorDef[] = [
-  { hex: '#18B982', names: { ar: 'الأخضر', en: 'Green', fr: 'Vert' } },
-  { hex: '#22D3EE', names: { ar: 'الأزرق السماوي', en: 'Cyan', fr: 'Cyan' } },
-  { hex: '#9333EA', names: { ar: 'البنفسجي', en: 'Purple', fr: 'Violet' } },
-  { hex: '#F59E0B', names: { ar: 'البرتقالي', en: 'Amber', fr: 'Orange' } },
-  { hex: '#F43F5E', names: { ar: 'الأحمر الوردي', en: 'Rose', fr: 'Rose' } },
+const HIGH_CONTRAST_COLORS: HighContrastColorDef[] = [
+  { hex: '#EF4444', names: { ar: 'الأحمر', en: 'Red', fr: 'Rouge' } },
+  { hex: '#3B82F6', names: { ar: 'الأزرق', en: 'Blue', fr: 'Bleu' } },
+  { hex: '#10B981', names: { ar: 'الأخضر', en: 'Green', fr: 'Vert' } },
+  { hex: '#FACC15', names: { ar: 'الأصفر', en: 'Yellow', fr: 'Jaune' } },
 ];
 
 interface ShapeDef {
@@ -70,32 +169,248 @@ const SHAPE_DEFS: ShapeDef[] = [
   { shape: 'circle', names: { ar: 'الدائرة', en: 'Circle', fr: 'Cercle' } },
   { shape: 'square', names: { ar: 'المربع', en: 'Square', fr: 'Carré' } },
   { shape: 'triangle', names: { ar: 'المثلث', en: 'Triangle', fr: 'Triangle' } },
-  { shape: 'diamond', names: { ar: 'الجوهرة', en: 'Diamond', fr: 'Diamant' } },
-  { shape: 'star', names: { ar: 'النجمة', en: 'Star', fr: 'Étoile' } },
+  { shape: 'diamond', names: { ar: 'المعيّن', en: 'Diamond', fr: 'Losange' } },
 ];
 
-interface IconDef {
-  icon: ChallengeIcon;
-  names: { ar: string; en: string; fr: string };
+type CorrectAnswerSpec =
+  | { type: 'image_select'; correctIds: string[] }
+  | { type: 'color_match'; optionId: string }
+  | { type: 'size_order'; orderedIds: string[] }
+  | { type: 'pattern_sequence'; optionId: string }
+  | { type: 'math'; optionId: string; numericValue: string };
+
+interface GeneratedChallengePayload {
+  type: KryptonChallengeType;
+  title: string;
+  prompt: string;
+  instruction: { ar: string; en: string; fr: string };
+  multiSelect?: boolean;
+  orderMode?: 'smallest_to_largest';
+  target?: HumanChallenge['target'];
+  sequence?: Array<string | ChallengeSequenceToken>;
+  options: KryptonChallengeOption[];
+  correctAnswerSpec: CorrectAnswerSpec;
 }
 
-const ICON_DEFS: IconDef[] = [
-  { icon: 'gem', names: { ar: 'جوهرة Free Fire', en: 'FF Gem', fr: 'Diamant FF' } },
-  { icon: 'shield', names: { ar: 'درع الأمان', en: 'Security Shield', fr: 'Bouclier' } },
-  { icon: 'flame', names: { ar: 'شعلة المعركة', en: 'Battle Flame', fr: 'Flamme' } },
-  { icon: 'zap', names: { ar: 'صاعقة الطاقة', en: 'Lightning Zap', fr: 'Éclair' } },
-  { icon: 'crosshair', names: { ar: 'عدسة القناص', en: 'Sniper Scope', fr: 'Viseur' } },
-  { icon: 'crown', names: { ar: 'تاج البطولة', en: 'Victory Crown', fr: 'Couronne' } },
-];
+function generateImageSelectChallenge(): GeneratedChallengePayload {
+  const shuffledDefs = shuffle(IMAGE_KIND_DEFS);
+  const targetDef = shuffledDefs[0];
+  const distractorDefs = shuffledDefs.slice(1);
+  const targetCount = 2 + crypto.randomInt(0, 2); // 2 or 3 targets
 
-function generateMathChallenge(): {
-  prompt: string;
-  title: string;
-  instruction: { ar: string; en: string; fr: string };
-  options: KryptonChallengeOption[];
-  correctAnswer: string;
-  altAnswer: string;
-} {
+  const rawItems: Array<{ kind: ChallengeImageKind; color: string; isTarget: boolean }> = [];
+  for (let i = 0; i < targetCount; i++) {
+    rawItems.push({ kind: targetDef.kind, color: targetDef.color, isTarget: true });
+  }
+  while (rawItems.length < 6) {
+    const dist = distractorDefs[crypto.randomInt(0, distractorDefs.length)];
+    rawItems.push({ kind: dist.kind, color: dist.color, isTarget: false });
+  }
+
+  const shuffledItems = shuffle(rawItems);
+  const correctIds: string[] = [];
+  const options: KryptonChallengeOption[] = shuffledItems.map((item, idx) => {
+    const id = `opt_${idx + 1}`;
+    if (item.isTarget) correctIds.push(id);
+    return {
+      id,
+      imageKind: item.kind,
+      color: item.color,
+    };
+  });
+
+  return {
+    type: 'image_select',
+    title: 'KRYPTON HUMAN CHECK · IMAGE SELECT',
+    prompt: `اختر جميع البطاقات التي تحتوي على ${targetDef.labels.ar}`,
+    instruction: {
+      ar: `اختر جميع الصور التي تحتوي على ${targetDef.labels.ar}`,
+      en: `Select all cards containing ${targetDef.labels.en}`,
+      fr: `Sélectionnez toutes les cartes contenant des ${targetDef.labels.fr}`,
+    },
+    multiSelect: true,
+    target: {
+      imageKind: targetDef.kind,
+      color: targetDef.color,
+      label: targetDef.labels.ar,
+      labels: targetDef.labels,
+    },
+    options,
+    correctAnswerSpec: {
+      type: 'image_select',
+      correctIds: correctIds.sort(),
+    },
+  };
+}
+
+function generateColorMatchChallenge(): GeneratedChallengePayload {
+  const shuffledColors = shuffle(HIGH_CONTRAST_COLORS);
+  const shuffledShapes = shuffle(SHAPE_DEFS);
+  const targetColor = shuffledColors[0];
+  const targetShape = shuffledShapes[0];
+
+  const items = shuffledColors.map((col, idx) => ({
+    color: col.hex,
+    shape: shuffledShapes[idx % shuffledShapes.length].shape,
+    isTarget: col.hex === targetColor.hex,
+  }));
+
+  const shuffledItems = shuffle(items);
+  let correctOptionId = '';
+  const options: KryptonChallengeOption[] = shuffledItems.map((item, idx) => {
+    const id = `opt_${idx + 1}`;
+    if (item.isTarget) correctOptionId = id;
+    return {
+      id,
+      color: item.color,
+      shape: item.shape,
+    };
+  });
+
+  return {
+    type: 'color_match',
+    title: 'KRYPTON HUMAN CHECK · COLOR MATCH',
+    prompt: `اختر العنصر ذو اللون ${targetColor.names.ar}`,
+    instruction: {
+      ar: `اختر العنصر ذو اللون ${targetColor.names.ar} (${targetShape.names.ar})`,
+      en: `Select the ${targetColor.names.en} item (${targetShape.names.en})`,
+      fr: `Sélectionnez l'élément ${targetColor.names.fr} (${targetShape.names.fr})`,
+    },
+    target: {
+      color: targetColor.hex,
+      shape: targetShape.shape,
+      label: targetColor.names.ar,
+      labels: targetColor.names,
+    },
+    options,
+    correctAnswerSpec: {
+      type: 'color_match',
+      optionId: correctOptionId,
+    },
+  };
+}
+
+function generateSizeOrderChallenge(): GeneratedChallengePayload {
+  const sizes = [18, 30, 44, 58];
+  const shapeDef = SHAPE_DEFS[crypto.randomInt(0, SHAPE_DEFS.length)];
+  const colorDef = HIGH_CONTRAST_COLORS[crypto.randomInt(0, HIGH_CONTRAST_COLORS.length)];
+
+  const rawItems = shuffle(sizes).map((sizePx, idx) => ({
+    id: `opt_${idx + 1}`,
+    sizePx,
+    shape: shapeDef.shape,
+    color: colorDef.hex,
+  }));
+
+  const orderedIds = [...rawItems]
+    .sort((a, b) => a.sizePx - b.sizePx)
+    .map((item) => item.id);
+
+  const options: KryptonChallengeOption[] = rawItems.map((item) => ({
+    id: item.id,
+    sizePx: item.sizePx,
+    shape: item.shape,
+    color: item.color,
+  }));
+
+  return {
+    type: 'size_order',
+    title: 'KRYPTON HUMAN CHECK · SIZE ORDER',
+    prompt: 'رتّب الأشكال من الأصغر إلى الأكبر',
+    instruction: {
+      ar: 'اضغط على الأشكال بالترتيب من الأصغر إلى الأكبر (1 ← 4)',
+      en: 'Order the shapes from smallest to largest (1 → 4)',
+      fr: 'Classez les formes de la plus petite à la plus grande (1 → 4)',
+    },
+    orderMode: 'smallest_to_largest',
+    options,
+    correctAnswerSpec: {
+      type: 'size_order',
+      orderedIds,
+    },
+  };
+}
+
+function generatePatternSequenceChallenge(): GeneratedChallengePayload {
+  const shapes = shuffle(SHAPE_DEFS);
+  const colors = shuffle(HIGH_CONTRAST_COLORS);
+
+  const tokenA: ChallengeSequenceToken = {
+    shape: shapes[0].shape,
+    color: colors[0].hex,
+  };
+  const tokenB: ChallengeSequenceToken = {
+    shape: shapes[1].shape,
+    color: colors[1].hex,
+  };
+  const tokenC: ChallengeSequenceToken = {
+    shape: shapes[2].shape,
+    color: colors[2].hex,
+  };
+  const tokenD: ChallengeSequenceToken = {
+    shape: shapes[3].shape,
+    color: colors[3].hex,
+  };
+
+  const mode = crypto.randomInt(0, 2); // 0: A B A B -> [A], 1: A B C A B -> [C]
+  const sequence: ChallengeSequenceToken[] =
+    mode === 0
+      ? [tokenA, tokenB, tokenA, tokenB, { isPlaceholder: true, label: '?' }]
+      : [tokenA, tokenB, tokenC, tokenA, tokenB, { isPlaceholder: true, label: '?' }];
+
+  const answerToken = mode === 0 ? tokenA : tokenC;
+  const distractorPool = [
+    mode === 0 ? tokenB : tokenA,
+    mode === 0 ? tokenC : tokenB,
+    tokenD,
+    { shape: answerToken.shape, color: colors[3].hex },
+  ];
+
+  // Deduplicate options by shape+color
+  const uniqueTokens: Array<ChallengeSequenceToken & { isCorrect: boolean }> = [
+    { ...answerToken, isCorrect: true },
+  ];
+  for (const cand of distractorPool) {
+    if (uniqueTokens.length >= 4) break;
+    const exists = uniqueTokens.some(
+      (u) => u.shape === cand.shape && u.color === cand.color
+    );
+    if (!exists) {
+      uniqueTokens.push({ ...cand, isCorrect: false });
+    }
+  }
+
+  const shuffledTokens = shuffle(uniqueTokens);
+  let correctOptionId = '';
+  const options: KryptonChallengeOption[] = shuffledTokens.map((t, idx) => {
+    const id = `opt_${idx + 1}`;
+    if (t.isCorrect) correctOptionId = id;
+    return {
+      id,
+      shape: t.shape,
+      color: t.color,
+    };
+  });
+
+  return {
+    type: 'pattern_sequence',
+    title: 'KRYPTON HUMAN CHECK · PATTERN SEQUENCE',
+    prompt: 'اختر الشكل الذي يكمل التسلسل',
+    instruction: {
+      ar: 'اختر الرمز الصحيح الذي يكمل النمط المتسلسل',
+      en: 'Select the shape that completes the visual sequence',
+      fr: 'Sélectionnez la forme qui complète la suite logique',
+    },
+    sequence,
+    options,
+    correctAnswerSpec: {
+      type: 'pattern_sequence',
+      optionId: correctOptionId,
+    },
+  };
+}
+
+function generateMathChallenge(): GeneratedChallengePayload {
   const ops = ['+', '-', '×'] as const;
   const op = ops[crypto.randomInt(0, ops.length)];
 
@@ -109,15 +424,15 @@ function generateMathChallenge(): {
     res = a + b;
   } else if (op === '-') {
     a = 12 + crypto.randomInt(0, 20);
-    b = 2 + crypto.randomInt(0, a - 2);
+    b = 2 + crypto.randomInt(0, a - 3);
     res = a - b;
   } else {
-    a = 2 + crypto.randomInt(0, 5);
+    a = 2 + crypto.randomInt(0, 6);
     b = 2 + crypto.randomInt(0, 8);
     res = a * b;
   }
 
-  const prompt = `${a} ${op} ${b} = ?`;
+  const equation = `${a} ${op} ${b} = ?`;
   const distractors = new Set<number>();
   while (distractors.size < 3) {
     const delta = crypto.randomInt(1, 6) * (crypto.randomInt(0, 2) === 0 ? 1 : -1);
@@ -128,496 +443,597 @@ function generateMathChallenge(): {
   }
 
   const allNumbers = shuffle([res, ...Array.from(distractors)]);
-  const options: KryptonChallengeOption[] = allNumbers.map((num, idx) => ({
-    id: `opt_${idx + 1}`,
-    label: String(num),
-  }));
-
-  const correctOption = options.find((o) => o.label === String(res))!;
-
-  return {
-    prompt: `التحقق البشري: ${prompt}`,
-    title: 'KRYPTON HUMAN CHECK · تحدي حسابي',
-    instruction: {
-      ar: `حل العملية الحسابية البسيطة: ${prompt}`,
-      en: `Solve the simple arithmetic: ${prompt}`,
-      fr: `Résolvez ce calcul simple : ${prompt}`,
-    },
-    options,
-    correctAnswer: correctOption.id,
-    altAnswer: String(res),
-  };
-}
-
-function generateColorMatchChallenge(): {
-  prompt: string;
-  title: string;
-  instruction: { ar: string; en: string; fr: string };
-  target: { shape: ChallengeShape; color: string; label: string };
-  options: KryptonChallengeOption[];
-  correctAnswer: string;
-} {
-  const targetShapeDef = SHAPE_DEFS[crypto.randomInt(0, SHAPE_DEFS.length)];
-  const targetColorDef = COLOR_PALETTE[crypto.randomInt(0, COLOR_PALETTE.length)];
-
-  const correctOption: KryptonChallengeOption = {
-    id: 'opt_target',
-    shape: targetShapeDef.shape,
-    color: targetColorDef.hex,
-    label: targetShapeDef.names.ar,
-  };
-
-  const otherShapes = SHAPE_DEFS.filter((s) => s.shape !== targetShapeDef.shape);
-  const otherColors = COLOR_PALETTE.filter((c) => c.hex !== targetColorDef.hex);
-
-  const d1: KryptonChallengeOption = {
-    id: 'opt_d1',
-    shape: targetShapeDef.shape,
-    color: otherColors[crypto.randomInt(0, otherColors.length)].hex,
-  };
-
-  const d2: KryptonChallengeOption = {
-    id: 'opt_d2',
-    shape: otherShapes[crypto.randomInt(0, otherShapes.length)].shape,
-    color: targetColorDef.hex,
-  };
-
-  const otherShape2 = otherShapes.filter((s) => s.shape !== d2.shape)[0] || otherShapes[0];
-  const otherColor2 = otherColors.filter((c) => c.hex !== d1.color)[0] || otherColors[0];
-  const d3: KryptonChallengeOption = {
-    id: 'opt_d3',
-    shape: otherShape2.shape,
-    color: otherColor2.hex,
-  };
-
-  const options = shuffle([correctOption, d1, d2, d3]).map((o, idx) => ({
-    ...o,
-    id: `opt_${idx + 1}`,
-  }));
-
-  const finalCorrect = options.find(
-    (o) => o.shape === targetShapeDef.shape && o.color === targetColorDef.hex
-  )!;
-
-  return {
-    prompt: `اختر ${targetShapeDef.names.ar} باللون ${targetColorDef.names.ar}`,
-    title: 'KRYPTON HUMAN CHECK · مطابقة الأشكال والألوان',
-    instruction: {
-      ar: `اختر ${targetShapeDef.names.ar} ذات اللون ${targetColorDef.names.ar}`,
-      en: `Select the ${targetColorDef.names.en} ${targetShapeDef.names.en}`,
-      fr: `Sélectionnez le/la ${targetShapeDef.names.fr} ${targetColorDef.names.fr}`,
-    },
-    target: {
-      shape: targetShapeDef.shape,
-      color: targetColorDef.hex,
-      label: `${targetShapeDef.names.ar} (${targetColorDef.names.ar})`,
-    },
-    options,
-    correctAnswer: finalCorrect.id,
-  };
-}
-
-function generateOddOneOutChallenge(): {
-  prompt: string;
-  title: string;
-  instruction: { ar: string; en: string; fr: string };
-  options: KryptonChallengeOption[];
-  correctAnswer: string;
-} {
-  const mode = crypto.randomInt(0, 2); // 0: shape odd, 1: color odd
-
-  let majorityShape: ShapeDef;
-  let majorityColor: ColorDef;
-  let oddShape: ShapeDef;
-  let oddColor: ColorDef;
-
-  if (mode === 0) {
-    majorityColor = COLOR_PALETTE[crypto.randomInt(0, COLOR_PALETTE.length)];
-    oddColor = majorityColor;
-    const shuffledShapes = shuffle(SHAPE_DEFS);
-    majorityShape = shuffledShapes[0];
-    oddShape = shuffledShapes[1];
-  } else {
-    majorityShape = SHAPE_DEFS[crypto.randomInt(0, SHAPE_DEFS.length)];
-    oddShape = majorityShape;
-    const shuffledColors = shuffle(COLOR_PALETTE);
-    majorityColor = shuffledColors[0];
-    oddColor = shuffledColors[1];
-  }
-
-  const items = [
-    { isOdd: false, shape: majorityShape.shape, color: majorityColor.hex },
-    { isOdd: false, shape: majorityShape.shape, color: majorityColor.hex },
-    { isOdd: false, shape: majorityShape.shape, color: majorityColor.hex },
-    { isOdd: true, shape: oddShape.shape, color: oddColor.hex },
-  ];
-
-  const shuffledItems = shuffle(items);
-  const options: KryptonChallengeOption[] = shuffledItems.map((item, idx) => ({
-    id: `opt_${idx + 1}`,
-    shape: item.shape,
-    color: item.color,
-  }));
-
-  const correctIdx = shuffledItems.findIndex((it) => it.isOdd);
-  const correctAnswer = `opt_${correctIdx + 1}`;
-
-  return {
-    prompt: 'حدد العنصر المختلف عن بقية المجموعة',
-    title: 'KRYPTON HUMAN CHECK · العنصر المختلف',
-    instruction: {
-      ar: 'حدد العنصر الوحيد المختلف عن بقية المجموعة',
-      en: 'Identify the single item that is different from the rest',
-      fr: "Identifiez l'unique élément différent des autres",
-    },
-    options,
-    correctAnswer,
-  };
-}
-
-function generateSequenceChallenge(): {
-  prompt: string;
-  title: string;
-  instruction: { ar: string; en: string; fr: string };
-  sequence: string[];
-  options: KryptonChallengeOption[];
-  correctAnswer: string;
-  altAnswer: string;
-} {
-  const patterns = [
-    { start: 2, step: 2, name: '+2' },
-    { start: 5, step: 5, name: '+5' },
-    { start: 10, step: 10, name: '+10' },
-    { start: 3, step: 3, name: '+3' },
-    { start: 40, step: -5, name: '-5' },
-    { start: 20, step: -2, name: '-2' },
-  ];
-  const pat = patterns[crypto.randomInt(0, patterns.length)];
-  const seqNums = [
-    pat.start,
-    pat.start + pat.step,
-    pat.start + pat.step * 2,
-    pat.start + pat.step * 3,
-  ];
-  const nextNum = pat.start + pat.step * 4;
-
-  const distractors = new Set<number>();
-  while (distractors.size < 3) {
-    const delta = crypto.randomInt(1, 4) * (crypto.randomInt(0, 2) === 0 ? 1 : -1);
-    const candidate = nextNum + delta * Math.abs(pat.step);
-    if (candidate !== nextNum && candidate > 0) {
-      distractors.add(candidate);
-    }
-  }
-
-  const allNumbers = shuffle([nextNum, ...Array.from(distractors)]);
-  const options: KryptonChallengeOption[] = allNumbers.map((num, idx) => ({
-    id: `opt_${idx + 1}`,
-    label: String(num),
-  }));
-
-  const correctOption = options.find((o) => o.label === String(nextNum))!;
-
-  return {
-    prompt: `التسلسل: ${seqNums.join(' , ')} , [ ? ]`,
-    title: 'KRYPTON HUMAN CHECK · إكمال النمط',
-    instruction: {
-      ar: 'ما هو الرقم الصحيح الذي يكمل التسلسل التالي؟',
-      en: 'Which number correctly completes the sequence below?',
-      fr: 'Quel nombre complète logiquement cette suite ?',
-    },
-    sequence: [...seqNums.map(String), '?'],
-    options,
-    correctAnswer: correctOption.id,
-    altAnswer: String(nextNum),
-  };
-}
-
-function generatePatternMatchChallenge(): {
-  prompt: string;
-  title: string;
-  instruction: { ar: string; en: string; fr: string };
-  target: { icon: ChallengeIcon; color: string; label: string };
-  options: KryptonChallengeOption[];
-  correctAnswer: string;
-} {
-  const targetIconDef = ICON_DEFS[crypto.randomInt(0, ICON_DEFS.length)];
-  const targetColorDef = COLOR_PALETTE[crypto.randomInt(0, COLOR_PALETTE.length)];
-
-  const correctOption: KryptonChallengeOption = {
-    id: 'opt_match',
-    icon: targetIconDef.icon,
-    color: targetColorDef.hex,
-    label: targetIconDef.names.ar,
-  };
-
-  const otherIcons = ICON_DEFS.filter((i) => i.icon !== targetIconDef.icon);
-  const otherColors = COLOR_PALETTE.filter((c) => c.hex !== targetColorDef.hex);
-
-  const d1: KryptonChallengeOption = {
-    id: 'opt_d1',
-    icon: targetIconDef.icon,
-    color: otherColors[crypto.randomInt(0, otherColors.length)].hex,
-  };
-
-  const d2: KryptonChallengeOption = {
-    id: 'opt_d2',
-    icon: otherIcons[crypto.randomInt(0, otherIcons.length)].icon,
-    color: targetColorDef.hex,
-  };
-
-  const otherIcon2 = otherIcons.filter((i) => i.icon !== d2.icon)[0] || otherIcons[0];
-  const otherColor2 = otherColors.filter((c) => c.hex !== d1.color)[0] || otherColors[0];
-  const d3: KryptonChallengeOption = {
-    id: 'opt_d3',
-    icon: otherIcon2.icon,
-    color: otherColor2.hex,
-  };
-
-  const options = shuffle([correctOption, d1, d2, d3]).map((o, idx) => ({
-    ...o,
-    id: `opt_${idx + 1}`,
-  }));
-
-  const finalCorrect = options.find(
-    (o) => o.icon === targetIconDef.icon && o.color === targetColorDef.hex
-  )!;
-
-  return {
-    prompt: `اختر الرمز المطابق لنموذج ${targetIconDef.names.ar}`,
-    title: 'KRYPTON HUMAN CHECK · مطابقة الرمز النموذجي',
-    instruction: {
-      ar: `اختر الرمز المطابق لنموذج التحقق KRYPTON أدناه`,
-      en: `Select the symbol matching the KRYPTON target model below`,
-      fr: `Sélectionnez le symbole identique au modèle KRYPTON ci-dessous`,
-    },
-    target: {
-      icon: targetIconDef.icon,
-      color: targetColorDef.hex,
-      label: targetIconDef.names.ar,
-    },
-    options,
-    correctAnswer: finalCorrect.id,
-  };
-}
-
-export function createServerHumanChallenge(): HumanChallenge {
-  const secret = getSessionSecret();
-  const challengeTypes: KryptonChallengeType[] = [
-    'math',
-    'color_match',
-    'odd_one_out',
-    'sequence',
-    'pattern_match',
-  ];
-  const chosenType = challengeTypes[crypto.randomInt(0, challengeTypes.length)];
-
-  let data: {
-    prompt: string;
-    title: string;
-    instruction: { ar: string; en: string; fr: string };
-    target?: {
-      shape?: ChallengeShape;
-      color?: string;
-      icon?: ChallengeIcon;
-      label?: string;
+  let correctOptionId = '';
+  const options: KryptonChallengeOption[] = allNumbers.map((num, idx) => {
+    const id = `opt_${idx + 1}`;
+    if (num === res) correctOptionId = id;
+    return {
+      id,
+      label: String(num),
     };
-    sequence?: string[];
-    options: KryptonChallengeOption[];
-    correctAnswer: string;
-    altAnswer?: string;
-  };
+  });
 
+  return {
+    type: 'math',
+    title: 'KRYPTON HUMAN CHECK · QUICK MATH',
+    prompt: `التحقق البشري: ${equation}`,
+    instruction: {
+      ar: `حل العملية الحسابية التالية: ${equation}`,
+      en: `Solve the simple calculation: ${equation}`,
+      fr: `Résolvez le calcul suivant : ${equation}`,
+    },
+    options,
+    correctAnswerSpec: {
+      type: 'math',
+      optionId: correctOptionId,
+      numericValue: String(res),
+    },
+  };
+}
+
+function pruneLocalChallenges(nowMs: number): void {
+  const db = getDb();
+  const cutoff = nowMs - 60 * 60 * 1000;
+  db.humanChallenges = db.humanChallenges.filter((c) => {
+    const exp = new Date(c.expiresAt).getTime();
+    return Number.isFinite(exp) && exp > cutoff;
+  });
+  if (db.humanChallenges.length > 500) {
+    db.humanChallenges = db.humanChallenges.slice(0, 500);
+  }
+}
+
+export async function createServerHumanChallenge(
+  req: Request,
+  res: Response,
+  allowedTypes?: KryptonChallengeType[]
+): Promise<HumanChallenge> {
+  const sessionId = getOrCreateChallengeSession(req, res);
+  const filteredTypes = Array.isArray(allowedTypes)
+    ? allowedTypes.filter((t) => VALID_CHALLENGE_TYPES.includes(t))
+    : [];
+  const pool = filteredTypes.length > 0 ? filteredTypes : VALID_CHALLENGE_TYPES;
+  const chosenType = pool[crypto.randomInt(0, pool.length)];
+
+  let payload: GeneratedChallengePayload;
   switch (chosenType) {
+    case 'image_select':
+      payload = generateImageSelectChallenge();
+      break;
     case 'color_match':
-      data = generateColorMatchChallenge();
+      payload = generateColorMatchChallenge();
       break;
-    case 'odd_one_out':
-      data = generateOddOneOutChallenge();
+    case 'size_order':
+      payload = generateSizeOrderChallenge();
       break;
-    case 'sequence':
-      data = generateSequenceChallenge();
-      break;
-    case 'pattern_match':
-      data = generatePatternMatchChallenge();
+    case 'pattern_sequence':
+      payload = generatePatternSequenceChallenge();
       break;
     case 'math':
     default:
-      data = generateMathChallenge();
+      payload = generateMathChallenge();
       break;
   }
 
-  const nonce = crypto.randomBytes(16).toString('hex');
-  const exp = Date.now() + 1000 * 60 * 4; // 4 minutes
-  const answerHash = hashAnswer(nonce, data.correctAnswer, secret);
-  const altHash = data.altAnswer ? hashAnswer(nonce, data.altAnswer, secret) : undefined;
+  const challengeId = crypto.randomUUID();
+  const nowMs = Date.now();
+  const createdAt = new Date(nowMs).toISOString();
+  const expiresAt = new Date(nowMs + CHALLENGE_TTL_MS).toISOString();
 
-  const payload = Buffer.from(
-    JSON.stringify({ nonce, answerHash, altHash, exp })
-  ).toString('base64url');
+  const record: StoredHumanChallengeRecord = {
+    id: challengeId,
+    sessionId,
+    challengeType: payload.type,
+    correctAnswerJson: JSON.stringify(payload.correctAnswerSpec),
+    status: 'active',
+    attempts: 0,
+    maxAttempts: CHALLENGE_MAX_ATTEMPTS,
+    proofTokenHash: null,
+    expiresAt,
+    verifiedAt: null,
+    usedAt: null,
+    createdAt,
+  };
 
-  const sig = crypto
-    .createHmac('sha256', secret)
-    .update(payload)
-    .digest('base64url');
+  let persistedInSupabase = false;
+  if (isSupabaseConfigured()) {
+    await revokePendingChallengesInSupabase(sessionId).catch(() => {});
+    const created = await createHumanChallengeInSupabase(record).catch(() => ({
+      ok: false,
+    }));
+    persistedInSupabase = Boolean(created.ok);
+  }
+
+  if (!persistedInSupabase) {
+    const db = getDb();
+    pruneLocalChallenges(nowMs);
+    for (const existing of db.humanChallenges) {
+      if (
+        existing.sessionId === sessionId &&
+        (existing.status === 'active' || existing.status === 'verified')
+      ) {
+        existing.status = 'revoked';
+      }
+    }
+    db.humanChallenges.unshift(record);
+    saveDb();
+  }
 
   return {
-    challengeId: nonce,
-    prompt: data.prompt,
-    token: `${payload}.${sig}`,
-    type: chosenType,
-    title: data.title,
-    instruction: data.instruction,
-    target: data.target,
-    sequence: data.sequence,
-    options: data.options,
+    challengeId,
+    type: payload.type,
+    title: payload.title,
+    prompt: payload.prompt,
+    instruction: payload.instruction,
+    expiresAt,
+    expiresInSeconds: Math.floor(CHALLENGE_TTL_MS / 1000),
+    maxAttempts: CHALLENGE_MAX_ATTEMPTS,
+    multiSelect: payload.multiSelect,
+    orderMode: payload.orderMode,
+    target: payload.target,
+    sequence: payload.sequence,
+    options: payload.options,
   };
 }
 
-async function consumeChallengeNonce(
-  nonce: string,
-  expMs: number
-): Promise<{ ok: boolean; error?: string }> {
-  const now = Date.now();
-  pruneMemoryNonces(now);
+export interface ChallengeAnswerPayload {
+  optionId?: string;
+  selectedIds?: string[];
+  orderedIds?: string[];
+  text?: string;
+}
 
-  if (isSupabaseConfigured()) {
-    const admin = getSupabaseAdmin();
-    if (admin) {
-      try {
-        const expiresAtIso = new Date(
-          Math.max(expMs, now + 10 * 60_000)
-        ).toISOString();
-        const { error } = await admin
-          .from('used_challenges')
-          .insert({ nonce, expires_at: expiresAtIso });
+export type VerifyChallengeAnswerResult =
+  | {
+      ok: true;
+      challengeProof: string;
+      expiresAt: string;
+      expiresInSeconds: number;
+    }
+  | {
+      ok: false;
+      statusCode: number;
+      status: 'wrong_answer' | 'locked' | 'expired' | 'invalid_session' | 'invalid_state' | 'not_found';
+      attemptsRemaining: number;
+      locked: boolean;
+      expired: boolean;
+      error: string;
+    };
 
-        if (!error) {
-          void admin
-            .from('used_challenges')
-            .delete()
-            .lt('expires_at', new Date(now).toISOString())
-            .then(() => {});
-          return { ok: true };
-        }
-
-        if (error.code === '23505') {
-          return {
-            ok: false,
-            error: 'تم استخدام رمز التحقق مسبقاً. يرجى تجربة تحدٍّ جديد.',
-          };
-        }
-      } catch {
-        // Fall through to memory guard
+function evaluateAnswer(
+  spec: CorrectAnswerSpec,
+  answer: ChallengeAnswerPayload
+): boolean {
+  switch (spec.type) {
+    case 'image_select': {
+      if (!Array.isArray(answer.selectedIds)) return false;
+      const submitted = Array.from(
+        new Set(
+          answer.selectedIds
+            .map((v) => String(v).trim())
+            .filter(Boolean)
+        )
+      ).sort();
+      if (submitted.length !== spec.correctIds.length) return false;
+      return submitted.every((id, idx) => id === spec.correctIds[idx]);
+    }
+    case 'size_order': {
+      if (!Array.isArray(answer.orderedIds)) return false;
+      const submitted = answer.orderedIds.map((v) => String(v).trim()).filter(Boolean);
+      const uniqueCount = new Set(submitted).size;
+      if (
+        submitted.length !== spec.orderedIds.length ||
+        uniqueCount !== spec.orderedIds.length
+      ) {
+        return false;
       }
+      return submitted.every((id, idx) => id === spec.orderedIds[idx]);
+    }
+    case 'color_match':
+    case 'pattern_sequence': {
+      const submitted = typeof answer.optionId === 'string' ? answer.optionId.trim() : '';
+      return Boolean(submitted && submitted === spec.optionId);
+    }
+    case 'math': {
+      const opt = typeof answer.optionId === 'string' ? answer.optionId.trim() : '';
+      const txt = typeof answer.text === 'string' ? answer.text.trim() : '';
+      return Boolean(
+        (opt && opt === spec.optionId) || (txt && txt === spec.numericValue)
+      );
+    }
+    default:
+      return false;
+  }
+}
+
+async function loadChallengeRecord(
+  challengeId: string
+): Promise<{ record: StoredHumanChallengeRecord | null; source: 'supabase' | 'local' }> {
+  if (isSupabaseConfigured()) {
+    const row = await findHumanChallengeByIdInSupabase(challengeId).catch(() => null);
+    if (row) {
+      return { record: row, source: 'supabase' };
     }
   }
+  const db = getDb();
+  const local = db.humanChallenges.find((c) => c.id === challengeId) || null;
+  return { record: local, source: 'local' };
+}
 
-  if (usedNoncesMemory.has(nonce)) {
+export async function verifyHumanChallengeAnswer(params: {
+  req: Request;
+  challengeId: string;
+  answer: ChallengeAnswerPayload;
+}): Promise<VerifyChallengeAnswerResult> {
+  const sessionId = readChallengeSessionFromReq(params.req);
+  if (!sessionId) {
     return {
       ok: false,
-      error: 'تم استخدام رمز التحقق مسبقاً. يرجى تجربة تحدٍّ جديد.',
+      statusCode: 403,
+      status: 'invalid_session',
+      attemptsRemaining: 0,
+      locked: false,
+      expired: false,
+      error:
+        'جلسة التحقق غير صالحة أو منتهية. اضغط تحديث للحصول على تحدٍّ جديد.',
     };
   }
-  usedNoncesMemory.set(nonce, expMs);
-  return { ok: true };
+
+  const challengeId = params.challengeId.trim();
+  if (!challengeId) {
+    return {
+      ok: false,
+      statusCode: 400,
+      status: 'not_found',
+      attemptsRemaining: 0,
+      locked: false,
+      expired: false,
+      error: 'معرّف التحدي مطلوب.',
+    };
+  }
+
+  if (inFlightChallengeIds.has(challengeId)) {
+    return {
+      ok: false,
+      statusCode: 409,
+      status: 'invalid_state',
+      attemptsRemaining: 0,
+      locked: false,
+      expired: false,
+      error: 'طلب التحقق قيد المعالجة بالفعل.',
+    };
+  }
+
+  inFlightChallengeIds.add(challengeId);
+  try {
+    const { record, source } = await loadChallengeRecord(challengeId);
+    if (!record) {
+      return {
+        ok: false,
+        statusCode: 404,
+        status: 'not_found',
+        attemptsRemaining: 0,
+        locked: false,
+        expired: true,
+        error: 'التحدي غير موجود أو انتهت صلاحيته. اطلب تحدياً جديداً.',
+      };
+    }
+
+    if (record.sessionId !== sessionId) {
+      return {
+        ok: false,
+        statusCode: 403,
+        status: 'invalid_session',
+        attemptsRemaining: 0,
+        locked: false,
+        expired: false,
+        error: 'جلسة التحقق لا تطابق هذا التحدي. يرجى طلب تحدٍّ جديد.',
+      };
+    }
+
+    if (record.status === 'locked') {
+      return {
+        ok: false,
+        statusCode: 423,
+        status: 'locked',
+        attemptsRemaining: 0,
+        locked: true,
+        expired: false,
+        error:
+          'تم استنفاد جميع المحاولات لهذا التحدي. اضغط تحدٍّ جديد للمتابعة.',
+      };
+    }
+
+    if (record.status === 'used' || record.status === 'revoked' || record.status === 'verified') {
+      return {
+        ok: false,
+        statusCode: 409,
+        status: 'invalid_state',
+        attemptsRemaining: 0,
+        locked: false,
+        expired: true,
+        error:
+          'تم استهلاك أو استبدال هذا التحدي. اضغط تحديث للحصول على تحدٍّ جديد.',
+      };
+    }
+
+    const nowMs = Date.now();
+    const expiresMs = new Date(record.expiresAt).getTime();
+    if (record.status === 'expired' || !Number.isFinite(expiresMs) || expiresMs <= nowMs) {
+      if (record.status !== 'expired') {
+        if (source === 'supabase') {
+          await updateChallengeAttemptInSupabase(
+            record.id,
+            record.status,
+            record.attempts,
+            'expired'
+          ).catch(() => {});
+        } else {
+          record.status = 'expired';
+          saveDb();
+        }
+      }
+      return {
+        ok: false,
+        statusCode: 410,
+        status: 'expired',
+        attemptsRemaining: 0,
+        locked: false,
+        expired: true,
+        error:
+          'انتهت مهلة التحدي (3 دقائق). اضغط تحديث للحصول على تحدٍّ جديد.',
+      };
+    }
+
+    let spec: CorrectAnswerSpec;
+    try {
+      spec = JSON.parse(record.correctAnswerJson) as CorrectAnswerSpec;
+    } catch {
+      return {
+        ok: false,
+        statusCode: 500,
+        status: 'invalid_state',
+        attemptsRemaining: 0,
+        locked: false,
+        expired: true,
+        error: 'تعذر قراءة بيانات التحدي.',
+      };
+    }
+
+    const isCorrect = evaluateAnswer(spec, params.answer);
+    if (!isCorrect) {
+      const nextAttempts = record.attempts + 1;
+      const locked = nextAttempts >= record.maxAttempts;
+      const nextStatus: StoredHumanChallengeRecord['status'] = locked
+        ? 'locked'
+        : 'active';
+      const attemptsRemaining = Math.max(0, record.maxAttempts - nextAttempts);
+
+      if (source === 'supabase') {
+        const updated = await updateChallengeAttemptInSupabase(
+          record.id,
+          'active',
+          nextAttempts,
+          nextStatus
+        ).catch(() => false);
+        if (!updated) {
+          return {
+            ok: false,
+            statusCode: 409,
+            status: 'invalid_state',
+            attemptsRemaining: 0,
+            locked: false,
+            expired: false,
+            error: 'تغيّرت حالة التحدي بالتزامن. اطلب تحدياً جديداً.',
+          };
+        }
+      } else {
+        record.attempts = nextAttempts;
+        record.status = nextStatus;
+        saveDb();
+      }
+
+      return {
+        ok: false,
+        statusCode: locked ? 423 : 400,
+        status: locked ? 'locked' : 'wrong_answer',
+        attemptsRemaining,
+        locked,
+        expired: false,
+        error: locked
+          ? 'تجاوزت الحد الأقصى للمحاولات (3). اضغط على تحدٍّ جديد.'
+          : `إجابة غير صحيحة. المحاولات المتبقية: ${attemptsRemaining}`,
+      };
+    }
+
+    const proofSecret = crypto.randomBytes(24).toString('base64url');
+    const challengeProof = `${record.id}.${proofSecret}`;
+    const proofTokenHash = sha256Hex(challengeProof);
+    const verifiedAtIso = new Date(nowMs).toISOString();
+
+    if (source === 'supabase') {
+      const marked = await markChallengeVerifiedInSupabase(
+        record.id,
+        proofTokenHash,
+        verifiedAtIso
+      ).catch(() => false);
+      if (!marked) {
+        return {
+          ok: false,
+          statusCode: 409,
+          status: 'invalid_state',
+          attemptsRemaining: 0,
+          locked: false,
+          expired: true,
+          error: 'تعذر اعتماد التحدي لأن حالته تغيرت. اطلب تحدياً جديداً.',
+        };
+      }
+    } else {
+      if (record.status !== 'active') {
+        return {
+          ok: false,
+          statusCode: 409,
+          status: 'invalid_state',
+          attemptsRemaining: 0,
+          locked: false,
+          expired: true,
+          error: 'تم استهلاك التحدي مسبقاً.',
+        };
+      }
+      record.status = 'verified';
+      record.proofTokenHash = proofTokenHash;
+      record.verifiedAt = verifiedAtIso;
+      saveDb();
+    }
+
+    return {
+      ok: true,
+      challengeProof,
+      expiresAt: record.expiresAt,
+      expiresInSeconds: Math.max(1, Math.floor((expiresMs - nowMs) / 1000)),
+    };
+  } finally {
+    inFlightChallengeIds.delete(challengeId);
+  }
 }
 
 export async function verifyHumanCaptcha(params: {
+  req?: Request;
+  challengeProof?: string;
   turnstileToken?: string;
   challengeToken?: string;
   challengeAnswer?: string;
   remoteIp?: string;
 }): Promise<{ ok: boolean; error?: string }> {
-  const token = params.challengeToken?.trim() || params.turnstileToken?.trim();
-  const answer = params.challengeAnswer?.trim();
+  const proof = (
+    params.challengeProof ||
+    params.turnstileToken ||
+    ''
+  ).trim();
 
-  if (!token || !answer) {
+  if (!proof) {
     return {
       ok: false,
-      error: 'يرجى إكمال تحدي التحقق البشري (KRYPTON HUMAN CHECK) أولاً.',
+      error: 'يرجى إكمال التحقق البشري (KRYPTON HUMAN CHECK) والضغط على تحقق أولاً.',
     };
   }
 
-  const parts = token.split('.');
-  if (parts.length !== 2) {
-    return { ok: false, error: 'رمز التحقق البشري غير صالح.' };
-  }
-  const [payload, sig] = parts;
-
-  let secret: string;
-  try {
-    secret = getSessionSecret();
-  } catch {
+  const dotIdx = proof.indexOf('.');
+  if (dotIdx <= 0 || dotIdx === proof.length - 1) {
     return {
       ok: false,
-      error: 'إعدادات الأمان (SESSION_SECRET) غير مكتملة على الخادم.',
+      error: 'رمز إثبات التحقق البشري غير صالح.',
+    };
+  }
+  const challengeId = proof.slice(0, dotIdx);
+
+  const sessionId = readChallengeSessionFromReq(params.req);
+  if (!sessionId) {
+    return {
+      ok: false,
+      error: 'جلسة التحقق البشري مفقودة أو منتهية. يرجى إعادة التحقق.',
     };
   }
 
-  const expectedSig = crypto
-    .createHmac('sha256', secret)
-    .update(payload)
-    .digest('base64url');
-
-  const sigBuf = Buffer.from(sig);
-  const expBuf = Buffer.from(expectedSig);
-  if (
-    sigBuf.length !== expBuf.length ||
-    !crypto.timingSafeEqual(sigBuf, expBuf)
-  ) {
-    return { ok: false, error: 'توقيع التحقق البشري غير صالح أو تم التلاعب به.' };
+  if (inFlightChallengeIds.has(challengeId)) {
+    return {
+      ok: false,
+      error: 'يتم معالجة إثبات التحقق بالفعل. يرجى تحديث التحدي.',
+    };
   }
 
+  inFlightChallengeIds.add(challengeId);
   try {
-    const parsed = JSON.parse(
-      Buffer.from(payload, 'base64url').toString('utf8')
-    ) as {
-      nonce: string;
-      answerHash: string;
-      altHash?: string;
-      exp: number;
-    };
-
-    if (!parsed.exp || parsed.exp < Date.now()) {
+    const { record, source } = await loadChallengeRecord(challengeId);
+    if (!record) {
       return {
         ok: false,
-        error: 'انتهت صلاحية تحدي التحقق البشري. اضغط تحديث للحصول على تحدٍّ جديد.',
+        error: 'رمز التحقق غير موجود أو منتهي الصلاحية.',
       };
     }
 
-    const candidateHash = hashAnswer(parsed.nonce, answer, secret);
-    const candidateBuf = Buffer.from(candidateHash, 'hex');
-
-    const expectedBuf = Buffer.from(String(parsed.answerHash || ''), 'hex');
-    const isDirectMatch =
-      candidateBuf.length > 0 &&
-      candidateBuf.length === expectedBuf.length &&
-      crypto.timingSafeEqual(candidateBuf, expectedBuf);
-
-    let isAltMatch = false;
-    if (!isDirectMatch && parsed.altHash) {
-      const altBuf = Buffer.from(String(parsed.altHash), 'hex');
-      isAltMatch =
-        candidateBuf.length > 0 &&
-        candidateBuf.length === altBuf.length &&
-        crypto.timingSafeEqual(candidateBuf, altBuf);
-    }
-
-    if (!isDirectMatch && !isAltMatch) {
+    if (record.sessionId !== sessionId) {
       return {
         ok: false,
-        error: 'إجابة التحقق غير صحيحة. يرجى تجربة الاختيار مرة أخرى.',
+        error: 'جلسة التحقق لا تطابق هذا الإثبات الأمني.',
       };
     }
 
-    const nonceCheck = await consumeChallengeNonce(parsed.nonce, parsed.exp);
-    if (!nonceCheck.ok) {
-      return nonceCheck;
+    if (record.status === 'used') {
+      return {
+        ok: false,
+        error: 'تم استخدام إثبات التحقق البشري مسبقاً. يرجى إكمال تحدٍّ جديد.',
+      };
+    }
+
+    if (record.status !== 'verified' || !record.proofTokenHash) {
+      return {
+        ok: false,
+        error: 'لم يتم اعتماد هذا التحدي بعد أو تم إلغاؤه. أكمل تحدياً جديداً.',
+      };
+    }
+
+    const nowMs = Date.now();
+    const expiresMs = new Date(record.expiresAt).getTime();
+    if (!Number.isFinite(expiresMs) || expiresMs <= nowMs) {
+      if (source === 'supabase') {
+        await updateChallengeAttemptInSupabase(
+          record.id,
+          record.status,
+          record.attempts,
+          'expired'
+        ).catch(() => {});
+      } else {
+        record.status = 'expired';
+        saveDb();
+      }
+      return {
+        ok: false,
+        error: 'انتهت صلاحية إثبات التحقق البشري. يرجى طلب تحدٍّ جديد.',
+      };
+    }
+
+    const providedHash = sha256Hex(proof);
+    const providedBuf = Buffer.from(providedHash, 'hex');
+    const storedBuf = Buffer.from(record.proofTokenHash, 'hex');
+    if (
+      providedBuf.length === 0 ||
+      providedBuf.length !== storedBuf.length ||
+      !crypto.timingSafeEqual(providedBuf, storedBuf)
+    ) {
+      return {
+        ok: false,
+        error: 'توقيع إثبات التحقق البشري غير صحيح.',
+      };
+    }
+
+    const usedAtIso = new Date(nowMs).toISOString();
+    if (source === 'supabase') {
+      const consumed = await consumeVerifiedChallengeInSupabase(
+        record.id,
+        record.proofTokenHash,
+        usedAtIso
+      ).catch(() => false);
+      if (!consumed) {
+        return {
+          ok: false,
+          error: 'تم استهلاك إثبات التحقق مسبقاً أو انتهت صلاحيته.',
+        };
+      }
+    } else {
+      if (record.status !== 'verified') {
+        return {
+          ok: false,
+          error: 'تم استهلاك إثبات التحقق مسبقاً.',
+        };
+      }
+      record.status = 'used';
+      record.usedAt = usedAtIso;
+      saveDb();
     }
 
     return { ok: true };
-  } catch {
-    return { ok: false, error: 'بيانات التحقق البشري غير صالحة.' };
+  } finally {
+    inFlightChallengeIds.delete(challengeId);
   }
 }

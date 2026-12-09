@@ -1,10 +1,59 @@
 import { GoogleGenAI } from '@google/genai';
 import type {
   AiConversationTurn,
+  AiRuntimeMetrics,
   Complaint,
   TopUpOrder,
 } from '../src/types/krypton.ts';
 import { KRYPTON_KNOWLEDGE_BASE } from './knowledgeBase.ts';
+
+export const KRYPTON_AI_MODEL = 'gemini-4-hydrogen';
+
+const aiRuntimeMetrics: AiRuntimeMetrics = {
+  requestsTotal: 0,
+  successTotal: 0,
+  errorsTotal: 0,
+  avgLatencyMs: 0,
+  lastLatencyMs: null,
+  lastError: null,
+  lastErrorAt: null,
+  lastTestedAt: null,
+  lastTestOk: null,
+  model: KRYPTON_AI_MODEL,
+};
+
+let totalLatencyAccumulatorMs = 0;
+
+function recordAiOutcome(params: {
+  ok: boolean;
+  latencyMs: number;
+  error?: string;
+  isHealthTest?: boolean;
+}) {
+  aiRuntimeMetrics.requestsTotal += 1;
+  aiRuntimeMetrics.lastLatencyMs = params.latencyMs;
+  totalLatencyAccumulatorMs += params.latencyMs;
+  aiRuntimeMetrics.avgLatencyMs = Math.round(
+    totalLatencyAccumulatorMs / aiRuntimeMetrics.requestsTotal
+  );
+
+  if (params.ok) {
+    aiRuntimeMetrics.successTotal += 1;
+  } else {
+    aiRuntimeMetrics.errorsTotal += 1;
+    aiRuntimeMetrics.lastError = params.error || 'AI request failed.';
+    aiRuntimeMetrics.lastErrorAt = new Date().toISOString();
+  }
+
+  if (params.isHealthTest) {
+    aiRuntimeMetrics.lastTestedAt = new Date().toISOString();
+    aiRuntimeMetrics.lastTestOk = params.ok;
+  }
+}
+
+export function getAiRuntimeMetrics(): AiRuntimeMetrics {
+  return { ...aiRuntimeMetrics };
+}
 
 function getGeminiApiKey(): string | null {
   const key = process.env.GEMINI_API_KEY?.trim();
@@ -24,12 +73,149 @@ export function buildComplaintAutoReply(
   const baseLine =
     customPrefix && customPrefix.length > 0
       ? customPrefix
-          .replace(/\{code\}/g, complaint.complaintCode)
+          .replace(/\{code\}|\{\{complaintCode\}\}/g, complaint.complaintCode)
           .replace(/\{name\}/g, complaint.userName)
           .replace(/\{title\}/g, complaint.title)
       : `تم استلام شكواك بنجاح وتسجيلها في قاعدة البيانات برقم المتابعة ${complaint.complaintCode}.`;
 
   return `${baseLine}\n\nالحالة الحالية: جديدة (قيد انتظار مراجعة ورد الإدارة).\nملاحظة: لم يتم حل الشكوى بعد؛ سيقوم المدير بمراجعة رسالتك والرد عليك مباشرة هنا مع إرسال إشعار لحسابك فور الرد.`;
+}
+
+function mapGeminiErrorMessage(rawMessage: string): { status: number; error: string } {
+  if (rawMessage.includes('GEMINI_TIMEOUT')) {
+    return {
+      status: 504,
+      error:
+        'انتهت مهلة الاتصال بخدمة KRYPTON AI (15 ثانية). يرجى إعادة المحاولة.',
+    };
+  }
+  if (
+    rawMessage.includes('429') ||
+    rawMessage.includes('RESOURCE_EXHAUSTED') ||
+    rawMessage.toLowerCase().includes('rate limit')
+  ) {
+    return {
+      status: 429,
+      error:
+        'تم بلوغ الحد المؤقت لطلبات KRYPTON AI (429). انتظر قليلاً ثم أعد المحاولة.',
+    };
+  }
+  if (
+    rawMessage.includes('401') ||
+    rawMessage.includes('403') ||
+    rawMessage.includes('API_KEY_INVALID')
+  ) {
+    return {
+      status: 503,
+      error:
+        'مفتاح خدمة KRYPTON AI غير صالح أو غير مصرح به حالياً على الخادم.',
+    };
+  }
+  if (rawMessage.includes('503') || rawMessage.includes('UNAVAILABLE')) {
+    return {
+      status: 503,
+      error:
+        'خدمة KRYPTON AI تشهد ضغطاً مؤقتاً حالياً (503). يرجى المحاولة بعد لحظات أو إرسال شكوى للإدارة.',
+    };
+  }
+  return {
+    status: 502,
+    error: 'تعذّر الاتصال بخدمة KRYPTON AI حالياً. حاول مرة أخرى لاحقاً.',
+  };
+}
+
+export async function testGeminiConnection(): Promise<{
+  ok: boolean;
+  status: number;
+  model: string;
+  latencyMs: number;
+  message: string;
+  reply?: string;
+}> {
+  const apiKey = getGeminiApiKey();
+  if (!apiKey) {
+    const errorMsg =
+      'GEMINI_API_KEY غير مضبوط في متغيرات البيئة على الخادم.';
+    recordAiOutcome({ ok: false, latencyMs: 0, error: errorMsg, isHealthTest: true });
+    return {
+      ok: false,
+      status: 503,
+      model: KRYPTON_AI_MODEL,
+      latencyMs: 0,
+      message: errorMsg,
+    };
+  }
+
+  const ai = new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+
+  const startedAt = Date.now();
+  try {
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      setTimeout(() => reject(new Error('GEMINI_TIMEOUT')), 15_000);
+    });
+
+    const response = await Promise.race([
+      ai.models.generateContent({
+        model: KRYPTON_AI_MODEL,
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: 'Reply with exactly: OK' }],
+          },
+        ],
+      }),
+      timeoutPromise,
+    ]);
+
+    const latencyMs = Math.max(1, Date.now() - startedAt);
+    const text = response.text?.trim() || '';
+    if (!text) {
+      const errMsg = 'KRYPTON AI returned an empty test response.';
+      recordAiOutcome({ ok: false, latencyMs, error: errMsg, isHealthTest: true });
+      return {
+        ok: false,
+        status: 502,
+        model: KRYPTON_AI_MODEL,
+        latencyMs,
+        message: errMsg,
+      };
+    }
+
+    recordAiOutcome({ ok: true, latencyMs, isHealthTest: true });
+    return {
+      ok: true,
+      status: 200,
+      model: KRYPTON_AI_MODEL,
+      latencyMs,
+      message: `Connected to ${KRYPTON_AI_MODEL} successfully.`,
+      reply: text,
+    };
+  } catch (err) {
+    const latencyMs = Math.max(1, Date.now() - startedAt);
+    const rawMsg =
+      err instanceof Error ? err.message : 'AI connection test failed.';
+    const mapped = mapGeminiErrorMessage(rawMsg);
+    recordAiOutcome({
+      ok: false,
+      latencyMs,
+      error: mapped.error,
+      isHealthTest: true,
+    });
+    return {
+      ok: false,
+      status: mapped.status,
+      model: KRYPTON_AI_MODEL,
+      latencyMs,
+      message: mapped.error,
+    };
+  }
 }
 
 export async function generateKryptonAiReply(params: {
@@ -48,11 +234,13 @@ export async function generateKryptonAiReply(params: {
 > {
   const apiKey = getGeminiApiKey();
   if (!apiKey) {
+    const errMsg =
+      'KRYPTON AI model API key (GEMINI_API_KEY) is not configured on the server.';
+    recordAiOutcome({ ok: false, latencyMs: 0, error: errMsg });
     return {
       ok: false,
       status: 503,
-      error:
-        'KRYPTON AI model API key (GEMINI_API_KEY) is not configured on the server.',
+      error: errMsg,
     };
   }
 
@@ -120,6 +308,7 @@ RESPONSE RULES:
     },
   ];
 
+  const startedAt = Date.now();
   try {
     const timeoutPromise = new Promise<never>((_, reject) => {
       setTimeout(() => reject(new Error('GEMINI_TIMEOUT')), 15_000);
@@ -127,7 +316,7 @@ RESPONSE RULES:
 
     const response = await Promise.race([
       ai.models.generateContent({
-        model: 'gemini-3.1-flash-lite',
+        model: KRYPTON_AI_MODEL,
         contents: conversationContents,
         config: {
           systemInstruction,
@@ -136,12 +325,15 @@ RESPONSE RULES:
       timeoutPromise,
     ]);
 
+    const latencyMs = Math.max(1, Date.now() - startedAt);
     const text = response.text?.trim();
     if (!text) {
+      const errMsg = 'KRYPTON AI returned an empty response.';
+      recordAiOutcome({ ok: false, latencyMs, error: errMsg });
       return {
         ok: false,
         status: 502,
-        error: 'KRYPTON AI returned an empty response.',
+        error: errMsg,
       };
     }
 
@@ -150,54 +342,18 @@ RESPONSE RULES:
         params.message
       );
 
+    recordAiOutcome({ ok: true, latencyMs });
     return { ok: true, reply: text, escalateSuggested };
   } catch (err) {
-    const msg =
+    const latencyMs = Math.max(1, Date.now() - startedAt);
+    const rawMsg =
       err instanceof Error ? err.message : 'AI service request failed.';
-    if (msg.includes('GEMINI_TIMEOUT')) {
-      return {
-        ok: false,
-        status: 504,
-        error:
-          'انتهت مهلة الاتصال بخدمة KRYPTON AI (15 ثانية). يرجى إعادة المحاولة.',
-      };
-    }
-    if (
-      msg.includes('429') ||
-      msg.includes('RESOURCE_EXHAUSTED') ||
-      msg.toLowerCase().includes('rate limit')
-    ) {
-      return {
-        ok: false,
-        status: 429,
-        error:
-          'تم بلوغ الحد المؤقت لطلبات KRYPTON AI (429). انتظر قليلاً ثم أعد المحاولة.',
-      };
-    }
-    if (
-      msg.includes('401') ||
-      msg.includes('403') ||
-      msg.includes('API_KEY_INVALID')
-    ) {
-      return {
-        ok: false,
-        status: 503,
-        error:
-          'مفتاح خدمة KRYPTON AI غير صالح أو غير مصرح به حالياً على الخادم.',
-      };
-    }
-    if (msg.includes('503') || msg.includes('UNAVAILABLE')) {
-      return {
-        ok: false,
-        status: 503,
-        error:
-          'خدمة KRYPTON AI تشهد ضغطاً مؤقتاً حالياً (503). يرجى المحاولة بعد لحظات أو إرسال شكوى للإدارة.',
-      };
-    }
+    const mapped = mapGeminiErrorMessage(rawMsg);
+    recordAiOutcome({ ok: false, latencyMs, error: mapped.error });
     return {
       ok: false,
-      status: 502,
-      error: 'تعذّر الاتصال بخدمة KRYPTON AI حالياً. حاول مرة أخرى لاحقاً.',
+      status: mapped.status,
+      error: mapped.error,
     };
   }
 }

@@ -16,6 +16,7 @@ import type {
   FreeFireProviderType,
   GalleryMediaItem,
   HumanVerificationSettings,
+  KryptonChallengeType,
   SecuritySettings,
   ServerRegion,
   SystemSettings,
@@ -54,6 +55,29 @@ export interface StoredAdminAllowlistRecord extends AdminAllowlistEntry {
   inviteExpiresAt: string | null;
 }
 
+export type HumanChallengeStatus =
+  | 'active'
+  | 'verified'
+  | 'locked'
+  | 'expired'
+  | 'revoked'
+  | 'used';
+
+export interface StoredHumanChallengeRecord {
+  id: string;
+  sessionId: string;
+  challengeType: KryptonChallengeType;
+  correctAnswerJson: string;
+  status: HumanChallengeStatus;
+  attempts: number;
+  maxAttempts: number;
+  proofTokenHash: string | null;
+  expiresAt: string;
+  verifiedAt: string | null;
+  usedAt: string | null;
+  createdAt: string;
+}
+
 export interface KryptonDatabase {
   adminPasswordHash: string | null;
   packages: DiamondPackage[];
@@ -67,6 +91,7 @@ export interface KryptonDatabase {
   aiConversations: AiConversationRecord[];
   aiSettings: AiSystemSettings;
   apiProvider: StoredApiProviderConfig;
+  humanChallenges: StoredHumanChallengeRecord[];
   siteGallery: GalleryMediaItem[];
   siteFaqs: CmsFaqItem[];
   websiteContent: WebsiteContentConfig;
@@ -241,9 +266,11 @@ export const DEFAULT_PACKAGES: DiamondPackage[] = [
 ];
 
 export const DEFAULT_AI_SETTINGS: AiSystemSettings = {
+  aiEnabled: true,
   autoReplyEnabled: true,
   autoReplyTemplate:
     'مرحباً {name}، استلمنا شكواك حول "{title}" وتم تسجيلها برقم {code}.',
+  rateLimitPerMinute: 25,
 };
 
 export const DEFAULT_GALLERY_ITEMS: GalleryMediaItem[] = [
@@ -416,11 +443,11 @@ export const DEFAULT_VERIFICATION_SETTINGS: HumanVerificationSettings = {
   requireOnUidCheck: true,
   requireOnForgotPassword: true,
   allowedChallengeTypes: [
-    'math',
+    'image_select',
     'color_match',
-    'odd_one_out',
-    'sequence',
-    'pattern_match',
+    'size_order',
+    'pattern_sequence',
+    'math',
   ],
 };
 
@@ -483,9 +510,14 @@ export function getEnvProviderConfig(): StoredApiProviderConfig {
     supportedRegions: [...ALL_REGIONS],
     timeoutMs: 8000,
     cacheTtlSeconds: 60,
+    rateLimitPerMinute: 25,
     lastStatus: 'untested',
     lastError: null,
     lastTestedAt: null,
+    requestsTotal: 0,
+    errorsTotal: 0,
+    lastLatencyMs: null,
+    avgLatencyMs: 0,
     capabilities: enabled && providerType === 'gex' ? ['playerInfo', 'assets'] : [],
   };
 }
@@ -496,6 +528,7 @@ export function toPublicProviderConfig(
   const { apiKey, ...rest } = cfg;
   return {
     ...rest,
+    rateLimitPerMinute: Number(rest.rateLimitPerMinute) || 25,
     hasApiKey: Boolean(apiKey || process.env.FREE_FIRE_API_KEY?.trim()),
   };
 }
@@ -542,8 +575,9 @@ function createInitialDb(): KryptonDatabase {
     complaints: [],
     notifications: [],
     aiConversations: [],
-    aiSettings: DEFAULT_AI_SETTINGS,
+    aiSettings: { ...DEFAULT_AI_SETTINGS },
     apiProvider: getEnvProviderConfig(),
+    humanChallenges: [],
     siteGallery: DEFAULT_GALLERY_ITEMS,
     siteFaqs: DEFAULT_FAQS,
     websiteContent: DEFAULT_WEBSITE_CONTENT,
@@ -656,8 +690,23 @@ export function getDb(): KryptonDatabase {
         aiConversations: Array.isArray(parsed.aiConversations)
           ? parsed.aiConversations
           : [],
-        aiSettings: parsed.aiSettings ?? DEFAULT_AI_SETTINGS,
-        apiProvider: getEnvProviderConfig(),
+        aiSettings: {
+          ...DEFAULT_AI_SETTINGS,
+          ...(parsed.aiSettings || {}),
+        },
+        apiProvider: parsed.apiProvider
+          ? {
+              ...getEnvProviderConfig(),
+              ...parsed.apiProvider,
+              apiKey:
+                parsed.apiProvider.apiKey ||
+                process.env.FREE_FIRE_API_KEY?.trim() ||
+                null,
+            }
+          : getEnvProviderConfig(),
+        humanChallenges: Array.isArray(parsed.humanChallenges)
+          ? parsed.humanChallenges
+          : [],
         siteGallery:
           Array.isArray(parsed.siteGallery) && parsed.siteGallery.length > 0
             ? parsed.siteGallery
@@ -673,6 +722,19 @@ export function getDb(): KryptonDatabase {
         verificationSettings: {
           ...DEFAULT_VERIFICATION_SETTINGS,
           ...(parsed.verificationSettings || {}),
+          allowedChallengeTypes: Array.isArray(
+            parsed.verificationSettings?.allowedChallengeTypes
+          )
+            ? parsed.verificationSettings.allowedChallengeTypes.filter((t): t is KryptonChallengeType =>
+                [
+                  'image_select',
+                  'color_match',
+                  'size_order',
+                  'pattern_sequence',
+                  'math',
+                ].includes(String(t))
+              )
+            : DEFAULT_VERIFICATION_SETTINGS.allowedChallengeTypes,
         },
         securitySettings: {
           ...DEFAULT_SECURITY_SETTINGS,

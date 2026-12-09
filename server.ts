@@ -8,7 +8,9 @@ import { z } from 'zod';
 import {
   buildComplaintAutoReply,
   generateKryptonAiReply,
+  getAiRuntimeMetrics,
   isAiAssistantConfigured,
+  testGeminiConnection,
 } from './server/ai.ts';
 import {
   activatePendingAdminInviteForVerifiedUser,
@@ -30,10 +32,13 @@ import {
   type AuthenticatedRequest,
 } from './server/auth.ts';
 import {
-  isFreeFireApiConfigured,
-  lookupFreeFireAccount,
   fetchActiveProviderImage,
+  isFreeFireApiConfigured,
+  isFreeFireApiConfiguredAsync,
+  lookupFreeFireAccount,
+  resolveActiveProviderConfig,
   testActiveProviderConnection,
+  updateActiveProviderConfig,
 } from './server/freefire.ts';
 import {
   hashToken,
@@ -46,7 +51,6 @@ import {
   DEFAULT_PACKAGES,
   DEFAULT_ROLE_PERMISSIONS,
   getDb,
-  getEnvProviderConfig,
   getOwnerAdminEmailsFromEnv,
   getProofsDir,
   saveDb,
@@ -71,6 +75,7 @@ import {
   findUserByEmailFromSupabase,
   findUserByIdFromSupabase,
   getAiSettingsFromSupabase,
+  getSupabaseDiagnostics,
   isSupabaseConfigured,
   listAdminAllowlistFromSupabase,
   listAiConversationsFromSupabase,
@@ -120,10 +125,12 @@ import {
   getTurnstileSiteKey,
   isTurnstileConfigured,
   verifyHumanCaptcha,
+  verifyHumanChallengeAnswer,
 } from './server/turnstile.ts';
 import type {
   AdminOverviewData,
   AdminPermission,
+  AdminUserDetail,
   Complaint,
   DiamondPackage,
   PublicAppConfig,
@@ -173,6 +180,7 @@ const trackLimiter = createRateLimiter({
 const RegionSchema = z.enum(['ME', 'EU', 'BR', 'IND', 'SG', 'ID', 'TH']);
 
 const CaptchaFieldsSchema = {
+  challengeProof: z.string().optional(),
   turnstileToken: z.string().optional(),
   challengeToken: z.string().optional(),
   challengeAnswer: z.string().optional(),
@@ -237,8 +245,22 @@ const AdminComplaintStatusSchema = z.object({
 });
 
 const AdminAiSettingsSchema = z.object({
+  aiEnabled: z.boolean().optional(),
   autoReplyEnabled: z.boolean().optional(),
   autoReplyTemplate: z.string().trim().min(10).max(600).optional(),
+  rateLimitPerMinute: z.number().int().min(1).max(200).optional(),
+});
+
+const UpdateProviderSchema = z.object({
+  name: z.string().trim().min(2).max(80).optional(),
+  baseUrl: z.string().trim().max(500).optional(),
+  apiKey: z.string().trim().max(500).optional(),
+  clearApiKey: z.boolean().optional(),
+  enabled: z.boolean().optional(),
+  timeoutMs: z.number().int().min(1500).max(30000).optional(),
+  cacheTtlSeconds: z.number().int().min(0).max(3600).optional(),
+  rateLimitPerMinute: z.number().int().min(1).max(300).optional(),
+  supportedRegions: z.array(RegionSchema).min(1).optional(),
 });
 
 const AiChatSchema = z.object({
@@ -669,11 +691,21 @@ export async function createApp(
     });
   });
 
+  // Database diagnostic health endpoint (sanitized — never leaks secrets)
+  app.get('/api/health/db', async (_req, res) => {
+    const diagnostics = await getSupabaseDiagnostics();
+    res.json({
+      ok: diagnostics.connected,
+      ...diagnostics,
+    });
+  });
+
   // Public runtime configuration (no secrets, authoritative FLEXY_OOREDOO_NUMBER from env)
   app.get('/api/config/public', async (_req, res) => {
-    const [verif, sys] = await Promise.all([
+    const [verif, sys, providerConfigured] = await Promise.all([
       getVerificationSettings(),
       getSystemSettings(),
+      isFreeFireApiConfiguredAsync(),
     ]);
     const config: PublicAppConfig = {
       paymentMethod: 'flexy_ooredoo',
@@ -682,7 +714,7 @@ export async function createApp(
       turnstileMode: isTurnstileConfigured() ? 'cloudflare' : 'server-challenge',
       turnstileSiteKey: getTurnstileSiteKey(),
       supabaseEnabled: isSupabaseConfigured(),
-      freeFireApiConfigured: isFreeFireApiConfigured(),
+      freeFireApiConfigured: providerConfigured,
       googleOAuthConfigured: isGoogleOAuthConfigured(),
       tiktokOAuthConfigured: isTikTokOAuthConfigured(),
       aiAssistantConfigured: isAiAssistantConfigured(),
@@ -720,10 +752,16 @@ export async function createApp(
     });
   });
 
-  // Stateless HMAC-signed KRYPTON HUMAN CHECK challenge endpoint (rate-limited)
-  app.get('/api/auth/challenge', challengeLimiter, (_req, res) => {
+  // Server-persisted, session-bound KRYPTON HUMAN CHECK challenge endpoints
+  app.get('/api/auth/challenge', challengeLimiter, async (req, res) => {
     try {
-      res.json({ challenge: createServerHumanChallenge() });
+      const verif = await getVerificationSettings();
+      const challenge = await createServerHumanChallenge(
+        req,
+        res,
+        verif.allowedChallengeTypes
+      );
+      res.json({ challenge });
     } catch (err) {
       res.status(503).json({
         error:
@@ -732,6 +770,50 @@ export async function createApp(
             : 'تعذّر إنشاء تحدي التحقق البشري على الخادم.',
       });
     }
+  });
+
+  app.post('/api/auth/challenge/verify', challengeLimiter, async (req, res) => {
+    const challengeId =
+      typeof req.body?.challengeId === 'string' ? req.body.challengeId : '';
+    const rawAnswer =
+      req.body?.answer && typeof req.body.answer === 'object'
+        ? (req.body.answer as Record<string, unknown>)
+        : {};
+
+    const result = await verifyHumanChallengeAnswer({
+      req,
+      challengeId,
+      answer: {
+        optionId:
+          typeof rawAnswer.optionId === 'string' ? rawAnswer.optionId : undefined,
+        selectedIds: Array.isArray(rawAnswer.selectedIds)
+          ? rawAnswer.selectedIds.map(String)
+          : undefined,
+        orderedIds: Array.isArray(rawAnswer.orderedIds)
+          ? rawAnswer.orderedIds.map(String)
+          : undefined,
+        text: typeof rawAnswer.text === 'string' ? rawAnswer.text : undefined,
+      },
+    });
+
+    if (!result.ok) {
+      res.status(result.statusCode).json({
+        ok: false,
+        status: result.status,
+        attemptsRemaining: result.attemptsRemaining,
+        locked: result.locked,
+        expired: result.expired,
+        error: result.error,
+      });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      challengeProof: result.challengeProof,
+      expiresAt: result.expiresAt,
+      expiresInSeconds: result.expiresInSeconds,
+    });
   });
 
   // Public diamond packages catalog (always returns non-empty list, never 500)
@@ -779,7 +861,7 @@ export async function createApp(
 
   // Real Account Information Checker (strictly connects to authorized Free Fire API + enforces captcha & rate limit)
   const handleFreeFireAccountCheck = async (
-    req: express.Request,
+    req: AuthenticatedRequest,
     res: express.Response
   ) => {
     const sys = await getSystemSettings();
@@ -802,9 +884,9 @@ export async function createApp(
     const verif = await getVerificationSettings();
     if (verif.enabled && verif.requireOnUidCheck) {
       const captcha = await verifyHumanCaptcha({
+        req,
+        challengeProof: parsed.data.challengeProof,
         turnstileToken: parsed.data.turnstileToken,
-        challengeToken: parsed.data.challengeToken,
-        challengeAnswer: parsed.data.challengeAnswer,
         remoteIp: getClientIp(req),
       });
       if (!captcha.ok) {
@@ -814,10 +896,12 @@ export async function createApp(
     }
 
     const { uid, region } = parsed.data;
+    const actorUserId = req.userRecord?.id ?? null;
     const result = await lookupFreeFireAccount(uid, region);
     if (!result.ok) {
       const failedLog = {
         id: crypto.randomUUID(),
+        userId: actorUserId,
         uid,
         region,
         nickname: 'Lookup Failed',
@@ -841,6 +925,7 @@ export async function createApp(
     const profile = result.profile;
     const logEntry = {
       id: crypto.randomUUID(),
+      userId: actorUserId,
       uid: profile.uid,
       region: profile.region,
       nickname: profile.nickname,
@@ -866,9 +951,15 @@ export async function createApp(
   app.post(
     '/api/freefire/check-account',
     accountCheckLimiter,
+    optionalAuth,
     handleFreeFireAccountCheck
   );
-  app.post('/api/account/check', accountCheckLimiter, handleFreeFireAccountCheck);
+  app.post(
+    '/api/account/check',
+    accountCheckLimiter,
+    optionalAuth,
+    handleFreeFireAccountCheck
+  );
 
   app.get(
     '/api/account/recent',
@@ -1035,7 +1126,7 @@ export async function createApp(
       }
 
       let playerNickname = `UID-${parsed.data.playerUid}`;
-      if (isFreeFireApiConfigured()) {
+      if (await isFreeFireApiConfiguredAsync()) {
         const lookup = await lookupFreeFireAccount(
           parsed.data.playerUid,
           parsed.data.region
@@ -1550,9 +1641,9 @@ export async function createApp(
     const verif = await getVerificationSettings();
     if (verif.enabled && verif.requireOnRegister) {
       const captcha = await verifyHumanCaptcha({
+        req,
+        challengeProof: parsed.data.challengeProof,
         turnstileToken: parsed.data.turnstileToken,
-        challengeToken: parsed.data.challengeToken,
-        challengeAnswer: parsed.data.challengeAnswer,
         remoteIp: getClientIp(req),
       });
       if (!captcha.ok) {
@@ -1859,9 +1950,9 @@ export async function createApp(
     const verif = await getVerificationSettings();
     if (verif.enabled && verif.requireOnLogin) {
       const captcha = await verifyHumanCaptcha({
+        req,
+        challengeProof: parsed.data.challengeProof,
         turnstileToken: parsed.data.turnstileToken,
-        challengeToken: parsed.data.challengeToken,
-        challengeAnswer: parsed.data.challengeAnswer,
         remoteIp: getClientIp(req),
       });
       if (!captcha.ok) {
@@ -1963,9 +2054,9 @@ export async function createApp(
     const verif = await getVerificationSettings();
     if (verif.enabled && verif.requireOnForgotPassword) {
       const captcha = await verifyHumanCaptcha({
+        req,
+        challengeProof: parsed.data.challengeProof,
         turnstileToken: parsed.data.turnstileToken,
-        challengeToken: parsed.data.challengeToken,
-        challengeAnswer: parsed.data.challengeAnswer,
         remoteIp: getClientIp(req),
       });
       if (!captcha.ok) {
@@ -2298,13 +2389,23 @@ export async function createApp(
         return;
       }
 
+      const db = getDb();
+      const aiSettings = isSupabaseConfigured()
+        ? await getAiSettingsFromSupabase()
+        : db.aiSettings;
+
+      if (aiSettings.aiEnabled === false) {
+        res.status(503).json({
+          error: 'مساعد KRYPTON AI متوقف مؤقتاً من قبل الإدارة.',
+        });
+        return;
+      }
+
       const sessionId =
         parsed.data.sessionId || `ai-${crypto.randomBytes(6).toString('hex')}`;
       const userRecord = req.userRecord
         ? await resolveAuthenticatedUser(req)
         : null;
-
-      const db = getDb();
       let convo = isSupabaseConfigured()
         ? await findAiConversationBySessionInSupabase(sessionId)
         : db.aiConversations.find((c) => c.sessionId === sessionId) || null;
@@ -2398,9 +2499,12 @@ export async function createApp(
     '/api/admin/overview',
     requirePermission('overview'),
     async (_req: AuthenticatedRequest, res) => {
-      const supaHealth = await checkSupabaseHealth();
-      const providerCfg = getEnvProviderConfig();
-      const verifSettings = await getVerificationSettings();
+      const [supaHealth, providerCfg, verifSettings] = await Promise.all([
+        checkSupabaseHealth(),
+        resolveActiveProviderConfig(),
+        getVerificationSettings(),
+      ]);
+      const aiMetrics = getAiRuntimeMetrics();
 
       if (isSupabaseConfigured()) {
         const pkgRes = await fetchAllPackagesFromSupabase();
@@ -2430,10 +2534,13 @@ export async function createApp(
           listAuditLogsFromSupabase(50),
         ]);
 
-        const aiRequestsTotal = aiConversations.reduce(
-          (sum, c) =>
-            sum + c.turns.filter((t) => t.role === 'user').length,
-          0
+        const aiRequestsTotal = Math.max(
+          aiMetrics.requestsTotal,
+          aiConversations.reduce(
+            (sum, c) =>
+              sum + c.turns.filter((t) => t.role === 'user').length,
+            0
+          )
         );
 
         const overview: AdminOverviewData = {
@@ -2456,7 +2563,10 @@ export async function createApp(
           recentChecks: recentChecks.slice(0, 40),
           complaints,
           aiConversations,
-          aiSettings,
+          aiSettings: {
+            ...aiSettings,
+            metrics: aiMetrics,
+          },
           apiProvider: toPublicProviderConfig(providerCfg),
           supabaseConnected: supaHealth.connected,
           recentUsers: buildAdminUserSummaries({
@@ -2490,9 +2600,12 @@ export async function createApp(
       }
 
       const db = getDb();
-      const aiRequestsTotal = db.aiConversations.reduce(
-        (sum, c) => sum + c.turns.filter((t) => t.role === 'user').length,
-        0
+      const aiRequestsTotal = Math.max(
+        aiMetrics.requestsTotal,
+        db.aiConversations.reduce(
+          (sum, c) => sum + c.turns.filter((t) => t.role === 'user').length,
+          0
+        )
       );
       const overview: AdminOverviewData = {
         stats: computeOverviewStats({
@@ -2514,7 +2627,10 @@ export async function createApp(
         recentChecks: db.checkLogs.slice(0, 40),
         complaints: db.complaints,
         aiConversations: db.aiConversations,
-        aiSettings: db.aiSettings,
+        aiSettings: {
+          ...db.aiSettings,
+          metrics: aiMetrics,
+        },
         apiProvider: toPublicProviderConfig(providerCfg),
         supabaseConnected: supaHealth.connected,
         recentUsers: buildAdminUserSummaries({
@@ -2578,6 +2694,247 @@ export async function createApp(
           allowlist: db.adminAllowlist,
         }),
       });
+    }
+  );
+
+  app.get(
+    '/api/admin/users/:id/detail',
+    requirePermission('users'),
+    async (req, res) => {
+      const targetId = String(req.params.id || '');
+      if (isSupabaseConfigured()) {
+        const [targetUser, orders, complaints, checkLogs, allowlist] =
+          await Promise.all([
+            findUserByIdFromSupabase(targetId),
+            listOrdersByUserInSupabase(targetId),
+            listComplaintsByUserInSupabase(targetId),
+            listRecentCheckLogsFromSupabase(200),
+            listAdminAllowlistFromSupabase(),
+          ]);
+        if (!targetUser) {
+          res.status(404).json({ error: 'المستخدم غير موجود.' });
+          return;
+        }
+        const summary = buildAdminUserSummaries({
+          users: [targetUser],
+          orders,
+          complaints,
+          allowlist,
+        })[0];
+        const userChecks = checkLogs.filter(
+          (l) =>
+            l.userId === targetUser.id ||
+            (targetUser.favoriteUid && l.uid === targetUser.favoriteUid)
+        );
+        const detail: AdminUserDetail = {
+          user: summary,
+          orders,
+          complaints,
+          checkLogs: userChecks,
+        };
+        res.json(detail);
+        return;
+      }
+
+      const db = getDb();
+      const targetUser = db.users.find((u) => u.id === targetId);
+      if (!targetUser) {
+        res.status(404).json({ error: 'المستخدم غير موجود.' });
+        return;
+      }
+      const orders = db.orders.filter((o) => o.userId === targetUser.id);
+      const complaints = db.complaints.filter((c) => c.userId === targetUser.id);
+      const checkLogs = db.checkLogs.filter(
+        (l) =>
+          l.userId === targetUser.id ||
+          (targetUser.favoriteUid && l.uid === targetUser.favoriteUid)
+      );
+      const summary = buildAdminUserSummaries({
+        users: [targetUser],
+        orders,
+        complaints,
+        allowlist: db.adminAllowlist,
+      })[0];
+      const detail: AdminUserDetail = {
+        user: summary,
+        orders,
+        complaints,
+        checkLogs,
+      };
+      res.json(detail);
+    }
+  );
+
+  function toSafeCsvCell(value: unknown): string {
+    let str = value === null || value === undefined ? '' : String(value);
+    if (/^[=+\-@\t\r]/.test(str)) {
+      str = `'${str}`;
+    }
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+
+  app.get(
+    '/api/admin/export/users',
+    requirePermission('users'),
+    async (req: AuthenticatedRequest, res) => {
+      const format = String(req.query.format || 'csv').toLowerCase();
+      const summaries = isSupabaseConfigured()
+        ? buildAdminUserSummaries({
+            users: await listAllUsersFromSupabase(1000),
+            orders: await listAllOrdersInSupabase(),
+            complaints: await listAllComplaintsInSupabase(),
+            allowlist: await listAdminAllowlistFromSupabase(),
+          })
+        : (() => {
+            const db = getDb();
+            return buildAdminUserSummaries({
+              users: db.users,
+              orders: db.orders,
+              complaints: db.complaints,
+              allowlist: db.adminAllowlist,
+            });
+          })();
+
+      await recordAuditLog({
+        actorUserId: req.userRecord?.id ?? null,
+        actorEmail: req.userRecord?.email ?? 'admin',
+        actorRole: req.adminAccess?.adminRole ?? 'admin',
+        action: 'USERS_EXPORTED',
+        targetType: 'export',
+        details: { format, count: summaries.length },
+        ipAddress: getClientIp(req),
+      });
+
+      if (format === 'json') {
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader(
+          'Content-Disposition',
+          'attachment; filename="krypton-users.json"'
+        );
+        res.send(JSON.stringify({ users: summaries }, null, 2));
+        return;
+      }
+
+      const header = [
+        'id',
+        'fullName',
+        'username',
+        'email',
+        'phone',
+        'favoriteUid',
+        'emailVerified',
+        'status',
+        'authProvider',
+        'adminRole',
+        'ordersCount',
+        'totalSpentDzd',
+        'complaintsCount',
+        'createdAt',
+        'lastLoginAt',
+      ];
+      const rows = summaries.map((u) =>
+        [
+          u.id,
+          u.fullName || u.username,
+          u.username,
+          u.email,
+          u.phone,
+          u.favoriteUid || '',
+          u.emailVerified,
+          u.status,
+          u.authProvider,
+          u.adminRole || 'user',
+          u.ordersCount,
+          u.totalSpentDzd,
+          u.complaintsCount,
+          u.createdAt,
+          u.lastLoginAt || '',
+        ]
+          .map(toSafeCsvCell)
+          .join(',')
+      );
+      const csv = `\uFEFF${[header.join(','), ...rows].join('\r\n')}`;
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader(
+        'Content-Disposition',
+        'attachment; filename="krypton-users.csv"'
+      );
+      res.send(csv);
+    }
+  );
+
+  app.get(
+    '/api/admin/export/orders',
+    requirePermission('orders'),
+    async (req: AuthenticatedRequest, res) => {
+      const format = String(req.query.format || 'csv').toLowerCase();
+      const orders = isSupabaseConfigured()
+        ? await listAllOrdersInSupabase()
+        : getDb().orders;
+
+      await recordAuditLog({
+        actorUserId: req.userRecord?.id ?? null,
+        actorEmail: req.userRecord?.email ?? 'admin',
+        actorRole: req.adminAccess?.adminRole ?? 'admin',
+        action: 'ORDERS_EXPORTED',
+        targetType: 'export',
+        details: { format, count: orders.length },
+        ipAddress: getClientIp(req),
+      });
+
+      if (format === 'json') {
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader(
+          'Content-Disposition',
+          'attachment; filename="krypton-orders.json"'
+        );
+        res.send(JSON.stringify({ orders }, null, 2));
+        return;
+      }
+
+      const header = [
+        'orderCode',
+        'playerUid',
+        'playerNickname',
+        'region',
+        'packageName',
+        'totalDiamonds',
+        'amountDzd',
+        'paymentMethod',
+        'paymentReference',
+        'customerPhone',
+        'status',
+        'adminNote',
+        'createdAt',
+        'updatedAt',
+      ];
+      const rows = orders.map((o) =>
+        [
+          o.orderCode,
+          o.playerUid,
+          o.playerNickname,
+          o.region,
+          o.packageName,
+          o.totalDiamonds,
+          o.amountDzd,
+          o.paymentMethod,
+          o.paymentReference,
+          o.customerPhone,
+          o.status,
+          o.adminNote || '',
+          o.createdAt,
+          o.updatedAt,
+        ]
+          .map(toSafeCsvCell)
+          .join(',')
+      );
+      const csv = `\uFEFF${[header.join(','), ...rows].join('\r\n')}`;
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader(
+        'Content-Disposition',
+        'attachment; filename="krypton-orders.csv"'
+      );
+      res.send(csv);
     }
   );
 
@@ -3297,33 +3654,58 @@ export async function createApp(
     '/api/admin/supabase-status',
     requirePermission('settings'),
     async (_req, res) => {
-      const health = await checkSupabaseHealth();
-      res.json({
-        configured: health.configured,
-        connected: health.connected,
-        error: health.error || null,
-        timestamp: new Date().toISOString(),
-      });
+      const diagnostics = await getSupabaseDiagnostics();
+      res.json(diagnostics);
     }
   );
 
-  // Admin External Free Fire API Provider Management (env-configured)
+  // Admin External Free Fire API Provider Management (persisted + SSRF-safe)
   app.get(
     '/api/admin/provider',
     requirePermission('providers'),
-    (_req, res) => {
-      res.json({ provider: toPublicProviderConfig(getEnvProviderConfig()) });
+    async (_req, res) => {
+      const cfg = await resolveActiveProviderConfig();
+      res.json({ provider: toPublicProviderConfig(cfg) });
     }
   );
 
   app.put(
     '/api/admin/provider',
     requirePermission('providers'),
-    (_req, res) => {
-      res.status(400).json({
-        error:
-          'يتم ضبط مزود Free Fire API بشكل آمن عبر متغيرات البيئة (FREE_FIRE_API_URL و FREE_FIRE_API_KEY) على الخادم.',
+    async (req: AuthenticatedRequest, res) => {
+      const parsed = UpdateProviderSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          error:
+            parsed.error.issues[0]?.message ?? 'بيانات مزود Free Fire API غير صالحة.',
+        });
+        return;
+      }
+
+      const updated = await updateActiveProviderConfig(parsed.data);
+      if (!updated.ok) {
+        res.status(400).json({ error: updated.error });
+        return;
+      }
+
+      await recordAuditLog({
+        actorUserId: req.userRecord?.id ?? null,
+        actorEmail: req.userRecord?.email ?? 'admin',
+        actorRole: req.adminAccess?.adminRole ?? 'admin',
+        action: 'API_PROVIDER_UPDATED',
+        targetType: 'provider',
+        details: {
+          enabled: updated.config.enabled,
+          baseUrl: updated.config.baseUrl,
+          hasApiKey: updated.config.hasApiKey,
+          timeoutMs: updated.config.timeoutMs,
+          rateLimitPerMinute: updated.config.rateLimitPerMinute,
+          cacheTtlSeconds: updated.config.cacheTtlSeconds,
+        },
+        ipAddress: getClientIp(req),
       });
+
+      res.json({ provider: toPublicProviderConfig(updated.config) });
     }
   );
 
@@ -3332,11 +3714,6 @@ export async function createApp(
     requirePermission('providers'),
     async (req: AuthenticatedRequest, res) => {
       const result = await testActiveProviderConnection();
-      const cfg = getEnvProviderConfig();
-      cfg.lastStatus = result.status;
-      cfg.lastError = result.ok ? null : result.message;
-      cfg.lastTestedAt = new Date().toISOString();
-      cfg.capabilities = result.capabilities;
       await recordAuditLog({
         actorUserId: req.userRecord?.id ?? null,
         actorEmail: req.userRecord?.email ?? 'admin',
@@ -3347,8 +3724,14 @@ export async function createApp(
         ipAddress: getClientIp(req),
       });
       res.json({
-        provider: toPublicProviderConfig(cfg),
-        test: result,
+        provider: toPublicProviderConfig(result.config),
+        test: {
+          ok: result.ok,
+          status: result.status,
+          message: result.message,
+          capabilities: result.capabilities,
+          latencyMs: result.latencyMs,
+        },
       });
     }
   );
@@ -3707,11 +4090,17 @@ export async function createApp(
         ? await getAiSettingsFromSupabase()
         : getDb().aiSettings;
 
+      if (parsed.data.aiEnabled !== undefined) {
+        aiSettings.aiEnabled = parsed.data.aiEnabled;
+      }
       if (parsed.data.autoReplyEnabled !== undefined) {
         aiSettings.autoReplyEnabled = parsed.data.autoReplyEnabled;
       }
       if (parsed.data.autoReplyTemplate !== undefined) {
         aiSettings.autoReplyTemplate = parsed.data.autoReplyTemplate;
+      }
+      if (parsed.data.rateLimitPerMinute !== undefined) {
+        aiSettings.rateLimitPerMinute = parsed.data.rateLimitPerMinute;
       }
 
       if (isSupabaseConfigured()) {
@@ -3726,11 +4115,41 @@ export async function createApp(
         actorRole: req.adminAccess?.adminRole ?? 'admin',
         action: 'AI_SETTINGS_UPDATED',
         targetType: 'ai_settings',
-        details: { autoReplyEnabled: aiSettings.autoReplyEnabled },
+        details: {
+          aiEnabled: aiSettings.aiEnabled,
+          autoReplyEnabled: aiSettings.autoReplyEnabled,
+          rateLimitPerMinute: aiSettings.rateLimitPerMinute,
+        },
         ipAddress: getClientIp(req),
       });
 
-      res.json({ aiSettings });
+      res.json({
+        aiSettings: {
+          ...aiSettings,
+          metrics: getAiRuntimeMetrics(),
+        },
+      });
+    }
+  );
+
+  app.post(
+    '/api/admin/ai/test',
+    requirePermission('ai'),
+    async (req: AuthenticatedRequest, res) => {
+      const test = await testGeminiConnection();
+      await recordAuditLog({
+        actorUserId: req.userRecord?.id ?? null,
+        actorEmail: req.userRecord?.email ?? 'admin',
+        actorRole: req.adminAccess?.adminRole ?? 'admin',
+        action: 'AI_CONNECTION_TESTED',
+        targetType: 'ai',
+        details: { ok: test.ok, model: test.model, latencyMs: test.latencyMs },
+        ipAddress: getClientIp(req),
+      });
+      res.json({
+        test,
+        metrics: getAiRuntimeMetrics(),
+      });
     }
   );
 

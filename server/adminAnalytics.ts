@@ -163,27 +163,50 @@ export async function saveWebsiteContent(
   return content;
 }
 
+const VALID_CHALLENGE_TYPES = new Set<string>([
+  'image_select',
+  'color_match',
+  'size_order',
+  'pattern_sequence',
+  'math',
+]);
+
+function normalizeVerificationSettings(
+  raw: Partial<HumanVerificationSettings>
+): HumanVerificationSettings {
+  const merged = { ...DEFAULT_VERIFICATION_SETTINGS, ...raw };
+  const validAllowed = Array.isArray(merged.allowedChallengeTypes)
+    ? merged.allowedChallengeTypes.filter((t) => VALID_CHALLENGE_TYPES.has(t))
+    : [];
+  merged.allowedChallengeTypes =
+    validAllowed.length > 0
+      ? validAllowed
+      : [...DEFAULT_VERIFICATION_SETTINGS.allowedChallengeTypes];
+  return merged;
+}
+
 export async function getVerificationSettings(): Promise<HumanVerificationSettings> {
   if (isSupabaseConfigured()) {
     const val = await getAppSettingFromSupabase<
       Partial<HumanVerificationSettings>
     >('verification_settings', DEFAULT_VERIFICATION_SETTINGS);
-    return { ...DEFAULT_VERIFICATION_SETTINGS, ...val };
+    return normalizeVerificationSettings(val);
   }
-  return { ...DEFAULT_VERIFICATION_SETTINGS, ...getDb().verificationSettings };
+  return normalizeVerificationSettings(getDb().verificationSettings);
 }
 
 export async function saveVerificationSettings(
   settings: HumanVerificationSettings
 ): Promise<HumanVerificationSettings> {
+  const normalized = normalizeVerificationSettings(settings);
   if (isSupabaseConfigured()) {
-    await persistAppSettingToSupabase('verification_settings', settings);
-    return settings;
+    await persistAppSettingToSupabase('verification_settings', normalized);
+    return normalized;
   }
   const db = getDb();
-  db.verificationSettings = settings;
+  db.verificationSettings = normalized;
   saveDb();
-  return settings;
+  return normalized;
 }
 
 export async function getSecuritySettings(): Promise<SecuritySettings> {
