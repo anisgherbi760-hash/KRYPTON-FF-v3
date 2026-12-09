@@ -380,18 +380,28 @@ async function fetchJsonSafe(
       const errMsg =
         (typeof errObj.message === 'string' && errObj.message) ||
         (typeof parsed.message === 'string' && parsed.message) ||
+        (typeof parsed.error === 'string' && parsed.error) ||
         `External Free Fire API returned HTTP ${response.status}.`;
       const errCode = typeof errObj.code === 'string' ? errObj.code : undefined;
 
+      if (response.status === 401) {
+        return { ok: false, status: 401, error: `Invalid API Key (HTTP 401 Unauthorized): ${errMsg}`, code: errCode };
+      }
+      if (response.status === 402) {
+        return { ok: false, status: 402, error: `Payment Required (HTTP 402): ${errMsg}`, code: errCode };
+      }
+      if (response.status === 429 || errCode === 'RATE_LIMITED') {
+        return { ok: false, status: 429, error: `Rate Limited (HTTP 429): ${errMsg}`, code: errCode };
+      }
       if (response.status === 404 || errCode === 'NOT_FOUND') {
         return { ok: false, status: 404, error: errMsg, code: errCode };
       }
-      if (response.status === 429 || errCode === 'RATE_LIMITED') {
-        return { ok: false, status: 429, error: errMsg, code: errCode };
+      if (response.status >= 500) {
+        return { ok: false, status: response.status, error: `Server Error (HTTP ${response.status}): ${errMsg}`, code: errCode };
       }
       return {
         ok: false,
-        status: response.status >= 500 ? 502 : response.status,
+        status: response.status,
         error: errMsg,
         code: errCode,
       };
@@ -638,6 +648,124 @@ export async function testProviderConnection(
     capabilities: ['playerInfo'],
     latencyMs,
   };
+}
+
+function parseGamesKinboOrCustomProfile(
+  raw: Record<string, unknown>,
+  uid: string,
+  region: ServerRegion,
+  providerName: string
+): { ok: true; profile: FreeFireAccountProfile } | { ok: false; error: string } {
+  if (!raw || typeof raw !== 'object') {
+    return {
+      ok: false,
+      error: 'Custom Free Fire API returned an empty or unrecognized payload.',
+    };
+  }
+
+  const accountInfo = (raw.AccountInfo || raw.accountInfo || raw.data || raw.player || raw) as Record<string, unknown>;
+  const profileInfo = (raw.AccountProfileInfo || raw.accountProfileInfo || raw.profileInfo || accountInfo.profileInfo || {}) as Record<string, unknown>;
+  const clanInfo = (raw.ClanInfo || raw.clanInfo || accountInfo.clanInfo || raw.guildInfo || {}) as Record<string, unknown>;
+  const socialInfo = (raw.SocialInfo || raw.socialInfo || accountInfo.socialInfo || {}) as Record<string, unknown>;
+
+  const combined = { ...raw, ...accountInfo, ...profileInfo };
+
+  const nickname = String(
+    combined.NickName ??
+    combined.nickname ??
+    combined.Nick_Name ??
+    combined.name ??
+    combined.UserName ??
+    combined.username ??
+    ''
+  ).trim();
+
+  if (!nickname) {
+    return {
+      ok: false,
+      error: 'Custom Free Fire API returned an empty or unrecognized payload.',
+    };
+  }
+
+  const levelNum = Number(combined.Level ?? combined.level ?? combined.lvl);
+  if (!Number.isFinite(levelNum) || levelNum <= 0) {
+    return {
+      ok: false,
+      error: 'Custom Free Fire API returned an empty or unrecognized payload.',
+    };
+  }
+
+  const expNum = Number(combined.Exp ?? combined.exp);
+  const likesNum = Number(combined.Liked ?? combined.likes ?? combined.likedCount);
+  const brRank = String(combined.Rank ?? combined.brRank ?? combined.br_rank ?? combined.rankingGrade ?? '');
+  const csRank = String(combined.CsRank ?? combined.csRank ?? combined.cs_rank ?? '');
+  const guildName = String(
+    clanInfo.ClanName ??
+    clanInfo.clanName ??
+    clanInfo.name ??
+    combined.guildName ??
+    combined.clanName ??
+    ''
+  ).trim();
+
+  const signature = String(
+    socialInfo.Signature ??
+    socialInfo.signature ??
+    combined.signature ??
+    ''
+  ).trim();
+
+  const avatarId = parsePositiveId(
+    profileInfo.AvatarId ??
+    profileInfo.avatarId ??
+    combined.AvatarId ??
+    combined.avatarId ??
+    combined.headPic
+  );
+  const bannerId = parsePositiveId(
+    profileInfo.BannerId ??
+    profileInfo.bannerId ??
+    combined.BannerId ??
+    combined.bannerId
+  );
+
+  const banStatus = normalizeBanStatus(
+    combined.IsBanned ??
+    combined.is_banned ??
+    combined.banStatus ??
+    combined.isBanned ??
+    combined.banned
+  );
+
+  const equippedItems: FreeFireEquippedItem[] = [];
+  if (avatarId) {
+    equippedItems.push({ id: avatarId, category: 'Avatar', imageUrl: `/api/freefire/image?itemID=${encodeURIComponent(avatarId)}` });
+  }
+  if (bannerId) {
+    equippedItems.push({ id: bannerId, category: 'Banner', imageUrl: `/api/freefire/image?itemID=${encodeURIComponent(bannerId)}` });
+  }
+
+  const profile: FreeFireAccountProfile = {
+    uid: String(combined.AccountID ?? combined.accountId ?? combined.account_id ?? uid),
+    region,
+    nickname,
+    level: levelNum,
+    exp: Number.isFinite(expNum) ? expNum : undefined,
+    likes: Number.isFinite(likesNum) ? likesNum : undefined,
+    brRank: brRank || undefined,
+    csRank: csRank || undefined,
+    guildName: guildName || undefined,
+    signature: signature || undefined,
+    avatarUrl: avatarId ? `/api/freefire/image?kind=avatar&uid=${encodeURIComponent(uid)}` : undefined,
+    bannerUrl: bannerId ? `/api/freefire/image?kind=banner&uid=${encodeURIComponent(uid)}` : undefined,
+    equippedItems: equippedItems.length > 0 ? equippedItems : undefined,
+    banStatus,
+    providerName,
+    dataSource: 'live-api',
+    checkedAt: new Date().toISOString(),
+  };
+
+  return { ok: true, profile };
 }
 
 export async function lookupFreeFireAccountWithConfig(
@@ -993,8 +1121,11 @@ export async function lookupFreeFireAccountWithConfig(
     return { ok: true, profile };
   }
 
-  // Custom generic JSON endpoint provider
+  // Custom generic JSON endpoint provider (GamesKinbo & Custom APIs)
   let resolvedUrl = urlCheck.normalizedUrl;
+  if (resolvedUrl.includes('gameskinbo.com') && !resolvedUrl.includes('/ff-info/get')) {
+    resolvedUrl = `${resolvedUrl.replace(/\/+$/, '')}/ff-info/get`;
+  }
   const hasUidTpl = resolvedUrl.includes('{uid}');
   const hasRegionTpl = resolvedUrl.includes('{region}');
   if (hasUidTpl) {
@@ -1007,7 +1138,7 @@ export async function lookupFreeFireAccountWithConfig(
   if (!hasUidTpl && !targetUrl.searchParams.has('uid')) {
     targetUrl.searchParams.set('uid', uid);
   }
-  if (!hasRegionTpl && !targetUrl.searchParams.has('region')) {
+  if (!hasRegionTpl && !targetUrl.searchParams.has('region') && !resolvedUrl.includes('gameskinbo.com')) {
     targetUrl.searchParams.set('region', region);
   }
 
@@ -1021,92 +1152,16 @@ export async function lookupFreeFireAccountWithConfig(
   }
 
   const raw = customRes.json;
-  const root =
-    raw.data && typeof raw.data === 'object'
-      ? (raw.data as Record<string, unknown>)
-      : raw.player && typeof raw.player === 'object'
-      ? (raw.player as Record<string, unknown>)
-      : raw;
-  const basic = (root.basicInfo as Record<string, unknown>) || root;
-  const clan = (root.clanBasicInfo as Record<string, unknown>) || {};
-  const social = (root.socialInfo as Record<string, unknown>) || {};
-
-  const nickname =
-    (typeof basic.nickname === 'string' && basic.nickname.trim()) ||
-    (typeof root.nickname === 'string' && root.nickname.trim()) ||
-    (typeof root.name === 'string' && root.name.trim()) ||
-    '';
-  if (!nickname) {
+  const parsedCustom = parseGamesKinboOrCustomProfile(raw, uid, region, config.name);
+  if (!parsedCustom.ok) {
     return {
       ok: false,
       status: 404,
-      error: 'Custom Free Fire API returned an empty or unrecognized payload.',
-    };
-  }
-  const levelNum = Number(basic.level ?? root.level);
-  if (!Number.isFinite(levelNum) || levelNum <= 0) {
-    return {
-      ok: false,
-      status: 502,
-      error: 'Custom Free Fire API returned incomplete level data.',
+      error: parsedCustom.error,
     };
   }
 
-  const banStatus = normalizeBanStatus(
-    root.banStatus ??
-      root.ban_status ??
-      root.isBanned ??
-      root.banned ??
-      basic.isBanned ??
-      basic.banned
-  );
-
-  const profile: FreeFireAccountProfile = {
-    uid,
-    region,
-    nickname,
-    level: levelNum,
-    exp: Number.isFinite(Number(basic.exp ?? root.exp))
-      ? Number(basic.exp ?? root.exp)
-      : undefined,
-    likes: Number.isFinite(Number(basic.liked ?? basic.likes ?? root.likes))
-      ? Number(basic.liked ?? basic.likes ?? root.likes)
-      : undefined,
-    brRank:
-      typeof basic.rank === 'string'
-        ? basic.rank
-        : typeof root.brRank === 'string'
-        ? root.brRank
-        : undefined,
-    csRank:
-      typeof basic.csRank === 'string'
-        ? basic.csRank
-        : typeof root.csRank === 'string'
-        ? root.csRank
-        : undefined,
-    guildName:
-      typeof clan.clanName === 'string'
-        ? clan.clanName
-        : typeof root.guildName === 'string'
-        ? root.guildName
-        : undefined,
-    signature:
-      typeof social.signature === 'string'
-        ? social.signature
-        : typeof root.signature === 'string'
-        ? root.signature
-        : undefined,
-    avatarUrl: sanitizeDirectImageUrl(
-      basic.headPic ?? root.avatarUrl ?? root.avatar ?? root.profilePic
-    ),
-    bannerUrl: sanitizeDirectImageUrl(
-      basic.bannerId ?? root.bannerUrl ?? root.banner
-    ),
-    banStatus,
-    providerName: config.name,
-    dataSource: 'live-api',
-    checkedAt: new Date().toISOString(),
-  };
+  const profile = parsedCustom.profile;
 
   if (config.cacheTtlSeconds > 0) {
     profileCache.set(cacheKey, {
