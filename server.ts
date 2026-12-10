@@ -1133,192 +1133,198 @@ export async function createApp(
   });
 
   app.post('/api/auth/firebase/session', authLimiter, async (req, res) => {
-    if (!isFirebaseAuthConfigured()) {
-      res.status(503).json({
-        error: 'خدمة مصادقة Firebase غير مضبوطة على الخادم.',
-      });
-      return;
-    }
-
-    const parsed = FirebaseSessionSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({
-        error: 'بيانات جلسة Firebase غير صالحة أو مفقودة.',
-      });
-      return;
-    }
-
-    const verified = await verifyFirebaseIdToken(parsed.data.idToken);
-    if (!verified.ok) {
-      res.status(verified.status).json({
-        error: verified.error,
-        code: verified.code,
-      });
-      return;
-    }
-
-    if (!verified.data.emailVerified) {
-      res.status(403).json({
-        requiresEmailVerification: true,
-        error:
-          'لم يتم تأكيد البريد الإلكتروني بعد. يرجى فتح بريدك والضغط على رابط التأكيد ثم الضغط على Check Verification.',
-      });
-      return;
-    }
-
-    const emailNorm = verified.data.email.trim().toLowerCase();
-    const nowIso = new Date().toISOString();
-
-    let userRecord = isSupabaseConfigured()
-      ? await findUserByEmailFromSupabase(emailNorm)
-      : getDb().users.find((u) => u.email.toLowerCase() === emailNorm) ?? null;
-
-    if (userRecord) {
-      if (userRecord.status === 'suspended') {
-        res.status(403).json({
-          error: 'تم تعليق هذا الحساب مؤقتاً من قبل الإدارة.',
+    try {
+      if (!isFirebaseAuthConfigured()) {
+        res.status(503).json({
+          error: 'خدمة مصادقة Firebase غير مضبوطة على الخادم.',
         });
         return;
       }
 
-      const nextProvider =
-        userRecord.authProvider === 'google' ||
-        userRecord.authProvider === 'tiktok'
-          ? userRecord.authProvider
-          : 'firebase';
-
-      userRecord.emailVerified = true;
-      userRecord.verificationToken = null;
-      userRecord.verificationExpiresAt = null;
-      userRecord.lastLoginAt = nowIso;
-      userRecord.authProvider = nextProvider;
-      if (parsed.data.fullName && (!userRecord.fullName || userRecord.fullName === emailNorm.split('@')[0])) {
-        userRecord.fullName = parsed.data.fullName;
-        userRecord.username = parsed.data.fullName;
-      }
-      if (parsed.data.favoriteUid && !userRecord.favoriteUid) {
-        userRecord.favoriteUid = parsed.data.favoriteUid;
-      }
-      if (parsed.data.phone && (!userRecord.phone || userRecord.phone === '0550000000')) {
-        userRecord.phone = parsed.data.phone;
+      const parsed = FirebaseSessionSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          error: 'بيانات جلسة Firebase غير صالحة أو مفقودة.',
+        });
+        return;
       }
 
-      if (isSupabaseConfigured()) {
-        await updateUserInSupabase(userRecord.id, {
+      const verified = await verifyFirebaseIdToken(parsed.data.idToken);
+      if (!verified.ok) {
+        res.status(verified.status).json({
+          error: verified.error,
+          code: verified.code,
+        });
+        return;
+      }
+
+      if (!verified.data.emailVerified) {
+        res.status(403).json({
+          requiresEmailVerification: true,
+          error:
+            'لم يتم تأكيد البريد الإلكتروني بعد. يرجى فتح بريدك والضغط على رابط التأكيد ثم الضغط على Check Verification.',
+        });
+        return;
+      }
+
+      const emailNorm = verified.data.email.trim().toLowerCase();
+      const nowIso = new Date().toISOString();
+
+      let userRecord = isSupabaseConfigured()
+        ? await findUserByEmailFromSupabase(emailNorm)
+        : getDb().users.find((u) => u.email.toLowerCase() === emailNorm) ?? null;
+
+      if (userRecord) {
+        if (userRecord.status === 'suspended') {
+          res.status(403).json({
+            error: 'تم تعليق هذا الحساب مؤقتاً من قبل الإدارة.',
+          });
+          return;
+        }
+
+        const nextProvider =
+          userRecord.authProvider === 'google' ||
+          userRecord.authProvider === 'tiktok'
+            ? userRecord.authProvider
+            : 'firebase';
+
+        userRecord.emailVerified = true;
+        userRecord.verificationToken = null;
+        userRecord.verificationExpiresAt = null;
+        userRecord.lastLoginAt = nowIso;
+        userRecord.authProvider = nextProvider;
+        if (parsed.data.fullName && (!userRecord.fullName || userRecord.fullName === emailNorm.split('@')[0])) {
+          userRecord.fullName = parsed.data.fullName;
+          userRecord.username = parsed.data.fullName;
+        }
+        if (parsed.data.favoriteUid && !userRecord.favoriteUid) {
+          userRecord.favoriteUid = parsed.data.favoriteUid;
+        }
+        if (parsed.data.phone && (!userRecord.phone || userRecord.phone === '0550000000')) {
+          userRecord.phone = parsed.data.phone;
+        }
+
+        if (isSupabaseConfigured()) {
+          await updateUserInSupabase(userRecord.id, {
+            emailVerified: true,
+            verificationToken: null,
+            verificationExpiresAt: null,
+            lastLoginAt: nowIso,
+            authProvider: nextProvider,
+            fullName: userRecord.fullName,
+            username: userRecord.username,
+            favoriteUid: userRecord.favoriteUid,
+            phone: userRecord.phone,
+          });
+        } else {
+          saveDb();
+        }
+      } else {
+        const sys = await getSystemSettings();
+        if (!sys.registrationEnabled) {
+          res.status(403).json({
+            error: 'التسجيل مغلق مؤقتاً من قبل الإدارة.',
+          });
+          return;
+        }
+
+        const resolvedName =
+          parsed.data.fullName?.trim() ||
+          verified.data.displayName?.trim() ||
+          emailNorm.split('@')[0] ||
+          'KRYPTON Player';
+
+        const newUserRecord: StoredUserRecord = {
+          id: crypto.randomUUID(),
+          username: resolvedName.slice(0, 80),
+          fullName: resolvedName.slice(0, 80),
+          email: emailNorm,
+          phone: parsed.data.phone?.trim() || '0550000000',
+          favoriteUid: parsed.data.favoriteUid || undefined,
+          role: 'user',
+          status: 'active',
+          passwordHash: hashPassword(crypto.randomBytes(24).toString('hex')),
           emailVerified: true,
           verificationToken: null,
           verificationExpiresAt: null,
+          resetToken: null,
+          resetExpiresAt: null,
+          authProvider: 'firebase',
+          termsAcceptedAt: nowIso,
           lastLoginAt: nowIso,
-          authProvider: nextProvider,
-          fullName: userRecord.fullName,
-          username: userRecord.username,
-          favoriteUid: userRecord.favoriteUid,
-          phone: userRecord.phone,
-        });
-      } else {
-        saveDb();
-      }
-    } else {
-      const sys = await getSystemSettings();
-      if (!sys.registrationEnabled) {
-        res.status(403).json({
-          error: 'التسجيل مغلق مؤقتاً من قبل الإدارة.',
-        });
-        return;
-      }
+          tokenVersion: 1,
+          passwordChangedAt: null,
+          createdAt: nowIso,
+        };
 
-      const resolvedName =
-        parsed.data.fullName?.trim() ||
-        verified.data.displayName?.trim() ||
-        emailNorm.split('@')[0] ||
-        'KRYPTON Player';
-
-      const newUserRecord: StoredUserRecord = {
-        id: crypto.randomUUID(),
-        username: resolvedName.slice(0, 80),
-        fullName: resolvedName.slice(0, 80),
-        email: emailNorm,
-        phone: parsed.data.phone?.trim() || '0550000000',
-        favoriteUid: parsed.data.favoriteUid || undefined,
-        role: 'user',
-        status: 'active',
-        passwordHash: hashPassword(crypto.randomBytes(24).toString('hex')),
-        emailVerified: true,
-        verificationToken: null,
-        verificationExpiresAt: null,
-        resetToken: null,
-        resetExpiresAt: null,
-        authProvider: 'firebase',
-        termsAcceptedAt: nowIso,
-        lastLoginAt: nowIso,
-        tokenVersion: 1,
-        passwordChangedAt: null,
-        createdAt: nowIso,
-      };
-
-      if (isSupabaseConfigured()) {
-        const created = await createUserInSupabase(newUserRecord);
-        if (!created.ok) {
-          res.status(created.conflict ? 409 : 500).json({ error: created.error });
-          return;
+        if (isSupabaseConfigured()) {
+          const created = await createUserInSupabase(newUserRecord);
+          if (!created.ok) {
+            res.status(created.conflict ? 409 : 500).json({ error: created.error });
+            return;
+          }
+          userRecord = created.user;
+        } else {
+          const db = getDb();
+          db.users.push(newUserRecord);
+          saveDb();
+          userRecord = newUserRecord;
         }
-        userRecord = created.user;
-      } else {
-        const db = getDb();
-        db.users.push(newUserRecord);
-        saveDb();
-        userRecord = newUserRecord;
+
+        await recordAuditLog({
+          actorUserId: userRecord.id,
+          actorEmail: userRecord.email,
+          actorRole: 'user',
+          action: 'USER_REGISTERED',
+          targetType: 'user',
+          targetId: userRecord.id,
+          targetEmail: userRecord.email,
+          details: { method: 'firebase_email_link' },
+          ipAddress: getClientIp(req),
+        }).catch(() => {});
       }
 
-      await recordAuditLog({
-        actorUserId: userRecord.id,
-        actorEmail: userRecord.email,
-        actorRole: 'user',
-        action: 'USER_REGISTERED',
-        targetType: 'user',
-        targetId: userRecord.id,
-        targetEmail: userRecord.email,
-        details: { method: 'firebase_email_link' },
-        ipAddress: getClientIp(req),
-      }).catch(() => {});
+      await activatePendingAdminInviteForVerifiedUser(userRecord);
+      const publicUser = await buildPublicUserWithAccess(userRecord);
+      const sec = await getSecuritySettings();
+      const maxAgeSec = parsed.data.rememberMe
+        ? (sec.rememberMeDays || 30) * 86_400
+        : (sec.sessionDefaultHours || 24) * 3600;
+
+      const token = signAuthToken(
+        {
+          sub: userRecord.id,
+          role: publicUser.role,
+          email: userRecord.email,
+          tokenVersion: userRecord.tokenVersion ?? 1,
+        },
+        maxAgeSec
+      );
+
+      setSessionCookie(req, res, USER_SESSION_COOKIE, token, maxAgeSec);
+
+      if (publicUser.role === 'admin') {
+        await recordAuditLog({
+          actorUserId: userRecord.id,
+          actorEmail: userRecord.email,
+          actorRole: publicUser.adminRole || 'admin',
+          action: 'ADMIN_LOGIN',
+          targetType: 'session',
+          details: { method: 'firebase_auth_verified_session' },
+          ipAddress: getClientIp(req),
+        }).catch(() => {});
+      }
+
+      res.json({
+        token,
+        user: publicUser,
+        message: 'تم تأكيد البريد الإلكتروني وتفعيل الجلسة بنجاح.',
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'خطأ غير متوقع في مصادقة Firebase.',
+      });
     }
-
-    await activatePendingAdminInviteForVerifiedUser(userRecord);
-    const publicUser = await buildPublicUserWithAccess(userRecord);
-    const sec = await getSecuritySettings();
-    const maxAgeSec = parsed.data.rememberMe
-      ? (sec.rememberMeDays || 30) * 86_400
-      : (sec.sessionDefaultHours || 24) * 3600;
-
-    const token = signAuthToken(
-      {
-        sub: userRecord.id,
-        role: publicUser.role,
-        email: userRecord.email,
-        tokenVersion: userRecord.tokenVersion ?? 1,
-      },
-      maxAgeSec
-    );
-
-    setSessionCookie(req, res, USER_SESSION_COOKIE, token, maxAgeSec);
-
-    if (publicUser.role === 'admin') {
-      await recordAuditLog({
-        actorUserId: userRecord.id,
-        actorEmail: userRecord.email,
-        actorRole: publicUser.adminRole || 'admin',
-        action: 'ADMIN_LOGIN',
-        targetType: 'session',
-        details: { method: 'firebase_auth_verified_session' },
-        ipAddress: getClientIp(req),
-      }).catch(() => {});
-    }
-
-    res.json({
-      token,
-      user: publicUser,
-      message: 'تم تأكيد البريد الإلكتروني وتفعيل الجلسة بنجاح.',
-    });
   });
 
   app.post('/api/auth/register', authLimiter, (_req, res) => {
