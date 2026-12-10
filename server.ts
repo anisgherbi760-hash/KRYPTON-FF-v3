@@ -50,9 +50,11 @@ import {
   verifyPassword,
 } from './server/auth.ts';
 import {
+  adminTestAccountLookup,
   fetchActiveProviderImage,
   isFreeFireApiConfiguredAsync,
   lookupFreeFireAccount,
+  resetActiveProviderConfig,
   resolveActiveProviderConfig,
   testActiveProviderConnection,
   updateActiveProviderConfig,
@@ -742,7 +744,7 @@ export async function createApp(
         uid,
         region,
         nickname: result.ok ? result.profile.nickname : 'Lookup Failed',
-        level: result.ok ? result.profile.level : 0,
+        level: result.ok ? result.profile.level ?? 0 : 0,
         success: result.ok,
         errorMessage: result.ok ? undefined : result.error,
         checkedAt: new Date().toISOString(),
@@ -758,7 +760,11 @@ export async function createApp(
       }
 
       if (!result.ok) {
-        res.status(result.status).json({ error: result.error });
+        res.status(result.status).json({
+          error: result.error,
+          httpStatus: result.httpStatus ?? result.status,
+          contentType: result.contentType,
+        });
         return;
       }
 
@@ -2888,6 +2894,8 @@ export async function createApp(
         name: typeof req.body?.name === 'string' ? req.body.name : undefined,
         baseUrl:
           typeof req.body?.baseUrl === 'string' ? req.body.baseUrl : undefined,
+        endpoint:
+          typeof req.body?.endpoint === 'string' ? req.body.endpoint : undefined,
         apiKey:
           typeof req.body?.apiKey === 'string' ? req.body.apiKey : undefined,
         enabled:
@@ -2925,10 +2933,42 @@ export async function createApp(
         actorRole: req.adminAccess?.adminRole ?? 'admin',
         action: 'PROVIDER_UPDATED',
         targetType: 'provider',
-        details: { enabled: pub.enabled, baseUrl: pub.baseUrl },
+        details: {
+          enabled: pub.enabled,
+          baseUrl: pub.baseUrl,
+          endpoint: pub.endpoint || '',
+          apiKeyUpdated: Boolean(
+            typeof req.body?.apiKey === 'string' && req.body.apiKey.trim()
+          ),
+        },
         ipAddress: getClientIp(req),
       });
 
+      res.json({ provider: pub });
+    }
+  );
+
+  app.post(
+    '/api/admin/provider/reset',
+    requirePermission('providers'),
+    async (req, res) => {
+      const resetRes = await resetActiveProviderConfig();
+      if (!resetRes.ok) {
+        res.status(500).json({ error: resetRes.error || 'Failed to reset provider.' });
+        return;
+      }
+      const pub = toPublicProviderConfig(resetRes.config, {
+        includeKeyMeta: true,
+      });
+      await recordAuditLog({
+        actorUserId: req.userRecord?.id ?? null,
+        actorEmail: req.userRecord?.email ?? 'admin',
+        actorRole: req.adminAccess?.adminRole ?? 'admin',
+        action: 'PROVIDER_RESET',
+        targetType: 'provider',
+        details: { baseUrl: pub.baseUrl, endpoint: pub.endpoint || '' },
+        ipAddress: getClientIp(req),
+      });
       res.json({ provider: pub });
     }
   );
@@ -2961,9 +3001,18 @@ export async function createApp(
     '/api/admin/provider/test',
     requirePermission('providers'),
     async (req, res) => {
-      const draftKey =
-        typeof req.body?.apiKey === 'string' ? req.body.apiKey : undefined;
-      const result = await testActiveProviderConnection(draftKey);
+      const result = await testActiveProviderConnection({
+        baseUrl:
+          typeof req.body?.baseUrl === 'string' ? req.body.baseUrl : undefined,
+        endpoint:
+          typeof req.body?.endpoint === 'string' ? req.body.endpoint : undefined,
+        apiKey:
+          typeof req.body?.apiKey === 'string' ? req.body.apiKey : undefined,
+        enabled:
+          typeof req.body?.enabled === 'boolean' ? req.body.enabled : undefined,
+        timeoutMs:
+          typeof req.body?.timeoutMs === 'number' ? req.body.timeoutMs : undefined,
+      });
       res.json({
         provider: toPublicProviderConfig(result.config, {
           includeKeyMeta: true,
@@ -2972,9 +3021,85 @@ export async function createApp(
           ok: result.ok,
           status: result.status,
           statusLabel: result.statusLabel,
+          httpStatus: result.httpStatus,
+          contentType: result.contentType,
+          endpointTested: result.endpointTested,
           message: result.message,
+          diagnosticDetail: result.diagnosticDetail,
+          capabilities: result.capabilities,
           latencyMs: result.latencyMs,
+          testedAt: result.testedAt,
         },
+      });
+    }
+  );
+
+  app.post(
+    '/api/admin/provider/test-account',
+    requirePermission('providers'),
+    checkerLimiter,
+    async (req, res) => {
+      const schema = z.object({
+        uid: z.string().trim().regex(/^\d{6,12}$/),
+        region: z.enum(['ME', 'EU', 'BR', 'IND', 'SG', 'ID', 'TH']).default('ME'),
+        baseUrl: z.string().optional(),
+        endpoint: z.string().optional(),
+        apiKey: z.string().optional(),
+        timeoutMs: z.number().optional(),
+      });
+      const parsed = schema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          error: 'أدخل معرف Free Fire UID صحيح (6 إلى 12 رقماً) واختر السيرفر المناسب.',
+        });
+        return;
+      }
+
+      const { uid, region, baseUrl, endpoint, apiKey, timeoutMs } = parsed.data;
+      const hasDraft = Boolean(
+        baseUrl !== undefined || endpoint !== undefined || apiKey?.trim()
+      );
+      const result = await adminTestAccountLookup({
+        uid,
+        region,
+        draft: hasDraft
+          ? { baseUrl, endpoint, apiKey, enabled: true, timeoutMs }
+          : undefined,
+      });
+
+      await recordAuditLog({
+        actorUserId: req.userRecord?.id ?? null,
+        actorEmail: req.userRecord?.email ?? 'admin',
+        actorRole: req.adminAccess?.adminRole ?? 'admin',
+        action: 'PROVIDER_TEST_ACCOUNT',
+        targetType: 'provider',
+        details: {
+          uid,
+          region,
+          ok: result.ok,
+          httpStatus: result.httpStatus ?? (result.ok ? 200 : result.status),
+        },
+        ipAddress: getClientIp(req),
+      });
+
+      if (!result.ok) {
+        res.status(result.status).json({
+          ok: false,
+          error: result.error,
+          httpStatus: result.httpStatus ?? result.status,
+          contentType: result.contentType ?? 'unknown',
+          diagnosticDetail: result.diagnosticDetail ?? result.error,
+          latencyMs: result.latencyMs ?? 0,
+        });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        profile: result.profile,
+        httpStatus: result.httpStatus ?? 200,
+        contentType: result.contentType ?? 'application/json',
+        latencyMs: result.latencyMs ?? 0,
       });
     }
   );

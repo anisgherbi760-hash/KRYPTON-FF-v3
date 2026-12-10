@@ -42,9 +42,9 @@ export interface FreeFireAccountProfile {
   accountRegion?: string;
   seasonId?: number;
   nickname: string;
-  level: number;
+  level?: number | null;
   exp?: number;
-  likes?: number;
+  likes?: number | null;
   brRank?: string;
   brMaxRank?: string;
   brPoints?: number;
@@ -89,6 +89,7 @@ export interface ApiProviderPublicConfig {
   providerType: FreeFireProviderType;
   name: string;
   baseUrl: string;
+  endpoint?: string;
   enabled: boolean;
   hasApiKey: boolean;
   apiKeyLast4?: string | null;
@@ -103,11 +104,28 @@ export interface ApiProviderPublicConfig {
   lastStatus: 'untested' | 'ok' | 'degraded' | 'error';
   lastError: string | null;
   lastTestedAt: string | null;
+  lastHttpStatus?: number | null;
+  lastContentType?: string | null;
+  lastDiagnosticDetail?: string | null;
   requestsTotal?: number;
   errorsTotal?: number;
   lastLatencyMs?: number | null;
   avgLatencyMs?: number;
   capabilities: string[];
+}
+
+export interface ProviderDiagnosticsResult {
+  ok: boolean;
+  status: 'ok' | 'degraded' | 'error';
+  statusLabel: string;
+  httpStatus: number;
+  contentType: string;
+  latencyMs: number;
+  endpointTested?: string;
+  message: string;
+  diagnosticDetail?: string | null;
+  capabilities?: string[];
+  testedAt?: string;
 }
 
 export type AdminRole = 'super_admin' | 'admin' | 'moderator';

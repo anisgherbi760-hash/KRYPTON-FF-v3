@@ -25,6 +25,7 @@ import {
   DEFAULT_AI_SETTINGS,
   DEFAULT_PACKAGES,
   getEnvProviderConfig,
+  inferProviderTypeAndEndpoint,
   type StoredAdminAllowlistRecord,
   type StoredApiProviderConfig,
   type StoredHumanChallengeRecord,
@@ -1274,6 +1275,12 @@ export async function getProviderConfigFromSupabase(): Promise<StoredApiProvider
     typeof saved.baseUrl === 'string' && saved.baseUrl.trim()
       ? saved.baseUrl.trim()
       : envCfg.baseUrl;
+  const resolvedEndpointInput =
+    typeof saved.endpoint === 'string' ? saved.endpoint.trim() : envCfg.endpoint;
+  const inferred = inferProviderTypeAndEndpoint(
+    resolvedBaseUrl,
+    resolvedEndpointInput
+  );
   const allowEnv = saved.useEnvApiKeyFallback !== false;
   const decryptedSavedKey =
     decryptSecret(saved.encryptedApiKey) || decryptSecret(saved.apiKey);
@@ -1283,6 +1290,8 @@ export async function getProviderConfigFromSupabase(): Promise<StoredApiProvider
     ...envCfg,
     ...saved,
     baseUrl: resolvedBaseUrl,
+    endpoint: inferred.endpoint,
+    providerType: inferred.providerType,
     useEnvApiKeyFallback: allowEnv,
     apiKey: resolvedApiKey,
     encryptedApiKey: decryptedSavedKey ? encryptSecret(decryptedSavedKey) : null,
@@ -1290,6 +1299,9 @@ export async function getProviderConfigFromSupabase(): Promise<StoredApiProvider
     apiKeyUpdatedAt: saved.apiKeyUpdatedAt ?? null,
     apiKeyDisabled: !allowEnv && !resolvedApiKey,
     hasApiKey: Boolean(resolvedApiKey),
+    lastHttpStatus: saved.lastHttpStatus ?? null,
+    lastContentType: saved.lastContentType ?? null,
+    lastDiagnosticDetail: saved.lastDiagnosticDetail ?? null,
     rateLimitPerMinute:
       typeof saved.rateLimitPerMinute === 'number' && saved.rateLimitPerMinute >= 1
         ? saved.rateLimitPerMinute
@@ -1309,6 +1321,20 @@ export async function saveProviderConfigToSupabase(
     hasApiKey: Boolean(cfg.apiKey),
   };
   return persistAppSettingToSupabase('api_provider', sanitizedForStorage);
+}
+
+export async function resetProviderConfigInSupabase(): Promise<{
+  ok: boolean;
+  error?: string;
+}> {
+  const client = getSupabaseAdmin();
+  if (!client) return { ok: false, error: 'Supabase not configured.' };
+  const { error } = await client
+    .from('app_settings')
+    .delete()
+    .eq('key', 'api_provider');
+  if (error) return { ok: false, error: error.message };
+  return { ok: true };
 }
 
 // ==================================================

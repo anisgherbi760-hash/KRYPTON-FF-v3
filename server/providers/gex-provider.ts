@@ -7,7 +7,7 @@ import type {
   FreeFireModeStats,
   ServerRegion,
 } from '../../src/types/krypton.ts';
-import type { StoredApiProviderConfig } from '../store.ts';
+import { inferProviderTypeAndEndpoint, type StoredApiProviderConfig } from '../store.ts';
 
 interface CachedProfileEntry {
   profile: FreeFireAccountProfile;
@@ -133,6 +133,29 @@ export function validateProviderBaseUrl(
     normalizedUrl: trimmed.replace(/\/+$/, ''),
     origin: parsed.origin,
   };
+}
+
+export function validateProviderEndpoint(
+  rawEndpoint: string
+): { valid: true; normalizedEndpoint: string } | { valid: false; error: string } {
+  const trimmed = rawEndpoint.trim();
+  if (!trimmed) {
+    return { valid: true, normalizedEndpoint: '' };
+  }
+  if (/[\r\n\0]/.test(trimmed)) {
+    return { valid: false, error: 'API Endpoint contains invalid control characters.' };
+  }
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) || trimmed.startsWith('//')) {
+    return {
+      valid: false,
+      error: 'API Endpoint must be a relative path (e.g. /ff-info/get or /api/freefire/info), not a full URL.',
+    };
+  }
+  if (trimmed.includes('..')) {
+    return { valid: false, error: 'API Endpoint must not contain path traversal (..).' };
+  }
+  const normalized = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  return { valid: true, normalizedEndpoint: normalized };
 }
 
 async function assertSafeExternalUrl(rawUrl: string): Promise<URL> {
@@ -333,14 +356,61 @@ function parseModeStats(
   };
 }
 
+type FetchJsonResult =
+  | {
+      ok: true;
+      status: number;
+      contentType: string;
+      latencyMs: number;
+      endpointTested: string;
+      json: Record<string, unknown>;
+    }
+  | {
+      ok: false;
+      status: number;
+      contentType: string;
+      latencyMs: number;
+      endpointTested: string;
+      isHtml: boolean;
+      error: string;
+      diagnosticDetail: string;
+      code?: string;
+    };
+
+function sanitizeEndpointForDisplay(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    return `${parsed.origin}${parsed.pathname}`;
+  } catch {
+    return 'unknown-endpoint';
+  }
+}
+
+function extractSafeHtmlTitle(html: string): string {
+  const match = html.match(/<title[^>]*>([\s\S]{1,120}?)<\/title>/i);
+  if (!match?.[1]) return '';
+  return match[1].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim().slice(0, 80);
+}
+
+function describeHttpErrorArabic(status: number, fallbackMsg?: string): string {
+  if (status === 400) return 'بيانات الطلب غير صحيحة (HTTP 400 Bad Request).';
+  if (status === 401) return 'مفتاح API غير صحيح أو غير فعال (HTTP 401 Unauthorized).';
+  if (status === 403) return 'تم رفض الوصول أو توجد مشكلة صلاحيات (HTTP 403 Forbidden).';
+  if (status === 404) return 'المسار أو الحساب غير موجود (HTTP 404 Not Found).';
+  if (status === 429) return 'تم تجاوز حد الطلبات المسموح به (HTTP 429 Rate Limited).';
+  if (status >= 500 && status !== 504) {
+    return `خطأ من مزوّد الخدمة الخارجي (HTTP ${status}).`;
+  }
+  return fallbackMsg || `خطأ غير متوقع من المزوّد (HTTP ${status}).`;
+}
+
 async function fetchJsonSafe(
   url: string,
   headers: Record<string, string>,
   timeoutMs: number
-): Promise<
-  | { ok: true; status: number; json: Record<string, unknown> }
-  | { ok: false; status: number; error: string; code?: string }
-> {
+): Promise<FetchJsonResult> {
+  const started = Date.now();
+  const safeEndpoint = sanitizeEndpointForDisplay(url);
   try {
     const { response, bodyBuffer } = await fetchWithSsrfGuard(
       url,
@@ -348,30 +418,83 @@ async function fetchJsonSafe(
       timeoutMs,
       1024 * 1024 // 1 MB JSON response limit
     );
-
-    const contentType = (response.headers.get('content-type') || '').toLowerCase();
+    const latencyMs = Math.max(1, Date.now() - started);
+    const rawContentType = response.headers.get('content-type') || '';
+    const contentType = rawContentType.split(';')[0].trim().toLowerCase() || 'unknown';
     const bodyText = bodyBuffer.toString('utf8');
+    const trimmedBody = bodyText.trim();
+
+    // STRICT PRE-JSON CHECK: detect HTML before ever attempting JSON.parse
+    const looksLikeHtml =
+      contentType.includes('text/html') ||
+      contentType.includes('application/xhtml') ||
+      /^<!doctype\s+html/i.test(trimmedBody) ||
+      /^<(html|head|body|title|script|h1|h2|div|section|!--)/i.test(trimmedBody);
+
+    if (looksLikeHtml) {
+      const title = extractSafeHtmlTitle(trimmedBody);
+      const isCloudflare =
+        Boolean(response.headers.get('cf-ray')) ||
+        /just a moment|attention required|cloudflare|cf-chl/i.test(trimmedBody);
+      const htmlHint = isCloudflare
+        ? 'Cloudflare/WAF challenge HTML page blocked the server request.'
+        : response.status === 404
+        ? 'Upstream returned a 404 HTML page (check API Endpoint path).'
+        : 'Upstream returned an HTML webpage instead of JSON API data (verify Provider Base URL and API Endpoint).';
+
+      return {
+        ok: false,
+        status: response.status >= 400 ? response.status : 502,
+        contentType,
+        latencyMs,
+        endpointTested: safeEndpoint,
+        isHtml: true,
+        error:
+          'External Free Fire API returned an HTML page instead of JSON. Check the provider base URL and endpoint configuration.',
+        diagnosticDetail: `${htmlHint} [HTTP ${response.status}, Content-Type: ${contentType}${
+          title ? `, Title: "${title}"` : ''
+        }]`,
+      };
+    }
+
+    if (!trimmedBody) {
+      return {
+        ok: false,
+        status: response.status >= 400 ? response.status : 502,
+        contentType,
+        latencyMs,
+        endpointTested: safeEndpoint,
+        isHtml: false,
+        error: describeHttpErrorArabic(
+          response.status >= 400 ? response.status : 502,
+          `External Free Fire API returned an empty body (HTTP ${response.status}).`
+        ),
+        diagnosticDetail: `Empty response body [HTTP ${response.status}, Content-Type: ${contentType}]`,
+      };
+    }
 
     let parsed: Record<string, unknown> | null = null;
     try {
-      parsed = JSON.parse(bodyText) as Record<string, unknown>;
+      const candidate = JSON.parse(trimmedBody) as unknown;
+      if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
+        parsed = candidate as Record<string, unknown>;
+      } else if (Array.isArray(candidate) && candidate.length > 0 && typeof candidate[0] === 'object') {
+        parsed = candidate[0] as Record<string, unknown>;
+      }
     } catch {
       parsed = null;
     }
 
     if (!parsed) {
-      if (contentType.includes('text/html') || bodyText.trim().startsWith('<')) {
-        return {
-          ok: false,
-          status: response.status >= 400 ? response.status : 502,
-          error:
-            'External Free Fire API returned an HTML page instead of JSON. Check the provider base URL configuration.',
-        };
-      }
       return {
         ok: false,
         status: response.status >= 400 ? response.status : 502,
-        error: `External Free Fire API returned invalid non-JSON payload (HTTP ${response.status}).`,
+        contentType,
+        latencyMs,
+        endpointTested: safeEndpoint,
+        isHtml: false,
+        error: `External Free Fire API returned invalid non-JSON payload (HTTP ${response.status}, Content-Type: ${contentType}).`,
+        diagnosticDetail: `Expected JSON payload, received Content-Type "${contentType}" (HTTP ${response.status}).`,
       };
     }
 
@@ -384,68 +507,99 @@ async function fetchJsonSafe(
         `External Free Fire API returned HTTP ${response.status}.`;
       const errCode = typeof errObj.code === 'string' ? errObj.code : undefined;
 
-      if (response.status === 401) {
-        return { ok: false, status: 401, error: `Invalid API Key (HTTP 401 Unauthorized): ${errMsg}`, code: errCode };
-      }
-      if (response.status === 402) {
-        return { ok: false, status: 402, error: `Payment Required (HTTP 402): ${errMsg}`, code: errCode };
-      }
-      if (response.status === 429 || errCode === 'RATE_LIMITED') {
-        return { ok: false, status: 429, error: `Rate Limited (HTTP 429): ${errMsg}`, code: errCode };
-      }
-      if (response.status === 404 || errCode === 'NOT_FOUND') {
-        return { ok: false, status: 404, error: errMsg, code: errCode };
-      }
-      if (response.status >= 500) {
-        return { ok: false, status: response.status, error: `Server Error (HTTP ${response.status}): ${errMsg}`, code: errCode };
-      }
       return {
         ok: false,
         status: response.status,
-        error: errMsg,
+        contentType,
+        latencyMs,
+        endpointTested: safeEndpoint,
+        isHtml: false,
+        error: `${describeHttpErrorArabic(response.status, errMsg)} (${errMsg})`,
+        diagnosticDetail: `HTTP ${response.status} [${contentType}]: ${errMsg}`,
         code: errCode,
       };
     }
 
-    return { ok: true, status: response.status, json: parsed };
+    return {
+      ok: true,
+      status: response.status,
+      contentType,
+      latencyMs,
+      endpointTested: safeEndpoint,
+      json: parsed,
+    };
   } catch (err) {
+    const latencyMs = Math.max(1, Date.now() - started);
     const isTimeout =
       err instanceof Error &&
       (err.name === 'TimeoutError' || err.name === 'AbortError');
+    const detail = isTimeout
+      ? 'External Free Fire API request timed out.'
+      : err instanceof Error
+      ? err.message
+      : 'Failed to reach external Free Fire API provider.';
     return {
       ok: false,
       status: isTimeout ? 504 : 502,
+      contentType: 'network-error',
+      latencyMs,
+      endpointTested: safeEndpoint,
+      isHtml: false,
       error: isTimeout
-        ? 'External Free Fire API request timed out.'
-        : err instanceof Error
-        ? `External Free Fire API network error: ${err.message}`
-        : 'Failed to reach external Free Fire API provider.',
+        ? 'انتهت مهلة الاتصال بمزود Free Fire API (Timeout).'
+        : `خطأ في الاتصال بمزود Free Fire API: ${detail}`,
+      diagnosticDetail: detail,
     };
   }
 }
 
 export type ProviderConnectionClassification =
   | 'Connected'
+  | 'HTML Response'
+  | 'Bad Request (400)'
   | 'Invalid API Key (401)'
   | 'Forbidden (403)'
+  | 'Not Found (404)'
   | 'Rate Limited (429)'
   | 'Timeout'
   | 'Provider Unavailable';
 
 export function classifyProviderHttpFailure(
   httpStatus: number,
-  message?: string
+  message?: string,
+  options?: { isHtml?: boolean; contentType?: string }
 ): { statusLabel: ProviderConnectionClassification; userMessage: string } {
   if (httpStatus === 401) {
     return {
       statusLabel: 'Invalid API Key (401)',
-      userMessage: 'مفتاح API غير صالح أو منتهي (HTTP 401 Unauthorized).',
+      userMessage: 'مفتاح API غير صحيح أو غير فعال (HTTP 401 Unauthorized).',
     };
   }
   if (httpStatus === 403) {
     return {
       statusLabel: 'Forbidden (403)',
-      userMessage: 'تم رفض الوصول من المزود الخارجي (HTTP 403 Forbidden).',
+      userMessage: options?.isHtml
+        ? 'تم رفض الوصول بصفحة HTML/WAF من المزود (HTTP 403 Forbidden).'
+        : 'تم رفض الوصول أو توجد مشكلة صلاحيات (HTTP 403 Forbidden).',
+    };
+  }
+  if (options?.isHtml || options?.contentType?.includes('text/html')) {
+    return {
+      statusLabel: 'HTML Response',
+      userMessage:
+        'استجاب الخادم بصفحة HTML بدلاً من JSON. تحقق من Provider Base URL و API Endpoint.',
+    };
+  }
+  if (httpStatus === 400) {
+    return {
+      statusLabel: 'Bad Request (400)',
+      userMessage: 'بيانات الطلب غير صحيحة (HTTP 400 Bad Request).',
+    };
+  }
+  if (httpStatus === 404) {
+    return {
+      statusLabel: 'Not Found (404)',
+      userMessage: 'المسار (Endpoint) أو الحساب غير موجود (HTTP 404 Not Found).',
     };
   }
   if (httpStatus === 429) {
@@ -464,6 +618,57 @@ export function classifyProviderHttpFailure(
     statusLabel: 'Provider Unavailable',
     userMessage: message || 'مزود Free Fire API غير متاح حالياً.',
   };
+}
+
+function buildProviderTargetUrl(
+  config: StoredApiProviderConfig,
+  uid: string,
+  region: ServerRegion
+): { url: URL; providerType: 'gex' | 'custom'; effectiveEndpoint: string } {
+  const inferred = inferProviderTypeAndEndpoint(config.baseUrl, config.endpoint);
+  const providerType = inferred.providerType;
+  const effectiveEndpoint = inferred.endpoint;
+
+  const baseClean = config.baseUrl.trim().replace(/\/+$/, '');
+  const effectiveRegion = providerType === 'gex' ? GEX_REGION_MAP[region] : region;
+
+  let combined = baseClean;
+  if (effectiveEndpoint) {
+    const [epPathRaw, epQueryRaw] = effectiveEndpoint.split('?');
+    const epPath = epPathRaw || '';
+    const baseParsed = new URL(baseClean);
+    const basePathClean = baseParsed.pathname.replace(/\/+$/, '');
+    const epPathClean = epPath.replace(/\/+$/, '');
+
+    if (epPathClean && epPathClean !== '/' && !basePathClean.endsWith(epPathClean)) {
+      combined = `${baseParsed.origin}${basePathClean}${epPath}`;
+    } else if (baseParsed.search && !epQueryRaw) {
+      combined = baseClean;
+    } else {
+      combined = `${baseParsed.origin}${basePathClean}`;
+    }
+    if (epQueryRaw) {
+      combined += (combined.includes('?') ? '&' : '?') + epQueryRaw;
+    }
+  }
+
+  const hadUidTemplate = /\{uid\}|%7Buid%7D/i.test(combined);
+  const hadRegionTemplate = /\{region\}|%7Bregion%7D/i.test(combined);
+
+  combined = combined
+    .replace(/\{uid\}|%7Buid%7D/gi, encodeURIComponent(uid))
+    .replace(/\{region\}|%7Bregion%7D/gi, encodeURIComponent(effectiveRegion));
+
+  const targetUrl = new URL(combined);
+  if (!hadUidTemplate && !targetUrl.searchParams.has('uid')) {
+    targetUrl.searchParams.set('uid', uid);
+  }
+  const isGamesKinbo = targetUrl.hostname.toLowerCase().includes('gameskinbo.com');
+  if (!hadRegionTemplate && !targetUrl.searchParams.has('region') && !isGamesKinbo) {
+    targetUrl.searchParams.set('region', effectiveRegion);
+  }
+
+  return { url: targetUrl, providerType, effectiveEndpoint };
 }
 
 async function getGexCapabilities(
@@ -528,7 +733,10 @@ export async function testProviderConnection(
   status: 'ok' | 'degraded' | 'error';
   statusLabel: ProviderConnectionClassification;
   httpStatus: number;
+  contentType: string;
+  endpointTested: string;
   message: string;
+  diagnosticDetail: string;
   capabilities: string[];
   latencyMs: number;
 }> {
@@ -539,51 +747,83 @@ export async function testProviderConnection(
       status: 'error',
       statusLabel: 'Provider Unavailable',
       httpStatus: 503,
+      contentType: 'none',
+      endpointTested: config.baseUrl || '',
       message: 'Provider is currently disabled in Admin configuration.',
+      diagnosticDetail: 'Provider toggle is disabled.',
       capabilities: [],
       latencyMs: 0,
     };
   }
 
-  const urlCheck = validateProviderBaseUrl(config.baseUrl, {
-    allowTemplate: config.providerType === 'custom',
-  });
+  const urlCheck = validateProviderBaseUrl(config.baseUrl, { allowTemplate: true });
   if (!urlCheck.valid) {
     return {
       ok: false,
       status: 'error',
       statusLabel: 'Provider Unavailable',
       httpStatus: 400,
+      contentType: 'none',
+      endpointTested: config.baseUrl || '',
       message: urlCheck.error,
+      diagnosticDetail: urlCheck.error,
       capabilities: [],
       latencyMs: Date.now() - started,
     };
   }
 
-  if (config.providerType === 'gex') {
-    const statusRes = await fetchJsonSafe(
-      `${urlCheck.origin}/api/freefire/status`,
-      buildProviderHeaders(config),
-      config.timeoutMs
-    );
-    const latencyMs = Math.max(1, Date.now() - started);
+  const epCheck = validateProviderEndpoint(config.endpoint || '');
+  if (!epCheck.valid) {
+    return {
+      ok: false,
+      status: 'error',
+      statusLabel: 'Bad Request (400)',
+      httpStatus: 400,
+      contentType: 'none',
+      endpointTested: `${urlCheck.origin}${config.endpoint || ''}`,
+      message: epCheck.error,
+      diagnosticDetail: epCheck.error,
+      capabilities: [],
+      latencyMs: Date.now() - started,
+    };
+  }
+
+  const target = buildProviderTargetUrl(
+    { ...config, baseUrl: urlCheck.normalizedUrl, endpoint: epCheck.normalizedEndpoint },
+    '338277714',
+    'ME'
+  );
+  const headers = buildProviderHeaders(config);
+
+  if (target.providerType === 'gex') {
+    const statusUrl = `${urlCheck.origin}/api/freefire/status`;
+    const statusRes = await fetchJsonSafe(statusUrl, headers, config.timeoutMs);
+
     if (!statusRes.ok || statusRes.json.ok === false) {
       const httpCode = statusRes.ok ? 502 : statusRes.status;
+      const contentType = statusRes.contentType;
+      const isHtml = !statusRes.ok && statusRes.isHtml;
       const rawErr = statusRes.ok
         ? String(
             ((statusRes.json.error as Record<string, unknown>) || {}).message ||
               'GEX status endpoint reported an error.'
           )
         : statusRes.error;
-      const classified = classifyProviderHttpFailure(httpCode, rawErr);
+      const classified = classifyProviderHttpFailure(httpCode, rawErr, {
+        isHtml,
+        contentType,
+      });
       return {
         ok: false,
         status: 'error',
         statusLabel: classified.statusLabel,
         httpStatus: httpCode,
+        contentType,
+        endpointTested: statusRes.endpointTested,
         message: `${classified.statusLabel} — ${classified.userMessage}`,
+        diagnosticDetail: statusRes.ok ? rawErr : statusRes.diagnosticDetail,
         capabilities: [],
-        latencyMs,
+        latencyMs: Math.max(1, Date.now() - started),
       };
     }
 
@@ -605,46 +845,103 @@ export async function testProviderConnection(
       }
     }
 
+    // Verify the actual lookup endpoint & API key against info endpoint as well
+    const infoProbe = await fetchJsonSafe(target.url.toString(), headers, config.timeoutMs);
+    const latencyMs = Math.max(1, Date.now() - started);
+    if (!infoProbe.ok && (infoProbe.isHtml || infoProbe.status === 401 || infoProbe.status === 403 || infoProbe.status >= 500)) {
+      const classified = classifyProviderHttpFailure(infoProbe.status, infoProbe.error, {
+        isHtml: infoProbe.isHtml,
+        contentType: infoProbe.contentType,
+      });
+      return {
+        ok: false,
+        status: 'error',
+        statusLabel: classified.statusLabel,
+        httpStatus: infoProbe.status,
+        contentType: infoProbe.contentType,
+        endpointTested: infoProbe.endpointTested,
+        message: `${classified.statusLabel} — ${classified.userMessage}`,
+        diagnosticDetail: infoProbe.diagnosticDetail,
+        capabilities: readyCaps,
+        latencyMs,
+      };
+    }
+
     const hasPlayerInfo = readyCaps.includes('playerInfo');
     return {
       ok: hasPlayerInfo,
       status: hasPlayerInfo ? (disabledNotes.length > 0 ? 'degraded' : 'ok') : 'error',
       statusLabel: hasPlayerInfo ? 'Connected' : 'Provider Unavailable',
-      httpStatus: hasPlayerInfo ? statusRes.status : 503,
+      httpStatus: infoProbe.status,
+      contentType: infoProbe.contentType,
+      endpointTested: infoProbe.endpointTested,
       message: hasPlayerInfo
-        ? `Connected to ${urlCheck.origin}. Active capabilities: ${readyCaps.join(', ')}.${
+        ? `Connected to ${infoProbe.endpointTested}. Active capabilities: ${readyCaps.join(', ')}.${
             disabledNotes.length > 0 ? ` Optional disabled: ${disabledNotes.join('; ')}.` : ''
           }`
         : 'Connected to GEX, but playerInfo provider is not ready.',
+      diagnosticDetail: hasPlayerInfo
+        ? `Status & info endpoints returned JSON (${infoProbe.contentType}) in ${latencyMs}ms.`
+        : 'GEX playerInfo capability is disabled upstream.',
       capabilities: readyCaps,
       latencyMs,
     };
   }
 
-  // Custom generic JSON endpoint test using a harmless probe
-  const customRes = await lookupFreeFireAccountWithConfig('338277714', 'ME', {
-    ...config,
-    cacheTtlSeconds: 0,
-  });
+  // Custom / GamesKinbo JSON endpoint connection probe
+  const customRes = await fetchJsonSafe(target.url.toString(), headers, config.timeoutMs);
   const latencyMs = Math.max(1, Date.now() - started);
+
   if (!customRes.ok) {
-    const classified = classifyProviderHttpFailure(customRes.status, customRes.error);
+    // If upstream returned JSON 404 (not HTML) and specifically says player not found, endpoint + auth are reachable
+    const isJsonAccountNotFound =
+      !customRes.isHtml &&
+      customRes.status === 404 &&
+      customRes.contentType.includes('json') &&
+      /player|account|uid|not found|non trouv/i.test(customRes.diagnosticDetail);
+
+    if (isJsonAccountNotFound) {
+      return {
+        ok: true,
+        status: 'ok',
+        statusLabel: 'Connected',
+        httpStatus: 200,
+        contentType: customRes.contentType,
+        endpointTested: customRes.endpointTested,
+        message: `Connected to ${customRes.endpointTested} (JSON endpoint & API key accepted; probe UID returned JSON 404).`,
+        diagnosticDetail: customRes.diagnosticDetail,
+        capabilities: ['playerInfo'],
+        latencyMs,
+      };
+    }
+
+    const classified = classifyProviderHttpFailure(customRes.status, customRes.error, {
+      isHtml: customRes.isHtml,
+      contentType: customRes.contentType,
+    });
     return {
       ok: false,
       status: 'error',
       statusLabel: classified.statusLabel,
       httpStatus: customRes.status,
+      contentType: customRes.contentType,
+      endpointTested: customRes.endpointTested,
       message: `${classified.statusLabel} — ${classified.userMessage}`,
+      diagnosticDetail: customRes.diagnosticDetail,
       capabilities: [],
       latencyMs,
     };
   }
+
   return {
     ok: true,
     status: 'ok',
     statusLabel: 'Connected',
-    httpStatus: 200,
-    message: `Connected to ${urlCheck.origin} (verified player lookup for probe UID).`,
+    httpStatus: customRes.status,
+    contentType: customRes.contentType,
+    endpointTested: customRes.endpointTested,
+    message: `Connected to ${customRes.endpointTested} (verified JSON response).`,
+    diagnosticDetail: `HTTP ${customRes.status} [${customRes.contentType}] in ${latencyMs}ms.`,
     capabilities: ['playerInfo'],
     latencyMs,
   };
@@ -655,86 +952,120 @@ function parseGamesKinboOrCustomProfile(
   uid: string,
   region: ServerRegion,
   providerName: string
-): { ok: true; profile: FreeFireAccountProfile } | { ok: false; error: string } {
+): { ok: true; profile: FreeFireAccountProfile } | { ok: false; status: number; error: string } {
   if (!raw || typeof raw !== 'object') {
     return {
       ok: false,
+      status: 502,
       error: 'Custom Free Fire API returned an empty or unrecognized payload.',
     };
   }
 
-  const accountInfo = (raw.AccountInfo || raw.accountInfo || raw.data || raw.player || raw) as Record<string, unknown>;
+  if (raw.ok === false || raw.success === false || raw.status === 'error') {
+    const errMsg =
+      (typeof raw.message === 'string' && raw.message) ||
+      (typeof raw.error === 'string' && raw.error) ||
+      'External Free Fire API reported an unsuccessful response.';
+    const errStatus =
+      typeof raw.statusCode === 'number'
+        ? raw.statusCode
+        : /not found|exist/i.test(errMsg)
+        ? 404
+        : 502;
+    return { ok: false, status: errStatus, error: errMsg };
+  }
+
+  const accountInfo = (raw.AccountInfo || raw.accountInfo || raw.basicInfo || raw.data || raw.player || raw) as Record<string, unknown>;
   const profileInfo = (raw.AccountProfileInfo || raw.accountProfileInfo || raw.profileInfo || accountInfo.profileInfo || {}) as Record<string, unknown>;
-  const clanInfo = (raw.ClanInfo || raw.clanInfo || accountInfo.clanInfo || raw.guildInfo || {}) as Record<string, unknown>;
+  const clanInfo = (raw.ClanInfo || raw.clanInfo || raw.clanBasicInfo || accountInfo.clanInfo || raw.guildInfo || {}) as Record<string, unknown>;
   const socialInfo = (raw.SocialInfo || raw.socialInfo || accountInfo.socialInfo || {}) as Record<string, unknown>;
 
   const combined = { ...raw, ...accountInfo, ...profileInfo };
 
   const nickname = String(
     combined.NickName ??
-    combined.nickname ??
-    combined.Nick_Name ??
-    combined.name ??
-    combined.UserName ??
-    combined.username ??
-    ''
+      combined.nickname ??
+      combined.Nick_Name ??
+      combined.name ??
+      combined.UserName ??
+      combined.username ??
+      ''
   ).trim();
 
   if (!nickname) {
     return {
       ok: false,
-      error: 'Custom Free Fire API returned an empty or unrecognized payload.',
+      status: 404,
+      error: `لم يتم العثور على بيانات اللاعب للـ UID ${uid} في استجابة المزوّد.`,
     };
   }
 
-  const levelNum = Number(combined.Level ?? combined.level ?? combined.lvl);
-  if (!Number.isFinite(levelNum) || levelNum <= 0) {
-    return {
-      ok: false,
-      error: 'Custom Free Fire API returned an empty or unrecognized payload.',
-    };
-  }
+  const rawLevel = combined.Level ?? combined.level ?? combined.lvl;
+  const levelNum =
+    rawLevel !== undefined && rawLevel !== null && String(rawLevel).trim() !== ''
+      ? Number(rawLevel)
+      : NaN;
+  const normalizedLevel =
+    Number.isFinite(levelNum) && levelNum > 0 ? Math.trunc(levelNum) : null;
+
+  const rawLikes = combined.Liked ?? combined.liked ?? combined.likes ?? combined.likedCount;
+  const likesNum =
+    rawLikes !== undefined && rawLikes !== null && String(rawLikes).trim() !== ''
+      ? Number(rawLikes)
+      : NaN;
+  const normalizedLikes =
+    Number.isFinite(likesNum) && likesNum >= 0 ? Math.trunc(likesNum) : null;
 
   const expNum = Number(combined.Exp ?? combined.exp);
-  const likesNum = Number(combined.Liked ?? combined.likes ?? combined.likedCount);
   const brRank = String(combined.Rank ?? combined.brRank ?? combined.br_rank ?? combined.rankingGrade ?? '');
   const csRank = String(combined.CsRank ?? combined.csRank ?? combined.cs_rank ?? '');
   const guildName = String(
     clanInfo.ClanName ??
-    clanInfo.clanName ??
-    clanInfo.name ??
-    combined.guildName ??
-    combined.clanName ??
-    ''
+      clanInfo.clanName ??
+      clanInfo.name ??
+      combined.guildName ??
+      combined.clanName ??
+      ''
   ).trim();
 
   const signature = String(
     socialInfo.Signature ??
-    socialInfo.signature ??
-    combined.signature ??
-    ''
+      socialInfo.signature ??
+      combined.signature ??
+      ''
   ).trim();
 
   const avatarId = parsePositiveId(
     profileInfo.AvatarId ??
-    profileInfo.avatarId ??
-    combined.AvatarId ??
-    combined.avatarId ??
-    combined.headPic
+      profileInfo.avatarId ??
+      combined.AvatarId ??
+      combined.avatarId ??
+      combined.headPic
   );
   const bannerId = parsePositiveId(
     profileInfo.BannerId ??
-    profileInfo.bannerId ??
-    combined.BannerId ??
-    combined.bannerId
+      profileInfo.bannerId ??
+      combined.BannerId ??
+      combined.bannerId
   );
+
+  const directBannerUrl =
+    sanitizeDirectImageUrl(combined.bannerUrl) ||
+    sanitizeDirectImageUrl(combined.BannerUrl) ||
+    sanitizeDirectImageUrl(combined.banner_url) ||
+    sanitizeDirectImageUrl(combined.bannerImage);
+
+  const directAvatarUrl =
+    sanitizeDirectImageUrl(combined.avatarUrl) ||
+    sanitizeDirectImageUrl(combined.AvatarUrl) ||
+    sanitizeDirectImageUrl(combined.avatar_url);
 
   const banStatus = normalizeBanStatus(
     combined.IsBanned ??
-    combined.is_banned ??
-    combined.banStatus ??
-    combined.isBanned ??
-    combined.banned
+      combined.is_banned ??
+      combined.banStatus ??
+      combined.isBanned ??
+      combined.banned
   );
 
   const equippedItems: FreeFireEquippedItem[] = [];
@@ -749,15 +1080,15 @@ function parseGamesKinboOrCustomProfile(
     uid: String(combined.AccountID ?? combined.accountId ?? combined.account_id ?? uid),
     region,
     nickname,
-    level: levelNum,
+    level: normalizedLevel,
     exp: Number.isFinite(expNum) ? expNum : undefined,
-    likes: Number.isFinite(likesNum) ? likesNum : undefined,
+    likes: normalizedLikes,
     brRank: brRank || undefined,
     csRank: csRank || undefined,
     guildName: guildName || undefined,
     signature: signature || undefined,
-    avatarUrl: avatarId ? `/api/freefire/image?kind=avatar&uid=${encodeURIComponent(uid)}` : undefined,
-    bannerUrl: bannerId ? `/api/freefire/image?kind=banner&uid=${encodeURIComponent(uid)}` : undefined,
+    avatarUrl: directAvatarUrl,
+    bannerUrl: directBannerUrl,
     equippedItems: equippedItems.length > 0 ? equippedItems : undefined,
     banStatus,
     providerName,
@@ -773,13 +1104,29 @@ export async function lookupFreeFireAccountWithConfig(
   region: ServerRegion,
   config: StoredApiProviderConfig
 ): Promise<
-  | { ok: true; profile: FreeFireAccountProfile }
-  | { ok: false; status: number; error: string }
+  | {
+      ok: true;
+      profile: FreeFireAccountProfile;
+      httpStatus?: number;
+      contentType?: string;
+      latencyMs?: number;
+    }
+  | {
+      ok: false;
+      status: number;
+      error: string;
+      httpStatus?: number;
+      contentType?: string;
+      diagnosticDetail?: string;
+      latencyMs?: number;
+    }
 > {
   if (!config.enabled) {
     return {
       ok: false,
       status: 503,
+      httpStatus: 503,
+      contentType: 'none',
       error: 'External Free Fire API provider is disabled by the administrator.',
     };
   }
@@ -788,6 +1135,8 @@ export async function lookupFreeFireAccountWithConfig(
     return {
       ok: false,
       status: 400,
+      httpStatus: 400,
+      contentType: 'application/json',
       error: 'معرف Free Fire UID يجب أن يتكون من 6 إلى 12 رقماً.',
     };
   }
@@ -800,43 +1149,60 @@ export async function lookupFreeFireAccountWithConfig(
     return {
       ok: false,
       status: 400,
+      httpStatus: 400,
+      contentType: 'application/json',
       error: `Region ${region} is disabled in the active Free Fire API provider settings.`,
     };
   }
 
-  const urlCheck = validateProviderBaseUrl(config.baseUrl, {
-    allowTemplate: config.providerType === 'custom',
-  });
+  const urlCheck = validateProviderBaseUrl(config.baseUrl, { allowTemplate: true });
   if (!urlCheck.valid) {
     return {
       ok: false,
       status: 503,
+      httpStatus: 503,
+      contentType: 'none',
       error: `Invalid Free Fire API provider configuration: ${urlCheck.error}`,
     };
   }
 
-  const cacheKey = `${config.providerType}:${urlCheck.origin}:${uid}:${region}`;
+  const epCheck = validateProviderEndpoint(config.endpoint || '');
+  if (!epCheck.valid) {
+    return {
+      ok: false,
+      status: 400,
+      httpStatus: 400,
+      contentType: 'none',
+      error: `Invalid Free Fire API endpoint configuration: ${epCheck.error}`,
+    };
+  }
+
+  const target = buildProviderTargetUrl(
+    { ...config, baseUrl: urlCheck.normalizedUrl, endpoint: epCheck.normalizedEndpoint },
+    uid,
+    region
+  );
+
+  const cacheKey = `${target.providerType}:${urlCheck.origin}:${target.effectiveEndpoint}:${uid}:${region}`;
   if (config.cacheTtlSeconds > 0) {
     const cached = profileCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
       return {
         ok: true,
         profile: { ...cached.profile, cached: true },
+        httpStatus: 200,
+        contentType: 'application/json',
+        latencyMs: 1,
       };
     }
   }
 
-  if (config.providerType === 'gex') {
+  if (target.providerType === 'gex') {
     const gexRegion = GEX_REGION_MAP[region];
     const headers = buildProviderHeaders(config);
     const caps = await getGexCapabilities(urlCheck.origin, config);
 
-    const infoUrl = `${urlCheck.origin}/api/freefire/info?${new URLSearchParams({
-      uid,
-      region: gexRegion,
-    }).toString()}`;
-
-    const infoPromise = fetchJsonSafe(infoUrl, headers, config.timeoutMs);
+    const infoPromise = fetchJsonSafe(target.url.toString(), headers, config.timeoutMs);
 
     const statsPromise = caps.statsEnabled
       ? fetchJsonSafe(
@@ -870,6 +1236,10 @@ export async function lookupFreeFireAccountWithConfig(
       return {
         ok: false,
         status: infoRes.status,
+        httpStatus: infoRes.status,
+        contentType: infoRes.contentType,
+        latencyMs: infoRes.latencyMs,
+        diagnosticDetail: infoRes.diagnosticDetail,
         error: infoRes.error,
       };
     }
@@ -879,6 +1249,9 @@ export async function lookupFreeFireAccountWithConfig(
       return {
         ok: false,
         status: Number(errObj.status) || 404,
+        httpStatus: Number(errObj.status) || 404,
+        contentType: infoRes.contentType,
+        latencyMs: infoRes.latencyMs,
         error: String(errObj.message || 'GEX Free Fire lookup returned an error.'),
       };
     }
@@ -905,18 +1278,20 @@ export async function lookupFreeFireAccountWithConfig(
       return {
         ok: false,
         status: 404,
+        httpStatus: 404,
+        contentType: infoRes.contentType,
+        latencyMs: infoRes.latencyMs,
         error: `No Free Fire player nickname returned for UID ${uid} in region ${region}.`,
       };
     }
 
-    const levelNum = Number(basic.level);
-    if (!Number.isFinite(levelNum) || levelNum <= 0) {
-      return {
-        ok: false,
-        status: 502,
-        error: 'GEX Free Fire API returned incomplete player level data.',
-      };
-    }
+    const rawLevel = basic.level;
+    const levelNum =
+      rawLevel !== undefined && rawLevel !== null && String(rawLevel).trim() !== ''
+        ? Number(rawLevel)
+        : NaN;
+    const normalizedLevel =
+      Number.isFinite(levelNum) && levelNum > 0 ? Math.trunc(levelNum) : null;
 
     const createdIso = parseUnixTimestampToIso(basic.createAt);
     const lastLoginIso = parseUnixTimestampToIso(basic.lastLoginAt);
@@ -1006,7 +1381,13 @@ export async function lookupFreeFireAccountWithConfig(
     }
 
     const expNum = Number(basic.exp);
-    const likesNum = Number(basic.liked);
+    const rawLikes = basic.liked;
+    const likesNum =
+      rawLikes !== undefined && rawLikes !== null && String(rawLikes).trim() !== ''
+        ? Number(rawLikes)
+        : NaN;
+    const normalizedLikes =
+      Number.isFinite(likesNum) && likesNum >= 0 ? Math.trunc(likesNum) : null;
     const brPointsNum = Number(basic.rankingPoints);
     const csStarsNum = Number(basic.csRankingPoints);
     const creditScoreNum = Number(creditInfo.creditScore);
@@ -1020,9 +1401,9 @@ export async function lookupFreeFireAccountWithConfig(
         typeof basic.region === 'string' ? basic.region : undefined,
       seasonId: Number.isFinite(seasonIdNum) ? seasonIdNum : undefined,
       nickname,
-      level: levelNum,
+      level: normalizedLevel,
       exp: Number.isFinite(expNum) ? expNum : undefined,
-      likes: Number.isFinite(likesNum) ? likesNum : undefined,
+      likes: normalizedLikes,
       brRank:
         basic.rank !== undefined && basic.rank !== null
           ? String(basic.rank)
@@ -1118,37 +1499,31 @@ export async function lookupFreeFireAccountWithConfig(
       });
     }
 
-    return { ok: true, profile };
+    return {
+      ok: true,
+      profile,
+      httpStatus: infoRes.status,
+      contentType: infoRes.contentType,
+      latencyMs: infoRes.latencyMs,
+    };
   }
 
   // Custom generic JSON endpoint provider (GamesKinbo & Custom APIs)
-  let resolvedUrl = urlCheck.normalizedUrl;
-  if (resolvedUrl.includes('gameskinbo.com') && !resolvedUrl.includes('/ff-info/get')) {
-    resolvedUrl = `${resolvedUrl.replace(/\/+$/, '')}/ff-info/get`;
-  }
-  const hasUidTpl = resolvedUrl.includes('{uid}');
-  const hasRegionTpl = resolvedUrl.includes('{region}');
-  if (hasUidTpl) {
-    resolvedUrl = resolvedUrl.replace(/\{uid\}/g, encodeURIComponent(uid));
-  }
-  if (hasRegionTpl) {
-    resolvedUrl = resolvedUrl.replace(/\{region\}/g, encodeURIComponent(region));
-  }
-  const targetUrl = new URL(resolvedUrl);
-  if (!hasUidTpl && !targetUrl.searchParams.has('uid')) {
-    targetUrl.searchParams.set('uid', uid);
-  }
-  if (!hasRegionTpl && !targetUrl.searchParams.has('region') && !resolvedUrl.includes('gameskinbo.com')) {
-    targetUrl.searchParams.set('region', region);
-  }
-
   const customRes = await fetchJsonSafe(
-    targetUrl.toString(),
+    target.url.toString(),
     buildProviderHeaders(config),
     config.timeoutMs
   );
   if (!customRes.ok) {
-    return { ok: false, status: customRes.status, error: customRes.error };
+    return {
+      ok: false,
+      status: customRes.status,
+      httpStatus: customRes.status,
+      contentType: customRes.contentType,
+      latencyMs: customRes.latencyMs,
+      diagnosticDetail: customRes.diagnosticDetail,
+      error: customRes.error,
+    };
   }
 
   const raw = customRes.json;
@@ -1156,7 +1531,10 @@ export async function lookupFreeFireAccountWithConfig(
   if (!parsedCustom.ok) {
     return {
       ok: false,
-      status: 404,
+      status: parsedCustom.status,
+      httpStatus: customRes.status,
+      contentType: customRes.contentType,
+      latencyMs: customRes.latencyMs,
       error: parsedCustom.error,
     };
   }
@@ -1170,7 +1548,13 @@ export async function lookupFreeFireAccountWithConfig(
     });
   }
 
-  return { ok: true, profile };
+  return {
+    ok: true,
+    profile,
+    httpStatus: customRes.status,
+    contentType: customRes.contentType,
+    latencyMs: customRes.latencyMs,
+  };
 }
 
 export async function fetchGexImage(

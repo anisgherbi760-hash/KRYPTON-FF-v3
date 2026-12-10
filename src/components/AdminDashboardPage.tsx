@@ -46,6 +46,7 @@ import type {
   GalleryMediaItem,
   HumanVerificationSettings,
   OrderStatus,
+  ProviderDiagnosticsResult,
   PublicAppConfig,
   SecuritySettings,
   ServerRegion,
@@ -59,7 +60,6 @@ import { AdminCharts } from './AdminCharts.tsx';
 import { BrandLogo } from './BrandLogo.tsx';
 import {
   TurnstileWidget,
-  type TurnstilePayload,
   type CaptchaPayload,
 } from './TurnstileWidget.tsx';
 
@@ -86,7 +86,7 @@ const SIDEBAR_ITEMS: {
   { id: 'orders', label: { ar: 'الطلبات والشكاوى', en: 'Orders & Support', fr: 'Commandes & Support' }, icon: ShoppingBag },
   { id: 'payments', label: { ar: 'المدفوعات والباقات', en: 'Payments & Packs', fr: 'Paiements & Packs' }, icon: CreditCard },
   { id: 'ai', label: { ar: 'الذكاء الاصطناعي', en: 'AI Management', fr: 'Gestion IA' }, icon: Bot },
-  { id: 'providers', label: { ar: 'مزودو API', en: 'API Providers', fr: 'Fournisseurs API' }, icon: Server },
+  { id: 'providers', label: { ar: 'إعدادات مزود API', en: 'Provider API Settings', fr: 'Paramètres API' }, icon: Server },
   { id: 'verification', label: { ar: 'التحقق البشري', en: 'Human Verification', fr: 'Vérif. Humaine' }, icon: ShieldAlert },
   { id: 'gallery', label: { ar: 'إدارة المعرض', en: 'Gallery Management', fr: 'Galerie' }, icon: ImageIcon },
   { id: 'faqs', label: { ar: 'الأسئلة الشائعة', en: 'FAQ Management', fr: 'FAQ' }, icon: HelpCircle },
@@ -171,6 +171,7 @@ export function AdminDashboardPage({
   const [providerInfo, setProviderInfo] = useState<ApiProviderPublicConfig | null>(null);
   const [providerNameDraft, setProviderNameDraft] = useState('');
   const [providerBaseUrlDraft, setProviderBaseUrlDraft] = useState('');
+  const [providerEndpointDraft, setProviderEndpointDraft] = useState('');
   const [providerApiKeyDraft, setProviderApiKeyDraft] = useState('');
   const [providerEnabledDraft, setProviderEnabledDraft] = useState(false);
   const [providerTimeoutDraft, setProviderTimeoutDraft] = useState(8000);
@@ -178,6 +179,25 @@ export function AdminDashboardPage({
   const [providerCacheTtlDraft, setProviderCacheTtlDraft] = useState(90);
   const [testingProvider, setTestingProvider] = useState(false);
   const [providerTestMsg, setProviderTestMsg] = useState<string | null>(null);
+  const [providerDiagResult, setProviderDiagResult] = useState<ProviderDiagnosticsResult | null>(null);
+  const [draftKeyTestPassed, setDraftKeyTestPassed] = useState<string | null>(null);
+  const [confirmSaveUntestedKey, setConfirmSaveUntestedKey] = useState(false);
+  const [confirmResetProvider, setConfirmResetProvider] = useState(false);
+  const [resettingProvider, setResettingProvider] = useState(false);
+
+  // Provider Test Account state
+  const [providerTestUid, setProviderTestUid] = useState('');
+  const [providerTestRegion, setProviderTestRegion] = useState<ServerRegion>('ME');
+  const [providerTestAccountLoading, setProviderTestAccountLoading] = useState(false);
+  const [providerTestAccountResult, setProviderTestAccountResult] = useState<FreeFireAccountProfile | null>(null);
+  const [providerTestAccountError, setProviderTestAccountError] = useState<string | null>(null);
+  const [providerTestAccountMeta, setProviderTestAccountMeta] = useState<{
+    httpStatus: number;
+    contentType: string;
+    latencyMs: number;
+  } | null>(null);
+  const [providerTestBannerErr, setProviderTestBannerErr] = useState(false);
+  const [uidCheckBannerErr, setUidCheckBannerErr] = useState(false);
 
   // Verification settings
   const [verifSettings, setVerifSettings] = useState<HumanVerificationSettings | null>(null);
@@ -234,6 +254,7 @@ export function AdminDashboardPage({
     setProviderInfo(prov);
     setProviderNameDraft(prov.name);
     setProviderBaseUrlDraft(prov.baseUrl || '');
+    setProviderEndpointDraft(prov.endpoint || '');
     setProviderEnabledDraft(prov.enabled);
     setProviderTimeoutDraft(prov.timeoutMs);
     setProviderRateLimitDraft(prov.rateLimitPerMinute || 25);
@@ -669,21 +690,40 @@ export function AdminDashboardPage({
     }
   };
 
-  const handleSaveProvider = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSaveProvider = async (
+    e?: React.FormEvent,
+    bypassKeyWarning = false
+  ) => {
+    if (e) e.preventDefault();
+    const draftKey = providerApiKeyDraft.trim();
+    if (
+      draftKey &&
+      providerInfo?.hasApiKey &&
+      draftKeyTestPassed !== draftKey &&
+      !bypassKeyWarning
+    ) {
+      setConfirmSaveUntestedKey(true);
+      setError(
+        'لم يتم التحقق من نجاح مفتاح API الجديد بعد. اضغط "Test Connection" أولاً أو أكّد الاستبدال أدناه.'
+      );
+      return;
+    }
+
+    setConfirmSaveUntestedKey(false);
     setSavingFlag(true);
     setError(null);
     try {
       const payload: Record<string, unknown> = {
         name: providerNameDraft.trim() || 'Free Fire Provider',
         baseUrl: providerBaseUrlDraft.trim(),
+        endpoint: providerEndpointDraft.trim(),
         enabled: providerEnabledDraft,
         timeoutMs: providerTimeoutDraft,
         rateLimitPerMinute: providerRateLimitDraft,
         cacheTtlSeconds: providerCacheTtlDraft,
       };
-      if (providerApiKeyDraft.trim()) {
-        payload.apiKey = providerApiKeyDraft.trim();
+      if (draftKey) {
+        payload.apiKey = draftKey;
       }
       const res = await fetch(apiUrl('/api/admin/provider'), {
         method: 'PUT',
@@ -701,8 +741,15 @@ export function AdminDashboardPage({
       }
       syncProviderDrafts(parsed.data.provider);
       setProviderApiKeyDraft('');
+      setDraftKeyTestPassed(null);
+      setProviderDiagResult(null);
+      setProviderTestMsg(null);
       onCatalogUpdated();
-      showNotice('Free Fire provider configuration saved.');
+      showNotice(
+        draftKey
+          ? 'تم حفظ إعدادات المزود وتفعيل مفتاح API الجديد فوراً.'
+          : 'تم حفظ إعدادات مزود API بنجاح.'
+      );
     } finally {
       setSavingFlag(false);
     }
@@ -711,24 +758,133 @@ export function AdminDashboardPage({
   const handleTestProvider = async () => {
     setTestingProvider(true);
     setProviderTestMsg(null);
+    setError(null);
+    setConfirmSaveUntestedKey(false);
     try {
+      const draftKey = providerApiKeyDraft.trim();
       const res = await fetch(apiUrl('/api/admin/provider/test'), {
+        method: 'POST',
+        headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
+        credentials: 'include',
+        body: JSON.stringify({
+          baseUrl: providerBaseUrlDraft.trim(),
+          endpoint: providerEndpointDraft.trim(),
+          apiKey: draftKey || undefined,
+          enabled: providerEnabledDraft,
+          timeoutMs: providerTimeoutDraft,
+        }),
+      });
+      const parsed = await readJsonSafe<{
+        provider?: ApiProviderPublicConfig;
+        test?: ProviderDiagnosticsResult;
+        error?: string;
+      }>(res);
+      if (parsed.data?.provider) {
+        if (!draftKey) {
+          syncProviderDrafts(parsed.data.provider);
+        } else {
+          setProviderInfo(parsed.data.provider);
+        }
+      }
+      if (parsed.data?.test) {
+        setProviderDiagResult(parsed.data.test);
+        setProviderTestMsg(
+          `${parsed.data.test.statusLabel} · HTTP ${parsed.data.test.httpStatus} · ${parsed.data.test.contentType} · ${parsed.data.test.latencyMs}ms`
+        );
+        if (draftKey) {
+          setDraftKeyTestPassed(parsed.data.test.ok ? draftKey : null);
+        }
+      } else if (!parsed.ok) {
+        setError(parsed.error || 'فشل اختبار الاتصال بالمزود.');
+      }
+    } finally {
+      setTestingProvider(false);
+    }
+  };
+
+  const handleResetProvider = async () => {
+    setResettingProvider(true);
+    setConfirmResetProvider(false);
+    setConfirmSaveUntestedKey(false);
+    setError(null);
+    try {
+      const res = await fetch(apiUrl('/api/admin/provider/reset'), {
         method: 'POST',
         headers: getAuthHeaders(authToken),
         credentials: 'include',
       });
       const parsed = await readJsonSafe<{
         provider?: ApiProviderPublicConfig;
-        test?: { ok: boolean; status: string; message: string; latencyMs: number };
+        error?: string;
       }>(res);
-      if (parsed.ok && parsed.data?.provider) {
-        syncProviderDrafts(parsed.data.provider);
-        setProviderTestMsg(
-          `${parsed.data.test?.message || 'Checked'} (${parsed.data.test?.latencyMs ?? 0}ms)`
-        );
+      if (!parsed.ok || !parsed.data?.provider) {
+        setError(parsed.error || 'تعذّر إعادة تعيين إعدادات مزود API.');
+        return;
       }
+      syncProviderDrafts(parsed.data.provider);
+      setProviderApiKeyDraft('');
+      setDraftKeyTestPassed(null);
+      setProviderDiagResult(null);
+      setProviderTestMsg(null);
+      setProviderTestAccountResult(null);
+      setProviderTestAccountError(null);
+      setProviderTestAccountMeta(null);
+      onCatalogUpdated();
+      showNotice('تمت إعادة تعيين إعدادات مزود API إلى الإعدادات الافتراضية للبيئة.');
     } finally {
-      setTestingProvider(false);
+      setResettingProvider(false);
+    }
+  };
+
+  const handleProviderTestAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanUid = providerTestUid.trim();
+    if (!/^\d{6,12}$/.test(cleanUid)) {
+      setProviderTestAccountError('أدخل معرف Free Fire UID صحيح (6 إلى 12 رقماً).');
+      return;
+    }
+    setProviderTestAccountLoading(true);
+    setProviderTestAccountResult(null);
+    setProviderTestAccountError(null);
+    setProviderTestAccountMeta(null);
+    setProviderTestBannerErr(false);
+    try {
+      const draftKey = providerApiKeyDraft.trim();
+      const res = await fetch(apiUrl('/api/admin/provider/test-account'), {
+        method: 'POST',
+        headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
+        credentials: 'include',
+        body: JSON.stringify({
+          uid: cleanUid,
+          region: providerTestRegion,
+          baseUrl: providerBaseUrlDraft.trim() || undefined,
+          endpoint: providerEndpointDraft.trim(),
+          apiKey: draftKey || undefined,
+          timeoutMs: providerTimeoutDraft,
+        }),
+      });
+      const parsed = await readJsonSafe<{
+        ok?: boolean;
+        profile?: FreeFireAccountProfile;
+        httpStatus?: number;
+        contentType?: string;
+        latencyMs?: number;
+        error?: string;
+      }>(res);
+      setProviderTestAccountMeta({
+        httpStatus: parsed.data?.httpStatus ?? res.status,
+        contentType: parsed.data?.contentType ?? 'unknown',
+        latencyMs: parsed.data?.latencyMs ?? 0,
+      });
+      if (!parsed.ok || !parsed.data?.profile) {
+        setProviderTestAccountError(
+          parsed.data?.error || parsed.error || 'فشل فحص الحساب التجريبي.'
+        );
+        return;
+      }
+      setProviderTestAccountResult(parsed.data.profile);
+    } finally {
+      setProviderTestAccountLoading(false);
     }
   };
 
@@ -1590,22 +1746,57 @@ export function AdminDashboardPage({
                   />
                 )}
                 {uidCheckProfile && (
-                  <div className="rounded-xl border border-[#18B982]/35 bg-[#06090D] p-4 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs font-mono-tabular">
-                    <div>
-                      <span className="text-[#94A3B8]">Nickname:</span>{' '}
-                      <strong className="text-[#F8FAFC]">{uidCheckProfile.nickname}</strong>
+                  <div className="rounded-xl border border-[#18B982]/35 bg-[#06090D] overflow-hidden text-xs">
+                    <div className="relative h-28 w-full overflow-hidden border-b border-white/10 bg-[#0B1117]">
+                      <img
+                        src={
+                          uidCheckProfile.bannerUrl && !uidCheckBannerErr
+                            ? apiUrl(uidCheckProfile.bannerUrl)
+                            : '/assets/freefire/ff_hero_bg.jpg'
+                        }
+                        alt={`${uidCheckProfile.nickname} banner`}
+                        referrerPolicy="no-referrer"
+                        onError={() => setUidCheckBannerErr(true)}
+                        className="h-full w-full object-cover"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-[#06090D] via-transparent to-transparent" />
+                      <div className="absolute bottom-2 left-3 font-display text-base font-bold text-[#F8FAFC]">
+                        {uidCheckProfile.nickname}
+                      </div>
                     </div>
-                    <div>
-                      <span className="text-[#94A3B8]">Level:</span>{' '}
-                      <strong className="text-[#18B982]">{uidCheckProfile.level}</strong>
-                    </div>
-                    <div>
-                      <span className="text-[#94A3B8]">Likes:</span>{' '}
-                      <strong className="text-[#22D3EE]">{uidCheckProfile.likes ?? 0}</strong>
-                    </div>
-                    <div>
-                      <span className="text-[#94A3B8]">Ban Status:</span>{' '}
-                      <strong>{uidCheckProfile.banStatus}</strong>
+                    <div className="p-3.5 grid grid-cols-3 gap-3 font-mono-tabular">
+                      <div>
+                        <span className="text-[#94A3B8] block">Level:</span>
+                        <strong className="text-[#18B982]">
+                          {typeof uidCheckProfile.level === 'number' && uidCheckProfile.level > 0
+                            ? `Lv. ${uidCheckProfile.level}`
+                            : 'غير متاح'}
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="text-[#94A3B8] block">Likes:</span>
+                        <strong className="text-[#22D3EE]">
+                          {typeof uidCheckProfile.likes === 'number' && uidCheckProfile.likes >= 0
+                            ? uidCheckProfile.likes.toLocaleString()
+                            : 'غير متاح'}
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="text-[#94A3B8] block">Account Status:</span>
+                        <strong
+                          className={
+                            uidCheckProfile.banStatus === 'Banned'
+                              ? 'text-red-400'
+                              : uidCheckProfile.banStatus === 'Clean'
+                              ? 'text-[#18B982]'
+                              : 'text-amber-300'
+                          }
+                        >
+                          {uidCheckProfile.banStatus === 'Unknown'
+                            ? 'غير متاح'
+                            : uidCheckProfile.banStatus}
+                        </strong>
+                      </div>
                     </div>
                   </div>
                 )}
@@ -2131,21 +2322,42 @@ export function AdminDashboardPage({
             </div>
           )}
 
-          {/* 8. API PROVIDERS */}
+          {/* 8. PROVIDER API SETTINGS */}
           {activeSection === 'providers' && (
             <div className="space-y-5 text-xs">
+              {/* Overview Metrics + Key Status */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 font-mono-tabular">
                 <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4">
                   <div className="text-[#94A3B8]">Provider Status</div>
-                  <div className="mt-1 font-bold text-[#18B982] uppercase">
+                  <div
+                    className={`mt-1 font-bold uppercase ${
+                      providerInfo?.lastStatus === 'ok'
+                        ? 'text-[#18B982]'
+                        : providerInfo?.lastStatus === 'error'
+                        ? 'text-red-300'
+                        : 'text-amber-300'
+                    }`}
+                  >
                     {providerInfo?.lastStatus || 'untested'} (
                     {providerInfo?.enabled ? 'Active' : 'Disabled'})
                   </div>
                 </div>
                 <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4">
                   <div className="text-[#94A3B8]">API Key Status</div>
-                  <div className="mt-1 font-bold text-[#22D3EE]">
-                    {providerInfo?.hasApiKey ? 'Configured (Secret Protected)' : 'Not Set'}
+                  <div
+                    className={`mt-1 font-bold ${
+                      providerInfo?.hasApiKey ? 'text-[#22D3EE]' : 'text-red-300'
+                    }`}
+                  >
+                    {providerInfo?.hasApiKey
+                      ? `Configured (${providerInfo.apiKeyLast4 ? `••••${providerInfo.apiKeyLast4}` : 'Encrypted'})`
+                      : 'Missing'}
+                  </div>
+                  <div className="mt-1 text-[10px] text-[#94A3B8]">
+                    Source: {providerInfo?.apiKeySource || 'none'}
+                    {providerInfo?.apiKeyUpdatedAt
+                      ? ` · Updated ${providerInfo.apiKeyUpdatedAt.slice(0, 16).replace('T', ' ')}`
+                      : ''}
                   </div>
                 </div>
                 <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4">
@@ -2164,32 +2376,132 @@ export function AdminDashboardPage({
                 </div>
               </div>
 
+              {/* Provider API Settings Form */}
               <form
-                onSubmit={handleSaveProvider}
+                onSubmit={(e) => void handleSaveProvider(e, false)}
                 className="rounded-xl border border-white/10 bg-[#0B1117] p-5 space-y-4"
               >
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <h3 className="font-display text-sm font-bold text-[#F8FAFC]">
-                    Free Fire External API Provider Configuration
-                  </h3>
-                  <button
-                    type="button"
-                    disabled={testingProvider}
-                    onClick={() => void handleTestProvider()}
-                    className="rounded-xl bg-[#22D3EE] px-4 py-2 font-bold text-[#06090D] cursor-pointer"
-                  >
-                    {testingProvider ? 'Testing...' : 'Test Connection'}
-                  </button>
+                  <div>
+                    <h3 className="font-display text-sm font-bold text-[#F8FAFC]">
+                      Provider API Settings (إعدادات مزود Free Fire API)
+                    </h3>
+                    <p className="mt-0.5 text-[11px] text-[#94A3B8]">
+                      تُحفظ الإعدادات ومفتاح API بشكل مشفر (AES-256-GCM) في قاعدة البيانات وتُطبّق فوراً على الخادم دون كشف المفتاح للواجهة.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={testingProvider}
+                      onClick={() => void handleTestProvider()}
+                      className="rounded-xl bg-[#22D3EE] px-4 py-2 font-bold text-[#06090D] hover:bg-[#38bdf8] disabled:opacity-60 cursor-pointer"
+                    >
+                      {testingProvider ? 'Testing...' : 'Test Connection'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={resettingProvider}
+                      onClick={() => setConfirmResetProvider(true)}
+                      className="rounded-xl border border-amber-400/35 bg-amber-500/10 px-3.5 py-2 font-semibold text-amber-200 hover:bg-amber-500/20 cursor-pointer"
+                    >
+                      {resettingProvider ? 'Resetting...' : 'Reset Settings'}
+                    </button>
+                  </div>
                 </div>
 
-                {providerTestMsg && (
-                  <div className="rounded-lg border border-[#18B982]/35 bg-[#06090D] px-3.5 py-2 font-mono-tabular text-[#18B982]">
-                    {providerTestMsg}
+                {confirmResetProvider && (
+                  <div className="rounded-xl border border-amber-400/40 bg-amber-500/10 p-3.5 flex flex-wrap items-center justify-between gap-3 text-amber-100">
+                    <span>
+                      هل تريد إعادة تعيين إعدادات مزود API ومسح التعديلات المحفوظة للعودة إلى إعدادات البيئة؟
+                    </span>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleResetProvider()}
+                        className="rounded-lg bg-amber-400 px-3 py-1.5 font-bold text-[#06090D] cursor-pointer"
+                      >
+                        تأكيد إعادة التعيين
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmResetProvider(false)}
+                        className="rounded-lg border border-white/15 px-3 py-1.5 text-[#F8FAFC] cursor-pointer"
+                      >
+                        إلغاء
+                      </button>
+                    </div>
                   </div>
                 )}
-                {providerInfo?.lastError && (
-                  <div className="rounded-lg border border-red-400/30 bg-red-500/10 px-3.5 py-2 text-red-200">
-                    Last Error: {providerInfo.lastError}
+
+                {confirmSaveUntestedKey && (
+                  <div className="rounded-xl border border-amber-400/45 bg-amber-500/15 p-3.5 flex flex-wrap items-center justify-between gap-3 text-amber-100">
+                    <span>
+                      تنبيه: مفتاح API الجديد لم ينجح في الاختبار أو لم يُختبر بعد. هل تريد حفظه واستبدال المفتاح النشط الحالي؟
+                    </span>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleSaveProvider(undefined, true)}
+                        className="rounded-lg bg-[#18B982] px-3 py-1.5 font-bold text-[#06090D] cursor-pointer"
+                      >
+                        نعم، استبدل المفتاح
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmSaveUntestedKey(false)}
+                        className="rounded-lg border border-white/15 px-3 py-1.5 text-[#F8FAFC] cursor-pointer"
+                      >
+                        إلغاء
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Provider Diagnostics Card */}
+                {(providerDiagResult || providerTestMsg || providerInfo?.lastError) && (
+                  <div
+                    className={`rounded-xl border p-4 space-y-2 font-mono-tabular ${
+                      providerDiagResult
+                        ? providerDiagResult.ok
+                          ? 'border-[#18B982]/40 bg-[#06090D] text-[#18B982]'
+                          : 'border-red-400/40 bg-red-500/10 text-red-200'
+                        : 'border-white/15 bg-[#06090D] text-[#F8FAFC]'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-bold">
+                        Provider Diagnostics:{' '}
+                        {providerDiagResult?.statusLabel ||
+                          (providerInfo?.lastStatus === 'ok' ? 'Connected' : 'Issue Detected')}
+                      </span>
+                      <div className="flex flex-wrap gap-3 text-[11px]">
+                        <span>
+                          HTTP: {providerDiagResult?.httpStatus ?? providerInfo?.lastHttpStatus ?? '-'}
+                        </span>
+                        <span>
+                          Content-Type:{' '}
+                          {providerDiagResult?.contentType ?? providerInfo?.lastContentType ?? '-'}
+                        </span>
+                        <span>
+                          Latency:{' '}
+                          {providerDiagResult?.latencyMs ?? providerInfo?.lastLatencyMs ?? '-'}ms
+                        </span>
+                      </div>
+                    </div>
+                    {providerDiagResult?.endpointTested && (
+                      <div className="text-[11px] text-[#94A3B8]">
+                        Tested Endpoint: {providerDiagResult.endpointTested}
+                      </div>
+                    )}
+                    <div className="text-xs">
+                      {providerDiagResult?.message || providerTestMsg || providerInfo?.lastError}
+                    </div>
+                    {providerDiagResult?.diagnosticDetail && (
+                      <div className="text-[11px] opacity-85">
+                        Detail: {providerDiagResult.diagnosticDetail}
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -2199,39 +2511,58 @@ export function AdminDashboardPage({
                     <input
                       value={providerNameDraft}
                       onChange={(e) => setProviderNameDraft(e.target.value)}
-                      className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2"
+                      className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 text-[#F8FAFC]"
                     />
                   </div>
                   <div>
                     <label className="block text-[#94A3B8] mb-1">
-                      HTTPS Base URL (SSRF Protected)
+                      Provider Base URL (HTTPS · SSRF Protected)
                     </label>
                     <input
                       type="url"
                       value={providerBaseUrlDraft}
-                      onChange={(e) => setProviderBaseUrlDraft(e.target.value)}
+                      onChange={(e) => {
+                        setProviderBaseUrlDraft(e.target.value);
+                        setConfirmSaveUntestedKey(false);
+                      }}
                       placeholder="https://api.example.com"
-                      className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 font-mono-tabular"
+                      className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 font-mono-tabular text-[#F8FAFC]"
                     />
                   </div>
                   <div>
                     <label className="block text-[#94A3B8] mb-1">
-                      API Key (Write-Only, leave blank to preserve existing)
+                      API Endpoint (e.g. /ff-info/get, /api/freefire/info, or /player?uid={'{uid}'})
+                    </label>
+                    <input
+                      type="text"
+                      value={providerEndpointDraft}
+                      onChange={(e) => setProviderEndpointDraft(e.target.value)}
+                      placeholder="/api/freefire/info or /ff-info/get"
+                      className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 font-mono-tabular text-[#F8FAFC]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[#94A3B8] mb-1">
+                      API Key (Write-Only, leave blank to keep active key)
                     </label>
                     <input
                       type="password"
                       autoComplete="new-password"
                       value={providerApiKeyDraft}
-                      onChange={(e) => setProviderApiKeyDraft(e.target.value)}
+                      onChange={(e) => {
+                        setProviderApiKeyDraft(e.target.value);
+                        setDraftKeyTestPassed(null);
+                        setConfirmSaveUntestedKey(false);
+                      }}
                       placeholder={
                         providerInfo?.hasApiKey
-                          ? '•••••••••••• (configured)'
+                          ? `••••••••${providerInfo.apiKeyLast4 || '****'} (Configured)`
                           : 'Enter new secret key'
                       }
-                      className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 font-mono-tabular"
+                      className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 font-mono-tabular text-[#F8FAFC]"
                     />
                   </div>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="sm:col-span-2 grid grid-cols-3 gap-2">
                     <div>
                       <label className="block text-[#94A3B8] mb-1">Timeout ms</label>
                       <input
@@ -2242,7 +2573,7 @@ export function AdminDashboardPage({
                         onChange={(e) =>
                           setProviderTimeoutDraft(Number(e.target.value) || 8000)
                         }
-                        className="w-full rounded-lg border border-white/15 bg-[#06090D] px-2.5 py-2 font-mono-tabular"
+                        className="w-full rounded-lg border border-white/15 bg-[#06090D] px-2.5 py-2 font-mono-tabular text-[#F8FAFC]"
                       />
                     </div>
                     <div>
@@ -2255,7 +2586,7 @@ export function AdminDashboardPage({
                         onChange={(e) =>
                           setProviderRateLimitDraft(Number(e.target.value) || 25)
                         }
-                        className="w-full rounded-lg border border-white/15 bg-[#06090D] px-2.5 py-2 font-mono-tabular"
+                        className="w-full rounded-lg border border-white/15 bg-[#06090D] px-2.5 py-2 font-mono-tabular text-[#F8FAFC]"
                       />
                     </div>
                     <div>
@@ -2268,7 +2599,7 @@ export function AdminDashboardPage({
                         onChange={(e) =>
                           setProviderCacheTtlDraft(Number(e.target.value) || 90)
                         }
-                        className="w-full rounded-lg border border-white/15 bg-[#06090D] px-2.5 py-2 font-mono-tabular"
+                        className="w-full rounded-lg border border-white/15 bg-[#06090D] px-2.5 py-2 font-mono-tabular text-[#F8FAFC]"
                       />
                     </div>
                   </div>
@@ -2284,19 +2615,139 @@ export function AdminDashboardPage({
                   <span>Enable External Free Fire UID Lookup Provider</span>
                 </label>
 
-                {providerInfo?.capabilities && providerInfo.capabilities.length > 0 && (
-                  <div className="text-[#94A3B8]">
-                    Capabilities: {providerInfo.capabilities.join(' · ')}
-                  </div>
-                )}
+                <div className="rounded-lg border border-white/10 bg-[#06090D] p-3 text-[11px] text-[#94A3B8]">
+                  ملاحظة بيئة الإنتاج (Vercel): التغييرات المحفوظة هنا تُخزّن مشفرة في Supabase وتعمل فوراً عبر الخادم دون الحاجة لإعادة النشر، بينما تعديل متغيرات البيئة الثابتة (<code className="text-[#22D3EE]">FREE_FIRE_API_URL</code> / <code className="text-[#22D3EE]">FREE_FIRE_API_KEY</code>) يتم من لوحة تحكم Vercel فقط.
+                </div>
 
                 <button
                   type="submit"
                   disabled={savingFlag}
-                  className="rounded-xl bg-[#18B982] px-4 py-2 font-bold text-[#06090D] cursor-pointer"
+                  className="rounded-xl bg-[#18B982] px-5 py-2.5 font-bold text-[#06090D] hover:bg-[#1fd195] cursor-pointer"
                 >
-                  Save Provider Configuration
+                  {savingFlag ? 'Saving...' : 'Save Changes'}
                 </button>
+              </form>
+
+              {/* Inline Test Account Tool inside Provider API Settings */}
+              <form
+                onSubmit={(e) => void handleProviderTestAccount(e)}
+                className="rounded-xl border border-white/10 bg-[#0B1117] p-5 space-y-4"
+              >
+                <div>
+                  <h3 className="font-display text-sm font-bold text-[#F8FAFC]">
+                    Test Account (تجربة فحص حساب Free Fire مباشر)
+                  </h3>
+                  <p className="mt-0.5 text-[11px] text-[#94A3B8]">
+                    يختبر الإعدادات الحالية (أو المسودة أعلاه قبل حفظها) ويعرض النتيجة بالـ 5 عناصر المعتمدة فقط.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <input
+                    type="text"
+                    required
+                    value={providerTestUid}
+                    onChange={(e) =>
+                      setProviderTestUid(e.target.value.replace(/\D/g, '').slice(0, 12))
+                    }
+                    placeholder="Player UID (6-12 digits)"
+                    className="rounded-xl border border-white/15 bg-[#06090D] px-3.5 py-2.5 text-sm font-mono-tabular text-[#F8FAFC]"
+                  />
+                  <select
+                    value={providerTestRegion}
+                    onChange={(e) =>
+                      setProviderTestRegion(e.target.value as ServerRegion)
+                    }
+                    className="rounded-xl border border-white/15 bg-[#06090D] px-3.5 py-2.5 text-sm text-[#F8FAFC]"
+                  >
+                    {(['ME', 'EU', 'BR', 'IND', 'SG', 'ID', 'TH'] as ServerRegion[]).map(
+                      (r) => (
+                        <option key={r} value={r}>
+                          {r}
+                        </option>
+                      )
+                    )}
+                  </select>
+                  <button
+                    type="submit"
+                    disabled={providerTestAccountLoading}
+                    className="rounded-xl bg-[#18B982] py-2.5 px-4 text-sm font-bold text-[#06090D] hover:bg-[#1fd195] disabled:opacity-60 cursor-pointer"
+                  >
+                    {providerTestAccountLoading ? 'Testing...' : 'Test Account'}
+                  </button>
+                </div>
+
+                {providerTestAccountMeta && (
+                  <div className="text-[11px] font-mono-tabular text-[#94A3B8] flex flex-wrap gap-4">
+                    <span>HTTP Status: {providerTestAccountMeta.httpStatus}</span>
+                    <span>Content-Type: {providerTestAccountMeta.contentType}</span>
+                    <span>Latency: {providerTestAccountMeta.latencyMs}ms</span>
+                  </div>
+                )}
+
+                {providerTestAccountError && (
+                  <div className="rounded-lg border border-red-400/35 bg-red-500/10 px-3.5 py-2.5 text-red-200">
+                    {providerTestAccountError}
+                  </div>
+                )}
+
+                {providerTestAccountResult && (
+                  <div className="rounded-xl border border-[#18B982]/35 bg-[#06090D] overflow-hidden">
+                    <div className="relative h-28 w-full overflow-hidden border-b border-white/10 bg-[#0B1117]">
+                      <img
+                        src={
+                          providerTestAccountResult.bannerUrl && !providerTestBannerErr
+                            ? apiUrl(providerTestAccountResult.bannerUrl)
+                            : '/assets/freefire/ff_hero_bg.jpg'
+                        }
+                        alt={`${providerTestAccountResult.nickname} banner`}
+                        referrerPolicy="no-referrer"
+                        onError={() => setProviderTestBannerErr(true)}
+                        className="h-full w-full object-cover"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-[#06090D] via-transparent to-transparent" />
+                      <div className="absolute bottom-2 left-3 font-display text-base font-bold text-[#F8FAFC]">
+                        {providerTestAccountResult.nickname}
+                      </div>
+                    </div>
+                    <div className="p-3.5 grid grid-cols-3 gap-3 font-mono-tabular">
+                      <div>
+                        <span className="text-[#94A3B8] block">Level:</span>
+                        <strong className="text-[#18B982]">
+                          {typeof providerTestAccountResult.level === 'number' &&
+                          providerTestAccountResult.level > 0
+                            ? `Lv. ${providerTestAccountResult.level}`
+                            : 'غير متاح'}
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="text-[#94A3B8] block">Likes:</span>
+                        <strong className="text-[#22D3EE]">
+                          {typeof providerTestAccountResult.likes === 'number' &&
+                          providerTestAccountResult.likes >= 0
+                            ? providerTestAccountResult.likes.toLocaleString()
+                            : 'غير متاح'}
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="text-[#94A3B8] block">Account Status:</span>
+                        <strong
+                          className={
+                            providerTestAccountResult.banStatus === 'Banned'
+                              ? 'text-red-400'
+                              : providerTestAccountResult.banStatus === 'Clean'
+                              ? 'text-[#18B982]'
+                              : 'text-amber-300'
+                          }
+                        >
+                          {providerTestAccountResult.banStatus === 'Unknown'
+                            ? 'غير متاح'
+                            : providerTestAccountResult.banStatus}
+                        </strong>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </form>
             </div>
           )}

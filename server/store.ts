@@ -478,13 +478,62 @@ export const DEFAULT_SYSTEM_SETTINGS: SystemSettings = {
   checkerEnabled: true,
 };
 
+export function inferProviderTypeAndEndpoint(
+  rawBaseUrl: string,
+  rawEndpoint?: string | null
+): {
+  providerType: FreeFireProviderType;
+  endpoint: string;
+} {
+  const cleanBase = rawBaseUrl.trim().replace(/\/+$/, '');
+  let cleanEndpoint = (rawEndpoint ?? '').trim();
+  if (cleanEndpoint && !cleanEndpoint.startsWith('/')) {
+    cleanEndpoint = `/${cleanEndpoint}`;
+  }
+
+  let hostname = '';
+  let pathname = '';
+  if (cleanBase) {
+    try {
+      const parsed = new URL(cleanBase);
+      hostname = parsed.hostname.toLowerCase();
+      pathname = parsed.pathname || '';
+    } catch {
+      // Ignore parse error; validation catches invalid URLs
+    }
+  }
+
+  const isGex =
+    hostname.includes('gex-ff-backend') ||
+    cleanEndpoint.startsWith('/api/freefire/info') ||
+    pathname.startsWith('/api/freefire/');
+
+  if (isGex) {
+    return {
+      providerType: 'gex',
+      endpoint: cleanEndpoint || '/api/freefire/info',
+    };
+  }
+
+  if (!cleanEndpoint && hostname.includes('gameskinbo.com') && (pathname === '' || pathname === '/')) {
+    cleanEndpoint = '/ff-info/get';
+  }
+
+  return {
+    providerType: cleanBase ? 'custom' : 'custom',
+    endpoint: cleanEndpoint,
+  };
+}
+
 export function getEnvProviderConfig(): StoredApiProviderConfig {
   const envUrl = process.env.FREE_FIRE_API_URL?.trim() || '';
+  const envEndpoint = process.env.FREE_FIRE_API_ENDPOINT?.trim() || '';
   const envKey = process.env.FREE_FIRE_API_KEY?.trim() || null;
   const envUa = process.env.FREE_FIRE_API_USER_AGENT?.trim() || 'KRYPTON-FF/1.0';
 
   let baseUrl = '';
-  let providerType: FreeFireProviderType = 'gex';
+  let endpoint = envEndpoint;
+  let providerType: FreeFireProviderType = 'custom';
   let name = 'Unconfigured';
   let enabled = false;
 
@@ -492,14 +541,14 @@ export function getEnvProviderConfig(): StoredApiProviderConfig {
     try {
       const parsed = new URL(envUrl);
       if (parsed.protocol === 'https:') {
-        const isGex = parsed.hostname.toLowerCase().includes('gex-ff-backend');
-        if (isGex) {
+        const inferred = inferProviderTypeAndEndpoint(envUrl, envEndpoint);
+        providerType = inferred.providerType;
+        endpoint = inferred.endpoint;
+        if (providerType === 'gex' && parsed.hostname.toLowerCase().includes('gex-ff-backend')) {
           baseUrl = parsed.origin;
-          providerType = 'gex';
           name = 'GEX FF API';
         } else {
           baseUrl = envUrl.replace(/\/+$/, '');
-          providerType = 'custom';
           name = parsed.hostname;
         }
         enabled = true;
@@ -513,6 +562,7 @@ export function getEnvProviderConfig(): StoredApiProviderConfig {
     providerType,
     name,
     baseUrl,
+    endpoint,
     enabled,
     apiKey: envKey,
     encryptedApiKey: envKey ? encryptSecret(envKey) : null,
@@ -530,6 +580,9 @@ export function getEnvProviderConfig(): StoredApiProviderConfig {
     lastStatus: 'untested',
     lastError: null,
     lastTestedAt: null,
+    lastHttpStatus: null,
+    lastContentType: null,
+    lastDiagnosticDetail: null,
     requestsTotal: 0,
     errorsTotal: 0,
     lastLatencyMs: null,
@@ -561,6 +614,7 @@ export function toPublicProviderConfig(
 
   return {
     ...rest,
+    endpoint: rest.endpoint || '',
     rateLimitPerMinute: Number(rest.rateLimitPerMinute) || 25,
     hasApiKey: Boolean(effectiveKey),
     apiKeyDisabled: !allowEnvFallback && !apiKey?.trim(),
@@ -740,14 +794,26 @@ export function getDb(): KryptonDatabase {
         apiProvider: parsed.apiProvider
           ? (() => {
               const savedProv = parsed.apiProvider as StoredApiProviderConfig;
+              const envProv = getEnvProviderConfig();
+              const resolvedBaseUrl =
+                typeof savedProv.baseUrl === 'string' && savedProv.baseUrl.trim()
+                  ? savedProv.baseUrl.trim()
+                  : envProv.baseUrl;
+              const inferred = inferProviderTypeAndEndpoint(
+                resolvedBaseUrl,
+                savedProv.endpoint ?? envProv.endpoint
+              );
               const allowEnv = savedProv.useEnvApiKeyFallback !== false;
               const decrypted =
                 decryptSecret(savedProv.encryptedApiKey) ||
                 decryptSecret(savedProv.apiKey) ||
                 (allowEnv ? process.env.FREE_FIRE_API_KEY?.trim() || null : null);
               return {
-                ...getEnvProviderConfig(),
+                ...envProv,
                 ...savedProv,
+                baseUrl: resolvedBaseUrl,
+                endpoint: inferred.endpoint,
+                providerType: inferred.providerType,
                 useEnvApiKeyFallback: allowEnv,
                 apiKey: decrypted,
                 encryptedApiKey: decrypted ? encryptSecret(decrypted) : null,
