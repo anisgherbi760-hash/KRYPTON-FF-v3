@@ -414,8 +414,11 @@ export function AdminDashboardPage({
 
   const handleRunAdminUidCheck = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (publicConfig?.humanVerificationEnabled !== false && !testCaptcha.challengeProof) {
-      setError('يرجى إكمال التحقق البشري والضغط على «تحقق الآن» أولاً.');
+    if (
+      publicConfig?.humanVerificationEnabled !== false &&
+      !(testCaptcha.turnstileToken || testCaptcha.challengeProof)
+    ) {
+      setError('يرجى إكمال التحقق البشري (Cloudflare Turnstile) أولاً.');
       return;
     }
     setUidCheckLoading(true);
@@ -436,6 +439,7 @@ export function AdminDashboardPage({
         profile?: FreeFireAccountProfile;
         error?: string;
       }>(res);
+      setTestCaptcha({});
       setTestCaptchaRefresh((n) => n + 1);
       if (!parsed.ok || !parsed.data?.profile) {
         setError(parsed.error || 'Lookup failed.');
@@ -1581,6 +1585,7 @@ export function AdminDashboardPage({
                   <TurnstileWidget
                     config={publicConfig}
                     refreshSignal={testCaptchaRefresh}
+                    action="uid_check"
                     onChange={setTestCaptcha}
                   />
                 )}
@@ -2308,10 +2313,29 @@ export function AdminDashboardPage({
                     التحقق البشري التلقائي الذكي بواسطة Cloudflare بدون أسئلة صور أو حسابات
                   </p>
                 </div>
-                <span className="rounded-full bg-[#18B982]/20 border border-[#18B982]/40 px-2.5 py-1 text-[11px] font-semibold text-[#18B982]">
-                  Managed Active
+                <span
+                  className={`rounded-full px-2.5 py-1 text-[11px] font-semibold border ${
+                    publicConfig?.turnstileTestKeyDetected
+                      ? 'bg-red-500/20 border-red-400/40 text-red-300'
+                      : publicConfig?.turnstileConfigured === false
+                      ? 'bg-amber-500/20 border-amber-400/40 text-amber-200'
+                      : 'bg-[#18B982]/20 border-[#18B982]/40 text-[#18B982]'
+                  }`}
+                >
+                  {publicConfig?.turnstileTestKeyDetected
+                    ? 'Test Key Blocked'
+                    : publicConfig?.turnstileConfigured === false
+                    ? 'Keys Missing'
+                    : 'Managed Production Active'}
                 </span>
               </div>
+
+              {publicConfig?.turnstileTestKeyDetected && (
+                <div className="rounded-lg border border-red-400/40 bg-red-500/10 p-3 text-red-200">
+                  تم اكتشاف مفتاح اختبار Cloudflare (Test Key) وحظره تلقائياً لمنع ظهور رسالة الاختبار. استبدل{' '}
+                  <code>VITE_TURNSTILE_SITE_KEY</code> و<code>TURNSTILE_SECRET_KEY</code> بمفاتيح الإنتاج الحقيقية في Vercel.
+                </div>
+              )}
 
               <div className="space-y-2.5">
                 {(
@@ -2345,13 +2369,15 @@ export function AdminDashboardPage({
                   <div className="rounded-lg border border-white/10 bg-[#06090D] p-3">
                     <span className="text-[#94A3B8] block mb-1">Site Key (الواجهة الأمامية):</span>
                     <code className="text-[#22D3EE] font-mono">
-                      {publicConfig?.turnstileSiteKey || 'VITE_TURNSTILE_SITE_KEY'}
+                      {publicConfig?.turnstileSiteKey || 'Not configured (Production key required)'}
                     </code>
                   </div>
                   <div className="rounded-lg border border-white/10 bg-[#06090D] p-3">
                     <span className="text-[#94A3B8] block mb-1">Secret Key (الخادم الخلفي):</span>
                     <code className="text-[#18B982] font-mono">
-                      TURNSTILE_SECRET_KEY (مؤمّن في الخادم)
+                      {publicConfig?.turnstileConfigured
+                        ? 'TURNSTILE_SECRET_KEY (مضبوط ومؤمّن)'
+                        : 'TURNSTILE_SECRET_KEY (غير مضبوط)'}
                     </code>
                   </div>
                 </div>

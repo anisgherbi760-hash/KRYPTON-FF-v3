@@ -13,6 +13,7 @@ interface TurnstileWidgetProps {
   config?: PublicAppConfig | null;
   siteKey?: string | null;
   refreshSignal?: number;
+  action?: string;
   onChange: (payload: TurnstilePayload) => void;
   lang?: 'ar' | 'en' | 'fr';
 }
@@ -25,8 +26,9 @@ declare global {
         options: {
           sitekey: string;
           theme?: 'dark' | 'light' | 'auto';
+          action?: string;
           callback: (token: string) => void;
-          'error-callback'?: () => void;
+          'error-callback'?: (errorCode?: string) => void;
           'expired-callback'?: () => void;
           'timeout-callback'?: () => void;
           hl?: string;
@@ -38,6 +40,15 @@ declare global {
   }
 }
 
+const TEST_KEY_PATTERN = /^[123]x0{8,}[a-z0-9]*$/i;
+
+const PLACEHOLDER_KEYS = new Set([
+  'VITE_TURNSTILE_SITE_KEY',
+  'TURNSTILE_SITE_KEY',
+  'MY_TURNSTILE_SITE_KEY',
+  'YOUR_TURNSTILE_SITE_KEY',
+]);
+
 const COPY = {
   ar: {
     title: 'CLOUDFLARE TURNSTILE',
@@ -45,7 +56,16 @@ const COPY = {
     loading: 'جاري تحميل نظام التحقق من Cloudflare...',
     success: 'تم التحقق بنجاح',
     error: 'فشل التحقق الأمني. يرجى المحاولة مرة أخرى.',
+    domainError:
+      'هذا النطاق غير مصرح به في إعدادات Cloudflare Turnstile (رمز الخطأ 110200). أضف النطاق في لوحة Cloudflare.',
+    invalidKeyError:
+      'مفتاح الموقع (Site Key) غير صالح في Cloudflare Turnstile. تحقق من VITE_TURNSTILE_SITE_KEY.',
+    testKeyError:
+      'تم حظر مفتاح الاختبار (Test Key) لأن وضع الاختبار معطّل في الإنتاج. يرجى ضبط مفاتيح Cloudflare Turnstile الحقيقية.',
+    scriptError: 'تعذّر تحميل برنامج التحقق Cloudflare Turnstile. تحقق من الاتصال أو مانع الإعلانات.',
     expired: 'انتهت صلاحية رمز التحقق. يرجى إعادة التحقق.',
+    missingKey:
+      'مفتاح Cloudflare Turnstile للموقع (VITE_TURNSTILE_SITE_KEY) غير مضبوط في إعدادات البيئة.',
     retry: 'إعادة المحاولة',
   },
   en: {
@@ -53,8 +73,18 @@ const COPY = {
     subtitle: 'Secure Human Verification',
     loading: 'Loading Cloudflare verification...',
     success: 'Verification Successful',
-    error: 'Verification failed. Please try again.',
+    error: 'Security verification failed. Please try again.',
+    domainError:
+      'Current hostname is not allowlisted in Cloudflare Turnstile (code 110200). Add this domain in Cloudflare Dashboard.',
+    invalidKeyError:
+      'Invalid Cloudflare Turnstile Site Key. Check VITE_TURNSTILE_SITE_KEY configuration.',
+    testKeyError:
+      'Cloudflare Turnstile test key detected and blocked. Test mode is disabled in production; configure real production keys.',
+    scriptError:
+      'Failed to load Cloudflare Turnstile script. Check your network connection or content blocker.',
     expired: 'Verification token expired. Please verify again.',
+    missingKey:
+      'Cloudflare Turnstile site key (VITE_TURNSTILE_SITE_KEY) is not configured in environment variables.',
     retry: 'Retry',
   },
   fr: {
@@ -62,42 +92,123 @@ const COPY = {
     subtitle: 'Vérification humaine sécurisée',
     loading: 'Chargement de la vérification Cloudflare...',
     success: 'Vérification réussie',
-    error: 'Échec de la vérification. Veuillez réessayer.',
+    error: 'Échec de la vérification de sécurité. Veuillez réessayer.',
+    domainError:
+      'Ce domaine n’est pas autorisé dans Cloudflare Turnstile (code 110200). Ajoutez le domaine dans Cloudflare.',
+    invalidKeyError:
+      'Clé site Cloudflare Turnstile invalide. Vérifiez VITE_TURNSTILE_SITE_KEY.',
+    testKeyError:
+      'Clé de test Turnstile détectée et bloquée. Le mode test est interdit en production ; utilisez de vraies clés.',
+    scriptError:
+      'Impossible de charger le script Cloudflare Turnstile. Vérifiez votre connexion ou bloqueur.',
     expired: 'Jeton de vérification expiré. Veuillez recommencer.',
+    missingKey:
+      'La clé site Cloudflare Turnstile (VITE_TURNSTILE_SITE_KEY) n’est pas configurée.',
     retry: 'Réessayer',
   },
 };
+
+function inspectSiteKey(val?: string | null): {
+  key: string | null;
+  isTestKey: boolean;
+} {
+  const trimmed = val?.trim().replace(/^["']|["']$/g, '').trim();
+  if (!trimmed || PLACEHOLDER_KEYS.has(trimmed)) {
+    return { key: null, isTestKey: false };
+  }
+  if (TEST_KEY_PATTERN.test(trimmed)) {
+    return { key: null, isTestKey: true };
+  }
+  return { key: trimmed, isTestKey: false };
+}
 
 export function TurnstileWidget({
   config,
   siteKey,
   refreshSignal = 0,
+  action,
   onChange,
   lang = 'ar',
 }: TurnstileWidgetProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const widgetIdRef = useRef<string | null>(null);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+
   const [status, setStatus] = useState<'loading' | 'success' | 'error' | 'expired'>('loading');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [scriptLoaded, setScriptLoaded] = useState(false);
+  const [configTimedOut, setConfigTimedOut] = useState(false);
 
   const c = COPY[lang] || COPY.ar;
-  const effectiveSiteKey =
-    siteKey ||
-    config?.turnstileSiteKey ||
-    import.meta.env.VITE_TURNSTILE_SITE_KEY ||
-    '1x00000000000000000000AA';
+
+  const explicitCheck = inspectSiteKey(siteKey);
+  const serverCheck = inspectSiteKey(config?.turnstileSiteKey);
+  const envCheck = inspectSiteKey(
+    import.meta.env.VITE_TURNSTILE_SITE_KEY as string | undefined
+  );
+
+  const testKeyDetected =
+    Boolean(config?.turnstileTestKeyDetected) ||
+    explicitCheck.isTestKey ||
+    serverCheck.isTestKey ||
+    envCheck.isTestKey;
+
+  const effectiveSiteKey = testKeyDetected
+    ? null
+    : explicitCheck.key || serverCheck.key || envCheck.key;
+
+  const waitingForPublicConfig =
+    !effectiveSiteKey && !testKeyDetected && config === null && !configTimedOut;
 
   useEffect(() => {
+    if (effectiveSiteKey || config !== null) return;
+    const timer = window.setTimeout(() => setConfigTimedOut(true), 2500);
+    return () => window.clearTimeout(timer);
+  }, [effectiveSiteKey, config]);
+
+  useEffect(() => {
+    if (testKeyDetected) {
+      setStatus('error');
+      setErrorMsg(c.testKeyError);
+      onChangeRef.current({});
+      return;
+    }
+
+    if (waitingForPublicConfig) {
+      setStatus('loading');
+      setErrorMsg(null);
+      onChangeRef.current({});
+      return;
+    }
+
+    if (!effectiveSiteKey) {
+      setStatus('error');
+      setErrorMsg(c.missingKey);
+      onChangeRef.current({});
+      return;
+    }
+
     if (window.turnstile) {
       setScriptLoaded(true);
       return;
     }
 
-    const existingScript = document.getElementById('cloudflare-turnstile-script');
+    const existingScript = document.getElementById(
+      'cloudflare-turnstile-script'
+    ) as HTMLScriptElement | null;
     if (existingScript) {
-      setScriptLoaded(true);
-      return;
+      const handleLoad = () => setScriptLoaded(true);
+      const handleError = () => {
+        setStatus('error');
+        setErrorMsg(c.scriptError);
+      };
+      existingScript.addEventListener('load', handleLoad);
+      existingScript.addEventListener('error', handleError);
+      return () => {
+        existingScript.removeEventListener('load', handleLoad);
+        existingScript.removeEventListener('error', handleError);
+      };
     }
 
     const script = document.createElement('script');
@@ -108,12 +219,37 @@ export function TurnstileWidget({
     script.onload = () => setScriptLoaded(true);
     script.onerror = () => {
       setStatus('error');
-      setErrorMsg('تعذّر تحميل برنامج التحقق Cloudflare Turnstile.');
+      setErrorMsg(c.scriptError);
     };
     document.head.appendChild(script);
-  }, []);
+  }, [
+    effectiveSiteKey,
+    testKeyDetected,
+    waitingForPublicConfig,
+    c.missingKey,
+    c.testKeyError,
+    c.scriptError,
+  ]);
 
   const renderWidget = useCallback(() => {
+    if (testKeyDetected) {
+      setStatus('error');
+      setErrorMsg(c.testKeyError);
+      onChangeRef.current({});
+      return;
+    }
+    if (waitingForPublicConfig) {
+      setStatus('loading');
+      setErrorMsg(null);
+      onChangeRef.current({});
+      return;
+    }
+    if (!effectiveSiteKey) {
+      setStatus('error');
+      setErrorMsg(c.missingKey);
+      onChangeRef.current({});
+      return;
+    }
     if (!scriptLoaded || !window.turnstile || !containerRef.current) return;
     try {
       if (widgetIdRef.current) {
@@ -123,30 +259,43 @@ export function TurnstileWidget({
       containerRef.current.innerHTML = '';
       setStatus('loading');
       setErrorMsg(null);
+      onChangeRef.current({});
 
       const id = window.turnstile.render(containerRef.current, {
         sitekey: effectiveSiteKey,
         theme: 'dark',
         hl: lang,
+        ...(action ? { action } : {}),
         callback: (token: string) => {
           setStatus('success');
           setErrorMsg(null);
-          onChange({ turnstileToken: token });
+          onChangeRef.current({ turnstileToken: token });
         },
-        'error-callback': () => {
+        'error-callback': (errorCode?: string) => {
           setStatus('error');
-          setErrorMsg(c.error);
-          onChange({});
+          const codeStr = String(errorCode || '');
+          if (codeStr === '110200') {
+            setErrorMsg(c.domainError);
+          } else if (
+            codeStr === '110100' ||
+            codeStr === '110110' ||
+            codeStr === '400020'
+          ) {
+            setErrorMsg(c.invalidKeyError);
+          } else {
+            setErrorMsg(c.error);
+          }
+          onChangeRef.current({});
         },
         'expired-callback': () => {
           setStatus('expired');
           setErrorMsg(c.expired);
-          onChange({});
+          onChangeRef.current({});
         },
         'timeout-callback': () => {
           setStatus('expired');
           setErrorMsg(c.expired);
-          onChange({});
+          onChangeRef.current({});
         },
       });
       widgetIdRef.current = id;
@@ -154,7 +303,15 @@ export function TurnstileWidget({
       setStatus('error');
       setErrorMsg(c.error);
     }
-  }, [scriptLoaded, effectiveSiteKey, lang, onChange, c]);
+  }, [
+    scriptLoaded,
+    effectiveSiteKey,
+    testKeyDetected,
+    waitingForPublicConfig,
+    lang,
+    action,
+    c,
+  ]);
 
   useEffect(() => {
     renderWidget();
@@ -207,7 +364,7 @@ export function TurnstileWidget({
           </div>
         </div>
 
-        {(status === 'error' || status === 'expired') && (
+        {(status === 'error' || status === 'expired') && !testKeyDetected && (
           <button
             type="button"
             onClick={() => renderWidget()}
@@ -220,7 +377,7 @@ export function TurnstileWidget({
       </div>
 
       <div className="min-h-[68px] flex items-center justify-center py-1">
-        {!scriptLoaded && (
+        {!scriptLoaded && !errorMsg && (
           <div className="flex items-center gap-2 text-xs text-[#94A3B8]">
             <Loader2 className="h-4 w-4 animate-spin text-[#18B982]" />
             <span>{c.loading}</span>

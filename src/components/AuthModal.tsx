@@ -79,6 +79,7 @@ const COPY: Record<
     creatingAccount: string;
     passwordMismatch: string;
     termsRequired: string;
+    completeVerification: string;
     close: string;
   }
 > = {
@@ -106,6 +107,7 @@ const COPY: Record<
     creatingAccount: 'جاري إنشاء الحساب...',
     passwordMismatch: 'كلمتا المرور غير متطابقتين.',
     termsRequired: 'يجب الموافقة على الشروط والأحكام لإنشاء الحساب.',
+    completeVerification: 'يرجى إكمال التحقق البشري (Cloudflare Turnstile) أولاً.',
     close: 'إغلاق',
   },
   en: {
@@ -132,6 +134,7 @@ const COPY: Record<
     creatingAccount: 'Creating account...',
     passwordMismatch: 'Passwords do not match.',
     termsRequired: 'Please accept the terms & conditions to create an account.',
+    completeVerification: 'Please complete the Cloudflare Turnstile human verification first.',
     close: 'Close',
   },
   fr: {
@@ -158,6 +161,7 @@ const COPY: Record<
     creatingAccount: 'Création du compte...',
     passwordMismatch: 'Les mots de passe ne correspondent pas.',
     termsRequired: 'Veuillez accepter les conditions pour créer un compte.',
+    completeVerification: 'Veuillez d’abord compléter la vérification humaine (Cloudflare Turnstile).',
     close: 'Fermer',
   },
 };
@@ -241,10 +245,16 @@ export function AuthModal({
       setTab(currentUser && initialTab === 'login' ? 'account' : initialTab);
       setError(null);
       setNotice(null);
+      setCaptcha({});
       setCaptchaRefresh((n) => n + 1);
     }
     wasOpenRef.current = open;
   }, [open, initialTab, currentUser]);
+
+  useEffect(() => {
+    setCaptcha({});
+    setCaptchaRefresh((n) => n + 1);
+  }, [tab]);
 
   const submitVerifyEmailCode = useCallback(
     async (emailVal: string, tokenVal: string) => {
@@ -421,8 +431,8 @@ export function AuthModal({
     if (loading) return;
     setError(null);
     setNotice(null);
-    if (requireLoginCaptcha && !captcha.challengeProof) {
-      setError('يرجى إكمال التحقق البشري والضغط على «تحقق الآن» أولاً.');
+    if (requireLoginCaptcha && !(captcha.turnstileToken || captcha.challengeProof)) {
+      setError(c.completeVerification);
       return;
     }
     setLoading(true);
@@ -435,6 +445,7 @@ export function AuthModal({
           email: loginEmail.trim(),
           password: loginPassword,
           rememberMe,
+          lang,
           ...(requireLoginCaptcha ? captcha : {}),
         }),
       });
@@ -445,6 +456,7 @@ export function AuthModal({
         error?: string;
       }>(res);
       if (!parsed.ok || !parsed.data?.user) {
+        setCaptcha({});
         setCaptchaRefresh((n) => n + 1);
         if (parsed.data?.requiresEmailVerification) {
           setVerifyEmailAddr(loginEmail.trim());
@@ -483,8 +495,8 @@ export function AuthModal({
       setError(c.termsRequired);
       return;
     }
-    if (requireRegisterCaptcha && !captcha.challengeProof) {
-      setError('يرجى إكمال التحقق البشري والضغط على «تحقق الآن» أولاً.');
+    if (requireRegisterCaptcha && !(captcha.turnstileToken || captcha.challengeProof)) {
+      setError(c.completeVerification);
       return;
     }
 
@@ -502,6 +514,7 @@ export function AuthModal({
           password: regPassword,
           confirmPassword: regConfirmPassword,
           acceptTerms: true,
+          lang,
           ...(requireRegisterCaptcha ? captcha : {}),
         }),
       });
@@ -511,6 +524,7 @@ export function AuthModal({
         error?: string;
       }>(res);
       if (!parsed.ok) {
+        setCaptcha({});
         setCaptchaRefresh((n) => n + 1);
         setError(parsed.error || 'تعذّر إنشاء الحساب.');
         return;
@@ -568,8 +582,8 @@ export function AuthModal({
     if (loading) return;
     setError(null);
     setNotice(null);
-    if (requireForgotCaptcha && !captcha.challengeProof) {
-      setError('يرجى إكمال التحقق البشري والضغط على «تحقق الآن» أولاً.');
+    if (requireForgotCaptcha && !(captcha.turnstileToken || captcha.challengeProof)) {
+      setError(c.completeVerification);
       return;
     }
     setLoading(true);
@@ -580,11 +594,13 @@ export function AuthModal({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           email: forgotEmail.trim(),
+          lang,
           ...(requireForgotCaptcha ? captcha : {}),
         }),
       });
       const parsed = await readJsonSafe<{ message?: string; error?: string }>(res);
       if (!parsed.ok) {
+        setCaptcha({});
         setCaptchaRefresh((n) => n + 1);
         setError(parsed.error || 'تعذّر إرسال رمز استعادة كلمة المرور.');
         return;
@@ -829,6 +845,8 @@ export function AuthModal({
                     config={publicConfig}
                     refreshSignal={captchaRefresh}
                     onChange={setCaptcha}
+                    lang={lang}
+                    action="login"
                   />
                 )}
 
@@ -1037,6 +1055,8 @@ export function AuthModal({
                     config={publicConfig}
                     refreshSignal={captchaRefresh}
                     onChange={setCaptcha}
+                    lang={lang}
+                    action="register"
                   />
                 )}
 
@@ -1144,6 +1164,8 @@ export function AuthModal({
                       config={publicConfig}
                       refreshSignal={captchaRefresh}
                       onChange={setCaptcha}
+                      lang={lang}
+                      action="forgot_password"
                     />
                   )}
                   <button

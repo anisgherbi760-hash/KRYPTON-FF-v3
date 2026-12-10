@@ -426,6 +426,8 @@ export interface PublicAppConfig {
   verificationMode: 'manual';
   turnstileMode: 'cloudflare';
   turnstileSiteKey: string | null;
+  turnstileConfigured?: boolean;
+  turnstileTestKeyDetected?: boolean;
   supabaseEnabled: boolean;
   freeFireApiConfigured: boolean;
   googleOAuthConfigured: boolean;

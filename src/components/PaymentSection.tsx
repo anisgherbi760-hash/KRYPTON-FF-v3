@@ -104,10 +104,10 @@ export function PaymentSection({
       setError('أدخل معرف Free Fire UID مكوّن من 6 إلى 12 رقماً أولاً.');
       return;
     }
-    const hasCaptcha = Boolean(captcha.challengeProof);
+    const hasCaptcha = Boolean(captcha.turnstileToken || captcha.challengeProof);
     if (!showVerifyCaptcha || !hasCaptcha) {
       setShowVerifyCaptcha(true);
-      setError('أكمل التحقق البشري واضغط «تحقق الآن» ثم Verify UID.');
+      setError('أكمل التحقق البشري (Cloudflare Turnstile) ثم اضغط Verify UID.');
       return;
     }
     setVerifyingUid(true);
@@ -143,6 +143,7 @@ export function PaymentSection({
       setError('خطأ في الشبكة أثناء التحقق من UID.');
     } finally {
       setVerifyingUid(false);
+      setCaptcha({});
       setCaptchaRefresh((n) => n + 1);
     }
   };
@@ -515,6 +516,7 @@ export function PaymentSection({
                   <TurnstileWidget
                     config={publicConfig ?? null}
                     refreshSignal={captchaRefresh}
+                    action="uid_check"
                     onChange={setCaptcha}
                   />
                 )}

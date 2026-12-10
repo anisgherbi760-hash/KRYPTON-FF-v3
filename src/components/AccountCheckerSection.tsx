@@ -66,10 +66,10 @@ export function AccountCheckerSection({
       );
       return;
     }
-    const hasCaptcha = Boolean(captcha.challengeProof);
+    const hasCaptcha = Boolean(captcha.turnstileToken || captcha.challengeProof);
     if (!hasCaptcha) {
       setError(
-        'أكمل تحدي التحقق البشري (KRYPTON HUMAN CHECK) واضغط «تحقق الآن» أولاً · Complete the human check and click Verify first · Complétez la vérification humaine et cliquez sur Vérifier d’abord.'
+        'أكمل التحقق البشري (Cloudflare Turnstile) أولاً · Complete the human verification first · Complétez la vérification humaine d’abord.'
       );
       return;
     }
@@ -128,6 +128,7 @@ export function AccountCheckerSection({
       );
     } finally {
       setLoading(false);
+      setCaptcha({});
       setCaptchaRefresh((n) => n + 1);
     }
   };
@@ -251,6 +252,7 @@ export function AccountCheckerSection({
               <TurnstileWidget
                 config={publicConfig ?? null}
                 refreshSignal={captchaRefresh}
+                action="uid_check"
                 onChange={setCaptcha}
               />
 
