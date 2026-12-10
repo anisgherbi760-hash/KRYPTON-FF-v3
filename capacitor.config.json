@@ -1,8 +1,9 @@
 {
-  "appId": "dz.kryptonff.app",
+  "appId": "com.kryptonff.app",
   "appName": "KRYPTON FF",
   "webDir": "dist",
   "server": {
+    "url": "https://krypton-ff-v3-chi.vercel.app/",
     "androidScheme": "https",
     "cleartext": false
   },

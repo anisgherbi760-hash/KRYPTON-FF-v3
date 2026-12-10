@@ -1,10 +1,10 @@
 apply plugin: 'com.android.application'
 
 android {
-    namespace "dz.kryptonff.app"
+    namespace "com.kryptonff.app"
     compileSdk rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "dz.kryptonff.app"
+        applicationId "com.kryptonff.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 1
