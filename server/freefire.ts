@@ -4,9 +4,11 @@ import type {
 } from '../src/types/krypton.ts';
 import { encryptSecret, extractApiKeyLast4 } from './crypto.ts';
 import {
+  buildFreeFireCommunityProviderConfig,
   clearProviderCache,
   fetchGexImage,
   lookupFreeFireAccountWithConfig,
+  lookupFreeFireCommunityAccount,
   testProviderConnection,
   validateProviderBaseUrl,
   validateProviderEndpoint,
@@ -72,13 +74,11 @@ export async function resolveActiveProviderConfig(): Promise<StoredApiProviderCo
 }
 
 export function isFreeFireApiConfigured(): boolean {
-  const cfg = getDb().apiProvider || getEnvProviderConfig();
-  return isConfigValidAndEnabled(cfg);
+  return Boolean(process.env.FREE_FIRE_API_KEY?.trim());
 }
 
 export async function isFreeFireApiConfiguredAsync(): Promise<boolean> {
-  const cfg = await resolveActiveProviderConfig();
-  return isConfigValidAndEnabled(cfg);
+  return Boolean(process.env.FREE_FIRE_API_KEY?.trim());
 }
 
 export async function updateActiveProviderConfig(patch: {
@@ -252,35 +252,25 @@ export async function lookupFreeFireAccount(
       latencyMs?: number;
     }
 > {
-  const cfg = await resolveActiveProviderConfig();
-  if (!isConfigValidAndEnabled(cfg)) {
-    return {
-      ok: false,
-      status: 503,
-      httpStatus: 503,
-      contentType: 'none',
-      error:
-        'خدمة فحص Free Fire غير مفعّلة حاليًا على الخادم · Free Fire UID API provider is currently unavailable or not configured · Le service de vérification UID Free Fire est actuellement indisponible.',
-    };
-  }
   const startedAt = Date.now();
-  const res = await lookupFreeFireAccountWithConfig(uid, region, cfg);
+  const res = await lookupFreeFireCommunityAccount(uid, region);
   const latencyMs = Math.max(1, Date.now() - startedAt);
   const countedOk = res.ok || res.status === 404;
   recordProviderTelemetry(countedOk, latencyMs);
 
   const db = getDb();
-  if (db.apiProvider) {
-    db.apiProvider.lastStatus = countedOk
-      ? 'ok'
-      : res.status >= 500
-      ? 'error'
-      : 'degraded';
-    db.apiProvider.lastError = countedOk ? null : res.error;
-    db.apiProvider.lastHttpStatus = res.httpStatus ?? (res.ok ? 200 : res.status);
-    db.apiProvider.lastContentType = res.contentType ?? null;
-    db.apiProvider.lastDiagnosticDetail = res.ok ? null : res.diagnosticDetail ?? res.error;
+  if (!db.apiProvider) {
+    db.apiProvider = buildFreeFireCommunityProviderConfig();
   }
+  db.apiProvider.lastStatus = countedOk
+    ? 'ok'
+    : res.status >= 500
+    ? 'error'
+    : 'degraded';
+  db.apiProvider.lastError = countedOk ? null : res.error;
+  db.apiProvider.lastHttpStatus = res.httpStatus ?? (res.ok ? 200 : res.status);
+  db.apiProvider.lastContentType = res.contentType ?? null;
+  db.apiProvider.lastDiagnosticDetail = res.ok ? null : res.diagnosticDetail ?? res.error;
   return res;
 }
 

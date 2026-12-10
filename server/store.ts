@@ -478,6 +478,13 @@ export const DEFAULT_SYSTEM_SETTINGS: SystemSettings = {
   checkerEnabled: true,
 };
 
+export const FREE_FIRE_COMMUNITY_BASE_URL =
+  'https://developers.freefirecommunity.com/api/v1';
+export const FREE_FIRE_COMMUNITY_ENDPOINT = '/info';
+export const FREE_FIRE_COMMUNITY_REGION = 'sg';
+export const FREE_FIRE_COMMUNITY_USER_AGENT =
+  'KRYPTON-FF-Client/1.0 (+https://krypton-ff.dz)';
+
 export function inferProviderTypeAndEndpoint(
   rawBaseUrl: string,
   rawEndpoint?: string | null
@@ -515,6 +522,13 @@ export function inferProviderTypeAndEndpoint(
     };
   }
 
+  if (hostname.includes('freefirecommunity.com')) {
+    return {
+      providerType: 'custom',
+      endpoint: cleanEndpoint || FREE_FIRE_COMMUNITY_ENDPOINT,
+    };
+  }
+
   if (!cleanEndpoint && hostname.includes('gameskinbo.com') && (pathname === '' || pathname === '/')) {
     cleanEndpoint = '/ff-info/get';
   }
@@ -529,13 +543,18 @@ export function getEnvProviderConfig(): StoredApiProviderConfig {
   const envUrl = process.env.FREE_FIRE_API_URL?.trim() || '';
   const envEndpoint = process.env.FREE_FIRE_API_ENDPOINT?.trim() || '';
   const envKey = process.env.FREE_FIRE_API_KEY?.trim() || null;
-  const envUa = process.env.FREE_FIRE_API_USER_AGENT?.trim() || 'KRYPTON-FF/1.0';
+  const rawEnvUa = process.env.FREE_FIRE_API_USER_AGENT?.trim() || '';
+  const envUa =
+    rawEnvUa.length >= 10 &&
+    !/\b(curl|axios|node-fetch|python|bot)\b/i.test(rawEnvUa)
+      ? rawEnvUa
+      : FREE_FIRE_COMMUNITY_USER_AGENT;
 
-  let baseUrl = '';
-  let endpoint = envEndpoint;
+  let baseUrl = FREE_FIRE_COMMUNITY_BASE_URL;
+  let endpoint = envEndpoint || FREE_FIRE_COMMUNITY_ENDPOINT;
   let providerType: FreeFireProviderType = 'custom';
-  let name = 'Unconfigured';
-  let enabled = false;
+  let name = 'Free Fire Community API';
+  let enabled = Boolean(envKey);
 
   if (envUrl) {
     try {
@@ -547,13 +566,22 @@ export function getEnvProviderConfig(): StoredApiProviderConfig {
         if (providerType === 'gex' && parsed.hostname.toLowerCase().includes('gex-ff-backend')) {
           baseUrl = parsed.origin;
           name = 'GEX FF API';
+          enabled = true;
+        } else if (parsed.hostname.toLowerCase().includes('freefirecommunity.com')) {
+          baseUrl = envUrl.replace(/\/+$/, '');
+          name = 'Free Fire Community API';
+          enabled = Boolean(envKey);
         } else {
           baseUrl = envUrl.replace(/\/+$/, '');
           name = parsed.hostname;
+          enabled = true;
         }
-        enabled = true;
+      } else {
+        baseUrl = '';
+        enabled = false;
       }
     } catch {
+      baseUrl = '';
       enabled = false;
     }
   }
@@ -587,7 +615,7 @@ export function getEnvProviderConfig(): StoredApiProviderConfig {
     errorsTotal: 0,
     lastLatencyMs: null,
     avgLatencyMs: 0,
-    capabilities: enabled && providerType === 'gex' ? ['playerInfo', 'assets'] : [],
+    capabilities: enabled ? ['playerInfo'] : [],
   };
 }
 

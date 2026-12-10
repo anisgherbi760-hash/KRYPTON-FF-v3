@@ -175,7 +175,10 @@ const trackLimiter = createRateLimiter({
 
 const AccountCheckSchema = z.object({
   uid: z.string().trim().regex(/^\d{6,12}$/),
-  region: z.enum(['ME', 'EU', 'BR', 'IND', 'SG', 'ID', 'TH']).default('ME'),
+  region: z.preprocess(
+    (v) => (typeof v === 'string' ? v.trim().toUpperCase() : v),
+    z.enum(['ME', 'EU', 'BR', 'IND', 'SG', 'ID', 'TH']).default('ME')
+  ),
   turnstileToken: z.string().optional(),
   challengeProof: z.string().optional(),
   lang: z.enum(['ar', 'en', 'fr']).optional(),

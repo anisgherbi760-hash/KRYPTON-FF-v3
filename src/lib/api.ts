@@ -75,6 +75,13 @@ export async function readJsonSafe<T>(res: Response): Promise<{
   data: T | null;
   error?: string;
 }> {
+  const contentType = (res.headers.get('content-type') || '')
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
+  const isJsonContentType =
+    contentType === 'application/json' || contentType.endsWith('+json');
+
   const text = await res.text();
   if (!text) {
     return {
@@ -82,6 +89,14 @@ export async function readJsonSafe<T>(res: Response): Promise<{
       status: res.status,
       data: null,
       error: res.ok ? undefined : `خطأ من الخادم (${res.status}).`,
+    };
+  }
+  if (!isJsonContentType) {
+    return {
+      ok: false,
+      status: res.status,
+      data: null,
+      error: `استجابة غير صالحة من الخادم (${res.status}) - نوع المحتوى ليس JSON (${contentType || 'unknown'}).`,
     };
   }
   try {

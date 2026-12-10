@@ -244,24 +244,66 @@ async function fetchWithSsrfGuard(
   throw new Error('Blocked redirect loop from external API.');
 }
 
+const FREE_FIRE_COMMUNITY_BASE_URL =
+  'https://developers.freefirecommunity.com/api/v1';
+const FREE_FIRE_COMMUNITY_ENDPOINT = '/info';
+const FREE_FIRE_COMMUNITY_USER_AGENT =
+  'KRYPTON-FF-Client/1.0 (+https://krypton-ff.dz)';
+
+export function isFreeFireCommunityUrl(rawUrl: string): boolean {
+  if (!rawUrl || !rawUrl.trim()) return false;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    const host = parsed.hostname.toLowerCase();
+    return (
+      host === 'developers.freefirecommunity.com' ||
+      host.endsWith('.freefirecommunity.com')
+    );
+  } catch {
+    return false;
+  }
+}
+
 function resolveEffectiveApiKey(config: StoredApiProviderConfig): string | null {
+  // Free Fire Community API MUST read API key exclusively from process.env.FREE_FIRE_API_KEY
+  if (isFreeFireCommunityUrl(config.baseUrl)) {
+    return process.env.FREE_FIRE_API_KEY?.trim() || null;
+  }
   if (config.apiKey?.trim()) return config.apiKey.trim();
   if (config.useEnvApiKeyFallback === false) return null;
   return process.env.FREE_FIRE_API_KEY?.trim() || null;
+}
+
+function resolveCleanUserAgent(rawUa?: string | null): string {
+  const candidate = rawUa?.trim() || '';
+  if (
+    candidate.length >= 10 &&
+    !/\b(curl|axios|node-fetch|python|bot)\b/i.test(candidate)
+  ) {
+    return candidate;
+  }
+  return FREE_FIRE_COMMUNITY_USER_AGENT;
 }
 
 function buildProviderHeaders(
   config: StoredApiProviderConfig,
   accept = 'application/json'
 ): Record<string, string> {
+  const isCommunity = isFreeFireCommunityUrl(config.baseUrl);
   const headers: Record<string, string> = {
     Accept: accept,
-    'User-Agent': config.userAgent?.trim() || 'KRYPTON-FF/1.0',
+    'User-Agent': isCommunity
+      ? resolveCleanUserAgent(config.userAgent)
+      : config.userAgent?.trim() || FREE_FIRE_COMMUNITY_USER_AGENT,
   };
   const apiKey = resolveEffectiveApiKey(config);
   if (apiKey) {
-    headers['Authorization'] = `Bearer ${apiKey}`;
-    headers['x-api-key'] = apiKey;
+    if (isCommunity) {
+      headers['x-api-key'] = apiKey;
+    } else {
+      headers['Authorization'] = `Bearer ${apiKey}`;
+      headers['x-api-key'] = apiKey;
+    }
   }
   return headers;
 }
@@ -398,7 +440,13 @@ function describeHttpErrorArabic(status: number, fallbackMsg?: string): string {
   if (status === 403) return 'تم رفض الوصول أو توجد مشكلة صلاحيات (HTTP 403 Forbidden).';
   if (status === 404) return 'المسار أو الحساب غير موجود (HTTP 404 Not Found).';
   if (status === 429) return 'تم تجاوز حد الطلبات المسموح به (HTTP 429 Rate Limited).';
-  if (status >= 500 && status !== 504) {
+  if (status === 500) {
+    return 'خطأ داخلي في خادم مزوّد الخدمة الخارجي (HTTP 500 Internal Server Error).';
+  }
+  if (status === 504) {
+    return 'انتهت مهلة الاستجابة من مزود الخدمة الخارجي (HTTP 504 Gateway Timeout).';
+  }
+  if (status >= 501) {
     return `خطأ من مزوّد الخدمة الخارجي (HTTP ${status}).`;
   }
   return fallbackMsg || `خطأ غير متوقع من المزوّد (HTTP ${status}).`;
@@ -421,10 +469,12 @@ async function fetchJsonSafe(
     const latencyMs = Math.max(1, Date.now() - started);
     const rawContentType = response.headers.get('content-type') || '';
     const contentType = rawContentType.split(';')[0].trim().toLowerCase() || 'unknown';
+    const isJsonContentType =
+      contentType === 'application/json' || contentType.endsWith('+json');
     const bodyText = bodyBuffer.toString('utf8');
     const trimmedBody = bodyText.trim();
 
-    // STRICT PRE-JSON CHECK: detect HTML before ever attempting JSON.parse
+    // STRICT PRE-JSON CHECK 1: detect HTML before ever attempting JSON.parse
     const looksLikeHtml =
       contentType.includes('text/html') ||
       contentType.includes('application/xhtml') ||
@@ -450,23 +500,48 @@ async function fetchJsonSafe(
         endpointTested: safeEndpoint,
         isHtml: true,
         error:
-          'External Free Fire API returned an HTML page instead of JSON. Check the provider base URL and endpoint configuration.',
+          response.status === 401 ||
+          response.status === 403 ||
+          response.status === 404 ||
+          response.status === 429 ||
+          response.status >= 500
+            ? describeHttpErrorArabic(response.status)
+            : 'External Free Fire API returned an HTML page instead of JSON. Check the provider base URL and endpoint configuration.',
         diagnosticDetail: `${htmlHint} [HTTP ${response.status}, Content-Type: ${contentType}${
           title ? `, Title: "${title}"` : ''
         }]`,
       };
     }
 
-    if (!trimmedBody) {
+    // STRICT PRE-JSON CHECK 2: verify Content-Type is JSON BEFORE parsing JSON
+    if (!isJsonContentType) {
+      const statusOut = response.status >= 400 ? response.status : 502;
       return {
         ok: false,
-        status: response.status >= 400 ? response.status : 502,
+        status: statusOut,
+        contentType,
+        latencyMs,
+        endpointTested: safeEndpoint,
+        isHtml: false,
+        error:
+          response.status >= 400
+            ? describeHttpErrorArabic(response.status)
+            : `استجابة غير متوقعة من مزوّد API: نوع المحتوى ليس JSON (Content-Type: ${contentType}).`,
+        diagnosticDetail: `Expected application/json Content-Type before JSON.parse, received "${contentType}" [HTTP ${response.status}].`,
+      };
+    }
+
+    if (!trimmedBody) {
+      const statusOut = response.status >= 400 ? response.status : 502;
+      return {
+        ok: false,
+        status: statusOut,
         contentType,
         latencyMs,
         endpointTested: safeEndpoint,
         isHtml: false,
         error: describeHttpErrorArabic(
-          response.status >= 400 ? response.status : 502,
+          statusOut,
           `External Free Fire API returned an empty body (HTTP ${response.status}).`
         ),
         diagnosticDetail: `Empty response body [HTTP ${response.status}, Content-Type: ${contentType}]`,
@@ -486,15 +561,19 @@ async function fetchJsonSafe(
     }
 
     if (!parsed) {
+      const statusOut = response.status >= 400 ? response.status : 502;
       return {
         ok: false,
-        status: response.status >= 400 ? response.status : 502,
+        status: statusOut,
         contentType,
         latencyMs,
         endpointTested: safeEndpoint,
         isHtml: false,
-        error: `External Free Fire API returned invalid non-JSON payload (HTTP ${response.status}, Content-Type: ${contentType}).`,
-        diagnosticDetail: `Expected JSON payload, received Content-Type "${contentType}" (HTTP ${response.status}).`,
+        error:
+          response.status >= 400
+            ? describeHttpErrorArabic(response.status)
+            : `External Free Fire API returned invalid non-JSON payload (HTTP ${response.status}, Content-Type: ${contentType}).`,
+        diagnosticDetail: `Failed to parse JSON body [HTTP ${response.status}, Content-Type: ${contentType}].`,
       };
     }
 
@@ -530,9 +609,14 @@ async function fetchJsonSafe(
     };
   } catch (err) {
     const latencyMs = Math.max(1, Date.now() - started);
+    const errWithCode = err as { code?: string; cause?: { code?: string } };
     const isTimeout =
       err instanceof Error &&
-      (err.name === 'TimeoutError' || err.name === 'AbortError');
+      (err.name === 'TimeoutError' ||
+        err.name === 'AbortError' ||
+        errWithCode?.code === 'ETIMEDOUT' ||
+        errWithCode?.cause?.code === 'ETIMEDOUT' ||
+        errWithCode?.cause?.code === 'UND_ERR_CONNECT_TIMEOUT');
     const detail = isTimeout
       ? 'External Free Fire API request timed out.'
       : err instanceof Error
@@ -547,7 +631,7 @@ async function fetchJsonSafe(
       isHtml: false,
       error: isTimeout
         ? 'انتهت مهلة الاتصال بمزود Free Fire API (Timeout).'
-        : `خطأ في الاتصال بمزود Free Fire API: ${detail}`,
+        : `خطأ في الشبكة أثناء الاتصال بمزود Free Fire API: ${detail}`,
       diagnosticDetail: detail,
     };
   }
@@ -627,10 +711,17 @@ function buildProviderTargetUrl(
 ): { url: URL; providerType: 'gex' | 'custom'; effectiveEndpoint: string } {
   const inferred = inferProviderTypeAndEndpoint(config.baseUrl, config.endpoint);
   const providerType = inferred.providerType;
-  const effectiveEndpoint = inferred.endpoint;
+  const isCommunity = isFreeFireCommunityUrl(config.baseUrl);
+  const effectiveEndpoint = isCommunity
+    ? inferred.endpoint || FREE_FIRE_COMMUNITY_ENDPOINT
+    : inferred.endpoint;
 
   const baseClean = config.baseUrl.trim().replace(/\/+$/, '');
-  const effectiveRegion = providerType === 'gex' ? GEX_REGION_MAP[region] : region;
+  const effectiveRegion = isCommunity
+    ? 'sg'
+    : providerType === 'gex'
+    ? GEX_REGION_MAP[region]
+    : region;
 
   let combined = baseClean;
   if (effectiveEndpoint) {
@@ -664,7 +755,10 @@ function buildProviderTargetUrl(
     targetUrl.searchParams.set('uid', uid);
   }
   const isGamesKinbo = targetUrl.hostname.toLowerCase().includes('gameskinbo.com');
-  if (!hadRegionTemplate && !targetUrl.searchParams.has('region') && !isGamesKinbo) {
+  if (isCommunity) {
+    targetUrl.searchParams.set('uid', uid);
+    targetUrl.searchParams.set('region', 'sg');
+  } else if (!hadRegionTemplate && !targetUrl.searchParams.has('region') && !isGamesKinbo) {
     targetUrl.searchParams.set('region', effectiveRegion);
   }
 
@@ -951,7 +1045,8 @@ function parseGamesKinboOrCustomProfile(
   raw: Record<string, unknown>,
   uid: string,
   region: ServerRegion,
-  providerName: string
+  providerName: string,
+  options: { isCommunity?: boolean } = {}
 ): { ok: true; profile: FreeFireAccountProfile } | { ok: false; status: number; error: string } {
   if (!raw || typeof raw !== 'object') {
     return {
@@ -961,26 +1056,78 @@ function parseGamesKinboOrCustomProfile(
     };
   }
 
-  if (raw.ok === false || raw.success === false || raw.status === 'error') {
+  const rawErrorObj =
+    raw.error && typeof raw.error === 'object' && !Array.isArray(raw.error)
+      ? (raw.error as Record<string, unknown>)
+      : null;
+  const hasExplicitError =
+    raw.ok === false ||
+    raw.success === false ||
+    raw.status === 'error' ||
+    (typeof raw.error === 'string' && raw.error.trim().length > 0) ||
+    Boolean(rawErrorObj);
+
+  if (hasExplicitError) {
     const errMsg =
+      (rawErrorObj && typeof rawErrorObj.message === 'string' && rawErrorObj.message) ||
       (typeof raw.message === 'string' && raw.message) ||
       (typeof raw.error === 'string' && raw.error) ||
       'External Free Fire API reported an unsuccessful response.';
     const errStatus =
       typeof raw.statusCode === 'number'
         ? raw.statusCode
+        : rawErrorObj && typeof rawErrorObj.status === 'number'
+        ? rawErrorObj.status
         : /not found|exist/i.test(errMsg)
         ? 404
+        : /unauthoriz|invalid.*key|api key/i.test(errMsg)
+        ? 401
+        : /forbidden/i.test(errMsg)
+        ? 403
+        : /rate limit|too many/i.test(errMsg)
+        ? 429
         : 502;
     return { ok: false, status: errStatus, error: errMsg };
   }
 
-  const accountInfo = (raw.AccountInfo || raw.accountInfo || raw.basicInfo || raw.data || raw.player || raw) as Record<string, unknown>;
-  const profileInfo = (raw.AccountProfileInfo || raw.accountProfileInfo || raw.profileInfo || accountInfo.profileInfo || {}) as Record<string, unknown>;
-  const clanInfo = (raw.ClanInfo || raw.clanInfo || raw.clanBasicInfo || accountInfo.clanInfo || raw.guildInfo || {}) as Record<string, unknown>;
-  const socialInfo = (raw.SocialInfo || raw.socialInfo || accountInfo.socialInfo || {}) as Record<string, unknown>;
+  const rootData =
+    raw.data && typeof raw.data === 'object' && !Array.isArray(raw.data)
+      ? (raw.data as Record<string, unknown>)
+      : raw;
 
-  const combined = { ...raw, ...accountInfo, ...profileInfo };
+  const accountInfo = (rootData.AccountInfo ||
+    rootData.accountInfo ||
+    rootData.basicInfo ||
+    rootData.player ||
+    raw.AccountInfo ||
+    raw.accountInfo ||
+    raw.basicInfo ||
+    rootData) as Record<string, unknown>;
+  const profileInfo = (rootData.AccountProfileInfo ||
+    rootData.accountProfileInfo ||
+    rootData.profileInfo ||
+    accountInfo.profileInfo ||
+    {}) as Record<string, unknown>;
+  const clanInfo = (rootData.ClanInfo ||
+    rootData.clanInfo ||
+    rootData.clanBasicInfo ||
+    accountInfo.clanInfo ||
+    rootData.guildInfo ||
+    {}) as Record<string, unknown>;
+  const socialInfo = (rootData.SocialInfo ||
+    rootData.socialInfo ||
+    accountInfo.socialInfo ||
+    {}) as Record<string, unknown>;
+  const petInfo = (rootData.petInfo ||
+    rootData.PetInfo ||
+    accountInfo.petInfo ||
+    {}) as Record<string, unknown>;
+  const creditInfo = (rootData.creditScoreInfo ||
+    rootData.CreditScoreInfo ||
+    accountInfo.creditScoreInfo ||
+    {}) as Record<string, unknown>;
+
+  const combined = { ...raw, ...rootData, ...accountInfo, ...profileInfo };
 
   const nickname = String(
     combined.NickName ??
@@ -1008,7 +1155,15 @@ function parseGamesKinboOrCustomProfile(
   const normalizedLevel =
     Number.isFinite(levelNum) && levelNum > 0 ? Math.trunc(levelNum) : null;
 
-  const rawLikes = combined.Liked ?? combined.liked ?? combined.likes ?? combined.likedCount;
+  const rawLikes =
+    combined.Liked ??
+    combined.liked ??
+    combined.likes ??
+    combined.likedCount ??
+    combined.likeCount ??
+    combined.likesCount ??
+    socialInfo.liked ??
+    socialInfo.likes;
   const likesNum =
     rawLikes !== undefined && rawLikes !== null && String(rawLikes).trim() !== ''
       ? Number(rawLikes)
@@ -1017,8 +1172,38 @@ function parseGamesKinboOrCustomProfile(
     Number.isFinite(likesNum) && likesNum >= 0 ? Math.trunc(likesNum) : null;
 
   const expNum = Number(combined.Exp ?? combined.exp);
-  const brRank = String(combined.Rank ?? combined.brRank ?? combined.br_rank ?? combined.rankingGrade ?? '');
-  const csRank = String(combined.CsRank ?? combined.csRank ?? combined.cs_rank ?? '');
+  const seasonIdNum = Number(combined.seasonId ?? combined.SeasonId);
+  const brPointsNum = Number(combined.rankingPoints ?? combined.RankingPoints);
+  const csStarsNum = Number(combined.csRankingPoints ?? combined.CsRankingPoints);
+  const creditScoreNum = Number(
+    creditInfo.creditScore ?? combined.creditScore
+  );
+
+  const brRankRaw =
+    combined.Rank ?? combined.rank ?? combined.brRank ?? combined.br_rank ?? combined.rankingGrade;
+  const brRank =
+    brRankRaw !== undefined && brRankRaw !== null && String(brRankRaw).trim() !== ''
+      ? String(brRankRaw)
+      : '';
+
+  const brMaxRankRaw = combined.maxRank ?? combined.MaxRank;
+  const brMaxRank =
+    brMaxRankRaw !== undefined && brMaxRankRaw !== null && String(brMaxRankRaw).trim() !== ''
+      ? String(brMaxRankRaw)
+      : '';
+
+  const csRankRaw = combined.CsRank ?? combined.csRank ?? combined.cs_rank;
+  const csRank =
+    csRankRaw !== undefined && csRankRaw !== null && String(csRankRaw).trim() !== ''
+      ? String(csRankRaw)
+      : '';
+
+  const csMaxRankRaw = combined.csMaxRank ?? combined.CsMaxRank;
+  const csMaxRank =
+    csMaxRankRaw !== undefined && csMaxRankRaw !== null && String(csMaxRankRaw).trim() !== ''
+      ? String(csMaxRankRaw)
+      : '';
+
   const guildName = String(
     clanInfo.ClanName ??
       clanInfo.clanName ??
@@ -1034,6 +1219,13 @@ function parseGamesKinboOrCustomProfile(
       combined.signature ??
       ''
   ).trim();
+
+  const createdIso = parseUnixTimestampToIso(
+    combined.createAt ?? combined.createdAt ?? combined.accountCreatedAt
+  );
+  const lastLoginIso = parseUnixTimestampToIso(
+    combined.lastLoginAt ?? combined.lastLogin
+  );
 
   const avatarId = parsePositiveId(
     profileInfo.AvatarId ??
@@ -1069,24 +1261,68 @@ function parseGamesKinboOrCustomProfile(
   );
 
   const equippedItems: FreeFireEquippedItem[] = [];
-  if (avatarId) {
-    equippedItems.push({ id: avatarId, category: 'Avatar', imageUrl: `/api/freefire/image?itemID=${encodeURIComponent(avatarId)}` });
-  }
-  if (bannerId) {
-    equippedItems.push({ id: bannerId, category: 'Banner', imageUrl: `/api/freefire/image?itemID=${encodeURIComponent(bannerId)}` });
+  if (!options.isCommunity) {
+    if (avatarId) {
+      equippedItems.push({ id: avatarId, category: 'Avatar', imageUrl: `/api/freefire/image?itemID=${encodeURIComponent(avatarId)}` });
+    }
+    if (bannerId) {
+      equippedItems.push({ id: bannerId, category: 'Banner', imageUrl: `/api/freefire/image?itemID=${encodeURIComponent(bannerId)}` });
+    }
   }
 
   const profile: FreeFireAccountProfile = {
     uid: String(combined.AccountID ?? combined.accountId ?? combined.account_id ?? uid),
     region,
+    accountRegion:
+      typeof accountInfo.region === 'string'
+        ? accountInfo.region
+        : typeof combined.region === 'string'
+        ? combined.region
+        : undefined,
+    seasonId: Number.isFinite(seasonIdNum) ? seasonIdNum : undefined,
     nickname,
     level: normalizedLevel,
     exp: Number.isFinite(expNum) ? expNum : undefined,
     likes: normalizedLikes,
     brRank: brRank || undefined,
+    brMaxRank: brMaxRank || undefined,
+    brPoints: Number.isFinite(brPointsNum) ? brPointsNum : undefined,
     csRank: csRank || undefined,
+    csMaxRank: csMaxRank || undefined,
+    csStars: Number.isFinite(csStarsNum) ? csStarsNum : undefined,
     guildName: guildName || undefined,
+    guildLevel: Number.isFinite(Number(clanInfo.clanLevel ?? clanInfo.ClanLevel))
+      ? Number(clanInfo.clanLevel ?? clanInfo.ClanLevel)
+      : undefined,
+    guildMembers: Number.isFinite(Number(clanInfo.memberNum ?? clanInfo.MemberNum))
+      ? Number(clanInfo.memberNum ?? clanInfo.MemberNum)
+      : undefined,
+    guildCapacity: Number.isFinite(Number(clanInfo.capacity ?? clanInfo.Capacity))
+      ? Number(clanInfo.capacity ?? clanInfo.Capacity)
+      : undefined,
+    booyahPassBadges: Number.isFinite(Number(combined.badgeCnt))
+      ? Number(combined.badgeCnt)
+      : undefined,
+    hasBooyahPass:
+      typeof combined.hasElitePass === 'boolean'
+        ? combined.hasElitePass
+        : undefined,
+    creditScore: Number.isFinite(creditScoreNum) ? creditScoreNum : undefined,
+    accountCreatedAt: createdIso,
+    accountCreatedYear: createdIso
+      ? new Date(createdIso).getUTCFullYear()
+      : undefined,
+    lastLogin: lastLoginIso,
     signature: signature || undefined,
+    petName:
+      typeof petInfo.name === 'string' && petInfo.name.trim()
+        ? petInfo.name.trim()
+        : undefined,
+    petLevel: Number.isFinite(Number(petInfo.level))
+      ? Number(petInfo.level)
+      : undefined,
+    petExp: Number.isFinite(Number(petInfo.exp)) ? Number(petInfo.exp) : undefined,
+    petId: parsePositiveId(petInfo.id) || undefined,
     avatarUrl: directAvatarUrl,
     bannerUrl: directBannerUrl,
     equippedItems: equippedItems.length > 0 ? equippedItems : undefined,
@@ -1183,7 +1419,8 @@ export async function lookupFreeFireAccountWithConfig(
     region
   );
 
-  const cacheKey = `${target.providerType}:${urlCheck.origin}:${target.effectiveEndpoint}:${uid}:${region}`;
+  const cacheRegion = isFreeFireCommunityUrl(urlCheck.normalizedUrl) ? 'sg' : region;
+  const cacheKey = `${target.providerType}:${urlCheck.origin}:${target.effectiveEndpoint}:${uid}:${cacheRegion}`;
   if (config.cacheTtlSeconds > 0) {
     const cached = profileCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
@@ -1508,7 +1745,21 @@ export async function lookupFreeFireAccountWithConfig(
     };
   }
 
-  // Custom generic JSON endpoint provider (GamesKinbo & Custom APIs)
+  // Custom / Free Fire Community JSON endpoint provider
+  const isCommunity = isFreeFireCommunityUrl(urlCheck.normalizedUrl);
+  const communityApiKey = isCommunity ? resolveEffectiveApiKey(config) : null;
+  if (isCommunity && !communityApiKey) {
+    return {
+      ok: false,
+      status: 503,
+      httpStatus: 503,
+      contentType: 'none',
+      diagnosticDetail: 'Environment variable FREE_FIRE_API_KEY is missing or empty.',
+      error:
+        'مفتاح FREE_FIRE_API_KEY غير مضبوط على الخادم · Server FREE_FIRE_API_KEY environment variable is missing.',
+    };
+  }
+
   const customRes = await fetchJsonSafe(
     target.url.toString(),
     buildProviderHeaders(config),
@@ -1527,7 +1778,13 @@ export async function lookupFreeFireAccountWithConfig(
   }
 
   const raw = customRes.json;
-  const parsedCustom = parseGamesKinboOrCustomProfile(raw, uid, region, config.name);
+  const parsedCustom = parseGamesKinboOrCustomProfile(
+    raw,
+    uid,
+    region,
+    isCommunity ? 'Free Fire Community API' : config.name,
+    { isCommunity }
+  );
   if (!parsedCustom.ok) {
     return {
       ok: false,
@@ -1555,6 +1812,60 @@ export async function lookupFreeFireAccountWithConfig(
     contentType: customRes.contentType,
     latencyMs: customRes.latencyMs,
   };
+}
+
+export function buildFreeFireCommunityProviderConfig(): StoredApiProviderConfig {
+  const apiKey = process.env.FREE_FIRE_API_KEY?.trim() || null;
+  return {
+    providerType: 'custom',
+    name: 'Free Fire Community API',
+    baseUrl: FREE_FIRE_COMMUNITY_BASE_URL,
+    endpoint: FREE_FIRE_COMMUNITY_ENDPOINT,
+    enabled: Boolean(apiKey),
+    apiKey,
+    encryptedApiKey: null,
+    useEnvApiKeyFallback: true,
+    hasApiKey: Boolean(apiKey),
+    apiKeyLast4: null,
+    apiKeyUpdatedAt: null,
+    apiKeyDisabled: !apiKey,
+    apiKeySource: apiKey ? 'env' : 'none',
+    userAgent: resolveCleanUserAgent(process.env.FREE_FIRE_API_USER_AGENT),
+    supportedRegions: ['ME', 'EU', 'BR', 'IND', 'SG', 'ID', 'TH'],
+    timeoutMs: 8000,
+    cacheTtlSeconds: 60,
+    rateLimitPerMinute: 25,
+    lastStatus: 'untested',
+    lastError: null,
+    lastTestedAt: null,
+    lastHttpStatus: null,
+    lastContentType: null,
+    lastDiagnosticDetail: null,
+    requestsTotal: 0,
+    errorsTotal: 0,
+    lastLatencyMs: null,
+    avgLatencyMs: 0,
+    capabilities: apiKey ? ['playerInfo'] : [],
+  };
+}
+
+export async function lookupFreeFireCommunityAccount(
+  uid: string,
+  region: ServerRegion = 'SG'
+) {
+  const cfg = buildFreeFireCommunityProviderConfig();
+  if (!cfg.apiKey) {
+    return {
+      ok: false as const,
+      status: 503,
+      httpStatus: 503,
+      contentType: 'none',
+      diagnosticDetail: 'Environment variable FREE_FIRE_API_KEY is not configured.',
+      error:
+        'خدمة فحص الحساب غير مفعّلة حالياً: متغير البيئة FREE_FIRE_API_KEY غير مضبوط على الخادم.',
+    };
+  }
+  return lookupFreeFireAccountWithConfig(uid, region, cfg);
 }
 
 export async function fetchGexImage(

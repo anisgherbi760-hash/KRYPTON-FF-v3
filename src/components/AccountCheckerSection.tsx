@@ -64,8 +64,9 @@ export function AccountCheckerSection({
       );
       return;
     }
+    const captchaRequired = publicConfig?.humanVerificationEnabled !== false;
     const hasCaptcha = Boolean(captcha.turnstileToken || captcha.challengeProof);
-    if (!hasCaptcha) {
+    if (captchaRequired && !hasCaptcha) {
       setError(
         'أكمل التحقق البشري (Cloudflare Turnstile) أولاً · Complete the human verification first · Complétez la vérification humaine d’abord.'
       );
@@ -92,16 +93,39 @@ export function AccountCheckerSection({
         error?: string;
       }>(res);
       if (!parsed.ok || !parsed.data?.profile) {
-        if (res.status === 503) {
+        if (parsed.data?.error || parsed.error) {
+          setError(parsed.data?.error || parsed.error || null);
+        } else if (res.status === 401) {
           setError(
-            parsed.data?.error ||
-              'خدمة فحص Free Fire API غير متوفرة حالياً · Free Fire API provider unavailable · Service API Free Fire indisponible.'
+            'مفتاح API غير صحيح أو غير صالح (401 Unauthorized) · Invalid or expired Free Fire API key.'
+          );
+        } else if (res.status === 403) {
+          setError(
+            'تم رفض الوصول أو تعذّر التحقق البشري (403 Forbidden) · Access denied by server or API.'
+          );
+        } else if (res.status === 404) {
+          setError(
+            'لم يتم العثور على الحساب لهذا الـ UID (404 Not Found) · Free Fire account not found.'
+          );
+        } else if (res.status === 429) {
+          setError(
+            'تم تجاوز حد الطلبات المسموح به، يرجى الانتظار قليلاً (429 Rate Limited).'
+          );
+        } else if (res.status === 500) {
+          setError(
+            'خطأ داخلي في خادم مزوّد Free Fire API (500 Internal Server Error) · Upstream server error.'
+          );
+        } else if (res.status === 503) {
+          setError(
+            'خدمة فحص Free Fire API غير متوفرة حالياً (503) · Free Fire API provider unavailable.'
+          );
+        } else if (res.status >= 500) {
+          setError(
+            `خطأ من الخادم أو مزوّد Free Fire API (${res.status}) · Upstream server error.`
           );
         } else {
           setError(
-            parsed.error ||
-              parsed.data?.error ||
-              'تعذّر جلب بيانات الحساب من مزود API · Unable to fetch account data · Impossible de récupérer les données du compte.'
+            'تعذّر جلب بيانات الحساب من مزود API · Unable to fetch account data · Impossible de récupérer les données du compte.'
           );
         }
       } else {
@@ -170,7 +194,7 @@ export function AccountCheckerSection({
                     مزود فحص Free Fire API غير مربوط حالياً · External Free Fire API Provider Unavailable · Fournisseur API Free Fire non configuré
                   </div>
                   <p className="text-amber-100/85">
-                    لا يعرض النظام أي نتائج وهمية. اضبط <code className="font-mono-tabular">FREE_FIRE_API_URL</code> على الخادم لتفعيل الفحص المباشر (No mock data is ever fabricated / Aucune donnée fictive).
+                    لا يعرض النظام أي نتائج وهمية. اضبط <code className="font-mono-tabular">FREE_FIRE_API_KEY</code> على الخادم لتفعيل الفحص المباشر (No mock data is ever fabricated / Aucune donnée fictive).
                   </p>
                 </div>
               </div>
