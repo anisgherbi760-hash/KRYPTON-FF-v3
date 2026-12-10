@@ -148,31 +148,11 @@ import type {
 const PORT = Number(process.env.PORT) || 3000;
 const OAUTH_STATE_COOKIE = 'krypton_oauth_state';
 
-const authLimiter = createRateLimiter({
-  windowMs: 60_000,
-  maxRequests: 20,
-  keyPrefix: 'auth',
-});
-const orderLimiter = createRateLimiter({
-  windowMs: 60_000,
-  maxRequests: 15,
-  keyPrefix: 'order',
-});
-const aiLimiter = createRateLimiter({
-  windowMs: 60_000,
-  maxRequests: 25,
-  keyPrefix: 'ai',
-});
-const checkerLimiter = createRateLimiter({
-  windowMs: 60_000,
-  maxRequests: 30,
-  keyPrefix: 'checker',
-});
-const trackLimiter = createRateLimiter({
-  windowMs: 60_000,
-  maxRequests: 30,
-  keyPrefix: 'track',
-});
+const authLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 20, keyPrefix: 'auth' });
+const orderLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 15, keyPrefix: 'order' });
+const aiLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 25, keyPrefix: 'ai' });
+const checkerLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 30, keyPrefix: 'checker' });
+const trackLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 30, keyPrefix: 'track' });
 
 // ==================================================
 // ZOD REQUEST VALIDATION SCHEMAS
@@ -219,11 +199,7 @@ const FirebaseSessionSchema = z.object({
   idToken: z.string().trim().min(20).max(8192),
   fullName: z.string().trim().min(2).max(80).optional(),
   phone: z.string().trim().max(25).optional(),
-  favoriteUid: z
-    .string()
-    .trim()
-    .regex(/^\d{6,12}$/)
-    .optional(),
+  favoriteUid: z.string().trim().regex(/^\d{6,12}$/).optional(),
   rememberMe: z.boolean().optional(),
   acceptTerms: z.boolean().optional(),
 });
@@ -333,8 +309,7 @@ function getAppBaseUrl(req: Request): string {
     if (host && trusted.has(`https://${host}`)) {
       return `https://${host}`;
     }
-    const netlifyUrl =
-      process.env.DEPLOY_PRIME_URL?.trim() || process.env.URL?.trim();
+    const netlifyUrl = process.env.DEPLOY_PRIME_URL?.trim() || process.env.URL?.trim();
     if (netlifyUrl) {
       return netlifyUrl.replace(/\/+$/, '');
     }
@@ -354,23 +329,20 @@ function getAppBaseUrl(req: Request): string {
     }
   }
   const proto =
-    (req.headers['x-forwarded-proto'] as string | undefined)
-      ?.split(',')[0]
-      ?.trim() || (req.secure ? 'https' : 'http');
+    (req.headers['x-forwarded-proto'] as string | undefined)?.split(',')[0]?.trim() ||
+    (req.secure ? 'https' : 'http');
   return `${proto}://${host || `localhost:${PORT}`}`;
 }
 
 function isGoogleOAuthConfigured(): boolean {
   return Boolean(
-    process.env.GOOGLE_CLIENT_ID?.trim() &&
-      process.env.GOOGLE_CLIENT_SECRET?.trim()
+    process.env.GOOGLE_CLIENT_ID?.trim() && process.env.GOOGLE_CLIENT_SECRET?.trim()
   );
 }
 
 function isTikTokOAuthConfigured(): boolean {
   return Boolean(
-    process.env.TIKTOK_CLIENT_KEY?.trim() &&
-      process.env.TIKTOK_CLIENT_SECRET?.trim()
+    process.env.TIKTOK_CLIENT_KEY?.trim() && process.env.TIKTOK_CLIENT_SECRET?.trim()
   );
 }
 
@@ -420,35 +392,18 @@ function validateMagicBytes(buffer: Buffer, mimeType: string): boolean {
   if (mimeType === 'image/png') {
     return (
       buffer.length >= 8 &&
-      buffer[0] === 137 &&
-      buffer[1] === 80 &&
-      buffer[2] === 78 &&
-      buffer[3] === 71 &&
-      buffer[4] === 13 &&
-      buffer[5] === 10 &&
-      buffer[6] === 26 &&
-      buffer[7] === 10
+      buffer[0] === 137 && buffer[1] === 80 && buffer[2] === 78 && buffer[3] === 71 &&
+      buffer[4] === 13 && buffer[5] === 10 && buffer[6] === 26 && buffer[7] === 10
     );
   }
   if (mimeType === 'image/jpeg') {
-    return (
-      buffer.length >= 3 &&
-      buffer[0] === 255 &&
-      buffer[1] === 216 &&
-      buffer[2] === 255
-    );
+    return buffer.length >= 3 && buffer[0] === 255 && buffer[1] === 216 && buffer[2] === 255;
   }
   if (mimeType === 'image/webp') {
     return (
       buffer.length >= 12 &&
-      buffer[0] === 82 &&
-      buffer[1] === 73 &&
-      buffer[2] === 70 &&
-      buffer[3] === 70 &&
-      buffer[8] === 87 &&
-      buffer[9] === 69 &&
-      buffer[10] === 66 &&
-      buffer[11] === 80
+      buffer[0] === 82 && buffer[1] === 73 && buffer[2] === 70 && buffer[3] === 70 &&
+      buffer[8] === 87 && buffer[9] === 69 && buffer[10] === 66 && buffer[11] === 80
     );
   }
   return false;
@@ -458,24 +413,13 @@ function parseAndValidateProofImage(
   orderCode: string,
   dataUrl: string
 ): { fileName: string; buffer: Buffer; mimeType: string } | null {
-  const match = dataUrl.match(
-    /^data:(image\/(?:png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=]+)$/
-  );
+  const match = dataUrl.match(/^data:(image\/(?:png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=]+)$/);
   if (!match) return null;
   const mimeType = match[1] === 'image/jpg' ? 'image/jpeg' : match[1];
-  const ext =
-    mimeType === 'image/png'
-      ? 'png'
-      : mimeType === 'image/webp'
-      ? 'webp'
-      : 'jpg';
+  const ext = mimeType === 'image/png' ? 'png' : mimeType === 'image/webp' ? 'webp' : 'jpg';
   const buffer = Buffer.from(match[2], 'base64');
-  if (buffer.byteLength > 2 * 1024 * 1024) {
-    return null;
-  }
-  if (!validateMagicBytes(buffer, mimeType)) {
-    return null;
-  }
+  if (buffer.byteLength > 2 * 1024 * 1024) return null;
+  if (!validateMagicBytes(buffer, mimeType)) return null;
   const safeName = `${orderCode}-${crypto.randomBytes(6).toString('hex')}.${ext}`;
   return { fileName: safeName, buffer, mimeType };
 }
@@ -485,7 +429,26 @@ function saveLocalProofFile(fileName: string, buffer: Buffer): void {
   const proofsDir = path.resolve(getProofsDir());
   const targetPath = path.resolve(proofsDir, fileName);
   if (!targetPath.startsWith(proofsDir + path.sep)) return;
+  fs.mkdirSync(proofsDir, { recursive: true });
   fs.writeFileSync(targetPath, buffer);
+}
+
+function deleteLocalProofFile(fileName: string | undefined): void {
+  if (!fileName || isProductionRuntime()) return;
+  try {
+    const proofsDir = path.resolve(getProofsDir());
+    const targetPath = path.resolve(proofsDir, fileName);
+    if (targetPath.startsWith(proofsDir + path.sep) && fs.existsSync(targetPath)) {
+      fs.unlinkSync(targetPath);
+    }
+  } catch {
+    // best-effort cleanup
+  }
+}
+
+function maskReference(ref: string): string {
+  const s = String(ref ?? '');
+  return s.length > 4 ? `${'*'.repeat(Math.min(s.length - 4, 8))}${s.slice(-4)}` : '****';
 }
 
 async function resolveActivePackagesList(): Promise<{
@@ -497,21 +460,13 @@ async function resolveActivePackagesList(): Promise<{
   if (isSupabaseConfigured()) {
     const res = await fetchActivePackagesFromSupabase();
     if (res.ok && res.packages.length > 0) {
-      return {
-        packages: res.packages,
-        source: 'supabase',
-        fallbackUsed: false,
-      };
+      return { packages: res.packages, source: 'supabase', fallbackUsed: false };
     }
     if (res.ok && res.packages.length === 0) {
       await seedMissingPackagesInSupabase(DEFAULT_PACKAGES).catch(() => {});
       const retry = await fetchActivePackagesFromSupabase();
       if (retry.ok && retry.packages.length > 0) {
-        return {
-          packages: retry.packages,
-          source: 'supabase',
-          fallbackUsed: false,
-        };
+        return { packages: retry.packages, source: 'supabase', fallbackUsed: false };
       }
     }
     return {
@@ -544,31 +499,60 @@ function generateCode(prefix: string): string {
   return `${prefix}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
 }
 
+// FIX: protects against CSV/formula injection (=, +, -, @, tab, CR)
 function csvEscape(val: unknown): string {
-  const s = String(val ?? '');
+  let s = String(val ?? '');
+  if (/^[=+\-@\t\r]/.test(s)) {
+    s = `'${s}`;
+  }
   if (/[",\n\r]/.test(s)) {
     return `"${s.replace(/"/g, '""')}"`;
   }
   return s;
 }
 
+// FIX: makes async route handlers forward rejected promises to Express error handling
+type AnyHandler = (req: Request, res: Response, next: NextFunction) => unknown;
+function wrapAsync(fn: AnyHandler): AnyHandler {
+  return (req, res, next) => {
+    try {
+      const out = fn(req, res, next);
+      if (out && typeof (out as Promise<unknown>).catch === 'function') {
+        (out as Promise<unknown>).catch(next);
+      }
+    } catch (err) {
+      next(err);
+    }
+  };
+}
+
+function patchAsyncRoutes(app: express.Express): void {
+  const methods = ['get', 'post', 'put', 'patch', 'delete'] as const;
+  for (const m of methods) {
+    const original = (app as any)[m].bind(app);
+    (app as any)[m] = (...args: any[]) => {
+      // app.get('setting') single-arg form must pass through untouched
+      if (m === 'get' && args.length === 1) return original(...args);
+      return original(
+        ...args.map((a) => (typeof a === 'function' && a.length < 4 ? wrapAsync(a) : a))
+      );
+    };
+  }
+}
+
 // ==================================================
 // EXPRESS APP FACTORY
 // ==================================================
 
-export async function createApp(
-  options: { enableFrontend?: boolean } = {}
-) {
+export async function createApp(options: { enableFrontend?: boolean } = {}) {
   const app = express();
   app.set('trust proxy', 1);
+  patchAsyncRoutes(app);
 
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-    res.setHeader(
-      'Permissions-Policy',
-      'camera=(), microphone=(), geolocation=()'
-    );
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
     next();
   });
 
@@ -595,14 +579,8 @@ export async function createApp(
         res.setHeader('Access-Control-Allow-Origin', origin);
         res.setHeader('Access-Control-Allow-Credentials', 'true');
         res.setHeader('Vary', 'Origin');
-        res.setHeader(
-          'Access-Control-Allow-Headers',
-          'Content-Type, Authorization, X-Requested-With'
-        );
-        res.setHeader(
-          'Access-Control-Allow-Methods',
-          'GET, POST, PUT, PATCH, DELETE, OPTIONS'
-        );
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
       }
     }
     if (req.method === 'OPTIONS') {
@@ -638,11 +616,7 @@ export async function createApp(
   // --------------------------------------------------
 
   app.get('/api/health', (_req, res) => {
-    res.json({
-      ok: true,
-      service: 'krypton-ff',
-      timestamp: new Date().toISOString(),
-    });
+    res.json({ ok: true, service: 'krypton-ff', timestamp: new Date().toISOString() });
   });
 
   app.get('/api/config/public', async (_req, res) => {
@@ -672,14 +646,13 @@ export async function createApp(
   });
 
   app.get('/api/content/public', async (_req, res) => {
-    const [gallery, faqs, websiteContent, verification, system] =
-      await Promise.all([
-        getCmsGallery(),
-        getCmsFaqs(),
-        getWebsiteContent(),
-        getVerificationSettings(),
-        getSystemSettings(),
-      ]);
+    const [gallery, faqs, websiteContent, verification, system] = await Promise.all([
+      getCmsGallery(),
+      getCmsFaqs(),
+      getWebsiteContent(),
+      getVerificationSettings(),
+      getSystemSettings(),
+    ]);
     res.json({
       gallery: gallery.filter((g) => g.active !== false),
       faqs: faqs.filter((f) => f.active !== false),
@@ -698,8 +671,7 @@ export async function createApp(
         packages: DEFAULT_PACKAGES.filter((p) => p.active),
         source: 'fallback',
         fallbackUsed: true,
-        dbError:
-          err instanceof Error ? err.message : 'Package query fallback.',
+        dbError: err instanceof Error ? err.message : 'Package query fallback.',
       });
     }
   });
@@ -708,93 +680,84 @@ export async function createApp(
   // FREE FIRE UID CHECKER & ASSET IMAGE PROXY
   // --------------------------------------------------
 
-  app.post(
-    '/api/freefire/check-account',
-    checkerLimiter,
-    optionalAuth,
-    async (req, res) => {
-      const sys = await getSystemSettings();
-      if (!sys.checkerEnabled) {
-        res.status(503).json({
-          error: 'خدمة فحص حسابات Free Fire متوقفة مؤقتاً من قبل الإدارة.',
-        });
-        return;
-      }
-
-      const parsed = AccountCheckSchema.safeParse(req.body);
-      if (!parsed.success) {
-        res.status(400).json({
-          error:
-            'أدخل معرف Free Fire UID صحيح (6 إلى 12 رقماً) واختر السيرفر المناسب.',
-        });
-        return;
-      }
-
-      const verif = await getVerificationSettings();
-      if (verif.enabled && verif.requireOnUidCheck) {
-        const captchaCheck = await verifyHumanCaptcha({
-          req,
-          turnstileToken: parsed.data.turnstileToken,
-          challengeProof: parsed.data.challengeProof,
-          remoteIp: getClientIp(req),
-          expectedAction: 'uid_check',
-          lang: parsed.data.lang,
-        });
-        if (!captchaCheck.ok) {
-          res.status(403).json({ error: captchaCheck.error });
-          return;
-        }
-      }
-
-      const { uid, region } = parsed.data;
-      const result = await lookupFreeFireAccount(uid, region);
-
-      const logEntry: AccountCheckLog = {
-        id: crypto.randomUUID(),
-        userId: req.userRecord?.id ?? null,
-        uid,
-        region,
-        nickname: result.ok ? result.profile.nickname : 'Lookup Failed',
-        level: result.ok ? result.profile.level ?? 0 : 0,
-        success: result.ok,
-        errorMessage: result.ok ? undefined : result.error,
-        checkedAt: new Date().toISOString(),
-      };
-
-      if (isSupabaseConfigured()) {
-        await persistCheckLogToSupabase(logEntry).catch(() => {});
-      } else {
-        const db = getDb();
-        db.checkLogs.unshift(logEntry);
-        if (db.checkLogs.length > 500) db.checkLogs.length = 500;
-        saveDb();
-      }
-
-      if (!result.ok) {
-        res.status(result.status).json({
-          error: result.error,
-          httpStatus: result.httpStatus ?? result.status,
-          contentType: result.contentType,
-        });
-        return;
-      }
-
-      res.json({ profile: result.profile });
+  app.post('/api/freefire/check-account', checkerLimiter, optionalAuth, async (req, res) => {
+    const sys = await getSystemSettings();
+    if (!sys.checkerEnabled) {
+      res.status(503).json({
+        error: 'خدمة فحص حسابات Free Fire متوقفة مؤقتاً من قبل الإدارة.',
+      });
+      return;
     }
-  );
+
+    const parsed = AccountCheckSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: 'أدخل معرف Free Fire UID صحيح (6 إلى 12 رقماً) واختر السيرفر المناسب.',
+      });
+      return;
+    }
+
+    const verif = await getVerificationSettings();
+    if (verif.enabled && verif.requireOnUidCheck) {
+      const captchaCheck = await verifyHumanCaptcha({
+        req,
+        turnstileToken: parsed.data.turnstileToken,
+        challengeProof: parsed.data.challengeProof,
+        remoteIp: getClientIp(req),
+        expectedAction: 'uid_check',
+        lang: parsed.data.lang,
+      });
+      if (!captchaCheck.ok) {
+        res.status(403).json({ error: captchaCheck.error });
+        return;
+      }
+    }
+
+    const { uid, region } = parsed.data;
+    const result = await lookupFreeFireAccount(uid, region);
+
+    const logEntry: AccountCheckLog = {
+      id: crypto.randomUUID(),
+      userId: req.userRecord?.id ?? null,
+      uid,
+      region,
+      nickname: result.ok ? result.profile.nickname : 'Lookup Failed',
+      level: result.ok ? result.profile.level ?? 0 : 0,
+      success: result.ok,
+      errorMessage: result.ok ? undefined : result.error,
+      checkedAt: new Date().toISOString(),
+    };
+
+    if (isSupabaseConfigured()) {
+      await persistCheckLogToSupabase(logEntry).catch(() => {});
+    } else {
+      const db = getDb();
+      db.checkLogs.unshift(logEntry);
+      if (db.checkLogs.length > 500) db.checkLogs.length = 500;
+      saveDb();
+    }
+
+    if (!result.ok) {
+      res.status(result.status).json({
+        error: result.error,
+        httpStatus: result.httpStatus ?? result.status,
+        contentType: result.contentType,
+      });
+      return;
+    }
+
+    res.json({ profile: result.profile });
+  });
 
   app.get('/api/freefire/image', async (req, res) => {
-    const kindParam =
-      typeof req.query.kind === 'string' ? req.query.kind : undefined;
-    const kind =
-      kindParam === 'avatar' || kindParam === 'banner' ? kindParam : undefined;
+    const kindParam = typeof req.query.kind === 'string' ? req.query.kind : undefined;
+    const kind = kindParam === 'avatar' || kindParam === 'banner' ? kindParam : undefined;
     const uid =
       typeof req.query.uid === 'string' && /^\d{6,12}$/.test(req.query.uid)
         ? req.query.uid
         : undefined;
     const itemID =
-      typeof req.query.itemID === 'string' &&
-      /^[a-zA-Z0-9_-]{1,32}$/.test(req.query.itemID)
+      typeof req.query.itemID === 'string' && /^[a-zA-Z0-9_-]{1,32}$/.test(req.query.itemID)
         ? req.query.itemID
         : undefined;
 
@@ -821,9 +784,7 @@ export async function createApp(
   app.post('/api/orders', orderLimiter, optionalAuth, async (req, res) => {
     const sys = await getSystemSettings();
     if (!sys.topupEnabled) {
-      res.status(503).json({
-        error: 'خدمة طلبات الشحن متوقفة مؤقتاً للصيانة.',
-      });
+      res.status(503).json({ error: 'خدمة طلبات الشحن متوقفة مؤقتاً للصيانة.' });
       return;
     }
 
@@ -831,8 +792,7 @@ export async function createApp(
     if (sec.requireVerifiedEmailForOrders) {
       if (!req.userRecord || !req.userRecord.emailVerified) {
         res.status(403).json({
-          error:
-            'يتطلب إرسال طلب الشحن تسجيل الدخول بحساب مؤكد البريد الإلكتروني.',
+          error: 'يتطلب إرسال طلب الشحن تسجيل الدخول بحساب مؤكد البريد الإلكتروني.',
         });
         return;
       }
@@ -841,9 +801,7 @@ export async function createApp(
     const parsed = CreateOrderSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({
-        error:
-          parsed.error.issues[0]?.message ||
-          'بيانات الطلب غير مكتملة أو غير صالحة.',
+        error: parsed.error.issues[0]?.message || 'بيانات الطلب غير مكتملة أو غير صالحة.',
       });
       return;
     }
@@ -859,9 +817,7 @@ export async function createApp(
     if (isSupabaseConfigured()) {
       const existing = await findActiveOrderByReferenceInSupabase(refTrimmed);
       if (existing) {
-        res.status(409).json({
-          error: `مرجع الدفع "${refTrimmed}" مستخدم مسبقاً في طلب آخر.`,
-        });
+        res.status(409).json({ error: `مرجع الدفع "${refTrimmed}" مستخدم مسبقاً في طلب آخر.` });
         return;
       }
     } else {
@@ -872,9 +828,7 @@ export async function createApp(
           o.paymentReference.trim().toLowerCase() === refTrimmed.toLowerCase()
       );
       if (dup) {
-        res.status(409).json({
-          error: `مرجع الدفع "${refTrimmed}" مستخدم مسبقاً في طلب آخر.`,
-        });
+        res.status(409).json({ error: `مرجع الدفع "${refTrimmed}" مستخدم مسبقاً في طلب آخر.` });
         return;
       }
     }
@@ -882,16 +836,13 @@ export async function createApp(
     const orderCode = generateCode('KFF');
     let proofFileName: string | undefined;
     let proofUrl: string | undefined;
+    let localProofSaved = false;
 
     if (parsed.data.proofImageBase64) {
-      const parsedProof = parseAndValidateProofImage(
-        orderCode,
-        parsed.data.proofImageBase64
-      );
+      const parsedProof = parseAndValidateProofImage(orderCode, parsed.data.proofImageBase64);
       if (!parsedProof) {
         res.status(400).json({
-          error:
-            'صورة إثبات الدفع غير صالحة. يجب أن تكون PNG أو JPEG أو WEBP وبحجم لا يتجاوز 2MB.',
+          error: 'صورة إثبات الدفع غير صالحة. يجب أن تكون PNG أو JPEG أو WEBP وبحجم لا يتجاوز 2MB.',
         });
         return;
       }
@@ -907,16 +858,14 @@ export async function createApp(
         }
       } else {
         saveLocalProofFile(parsedProof.fileName, parsedProof.buffer);
+        localProofSaved = true;
         proofUrl = `/api/proofs/${parsedProof.fileName}`;
       }
     }
 
     let playerNickname = `Player_${parsed.data.playerUid.slice(-4)}`;
     try {
-      const ffRes = await lookupFreeFireAccount(
-        parsed.data.playerUid,
-        parsed.data.region
-      );
+      const ffRes = await lookupFreeFireAccount(parsed.data.playerUid, parsed.data.region);
       if (ffRes.ok && ffRes.profile.nickname) {
         playerNickname = ffRes.profile.nickname;
       }
@@ -949,6 +898,7 @@ export async function createApp(
     if (isSupabaseConfigured()) {
       const created = await createOrderInSupabase(order);
       if (!created.ok) {
+        if (localProofSaved) deleteLocalProofFile(proofFileName);
         res.status(created.conflict ? 409 : 500).json({ error: created.error });
         return;
       }
@@ -963,13 +913,9 @@ export async function createApp(
   });
 
   app.get('/api/orders/track/:orderCode', trackLimiter, async (req, res) => {
-    const rawCode = String(req.params.orderCode ?? '')
-      .trim()
-      .toUpperCase();
+    const rawCode = String(req.params.orderCode ?? '').trim().toUpperCase();
     if (!/^KFF-[A-F0-9]{6}$/.test(rawCode)) {
-      res.status(400).json({
-        error: 'كود تتبع الطلب غير صالح. الصيغة الصحيحة: KFF-XXXXXX.',
-      });
+      res.status(400).json({ error: 'كود تتبع الطلب غير صالح. الصيغة الصحيحة: KFF-XXXXXX.' });
       return;
     }
 
@@ -982,7 +928,7 @@ export async function createApp(
       return;
     }
 
-    // Omit sensitive customerPhone / proofUrl from public tracking response
+    // Omit sensitive customerPhone / proofUrl; mask paymentReference in public tracking response
     res.json({
       order: {
         id: order.id,
@@ -996,7 +942,7 @@ export async function createApp(
         totalDiamonds: order.totalDiamonds,
         amountDzd: order.amountDzd,
         paymentMethod: order.paymentMethod,
-        paymentReference: order.paymentReference,
+        paymentReference: maskReference(order.paymentReference),
         customerPhone: '',
         status: order.status,
         adminNote: order.adminNote,
@@ -1018,39 +964,32 @@ export async function createApp(
     res.json({ orders });
   });
 
-  app.get(
-    '/api/proofs/:fileName',
-    requirePermission('orders'),
-    async (req, res) => {
-      const fileName = String(req.params.fileName || '').trim();
-      if (!/^[a-zA-Z0-9._-]+$/.test(fileName)) {
-        res.status(400).json({ error: 'Invalid proof filename.' });
-        return;
-      }
+  app.get('/api/proofs/:fileName', requirePermission('orders'), async (req, res) => {
+    const fileName = String(req.params.fileName || '').trim();
+    if (!/^[a-zA-Z0-9._-]+$/.test(fileName)) {
+      res.status(400).json({ error: 'Invalid proof filename.' });
+      return;
+    }
 
-      if (isSupabaseConfigured()) {
-        const downloaded = await downloadProofFromSupabaseStorage(fileName);
-        if (!downloaded) {
-          res.status(404).json({ error: 'Proof image not found.' });
-          return;
-        }
-        res.setHeader('Content-Type', downloaded.contentType);
-        res.send(downloaded.buffer);
-        return;
-      }
-
-      const proofsDir = path.resolve(getProofsDir());
-      const targetPath = path.resolve(proofsDir, fileName);
-      if (
-        !targetPath.startsWith(proofsDir + path.sep) ||
-        !fs.existsSync(targetPath)
-      ) {
+    if (isSupabaseConfigured()) {
+      const downloaded = await downloadProofFromSupabaseStorage(fileName);
+      if (!downloaded) {
         res.status(404).json({ error: 'Proof image not found.' });
         return;
       }
-      res.sendFile(targetPath);
+      res.setHeader('Content-Type', downloaded.contentType);
+      res.send(downloaded.buffer);
+      return;
     }
-  );
+
+    const proofsDir = path.resolve(getProofsDir());
+    const targetPath = path.resolve(proofsDir, fileName);
+    if (!targetPath.startsWith(proofsDir + path.sep) || !fs.existsSync(targetPath)) {
+      res.status(404).json({ error: 'Proof image not found.' });
+      return;
+    }
+    res.sendFile(targetPath);
+  });
 
   // --------------------------------------------------
   // AUTHENTICATION & OAUTH
@@ -1060,47 +999,35 @@ export async function createApp(
     const parsed = FirebasePrecheckSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({
-        error:
-          parsed.error.issues[0]?.message ||
-          'يرجى التحقق من صحة البيانات المدخلة.',
+        error: parsed.error.issues[0]?.message || 'يرجى التحقق من صحة البيانات المدخلة.',
       });
       return;
     }
 
-    const { action, email, acceptTerms, turnstileToken, challengeProof, lang } =
-      parsed.data;
+    const { action, email, acceptTerms, turnstileToken, challengeProof, lang } = parsed.data;
 
     if (action === 'register') {
       const sys = await getSystemSettings();
       if (!sys.registrationEnabled) {
-        res.status(403).json({
-          error: 'التسجيل مغلق مؤقتاً من قبل الإدارة.',
-        });
+        res.status(403).json({ error: 'التسجيل مغلق مؤقتاً من قبل الإدارة.' });
         return;
       }
       if (!acceptTerms) {
-        res.status(400).json({
-          error: 'يجب الموافقة على الشروط والأحكام لإنشاء الحساب.',
-        });
+        res.status(400).json({ error: 'يجب الموافقة على الشروط والأحكام لإنشاء الحساب.' });
         return;
       }
       if (email) {
         const emailNorm = email.trim().toLowerCase();
         const existing = isSupabaseConfigured()
           ? await findUserByEmailFromSupabase(emailNorm)
-          : getDb().users.find((u) => u.email.toLowerCase() === emailNorm) ??
-            null;
+          : getDb().users.find((u) => u.email.toLowerCase() === emailNorm) ?? null;
         if (existing) {
           if (existing.status === 'suspended') {
-            res.status(403).json({
-              error: 'تم تعليق هذا الحساب مؤقتاً من قبل الإدارة.',
-            });
+            res.status(403).json({ error: 'تم تعليق هذا الحساب مؤقتاً من قبل الإدارة.' });
             return;
           }
           if (existing.emailVerified) {
-            res.status(409).json({
-              error: 'يوجد حساب مسجّل بهذا البريد الإلكتروني مسبقاً.',
-            });
+            res.status(409).json({ error: 'يوجد حساب مسجّل بهذا البريد الإلكتروني مسبقاً.' });
             return;
           }
         }
@@ -1135,26 +1062,19 @@ export async function createApp(
   app.post('/api/auth/firebase/session', authLimiter, async (req, res) => {
     try {
       if (!isFirebaseAuthConfigured()) {
-        res.status(503).json({
-          error: 'خدمة مصادقة Firebase غير مضبوطة على الخادم.',
-        });
+        res.status(503).json({ error: 'خدمة مصادقة Firebase غير مضبوطة على الخادم.' });
         return;
       }
 
       const parsed = FirebaseSessionSchema.safeParse(req.body);
       if (!parsed.success) {
-        res.status(400).json({
-          error: 'بيانات جلسة Firebase غير صالحة أو مفقودة.',
-        });
+        res.status(400).json({ error: 'بيانات جلسة Firebase غير صالحة أو مفقودة.' });
         return;
       }
 
       const verified = await verifyFirebaseIdToken(parsed.data.idToken);
       if (!verified.ok) {
-        res.status(verified.status).json({
-          error: verified.error,
-          code: verified.code,
-        });
+        res.status(verified.status).json({ error: verified.error, code: verified.code });
         return;
       }
 
@@ -1176,15 +1096,12 @@ export async function createApp(
 
       if (userRecord) {
         if (userRecord.status === 'suspended') {
-          res.status(403).json({
-            error: 'تم تعليق هذا الحساب مؤقتاً من قبل الإدارة.',
-          });
+          res.status(403).json({ error: 'تم تعليق هذا الحساب مؤقتاً من قبل الإدارة.' });
           return;
         }
 
         const nextProvider =
-          userRecord.authProvider === 'google' ||
-          userRecord.authProvider === 'tiktok'
+          userRecord.authProvider === 'google' || userRecord.authProvider === 'tiktok'
             ? userRecord.authProvider
             : 'firebase';
 
@@ -1193,7 +1110,10 @@ export async function createApp(
         userRecord.verificationExpiresAt = null;
         userRecord.lastLoginAt = nowIso;
         userRecord.authProvider = nextProvider;
-        if (parsed.data.fullName && (!userRecord.fullName || userRecord.fullName === emailNorm.split('@')[0])) {
+        if (
+          parsed.data.fullName &&
+          (!userRecord.fullName || userRecord.fullName === emailNorm.split('@')[0])
+        ) {
           userRecord.fullName = parsed.data.fullName;
           userRecord.username = parsed.data.fullName;
         }
@@ -1222,9 +1142,7 @@ export async function createApp(
       } else {
         const sys = await getSystemSettings();
         if (!sys.registrationEnabled) {
-          res.status(403).json({
-            error: 'التسجيل مغلق مؤقتاً من قبل الإدارة.',
-          });
+          res.status(403).json({ error: 'التسجيل مغلق مؤقتاً من قبل الإدارة.' });
           return;
         }
 
@@ -1351,9 +1269,7 @@ export async function createApp(
   app.post('/api/auth/login', authLimiter, async (req, res) => {
     const parsed = LoginSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({
-        error: 'أدخل البريد الإلكتروني وكلمة المرور بشكل صحيح.',
-      });
+      res.status(400).json({ error: 'أدخل البريد الإلكتروني وكلمة المرور بشكل صحيح.' });
       return;
     }
 
@@ -1378,28 +1294,20 @@ export async function createApp(
       ? await findUserByEmailFromSupabase(emailNorm)
       : getDb().users.find((u) => u.email.toLowerCase() === emailNorm) ?? null;
 
-    if (
-      !userRecord ||
-      !verifyPassword(parsed.data.password, userRecord.passwordHash)
-    ) {
-      res.status(401).json({
-        error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.',
-      });
+    if (!userRecord || !verifyPassword(parsed.data.password, userRecord.passwordHash)) {
+      res.status(401).json({ error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.' });
       return;
     }
 
     if (userRecord.status === 'suspended') {
-      res.status(403).json({
-        error: 'تم تعليق هذا الحساب مؤقتاً من قبل الإدارة.',
-      });
+      res.status(403).json({ error: 'تم تعليق هذا الحساب مؤقتاً من قبل الإدارة.' });
       return;
     }
 
     if (!userRecord.emailVerified) {
       res.status(403).json({
         requiresEmailVerification: true,
-        error:
-          'يرجى تأكيد بريدك الإلكتروني عبر رابط التفعيل قبل تسجيل الدخول.',
+        error: 'يرجى تأكيد بريدك الإلكتروني عبر رابط التفعيل قبل تسجيل الدخول.',
       });
       return;
     }
@@ -1468,16 +1376,16 @@ export async function createApp(
       }
     }
 
+    const genericMessage =
+      'إذا كان البريد مسجلاً لدينا، فقد تم إرسال رمز استعادة كلمة المرور.';
+
     const emailNorm = parsed.data.email.trim().toLowerCase();
     const userRecord = isSupabaseConfigured()
       ? await findUserByEmailFromSupabase(emailNorm)
       : getDb().users.find((u) => u.email.toLowerCase() === emailNorm) ?? null;
 
     if (!userRecord) {
-      res.json({
-        message:
-          'إذا كان البريد مسجلاً لدينا، فقد تم إرسال رمز استعادة كلمة المرور.',
-      });
+      res.json({ message: genericMessage });
       return;
     }
 
@@ -1499,25 +1407,27 @@ export async function createApp(
     const resetUrl = `${getAppBaseUrl(req)}/?action=reset-password&email=${encodeURIComponent(
       emailNorm
     )}&token=${encodeURIComponent(rawReset)}`;
-    await sendEmailWithResend({
-      to: emailNorm,
-      subject: 'استعادة كلمة مرور حسابك في KRYPTON FF',
-      html: `<div style="background:#090D12;color:#F8FAFC;padding:24px;font-family:sans-serif;direction:rtl;"><h2>استعادة كلمة المرور</h2><p><a href="${resetUrl}" style="display:inline-block;background:#22D3EE;color:#06090D;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:bold;">إعادة تعيين كلمة المرور</a></p><p>رمز الاستعادة الخاص بك (صالح لمدة ساعة):</p><p style="font-size:20px;font-weight:bold;color:#22D3EE;">${rawReset}</p></div>`,
-      text: `رمز استعادة كلمة المرور: ${rawReset}\n${resetUrl}`,
-    });
 
-    res.json({
-      message:
-        'إذا كان البريد مسجلاً لدينا، فقد تم إرسال رمز استعادة كلمة المرور.',
-    });
+    // FIX: a mail failure must not reveal whether the account exists
+    try {
+      await sendEmailWithResend({
+        to: emailNorm,
+        subject: 'استعادة كلمة مرور حسابك في KRYPTON FF',
+        html: `<div style="background:#090D12;color:#F8FAFC;padding:24px;font-family:sans-serif;direction:rtl;"><h2>استعادة كلمة المرور</h2><p><a href="${resetUrl}" style="display:inline-block;background:#22D3EE;color:#06090D;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:bold;">إعادة تعيين كلمة المرور</a></p><p>رمز الاستعادة الخاص بك (صالح لمدة ساعة):</p><p style="font-size:20px;font-weight:bold;color:#22D3EE;">${rawReset}</p></div>`,
+        text: `رمز استعادة كلمة المرور: ${rawReset}\n${resetUrl}`,
+      });
+    } catch (err) {
+      console.error('Failed to send reset email:', err);
+    }
+
+    res.json({ message: genericMessage });
   });
 
   app.post('/api/auth/reset-password', authLimiter, async (req, res) => {
     const parsed = ResetPasswordSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({
-        error:
-          'أدخل البريد الإلكتروني ورمز الاستعادة وكلمة مرور جديدة (8 أحرف على الأقل).',
+        error: 'أدخل البريد الإلكتروني ورمز الاستعادة وكلمة مرور جديدة (8 أحرف على الأقل).',
       });
       return;
     }
@@ -1547,7 +1457,8 @@ export async function createApp(
       return;
     }
 
-    if (!secureTokenCompare(parsed.data.token, userRecord.resetToken)) {
+    // FIX: the stored token is hashed, so hash the submitted raw token before comparing
+    if (!secureTokenCompare(hashToken(parsed.data.token), userRecord.resetToken)) {
       res.status(400).json({ error: 'رمز الاستعادة غير صحيح.' });
       return;
     }
@@ -1571,9 +1482,7 @@ export async function createApp(
       saveDb();
     }
 
-    res.json({
-      message: 'تم تحديث كلمة المرور بنجاح. يمكنك تسجيل الدخول الآن.',
-    });
+    res.json({ message: 'تم تحديث كلمة المرور بنجاح. يمكنك تسجيل الدخول الآن.' });
   });
 
   app.post('/api/auth/logout', (req, res) => {
@@ -1603,9 +1512,7 @@ export async function createApp(
 
     if (provider === 'google') {
       if (!isGoogleOAuthConfigured()) {
-        res.status(503).json({
-          error: 'تسجيل الدخول عبر Google غير مضبوط حالياً على الخادم.',
-        });
+        res.status(503).json({ error: 'تسجيل الدخول عبر Google غير مضبوط حالياً على الخادم.' });
         return;
       }
       const params = new URLSearchParams({
@@ -1616,17 +1523,13 @@ export async function createApp(
         state,
         prompt: 'select_account',
       });
-      res.json({
-        url: `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`,
-      });
+      res.json({ url: `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}` });
       return;
     }
 
     if (provider === 'tiktok') {
       if (!isTikTokOAuthConfigured()) {
-        res.status(503).json({
-          error: 'تسجيل الدخول عبر TikTok غير مضبوط حالياً على الخادم.',
-        });
+        res.status(503).json({ error: 'تسجيل الدخول عبر TikTok غير مضبوط حالياً على الخادم.' });
         return;
       }
       const params = new URLSearchParams({
@@ -1636,9 +1539,7 @@ export async function createApp(
         scope: 'user.info.basic',
         state,
       });
-      res.json({
-        url: `https://www.tiktok.com/v2/auth/authorize/?${params.toString()}`,
-      });
+      res.json({ url: `https://www.tiktok.com/v2/auth/authorize/?${params.toString()}` });
       return;
     }
 
@@ -1688,36 +1589,35 @@ export async function createApp(
         if (!tokenRes.ok || !tokenData.access_token) {
           throw new Error('Google token exchange failed.');
         }
-        const userRes = await fetch(
-          'https://www.googleapis.com/oauth2/v2/userinfo',
-          {
-            headers: { Authorization: `Bearer ${tokenData.access_token}` },
-          }
-        );
+        const userRes = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+          headers: { Authorization: `Bearer ${tokenData.access_token}` },
+        });
         const profile = (await userRes.json()) as {
           email?: string;
           name?: string;
+          verified_email?: boolean;
         };
         if (!profile.email) {
           throw new Error('Google profile email missing.');
         }
+        // FIX: never trust an unverified Google email (prevents admin-invite hijacking)
+        if (profile.verified_email !== true) {
+          throw new Error('Google email is not verified.');
+        }
         email = profile.email.toLowerCase();
         username = profile.name || email.split('@')[0];
       } else if (provider === 'tiktok') {
-        const tokenRes = await fetch(
-          'https://open.tiktokapis.com/v2/oauth/token/',
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: new URLSearchParams({
-              client_key: process.env.TIKTOK_CLIENT_KEY!.trim(),
-              client_secret: process.env.TIKTOK_CLIENT_SECRET!.trim(),
-              code,
-              grant_type: 'authorization_code',
-              redirect_uri: redirectUri,
-            }),
-          }
-        );
+        const tokenRes = await fetch('https://open.tiktokapis.com/v2/oauth/token/', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({
+            client_key: process.env.TIKTOK_CLIENT_KEY!.trim(),
+            client_secret: process.env.TIKTOK_CLIENT_SECRET!.trim(),
+            code,
+            grant_type: 'authorization_code',
+            redirect_uri: redirectUri,
+          }),
+        });
         const tokenData = (await tokenRes.json()) as {
           access_token?: string;
           open_id?: string;
@@ -1778,15 +1678,27 @@ export async function createApp(
         userRecord = existing;
       }
 
+      // FIX: suspended accounts must not be able to sign in through OAuth
+      if (userRecord.status === 'suspended') {
+        throw new Error('تم تعليق هذا الحساب مؤقتاً من قبل الإدارة.');
+      }
+
       await activatePendingAdminInviteForVerifiedUser(userRecord);
       const publicUser = await buildPublicUserWithAccess(userRecord);
-      const sessionToken = signAuthToken({
-        sub: userRecord.id,
-        role: publicUser.role,
-        email: userRecord.email,
-        tokenVersion: userRecord.tokenVersion ?? 1,
-      });
-      setSessionCookie(req, res, USER_SESSION_COOKIE, sessionToken);
+
+      // FIX: use the same configurable session lifetime as the other login routes
+      const sec = await getSecuritySettings();
+      const maxAgeSec = (sec.sessionDefaultHours || 24) * 3600;
+      const sessionToken = signAuthToken(
+        {
+          sub: userRecord.id,
+          role: publicUser.role,
+          email: userRecord.email,
+          tokenVersion: userRecord.tokenVersion ?? 1,
+        },
+        maxAgeSec
+      );
+      setSessionCookie(req, res, USER_SESSION_COOKIE, sessionToken, maxAgeSec);
 
       res
         .setHeader('Content-Type', 'text/html; charset=utf-8')
@@ -1799,8 +1711,7 @@ export async function createApp(
           renderOAuthPopupResultHtml({
             ok: false,
             provider,
-            error:
-              err instanceof Error ? err.message : 'OAuth authentication failed.',
+            error: err instanceof Error ? err.message : 'OAuth authentication failed.',
           })
         );
     }
@@ -1819,9 +1730,7 @@ export async function createApp(
     const parsed = CreateComplaintSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({
-        error:
-          parsed.error.issues[0]?.message ||
-          'يرجى كتابة عنوان وتفاصيل الشكوى بشكل صحيح.',
+        error: parsed.error.issues[0]?.message || 'يرجى كتابة عنوان وتفاصيل الشكوى بشكل صحيح.',
       });
       return;
     }
@@ -1859,10 +1768,7 @@ export async function createApp(
     };
 
     if (aiSettings.autoReplyEnabled) {
-      const autoReplyText = buildComplaintAutoReply(
-        complaint,
-        aiSettings.autoReplyTemplate
-      );
+      const autoReplyText = buildComplaintAutoReply(complaint, aiSettings.autoReplyTemplate);
       complaint.messages.push({
         id: crypto.randomUUID(),
         senderRole: 'ai',
@@ -1957,19 +1863,14 @@ export async function createApp(
       return;
     }
     const notificationId =
-      typeof req.body?.notificationId === 'string'
-        ? req.body.notificationId
-        : null;
+      typeof req.body?.notificationId === 'string' ? req.body.notificationId : null;
 
     if (isSupabaseConfigured()) {
       await markNotificationsReadInSupabase(req.userRecord.id, notificationId);
     } else {
       const db = getDb();
       for (const n of db.notifications) {
-        if (
-          n.userId === req.userRecord.id &&
-          (!notificationId || n.id === notificationId)
-        ) {
+        if (n.userId === req.userRecord.id && (!notificationId || n.id === notificationId)) {
           n.read = true;
         }
       }
@@ -1993,9 +1894,7 @@ export async function createApp(
       : getDb().aiSettings;
 
     if (!aiSettings.aiEnabled) {
-      res.status(503).json({
-        error: 'مساعد KRYPTON AI معطّل مؤقتاً من قبل الإدارة.',
-      });
+      res.status(503).json({ error: 'مساعد KRYPTON AI معطّل مؤقتاً من قبل الإدارة.' });
       return;
     }
 
@@ -2024,9 +1923,7 @@ export async function createApp(
         ]);
       } else {
         userOrders = db.orders.filter((o) => o.userId === req.userRecord!.id);
-        userComplaints = db.complaints.filter(
-          (c) => c.userId === req.userRecord!.id
-        );
+        userComplaints = db.complaints.filter((c) => c.userId === req.userRecord!.id);
       }
     }
 
@@ -2073,8 +1970,7 @@ export async function createApp(
       }
     } else {
       convo.turns = nextTurns;
-      convo.escalatedToAdmin =
-        convo.escalatedToAdmin || aiRes.escalateSuggested;
+      convo.escalatedToAdmin = convo.escalatedToAdmin || aiRes.escalateSuggested;
       convo.updatedAt = now;
     }
 
@@ -2095,242 +1991,194 @@ export async function createApp(
   // ADMIN DASHBOARD ROUTES (/api/admin/*)
   // --------------------------------------------------
 
-  app.get(
-    '/api/admin/overview',
-    requirePermission('overview'),
-    async (_req, res) => {
-      const db = getDb();
-      const [
-        users,
-        packages,
-        orders,
-        recentChecks,
-        complaints,
-        aiConversations,
-        aiSettings,
-        providerCfg,
-        allowlist,
-        auditLogs,
-        verifSettings,
-        ffConfigured,
-        supabaseConnected,
-      ] = await Promise.all([
-        isSupabaseConfigured()
-          ? listAllUsersFromSupabase(500)
-          : Promise.resolve(db.users),
-        resolveAllPackagesList(),
-        isSupabaseConfigured()
-          ? listAllOrdersInSupabase()
-          : Promise.resolve(db.orders),
-        isSupabaseConfigured()
-          ? listRecentCheckLogsFromSupabase(200)
-          : Promise.resolve(db.checkLogs),
-        isSupabaseConfigured()
-          ? listAllComplaintsInSupabase()
-          : Promise.resolve(db.complaints),
-        isSupabaseConfigured()
-          ? listAiConversationsFromSupabase(60)
-          : Promise.resolve(db.aiConversations),
-        isSupabaseConfigured()
-          ? getAiSettingsFromSupabase()
-          : Promise.resolve(db.aiSettings),
-        resolveActiveProviderConfig(),
-        isSupabaseConfigured()
-          ? listAdminAllowlistFromSupabase()
-          : Promise.resolve(db.adminAllowlist),
-        isSupabaseConfigured()
-          ? listAuditLogsFromSupabase(100)
-          : Promise.resolve(db.adminAuditLogs),
-        getVerificationSettings(),
-        isFreeFireApiConfiguredAsync(),
-        isSupabaseConfigured()
-          ? checkSupabaseHealth().then((h) => h.connected)
-          : Promise.resolve(false),
-      ]);
+  app.get('/api/admin/overview', requirePermission('overview'), async (_req, res) => {
+    const db = getDb();
+    const [
+      users,
+      packages,
+      orders,
+      recentChecks,
+      complaints,
+      aiConversations,
+      aiSettings,
+      providerCfg,
+      allowlist,
+      auditLogs,
+      verifSettings,
+      ffConfigured,
+      supabaseConnected,
+    ] = await Promise.all([
+      isSupabaseConfigured() ? listAllUsersFromSupabase(500) : Promise.resolve(db.users),
+      resolveAllPackagesList(),
+      isSupabaseConfigured() ? listAllOrdersInSupabase() : Promise.resolve(db.orders),
+      isSupabaseConfigured() ? listRecentCheckLogsFromSupabase(200) : Promise.resolve(db.checkLogs),
+      isSupabaseConfigured() ? listAllComplaintsInSupabase() : Promise.resolve(db.complaints),
+      isSupabaseConfigured()
+        ? listAiConversationsFromSupabase(60)
+        : Promise.resolve(db.aiConversations),
+      isSupabaseConfigured() ? getAiSettingsFromSupabase() : Promise.resolve(db.aiSettings),
+      resolveActiveProviderConfig(),
+      isSupabaseConfigured()
+        ? listAdminAllowlistFromSupabase()
+        : Promise.resolve(db.adminAllowlist),
+      isSupabaseConfigured()
+        ? listAuditLogsFromSupabase(100)
+        : Promise.resolve(db.adminAuditLogs),
+      getVerificationSettings(),
+      isFreeFireApiConfiguredAsync(),
+      isSupabaseConfigured()
+        ? checkSupabaseHealth().then((h) => h.connected)
+        : Promise.resolve(false),
+    ]);
 
-      const aiMetrics = getAiRuntimeMetrics();
-      const stats = computeOverviewStats({
-        users,
-        orders,
-        checkLogs: recentChecks,
-        complaints,
-        aiConversationsCount: aiConversations.length,
-        aiRequestsTotal: aiMetrics.requestsTotal,
-        providerAvailable: ffConfigured,
-      });
+    const aiMetrics = getAiRuntimeMetrics();
+    const stats = computeOverviewStats({
+      users,
+      orders,
+      checkLogs: recentChecks,
+      complaints,
+      aiConversationsCount: aiConversations.length,
+      aiRequestsTotal: aiMetrics.requestsTotal,
+      providerAvailable: ffConfigured,
+    });
 
-      const charts = buildChartsPayload({
-        users,
-        orders,
-        checkLogs: recentChecks,
-      });
+    const charts = buildChartsPayload({ users, orders, checkLogs: recentChecks });
 
-      const recentUsers = buildAdminUserSummaries({
-        users: users.slice(0, 50),
-        orders,
-        complaints,
-        allowlist,
-      });
+    const recentUsers = buildAdminUserSummaries({
+      users: users.slice(0, 50),
+      orders,
+      complaints,
+      allowlist,
+    });
 
-      res.json({
-        stats,
-        charts,
-        orders,
-        packages,
-        recentChecks,
-        complaints,
-        aiConversations,
-        aiSettings: { ...aiSettings, metrics: aiMetrics },
-        apiProvider: toPublicProviderConfig(providerCfg, {
-          includeKeyMeta: true,
-        }),
-        supabaseConnected,
-        recentUsers,
-        recentAuditLogs: auditLogs,
-        systemHealth: {
-          freeFireApi: !ffConfigured
-            ? 'unconfigured'
-            : providerCfg.lastStatus === 'error'
-            ? 'error'
-            : 'healthy',
-          supabase: !isSupabaseConfigured()
-            ? 'unconfigured'
-            : supabaseConnected
-            ? 'healthy'
-            : 'error',
-          resendMail: process.env.RESEND_API_KEY?.trim()
-            ? 'healthy'
-            : 'unconfigured',
-          aiAssistant: isAiAssistantConfigured() ? 'healthy' : 'unconfigured',
-          humanVerification: verifSettings.enabled ? 'active' : 'disabled',
-          flexyPayment: getFlexyOoredooNumber() ? 'configured' : 'unconfigured',
-        },
-      });
-    }
-  );
+    res.json({
+      stats,
+      charts,
+      orders,
+      packages,
+      recentChecks,
+      complaints,
+      aiConversations,
+      aiSettings: { ...aiSettings, metrics: aiMetrics },
+      apiProvider: toPublicProviderConfig(providerCfg, { includeKeyMeta: true }),
+      supabaseConnected,
+      recentUsers,
+      recentAuditLogs: auditLogs,
+      systemHealth: {
+        freeFireApi: !ffConfigured
+          ? 'unconfigured'
+          : providerCfg.lastStatus === 'error'
+          ? 'error'
+          : 'healthy',
+        supabase: !isSupabaseConfigured()
+          ? 'unconfigured'
+          : supabaseConnected
+          ? 'healthy'
+          : 'error',
+        resendMail: process.env.RESEND_API_KEY?.trim() ? 'healthy' : 'unconfigured',
+        aiAssistant: isAiAssistantConfigured() ? 'healthy' : 'unconfigured',
+        humanVerification: verifSettings.enabled ? 'active' : 'disabled',
+        flexyPayment: getFlexyOoredooNumber() ? 'configured' : 'unconfigured',
+      },
+    });
+  });
 
   // Admin: Users
   app.get('/api/admin/users', requirePermission('users'), async (_req, res) => {
     const db = getDb();
     const [users, orders, complaints, allowlist] = await Promise.all([
-      isSupabaseConfigured()
-        ? listAllUsersFromSupabase(500)
-        : Promise.resolve(db.users),
-      isSupabaseConfigured()
-        ? listAllOrdersInSupabase()
-        : Promise.resolve(db.orders),
-      isSupabaseConfigured()
-        ? listAllComplaintsInSupabase()
-        : Promise.resolve(db.complaints),
+      isSupabaseConfigured() ? listAllUsersFromSupabase(500) : Promise.resolve(db.users),
+      isSupabaseConfigured() ? listAllOrdersInSupabase() : Promise.resolve(db.orders),
+      isSupabaseConfigured() ? listAllComplaintsInSupabase() : Promise.resolve(db.complaints),
       isSupabaseConfigured()
         ? listAdminAllowlistFromSupabase()
         : Promise.resolve(db.adminAllowlist),
     ]);
-    const summaries = buildAdminUserSummaries({
-      users,
+    const summaries = buildAdminUserSummaries({ users, orders, complaints, allowlist });
+    res.json({ users: summaries });
+  });
+
+  app.get('/api/admin/users/:id/detail', requirePermission('users'), async (req, res) => {
+    const userId = String(req.params.id || '');
+    const db = getDb();
+    const user = isSupabaseConfigured()
+      ? await findUserByIdFromSupabase(userId)
+      : db.users.find((u) => u.id === userId) ?? null;
+
+    if (!user) {
+      res.status(404).json({ error: 'المستخدم غير موجود.' });
+      return;
+    }
+
+    const [orders, complaints, checkLogs, allowlist] = await Promise.all([
+      isSupabaseConfigured()
+        ? listOrdersByUserInSupabase(userId)
+        : Promise.resolve(db.orders.filter((o) => o.userId === userId)),
+      isSupabaseConfigured()
+        ? listComplaintsByUserInSupabase(userId)
+        : Promise.resolve(db.complaints.filter((c) => c.userId === userId)),
+      isSupabaseConfigured()
+        ? listRecentCheckLogsFromSupabase(200).then((logs) =>
+            logs.filter((l) => l.userId === userId)
+          )
+        : Promise.resolve(db.checkLogs.filter((l) => l.userId === userId)),
+      isSupabaseConfigured()
+        ? listAdminAllowlistFromSupabase()
+        : Promise.resolve(db.adminAllowlist),
+    ]);
+
+    const [summary] = buildAdminUserSummaries({
+      users: [user],
       orders,
       complaints,
       allowlist,
     });
-    res.json({ users: summaries });
+
+    res.json({ user: summary, orders, checkLogs, complaints });
   });
 
-  app.get(
-    '/api/admin/users/:id/detail',
-    requirePermission('users'),
-    async (req, res) => {
-      const userId = String(req.params.id || '');
-      const db = getDb();
-      const user = isSupabaseConfigured()
-        ? await findUserByIdFromSupabase(userId)
-        : db.users.find((u) => u.id === userId) ?? null;
+  app.patch('/api/admin/users/:id/status', requirePermission('users'), async (req, res) => {
+    const userId = String(req.params.id || '');
+    const nextStatus = req.body?.status === 'suspended' ? 'suspended' : 'active';
+    const db = getDb();
+    const user = isSupabaseConfigured()
+      ? await findUserByIdFromSupabase(userId)
+      : db.users.find((u) => u.id === userId) ?? null;
 
-      if (!user) {
-        res.status(404).json({ error: 'المستخدم غير موجود.' });
-        return;
-      }
-
-      const [orders, complaints, checkLogs, allowlist] = await Promise.all([
-        isSupabaseConfigured()
-          ? listOrdersByUserInSupabase(userId)
-          : Promise.resolve(db.orders.filter((o) => o.userId === userId)),
-        isSupabaseConfigured()
-          ? listComplaintsByUserInSupabase(userId)
-          : Promise.resolve(db.complaints.filter((c) => c.userId === userId)),
-        isSupabaseConfigured()
-          ? listRecentCheckLogsFromSupabase(200).then((logs) =>
-              logs.filter((l) => l.userId === userId)
-            )
-          : Promise.resolve(db.checkLogs.filter((l) => l.userId === userId)),
-        isSupabaseConfigured()
-          ? listAdminAllowlistFromSupabase()
-          : Promise.resolve(db.adminAllowlist),
-      ]);
-
-      const [summary] = buildAdminUserSummaries({
-        users: [user],
-        orders,
-        complaints,
-        allowlist,
-      });
-
-      res.json({
-        user: summary,
-        orders,
-        checkLogs,
-        complaints,
-      });
+    if (!user) {
+      res.status(404).json({ error: 'المستخدم غير موجود.' });
+      return;
     }
-  );
 
-  app.patch(
-    '/api/admin/users/:id/status',
-    requirePermission('users'),
-    async (req, res) => {
-      const userId = String(req.params.id || '');
-      const nextStatus =
-        req.body?.status === 'suspended' ? 'suspended' : 'active';
-      const db = getDb();
-      const user = isSupabaseConfigured()
-        ? await findUserByIdFromSupabase(userId)
-        : db.users.find((u) => u.id === userId) ?? null;
-
-      if (!user) {
-        res.status(404).json({ error: 'المستخدم غير موجود.' });
-        return;
-      }
-
-      if (user.id === req.userRecord?.id && nextStatus === 'suspended') {
-        res.status(400).json({ error: 'لا يمكنك تعليق حسابك الشخصي.' });
-        return;
-      }
-
-      user.status = nextStatus;
-      user.tokenVersion = (user.tokenVersion ?? 1) + 1;
-      if (isSupabaseConfigured()) {
-        await updateUserInSupabase(user.id, {
-          status: nextStatus,
-          tokenVersion: user.tokenVersion,
-        });
-      } else {
-        saveDb();
-      }
-
-      await recordAuditLog({
-        actorUserId: req.userRecord?.id ?? null,
-        actorEmail: req.userRecord?.email ?? 'admin',
-        actorRole: req.adminAccess?.adminRole ?? 'admin',
-        action:
-          nextStatus === 'suspended' ? 'USER_SUSPENDED' : 'USER_REACTIVATED',
-        targetType: 'user',
-        targetId: user.id,
-        targetEmail: user.email,
-        ipAddress: getClientIp(req),
-      });
-
-      res.json({ ok: true, status: nextStatus });
+    if (user.id === req.userRecord?.id && nextStatus === 'suspended') {
+      res.status(400).json({ error: 'لا يمكنك تعليق حسابك الشخصي.' });
+      return;
     }
-  );
+
+    user.status = nextStatus;
+    user.tokenVersion = (user.tokenVersion ?? 1) + 1;
+    if (isSupabaseConfigured()) {
+      await updateUserInSupabase(user.id, {
+        status: nextStatus,
+        tokenVersion: user.tokenVersion,
+      });
+    } else {
+      saveDb();
+    }
+
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'admin',
+      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      action: nextStatus === 'suspended' ? 'USER_SUSPENDED' : 'USER_REACTIVATED',
+      targetType: 'user',
+      targetId: user.id,
+      targetEmail: user.email,
+      ipAddress: getClientIp(req),
+    });
+
+    res.json({ ok: true, status: nextStatus });
+  });
 
   // Admin: Allowlist & RBAC (Super Admin Only)
   app.get('/api/admin/admins', requireSuperAdmin, async (_req, res) => {
@@ -2345,133 +2193,123 @@ export async function createApp(
     });
   });
 
-  app.post(
-    '/api/admin/admins/invite',
-    requireSuperAdmin,
-    async (req, res) => {
-      const email = String(req.body?.email || '')
-        .trim()
-        .toLowerCase();
-      const adminRole = (['super_admin', 'admin', 'moderator'].includes(
-        req.body?.adminRole
-      )
-        ? req.body.adminRole
-        : 'admin') as AdminRole;
+  app.post('/api/admin/admins/invite', requireSuperAdmin, async (req, res) => {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const adminRole = (['super_admin', 'admin', 'moderator'].includes(req.body?.adminRole)
+      ? req.body.adminRole
+      : 'admin') as AdminRole;
 
-      if (!email || !email.includes('@')) {
-        res.status(400).json({ error: 'أدخل بريداً إلكترونياً صالحاً.' });
+    if (!email || !email.includes('@')) {
+      res.status(400).json({ error: 'أدخل بريداً إلكترونياً صالحاً.' });
+      return;
+    }
+
+    const requestedPerms = Array.isArray(req.body?.permissions)
+      ? (req.body.permissions.filter((p: unknown) =>
+          ALL_ADMIN_PERMISSIONS.includes(p as AdminPermission)
+        ) as AdminPermission[])
+      : DEFAULT_ROLE_PERMISSIONS[adminRole];
+
+    const permissions =
+      adminRole === 'super_admin'
+        ? [...ALL_ADMIN_PERMISSIONS]
+        : requestedPerms.length > 0
+        ? requestedPerms
+        : [...DEFAULT_ROLE_PERMISSIONS[adminRole]];
+
+    const existingUser = isSupabaseConfigured()
+      ? await findUserByEmailFromSupabase(email)
+      : getDb().users.find((u) => u.email.toLowerCase() === email) ?? null;
+
+    const now = new Date().toISOString();
+    const isAlreadyVerified = Boolean(existingUser?.emailVerified);
+    const rawInviteToken = crypto.randomBytes(16).toString('hex');
+
+    const entry: StoredAdminAllowlistRecord = {
+      id: crypto.randomUUID(),
+      email,
+      adminRole,
+      permissions,
+      inviteStatus: isAlreadyVerified ? 'active' : 'pending_invite',
+      accountStatus: 'active',
+      invitedByEmail: req.userRecord?.email || 'super_admin',
+      addedAt: now,
+      acceptedAt: isAlreadyVerified ? now : null,
+      lastLoginAt: null,
+      inviteTokenHash: isAlreadyVerified ? null : hashToken(rawInviteToken),
+      inviteExpiresAt: isAlreadyVerified
+        ? null
+        : new Date(Date.now() + 7 * 86_400_000).toISOString(),
+    };
+
+    if (isSupabaseConfigured()) {
+      const upserted = await upsertAdminAllowlistInSupabase(entry);
+      if (!upserted.ok) {
+        res.status(500).json({ error: upserted.error });
         return;
       }
-
-      const requestedPerms = Array.isArray(req.body?.permissions)
-        ? (req.body.permissions.filter((p: unknown) =>
-            ALL_ADMIN_PERMISSIONS.includes(p as AdminPermission)
-          ) as AdminPermission[])
-        : DEFAULT_ROLE_PERMISSIONS[adminRole];
-
-      const permissions =
-        adminRole === 'super_admin'
-          ? [...ALL_ADMIN_PERMISSIONS]
-          : requestedPerms.length > 0
-          ? requestedPerms
-          : [...DEFAULT_ROLE_PERMISSIONS[adminRole]];
-
-      const existingUser = isSupabaseConfigured()
-        ? await findUserByEmailFromSupabase(email)
-        : getDb().users.find((u) => u.email.toLowerCase() === email) ?? null;
-
-      const now = new Date().toISOString();
-      const isAlreadyVerified = Boolean(existingUser?.emailVerified);
-      const rawInviteToken = crypto.randomBytes(16).toString('hex');
-
-      const entry: StoredAdminAllowlistRecord = {
-        id: crypto.randomUUID(),
-        email,
-        adminRole,
-        permissions,
-        inviteStatus: isAlreadyVerified ? 'active' : 'pending_invite',
-        accountStatus: 'active',
-        invitedByEmail: req.userRecord?.email || 'super_admin',
-        addedAt: now,
-        acceptedAt: isAlreadyVerified ? now : null,
-        lastLoginAt: null,
-        inviteTokenHash: isAlreadyVerified ? null : hashToken(rawInviteToken),
-        inviteExpiresAt: isAlreadyVerified
-          ? null
-          : new Date(Date.now() + 7 * 86_400_000).toISOString(),
-      };
-
-      if (isSupabaseConfigured()) {
-        const upserted = await upsertAdminAllowlistInSupabase(entry);
-        if (!upserted.ok) {
-          res.status(500).json({ error: upserted.error });
-          return;
-        }
+    } else {
+      const db = getDb();
+      const idx = db.adminAllowlist.findIndex((a) => a.email.toLowerCase() === email);
+      if (idx >= 0) {
+        db.adminAllowlist[idx] = {
+          ...db.adminAllowlist[idx],
+          ...entry,
+          id: db.adminAllowlist[idx].id,
+        };
       } else {
-        const db = getDb();
-        const idx = db.adminAllowlist.findIndex(
-          (a) => a.email.toLowerCase() === email
-        );
-        if (idx >= 0) {
-          db.adminAllowlist[idx] = { ...db.adminAllowlist[idx], ...entry, id: db.adminAllowlist[idx].id };
-        } else {
-          db.adminAllowlist.unshift(entry);
-        }
-        saveDb();
+        db.adminAllowlist.unshift(entry);
       }
-
-      if (!isAlreadyVerified && process.env.RESEND_API_KEY?.trim()) {
-        await sendEmailWithResend({
-          to: email,
-          subject: 'دعوة إدارية إلى لوحة تحكم KRYPTON FF',
-          html: `<div style="background:#090D12;color:#F8FAFC;padding:24px;font-family:sans-serif;direction:rtl;"><h2>دعوة انضمام للإدارة</h2><p>تمت دعوتك بصلاحية <strong>${adminRole}</strong> على منصة KRYPTON FF.</p><p>سجّل حسابك أو أكّد بريدك الإلكتروني للدخول إلى لوحة الإدارة.</p></div>`,
-        }).catch(() => {});
-      }
-
-      await recordAuditLog({
-        actorUserId: req.userRecord?.id ?? null,
-        actorEmail: req.userRecord?.email ?? 'super_admin',
-        actorRole: 'super_admin',
-        action: 'ADMIN_INVITED',
-        targetType: 'admin_allowlist',
-        targetEmail: email,
-        details: { adminRole, permissions },
-        ipAddress: getClientIp(req),
-      });
-
-      res.status(201).json({
-        message: isAlreadyVerified
-          ? `تم منح صلاحيات ${adminRole} للمستخدم ${email} وتفعيلها فوراً.`
-          : `تمت دعوة ${email} بنجاح (سيتم التفعيل تلقائياً عند تأكيد بريده).`,
-      });
+      saveDb();
     }
-  );
 
-  app.post(
-    '/api/admin/admins/:id/resend-invite',
-    requireSuperAdmin,
-    async (req, res) => {
-      const id = String(req.params.id || '');
-      const list = isSupabaseConfigured()
-        ? await listAdminAllowlistFromSupabase()
-        : getDb().adminAllowlist;
-      const entry = list.find((a) => a.id === id);
-      if (!entry) {
-        res.status(404).json({ error: 'السجل غير موجود.' });
-        return;
-      }
-
-      if (process.env.RESEND_API_KEY?.trim()) {
-        await sendEmailWithResend({
-          to: entry.email,
-          subject: 'تذكير: دعوة الإدارة في KRYPTON FF',
-          html: `<div style="background:#090D12;color:#F8FAFC;padding:24px;font-family:sans-serif;direction:rtl;"><h2>تذكير بدعوة الإدارة</h2><p>بريدك (${entry.email}) مدعو بصلاحية ${entry.adminRole}. أنشئ أو فعّل حسابك بنفس البريد للدخول.</p></div>`,
-        }).catch(() => {});
-      }
-
-      res.json({ message: `تمت إعادة إرسال الدعوة إلى ${entry.email}.` });
+    if (!isAlreadyVerified && process.env.RESEND_API_KEY?.trim()) {
+      await sendEmailWithResend({
+        to: email,
+        subject: 'دعوة إدارية إلى لوحة تحكم KRYPTON FF',
+        html: `<div style="background:#090D12;color:#F8FAFC;padding:24px;font-family:sans-serif;direction:rtl;"><h2>دعوة انضمام للإدارة</h2><p>تمت دعوتك بصلاحية <strong>${adminRole}</strong> على منصة KRYPTON FF.</p><p>سجّل حسابك أو أكّد بريدك الإلكتروني للدخول إلى لوحة الإدارة.</p></div>`,
+      }).catch(() => {});
     }
-  );
+
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'super_admin',
+      actorRole: 'super_admin',
+      action: 'ADMIN_INVITED',
+      targetType: 'admin_allowlist',
+      targetEmail: email,
+      details: { adminRole, permissions },
+      ipAddress: getClientIp(req),
+    });
+
+    res.status(201).json({
+      message: isAlreadyVerified
+        ? `تم منح صلاحيات ${adminRole} للمستخدم ${email} وتفعيلها فوراً.`
+        : `تمت دعوة ${email} بنجاح (سيتم التفعيل تلقائياً عند تأكيد بريده).`,
+    });
+  });
+
+  app.post('/api/admin/admins/:id/resend-invite', requireSuperAdmin, async (req, res) => {
+    const id = String(req.params.id || '');
+    const list = isSupabaseConfigured()
+      ? await listAdminAllowlistFromSupabase()
+      : getDb().adminAllowlist;
+    const entry = list.find((a) => a.id === id);
+    if (!entry) {
+      res.status(404).json({ error: 'السجل غير موجود.' });
+      return;
+    }
+
+    if (process.env.RESEND_API_KEY?.trim()) {
+      await sendEmailWithResend({
+        to: entry.email,
+        subject: 'تذكير: دعوة الإدارة في KRYPTON FF',
+        html: `<div style="background:#090D12;color:#F8FAFC;padding:24px;font-family:sans-serif;direction:rtl;"><h2>تذكير بدعوة الإدارة</h2><p>بريدك (${entry.email}) مدعو بصلاحية ${entry.adminRole}. أنشئ أو فعّل حسابك بنفس البريد للدخول.</p></div>`,
+      }).catch(() => {});
+    }
+
+    res.json({ message: `تمت إعادة إرسال الدعوة إلى ${entry.email}.` });
+  });
 
   app.patch('/api/admin/admins/:id', requireSuperAdmin, async (req, res) => {
     const id = String(req.params.id || '');
@@ -2511,10 +2349,7 @@ export async function createApp(
         ALL_ADMIN_PERMISSIONS.includes(p as AdminPermission)
       );
     }
-    if (
-      req.body?.accountStatus === 'active' ||
-      req.body?.accountStatus === 'suspended'
-    ) {
+    if (req.body?.accountStatus === 'active' || req.body?.accountStatus === 'suspended') {
       entry.accountStatus = req.body.accountStatus;
     }
 
@@ -2536,10 +2371,7 @@ export async function createApp(
       targetType: 'admin_allowlist',
       targetId: entry.id,
       targetEmail: entry.email,
-      details: {
-        adminRole: entry.adminRole,
-        accountStatus: entry.accountStatus,
-      },
+      details: { adminRole: entry.adminRole, accountStatus: entry.accountStatus },
       ipAddress: getClientIp(req),
     });
 
@@ -2588,311 +2420,273 @@ export async function createApp(
   });
 
   // Admin: Orders
-  app.patch(
-    '/api/admin/orders/:id',
-    requirePermission('orders'),
-    async (req, res) => {
-      const orderId = String(req.params.id || '');
-      const status = req.body?.status;
-      if (
-        !['awaiting_verification', 'completed', 'rejected'].includes(status)
-      ) {
-        res.status(400).json({ error: 'حالة الطلب غير صالحة.' });
-        return;
-      }
-
-      const db = getDb();
-      const order = isSupabaseConfigured()
-        ? await findOrderByIdInSupabase(orderId)
-        : db.orders.find((o) => o.id === orderId) ?? null;
-
-      if (!order) {
-        res.status(404).json({ error: 'الطلب غير موجود.' });
-        return;
-      }
-
-      const statusChanged = order.status !== status;
-      order.status = status;
-      if (typeof req.body?.adminNote === 'string') {
-        order.adminNote = req.body.adminNote.trim() || undefined;
-      }
-      if (status === 'completed' || status === 'rejected') {
-        order.verifiedByAdminAt = new Date().toISOString();
-      }
-      order.updatedAt = new Date().toISOString();
-
-      if (isSupabaseConfigured()) {
-        const updated = await updateOrderStatusInSupabase(order);
-        if (!updated.ok) {
-          res
-            .status(500)
-            .json({ error: updated.error || 'تعذّر تحديث الطلب.' });
-          return;
-        }
-      } else {
-        saveDb();
-      }
-
-      if (order.userId && statusChanged) {
-        const note: UserNotification = {
-          id: crypto.randomUUID(),
-          userId: order.userId,
-          type: 'order_update',
-          title: `تحديث حالة الطلب ${order.orderCode}`,
-          body:
-            order.status === 'completed'
-              ? `تمت الموافقة على دفع Flexy Ooredoo وشحن ${order.totalDiamonds} جوهرة لحساب ${order.playerUid}.`
-              : order.status === 'rejected'
-              ? `تم رفض الطلب ${order.orderCode} بعد مراجعة مرجع الدفع.`
-              : `الطلب ${order.orderCode} قيد المراجعة اليدوية.`,
-          orderCode: order.orderCode,
-          read: false,
-          createdAt: new Date().toISOString(),
-        };
-        if (isSupabaseConfigured()) {
-          await persistNotificationToSupabase(note);
-        } else {
-          db.notifications.unshift(note);
-          saveDb();
-        }
-      }
-
-      await recordAuditLog({
-        actorUserId: req.userRecord?.id ?? null,
-        actorEmail: req.userRecord?.email ?? 'admin',
-        actorRole: req.adminAccess?.adminRole ?? 'admin',
-        action: 'ORDER_STATUS_UPDATED',
-        targetType: 'order',
-        targetId: order.id,
-        details: { orderCode: order.orderCode, status: order.status },
-        ipAddress: getClientIp(req),
-      });
-
-      res.json({ order });
+  app.patch('/api/admin/orders/:id', requirePermission('orders'), async (req, res) => {
+    const orderId = String(req.params.id || '');
+    const status = req.body?.status;
+    if (!['awaiting_verification', 'completed', 'rejected'].includes(status)) {
+      res.status(400).json({ error: 'حالة الطلب غير صالحة.' });
+      return;
     }
-  );
 
-  // Admin: Packages
-  app.post(
-    '/api/admin/packages',
-    requirePermission('orders'),
-    async (req, res) => {
-      const parsed = CreatePackageSchema.safeParse(req.body);
-      if (!parsed.success) {
-        res.status(400).json({
-          error:
-            parsed.error.issues[0]?.message || 'بيانات الباقة غير صالحة.',
-        });
-        return;
-      }
+    const db = getDb();
+    const order = isSupabaseConfigured()
+      ? await findOrderByIdInSupabase(orderId)
+      : db.orders.find((o) => o.id === orderId) ?? null;
 
-      const newPkg: DiamondPackage = parsed.data;
-      const db = getDb();
-      if (isSupabaseConfigured()) {
-        const resUpsert = await upsertPackageInSupabase(newPkg);
-        if (!resUpsert.ok) {
-          res.status(500).json({ error: resUpsert.error });
-          return;
-        }
-      } else {
-        const idx = db.packages.findIndex((p) => p.id === newPkg.id);
-        if (idx >= 0) db.packages[idx] = newPkg;
-        else db.packages.push(newPkg);
-        saveDb();
-      }
-
-      res.status(201).json({ package: newPkg });
+    if (!order) {
+      res.status(404).json({ error: 'الطلب غير موجود.' });
+      return;
     }
-  );
 
-  app.patch(
-    '/api/admin/packages/:id',
-    requirePermission('orders'),
-    async (req, res) => {
-      const pkgId = String(req.params.id || '');
-      const parsed = UpdatePackageSchema.safeParse(req.body);
-      if (!parsed.success) {
-        res.status(400).json({ error: 'بيانات تعديل الباقة غير صالحة.' });
-        return;
-      }
-
-      const allPkgs = await resolveAllPackagesList();
-      const target = allPkgs.find((p) => p.id === pkgId);
-      if (!target) {
-        res.status(404).json({ error: 'الباقة غير موجودة.' });
-        return;
-      }
-
-      const updated: DiamondPackage = { ...target, ...parsed.data };
-      if (isSupabaseConfigured()) {
-        const resUpsert = await upsertPackageInSupabase(updated);
-        if (!resUpsert.ok) {
-          res.status(500).json({ error: resUpsert.error });
-          return;
-        }
-      } else {
-        const db = getDb();
-        const idx = db.packages.findIndex((p) => p.id === pkgId);
-        if (idx >= 0) db.packages[idx] = updated;
-        saveDb();
-      }
-
-      res.json({ package: updated });
+    const statusChanged = order.status !== status;
+    order.status = status;
+    if (typeof req.body?.adminNote === 'string') {
+      order.adminNote = req.body.adminNote.trim() || undefined;
     }
-  );
+    if (status === 'completed' || status === 'rejected') {
+      order.verifiedByAdminAt = new Date().toISOString();
+    }
+    order.updatedAt = new Date().toISOString();
 
-  // Admin: Complaints
-  app.post(
-    '/api/admin/complaints/:id/reply',
-    requirePermission('orders'),
-    async (req, res) => {
-      const complaintId = String(req.params.id || '');
-      const reply = String(req.body?.reply ?? '').trim();
-      const nextStatus = ['new', 'in_progress', 'replied', 'closed'].includes(
-        req.body?.status
-      )
-        ? req.body.status
-        : 'replied';
-
-      if (reply.length < 2) {
-        res.status(400).json({ error: 'أدخل نص الرد أولاً.' });
+    if (isSupabaseConfigured()) {
+      const updated = await updateOrderStatusInSupabase(order);
+      if (!updated.ok) {
+        res.status(500).json({ error: updated.error || 'تعذّر تحديث الطلب.' });
         return;
       }
+    } else {
+      saveDb();
+    }
 
-      const db = getDb();
-      const complaint = isSupabaseConfigured()
-        ? await findComplaintByIdInSupabase(complaintId)
-        : db.complaints.find((c) => c.id === complaintId) ?? null;
-
-      if (!complaint) {
-        res.status(404).json({ error: 'الشكوى غير موجودة.' });
-        return;
-      }
-
-      const now = new Date().toISOString();
-      complaint.messages.push({
-        id: crypto.randomUUID(),
-        senderRole: 'admin',
-        senderName:
-          req.userRecord?.fullName || req.userRecord?.username || 'KRYPTON Admin',
-        body: reply,
-        createdAt: now,
-      });
-      complaint.status = nextStatus;
-      complaint.unreadByUser = true;
-      complaint.updatedAt = now;
-
+    if (order.userId && statusChanged) {
       const note: UserNotification = {
         id: crypto.randomUUID(),
-        userId: complaint.userId,
-        type: 'complaint_reply',
-        title: `رد الإدارة على الشكوى ${complaint.complaintCode}`,
-        body: reply.slice(0, 180),
-        complaintCode: complaint.complaintCode,
+        userId: order.userId,
+        type: 'order_update',
+        title: `تحديث حالة الطلب ${order.orderCode}`,
+        body:
+          order.status === 'completed'
+            ? `تمت الموافقة على دفع Flexy Ooredoo وشحن ${order.totalDiamonds} جوهرة لحساب ${order.playerUid}.`
+            : order.status === 'rejected'
+            ? `تم رفض الطلب ${order.orderCode} بعد مراجعة مرجع الدفع.`
+            : `الطلب ${order.orderCode} قيد المراجعة اليدوية.`,
+        orderCode: order.orderCode,
         read: false,
-        createdAt: now,
+        createdAt: new Date().toISOString(),
       };
-
       if (isSupabaseConfigured()) {
-        await Promise.all([
-          persistComplaintToSupabase(complaint),
-          persistNotificationToSupabase(note),
-        ]);
+        await persistNotificationToSupabase(note);
       } else {
         db.notifications.unshift(note);
         saveDb();
       }
+    }
 
-      await recordAuditLog({
-        actorUserId: req.userRecord?.id ?? null,
-        actorEmail: req.userRecord?.email ?? 'admin',
-        actorRole: req.adminAccess?.adminRole ?? 'admin',
-        action: 'COMPLAINT_REPLIED',
-        targetType: 'complaint',
-        targetId: complaint.id,
-        targetEmail: complaint.userEmail,
-        details: { complaintCode: complaint.complaintCode, status: nextStatus },
-        ipAddress: getClientIp(req),
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'admin',
+      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      action: 'ORDER_STATUS_UPDATED',
+      targetType: 'order',
+      targetId: order.id,
+      details: { orderCode: order.orderCode, status: order.status },
+      ipAddress: getClientIp(req),
+    });
+
+    res.json({ order });
+  });
+
+  // Admin: Packages
+  app.post('/api/admin/packages', requirePermission('orders'), async (req, res) => {
+    const parsed = CreatePackageSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message || 'بيانات الباقة غير صالحة.',
       });
-
-      res.json({ complaint });
+      return;
     }
-  );
 
-  app.patch(
-    '/api/admin/complaints/:id/status',
-    requirePermission('orders'),
-    async (req, res) => {
-      const complaintId = String(req.params.id || '');
-      const status = req.body?.status;
-      if (!['new', 'in_progress', 'replied', 'closed'].includes(status)) {
-        res.status(400).json({ error: 'حالة الشكوى غير صالحة.' });
+    const newPkg: DiamondPackage = parsed.data;
+    const db = getDb();
+    if (isSupabaseConfigured()) {
+      const resUpsert = await upsertPackageInSupabase(newPkg);
+      if (!resUpsert.ok) {
+        res.status(500).json({ error: resUpsert.error });
         return;
       }
+    } else {
+      const idx = db.packages.findIndex((p) => p.id === newPkg.id);
+      if (idx >= 0) db.packages[idx] = newPkg;
+      else db.packages.push(newPkg);
+      saveDb();
+    }
 
+    res.status(201).json({ package: newPkg });
+  });
+
+  app.patch('/api/admin/packages/:id', requirePermission('orders'), async (req, res) => {
+    const pkgId = String(req.params.id || '');
+    const parsed = UpdatePackageSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'بيانات تعديل الباقة غير صالحة.' });
+      return;
+    }
+
+    const allPkgs = await resolveAllPackagesList();
+    const target = allPkgs.find((p) => p.id === pkgId);
+    if (!target) {
+      res.status(404).json({ error: 'الباقة غير موجودة.' });
+      return;
+    }
+
+    const updated: DiamondPackage = { ...target, ...parsed.data };
+    if (isSupabaseConfigured()) {
+      const resUpsert = await upsertPackageInSupabase(updated);
+      if (!resUpsert.ok) {
+        res.status(500).json({ error: resUpsert.error });
+        return;
+      }
+    } else {
       const db = getDb();
-      const complaint = isSupabaseConfigured()
-        ? await findComplaintByIdInSupabase(complaintId)
-        : db.complaints.find((c) => c.id === complaintId) ?? null;
-
-      if (!complaint) {
-        res.status(404).json({ error: 'الشكوى غير موجودة.' });
-        return;
-      }
-
-      complaint.status = status;
-      complaint.updatedAt = new Date().toISOString();
-      if (isSupabaseConfigured()) {
-        await persistComplaintToSupabase(complaint);
-      } else {
-        saveDb();
-      }
-
-      res.json({ complaint });
+      const idx = db.packages.findIndex((p) => p.id === pkgId);
+      if (idx >= 0) db.packages[idx] = updated;
+      saveDb();
     }
-  );
+
+    res.json({ package: updated });
+  });
+
+  // Admin: Complaints
+  app.post('/api/admin/complaints/:id/reply', requirePermission('orders'), async (req, res) => {
+    const complaintId = String(req.params.id || '');
+    const reply = String(req.body?.reply ?? '').trim();
+    const nextStatus = ['new', 'in_progress', 'replied', 'closed'].includes(req.body?.status)
+      ? req.body.status
+      : 'replied';
+
+    if (reply.length < 2) {
+      res.status(400).json({ error: 'أدخل نص الرد أولاً.' });
+      return;
+    }
+
+    const db = getDb();
+    const complaint = isSupabaseConfigured()
+      ? await findComplaintByIdInSupabase(complaintId)
+      : db.complaints.find((c) => c.id === complaintId) ?? null;
+
+    if (!complaint) {
+      res.status(404).json({ error: 'الشكوى غير موجودة.' });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    complaint.messages.push({
+      id: crypto.randomUUID(),
+      senderRole: 'admin',
+      senderName: req.userRecord?.fullName || req.userRecord?.username || 'KRYPTON Admin',
+      body: reply,
+      createdAt: now,
+    });
+    complaint.status = nextStatus;
+    complaint.unreadByUser = true;
+    complaint.updatedAt = now;
+
+    const note: UserNotification = {
+      id: crypto.randomUUID(),
+      userId: complaint.userId,
+      type: 'complaint_reply',
+      title: `رد الإدارة على الشكوى ${complaint.complaintCode}`,
+      body: reply.slice(0, 180),
+      complaintCode: complaint.complaintCode,
+      read: false,
+      createdAt: now,
+    };
+
+    if (isSupabaseConfigured()) {
+      await Promise.all([
+        persistComplaintToSupabase(complaint),
+        persistNotificationToSupabase(note),
+      ]);
+    } else {
+      db.notifications.unshift(note);
+      saveDb();
+    }
+
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'admin',
+      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      action: 'COMPLAINT_REPLIED',
+      targetType: 'complaint',
+      targetId: complaint.id,
+      targetEmail: complaint.userEmail,
+      details: { complaintCode: complaint.complaintCode, status: nextStatus },
+      ipAddress: getClientIp(req),
+    });
+
+    res.json({ complaint });
+  });
+
+  app.patch('/api/admin/complaints/:id/status', requirePermission('orders'), async (req, res) => {
+    const complaintId = String(req.params.id || '');
+    const status = req.body?.status;
+    if (!['new', 'in_progress', 'replied', 'closed'].includes(status)) {
+      res.status(400).json({ error: 'حالة الشكوى غير صالحة.' });
+      return;
+    }
+
+    const db = getDb();
+    const complaint = isSupabaseConfigured()
+      ? await findComplaintByIdInSupabase(complaintId)
+      : db.complaints.find((c) => c.id === complaintId) ?? null;
+
+    if (!complaint) {
+      res.status(404).json({ error: 'الشكوى غير موجودة.' });
+      return;
+    }
+
+    complaint.status = status;
+    complaint.updatedAt = new Date().toISOString();
+    if (isSupabaseConfigured()) {
+      await persistComplaintToSupabase(complaint);
+    } else {
+      saveDb();
+    }
+
+    res.json({ complaint });
+  });
 
   // Admin: AI Settings & Test
-  app.patch(
-    '/api/admin/ai-settings',
-    requirePermission('ai'),
-    async (req, res) => {
-      const db = getDb();
-      const current = isSupabaseConfigured()
-        ? await getAiSettingsFromSupabase()
-        : db.aiSettings;
+  app.patch('/api/admin/ai-settings', requirePermission('ai'), async (req, res) => {
+    const db = getDb();
+    const current = isSupabaseConfigured() ? await getAiSettingsFromSupabase() : db.aiSettings;
 
-      const next = {
-        aiEnabled:
-          typeof req.body?.aiEnabled === 'boolean'
-            ? req.body.aiEnabled
-            : current.aiEnabled,
-        autoReplyEnabled:
-          typeof req.body?.autoReplyEnabled === 'boolean'
-            ? req.body.autoReplyEnabled
-            : current.autoReplyEnabled,
-        autoReplyTemplate:
-          typeof req.body?.autoReplyTemplate === 'string' &&
-          req.body.autoReplyTemplate.trim()
-            ? req.body.autoReplyTemplate.trim()
-            : current.autoReplyTemplate,
-        rateLimitPerMinute:
-          typeof req.body?.rateLimitPerMinute === 'number' &&
-          req.body.rateLimitPerMinute >= 1
-            ? Math.min(200, Math.round(req.body.rateLimitPerMinute))
-            : current.rateLimitPerMinute,
-      };
+    const next = {
+      aiEnabled:
+        typeof req.body?.aiEnabled === 'boolean' ? req.body.aiEnabled : current.aiEnabled,
+      autoReplyEnabled:
+        typeof req.body?.autoReplyEnabled === 'boolean'
+          ? req.body.autoReplyEnabled
+          : current.autoReplyEnabled,
+      autoReplyTemplate:
+        typeof req.body?.autoReplyTemplate === 'string' && req.body.autoReplyTemplate.trim()
+          ? req.body.autoReplyTemplate.trim()
+          : current.autoReplyTemplate,
+      rateLimitPerMinute:
+        typeof req.body?.rateLimitPerMinute === 'number' && req.body.rateLimitPerMinute >= 1
+          ? Math.min(200, Math.round(req.body.rateLimitPerMinute))
+          : current.rateLimitPerMinute,
+    };
 
-      if (isSupabaseConfigured()) {
-        await persistAppSettingToSupabase('ai_settings', next);
-      } else {
-        db.aiSettings = next;
-        saveDb();
-      }
-
-      res.json({ aiSettings: { ...next, metrics: getAiRuntimeMetrics() } });
+    if (isSupabaseConfigured()) {
+      await persistAppSettingToSupabase('ai_settings', next);
+    } else {
+      db.aiSettings = next;
+      saveDb();
     }
-  );
+
+    res.json({ aiSettings: { ...next, metrics: getAiRuntimeMetrics() } });
+  });
 
   app.post('/api/admin/ai/test', requirePermission('ai'), async (req, res) => {
     const test = await testGeminiConnection();
@@ -2909,153 +2703,118 @@ export async function createApp(
   });
 
   // Admin: Free Fire Provider
-  app.put(
-    '/api/admin/provider',
-    requirePermission('providers'),
-    async (req, res) => {
-      const updated = await updateActiveProviderConfig({
-        name: typeof req.body?.name === 'string' ? req.body.name : undefined,
-        baseUrl:
-          typeof req.body?.baseUrl === 'string' ? req.body.baseUrl : undefined,
-        endpoint:
-          typeof req.body?.endpoint === 'string' ? req.body.endpoint : undefined,
-        apiKey:
-          typeof req.body?.apiKey === 'string' ? req.body.apiKey : undefined,
-        enabled:
-          typeof req.body?.enabled === 'boolean' ? req.body.enabled : undefined,
-        timeoutMs:
-          typeof req.body?.timeoutMs === 'number'
-            ? Math.min(30_000, Math.max(1500, req.body.timeoutMs))
-            : undefined,
-        rateLimitPerMinute:
-          typeof req.body?.rateLimitPerMinute === 'number'
-            ? Math.min(300, Math.max(1, req.body.rateLimitPerMinute))
-            : undefined,
-        cacheTtlSeconds:
-          typeof req.body?.cacheTtlSeconds === 'number'
-            ? Math.min(3600, Math.max(0, req.body.cacheTtlSeconds))
-            : undefined,
-        supportedRegions: Array.isArray(req.body?.supportedRegions)
-          ? req.body.supportedRegions.filter((r: unknown) =>
-              ALL_REGIONS.includes(r as ServerRegion)
-            )
+  app.put('/api/admin/provider', requirePermission('providers'), async (req, res) => {
+    const updated = await updateActiveProviderConfig({
+      name: typeof req.body?.name === 'string' ? req.body.name : undefined,
+      baseUrl: typeof req.body?.baseUrl === 'string' ? req.body.baseUrl : undefined,
+      endpoint: typeof req.body?.endpoint === 'string' ? req.body.endpoint : undefined,
+      apiKey: typeof req.body?.apiKey === 'string' ? req.body.apiKey : undefined,
+      enabled: typeof req.body?.enabled === 'boolean' ? req.body.enabled : undefined,
+      timeoutMs:
+        typeof req.body?.timeoutMs === 'number'
+          ? Math.min(30_000, Math.max(1500, req.body.timeoutMs))
           : undefined,
-      });
+      rateLimitPerMinute:
+        typeof req.body?.rateLimitPerMinute === 'number'
+          ? Math.min(300, Math.max(1, req.body.rateLimitPerMinute))
+          : undefined,
+      cacheTtlSeconds:
+        typeof req.body?.cacheTtlSeconds === 'number'
+          ? Math.min(3600, Math.max(0, req.body.cacheTtlSeconds))
+          : undefined,
+      supportedRegions: Array.isArray(req.body?.supportedRegions)
+        ? req.body.supportedRegions.filter((r: unknown) =>
+            ALL_REGIONS.includes(r as ServerRegion)
+          )
+        : undefined,
+    });
 
-      if (!updated.ok) {
-        res.status(400).json({ error: updated.error });
-        return;
-      }
-
-      const pub = toPublicProviderConfig(updated.config, {
-        includeKeyMeta: true,
-      });
-      await recordAuditLog({
-        actorUserId: req.userRecord?.id ?? null,
-        actorEmail: req.userRecord?.email ?? 'admin',
-        actorRole: req.adminAccess?.adminRole ?? 'admin',
-        action: 'PROVIDER_UPDATED',
-        targetType: 'provider',
-        details: {
-          enabled: pub.enabled,
-          baseUrl: pub.baseUrl,
-          endpoint: pub.endpoint || '',
-          apiKeyUpdated: Boolean(
-            typeof req.body?.apiKey === 'string' && req.body.apiKey.trim()
-          ),
-        },
-        ipAddress: getClientIp(req),
-      });
-
-      res.json({ provider: pub });
+    if (!updated.ok) {
+      res.status(400).json({ error: updated.error });
+      return;
     }
-  );
 
-  app.post(
-    '/api/admin/provider/reset',
-    requirePermission('providers'),
-    async (req, res) => {
-      const resetRes = await resetActiveProviderConfig();
-      if (!resetRes.ok) {
-        res.status(500).json({ error: resetRes.error || 'Failed to reset provider.' });
-        return;
-      }
-      const pub = toPublicProviderConfig(resetRes.config, {
-        includeKeyMeta: true,
-      });
-      await recordAuditLog({
-        actorUserId: req.userRecord?.id ?? null,
-        actorEmail: req.userRecord?.email ?? 'admin',
-        actorRole: req.adminAccess?.adminRole ?? 'admin',
-        action: 'PROVIDER_RESET',
-        targetType: 'provider',
-        details: { baseUrl: pub.baseUrl, endpoint: pub.endpoint || '' },
-        ipAddress: getClientIp(req),
-      });
-      res.json({ provider: pub });
-    }
-  );
+    const pub = toPublicProviderConfig(updated.config, { includeKeyMeta: true });
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'admin',
+      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      action: 'PROVIDER_UPDATED',
+      targetType: 'provider',
+      details: {
+        enabled: pub.enabled,
+        baseUrl: pub.baseUrl,
+        endpoint: pub.endpoint || '',
+        apiKeyUpdated: Boolean(typeof req.body?.apiKey === 'string' && req.body.apiKey.trim()),
+      },
+      ipAddress: getClientIp(req),
+    });
 
-  app.delete(
-    '/api/admin/provider/key',
-    requireSuperAdmin,
-    async (req, res) => {
-      const updated = await updateActiveProviderConfig({ clearApiKey: true });
-      if (!updated.ok) {
-        res.status(400).json({ error: updated.error });
-        return;
-      }
-      const pub = toPublicProviderConfig(updated.config, {
-        includeKeyMeta: true,
-      });
-      await recordAuditLog({
-        actorUserId: req.userRecord?.id ?? null,
-        actorEmail: req.userRecord?.email ?? 'super_admin',
-        actorRole: 'super_admin',
-        action: 'PROVIDER_API_KEY_DELETED',
-        targetType: 'provider_key',
-        ipAddress: getClientIp(req),
-      });
-      res.json({ provider: pub });
-    }
-  );
+    res.json({ provider: pub });
+  });
 
-  app.post(
-    '/api/admin/provider/test',
-    requirePermission('providers'),
-    async (req, res) => {
-      const result = await testActiveProviderConnection({
-        baseUrl:
-          typeof req.body?.baseUrl === 'string' ? req.body.baseUrl : undefined,
-        endpoint:
-          typeof req.body?.endpoint === 'string' ? req.body.endpoint : undefined,
-        apiKey:
-          typeof req.body?.apiKey === 'string' ? req.body.apiKey : undefined,
-        enabled:
-          typeof req.body?.enabled === 'boolean' ? req.body.enabled : undefined,
-        timeoutMs:
-          typeof req.body?.timeoutMs === 'number' ? req.body.timeoutMs : undefined,
-      });
-      res.json({
-        provider: toPublicProviderConfig(result.config, {
-          includeKeyMeta: true,
-        }),
-        test: {
-          ok: result.ok,
-          status: result.status,
-          statusLabel: result.statusLabel,
-          httpStatus: result.httpStatus,
-          contentType: result.contentType,
-          endpointTested: result.endpointTested,
-          message: result.message,
-          diagnosticDetail: result.diagnosticDetail,
-          capabilities: result.capabilities,
-          latencyMs: result.latencyMs,
-          testedAt: result.testedAt,
-        },
-      });
+  app.post('/api/admin/provider/reset', requirePermission('providers'), async (req, res) => {
+    const resetRes = await resetActiveProviderConfig();
+    if (!resetRes.ok) {
+      res.status(500).json({ error: resetRes.error || 'Failed to reset provider.' });
+      return;
     }
-  );
+    const pub = toPublicProviderConfig(resetRes.config, { includeKeyMeta: true });
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'admin',
+      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      action: 'PROVIDER_RESET',
+      targetType: 'provider',
+      details: { baseUrl: pub.baseUrl, endpoint: pub.endpoint || '' },
+      ipAddress: getClientIp(req),
+    });
+    res.json({ provider: pub });
+  });
+
+  app.delete('/api/admin/provider/key', requireSuperAdmin, async (req, res) => {
+    const updated = await updateActiveProviderConfig({ clearApiKey: true });
+    if (!updated.ok) {
+      res.status(400).json({ error: updated.error });
+      return;
+    }
+    const pub = toPublicProviderConfig(updated.config, { includeKeyMeta: true });
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'super_admin',
+      actorRole: 'super_admin',
+      action: 'PROVIDER_API_KEY_DELETED',
+      targetType: 'provider_key',
+      ipAddress: getClientIp(req),
+    });
+    res.json({ provider: pub });
+  });
+
+  app.post('/api/admin/provider/test', requirePermission('providers'), async (req, res) => {
+    const result = await testActiveProviderConnection({
+      baseUrl: typeof req.body?.baseUrl === 'string' ? req.body.baseUrl : undefined,
+      endpoint: typeof req.body?.endpoint === 'string' ? req.body.endpoint : undefined,
+      apiKey: typeof req.body?.apiKey === 'string' ? req.body.apiKey : undefined,
+      enabled: typeof req.body?.enabled === 'boolean' ? req.body.enabled : undefined,
+      timeoutMs: typeof req.body?.timeoutMs === 'number' ? req.body.timeoutMs : undefined,
+    });
+    res.json({
+      provider: toPublicProviderConfig(result.config, { includeKeyMeta: true }),
+      test: {
+        ok: result.ok,
+        status: result.status,
+        statusLabel: result.statusLabel,
+        httpStatus: result.httpStatus,
+        contentType: result.contentType,
+        endpointTested: result.endpointTested,
+        message: result.message,
+        diagnosticDetail: result.diagnosticDetail,
+        capabilities: result.capabilities,
+        latencyMs: result.latencyMs,
+        testedAt: result.testedAt,
+      },
+    });
+  });
 
   app.post(
     '/api/admin/provider/test-account',
@@ -3085,9 +2844,7 @@ export async function createApp(
       const result = await adminTestAccountLookup({
         uid,
         region,
-        draft: hasDraft
-          ? { baseUrl, endpoint, apiKey, enabled: true, timeoutMs }
-          : undefined,
+        draft: hasDraft ? { baseUrl, endpoint, apiKey, enabled: true, timeoutMs } : undefined,
       });
 
       await recordAuditLog({
@@ -3128,103 +2885,55 @@ export async function createApp(
   );
 
   // Admin: Settings & CMS
-  app.get(
-    '/api/admin/settings/verification',
-    requirePermission('verification'),
-    async (_req, res) => {
-      res.json({ verification: await getVerificationSettings() });
-    }
-  );
-  app.put(
-    '/api/admin/settings/verification',
-    requirePermission('verification'),
-    async (req, res) => {
-      const next = await saveVerificationSettings(req.body?.verification || {});
-      res.json({ verification: next });
-    }
-  );
+  app.get('/api/admin/settings/verification', requirePermission('verification'), async (_req, res) => {
+    res.json({ verification: await getVerificationSettings() });
+  });
+  app.put('/api/admin/settings/verification', requirePermission('verification'), async (req, res) => {
+    const next = await saveVerificationSettings(req.body?.verification || {});
+    res.json({ verification: next });
+  });
 
-  app.get(
-    '/api/admin/settings/security',
-    requirePermission('security'),
-    async (_req, res) => {
-      res.json({ security: await getSecuritySettings() });
-    }
-  );
-  app.put(
-    '/api/admin/settings/security',
-    requirePermission('security'),
-    async (req, res) => {
-      const next = await saveSecuritySettings(req.body?.security || {});
-      res.json({ security: next });
-    }
-  );
+  app.get('/api/admin/settings/security', requirePermission('security'), async (_req, res) => {
+    res.json({ security: await getSecuritySettings() });
+  });
+  app.put('/api/admin/settings/security', requirePermission('security'), async (req, res) => {
+    const next = await saveSecuritySettings(req.body?.security || {});
+    res.json({ security: next });
+  });
 
-  app.get(
-    '/api/admin/settings/system',
-    requirePermission('settings'),
-    async (_req, res) => {
-      res.json({ system: await getSystemSettings() });
-    }
-  );
-  app.put(
-    '/api/admin/settings/system',
-    requirePermission('settings'),
-    async (req, res) => {
-      const next = await saveSystemSettings(req.body?.system || {});
-      res.json({ system: next });
-    }
-  );
+  app.get('/api/admin/settings/system', requirePermission('settings'), async (_req, res) => {
+    res.json({ system: await getSystemSettings() });
+  });
+  app.put('/api/admin/settings/system', requirePermission('settings'), async (req, res) => {
+    const next = await saveSystemSettings(req.body?.system || {});
+    res.json({ system: next });
+  });
 
-  app.get(
-    '/api/admin/cms/gallery',
-    requirePermission('gallery'),
-    async (_req, res) => {
-      res.json({ gallery: await getCmsGallery() });
-    }
-  );
-  app.put(
-    '/api/admin/cms/gallery',
-    requirePermission('gallery'),
-    async (req, res) => {
-      const items = Array.isArray(req.body?.gallery) ? req.body.gallery : [];
-      const saved = await saveCmsGallery(items);
-      res.json({ gallery: saved });
-    }
-  );
+  app.get('/api/admin/cms/gallery', requirePermission('gallery'), async (_req, res) => {
+    res.json({ gallery: await getCmsGallery() });
+  });
+  app.put('/api/admin/cms/gallery', requirePermission('gallery'), async (req, res) => {
+    const items = Array.isArray(req.body?.gallery) ? req.body.gallery : [];
+    const saved = await saveCmsGallery(items);
+    res.json({ gallery: saved });
+  });
 
-  app.get(
-    '/api/admin/cms/faqs',
-    requirePermission('faqs'),
-    async (_req, res) => {
-      res.json({ faqs: await getCmsFaqs() });
-    }
-  );
-  app.put(
-    '/api/admin/cms/faqs',
-    requirePermission('faqs'),
-    async (req, res) => {
-      const items = Array.isArray(req.body?.faqs) ? req.body.faqs : [];
-      const saved = await saveCmsFaqs(items);
-      res.json({ faqs: saved });
-    }
-  );
+  app.get('/api/admin/cms/faqs', requirePermission('faqs'), async (_req, res) => {
+    res.json({ faqs: await getCmsFaqs() });
+  });
+  app.put('/api/admin/cms/faqs', requirePermission('faqs'), async (req, res) => {
+    const items = Array.isArray(req.body?.faqs) ? req.body.faqs : [];
+    const saved = await saveCmsFaqs(items);
+    res.json({ faqs: saved });
+  });
 
-  app.get(
-    '/api/admin/cms/content',
-    requirePermission('content'),
-    async (_req, res) => {
-      res.json({ websiteContent: await getWebsiteContent() });
-    }
-  );
-  app.put(
-    '/api/admin/cms/content',
-    requirePermission('content'),
-    async (req, res) => {
-      const saved = await saveWebsiteContent(req.body?.websiteContent || {});
-      res.json({ websiteContent: saved });
-    }
-  );
+  app.get('/api/admin/cms/content', requirePermission('content'), async (_req, res) => {
+    res.json({ websiteContent: await getWebsiteContent() });
+  });
+  app.put('/api/admin/cms/content', requirePermission('content'), async (req, res) => {
+    const saved = await saveWebsiteContent(req.body?.websiteContent || {});
+    res.json({ websiteContent: saved });
+  });
 
   app.get('/api/admin/logs', requirePermission('logs'), async (_req, res) => {
     const logs = isSupabaseConfigured()
@@ -3238,8 +2947,7 @@ export async function createApp(
     requirePermission('notifications'),
     async (req, res) => {
       const target = req.body?.target === 'user' ? 'user' : 'all';
-      const userId =
-        typeof req.body?.userId === 'string' ? req.body.userId.trim() : '';
+      const userId = typeof req.body?.userId === 'string' ? req.body.userId.trim() : '';
       const title = String(req.body?.title ?? '').trim();
       const body = String(req.body?.body ?? '').trim();
 
@@ -3249,9 +2957,7 @@ export async function createApp(
       }
 
       const db = getDb();
-      const users = isSupabaseConfigured()
-        ? await listAllUsersFromSupabase(500)
-        : db.users;
+      const users = isSupabaseConfigured() ? await listAllUsersFromSupabase(500) : db.users;
 
       const recipients =
         target === 'user'
@@ -3280,167 +2986,127 @@ export async function createApp(
     }
   );
 
-  app.get(
-    '/api/admin/supabase-status',
-    requirePermission('overview'),
-    async (_req, res) => {
-      res.json(await getSupabaseDiagnostics());
-    }
-  );
+  app.get('/api/admin/supabase-status', requirePermission('overview'), async (_req, res) => {
+    res.json(await getSupabaseDiagnostics());
+  });
 
   // Admin: Exports
-  app.get(
-    '/api/admin/export/users',
-    requirePermission('users'),
-    async (req, res) => {
-      const format = String(req.query.format || 'json').toLowerCase();
-      const db = getDb();
-      const [users, orders, complaints, allowlist] = await Promise.all([
-        isSupabaseConfigured()
-          ? listAllUsersFromSupabase(500)
-          : Promise.resolve(db.users),
-        isSupabaseConfigured()
-          ? listAllOrdersInSupabase()
-          : Promise.resolve(db.orders),
-        isSupabaseConfigured()
-          ? listAllComplaintsInSupabase()
-          : Promise.resolve(db.complaints),
-        isSupabaseConfigured()
-          ? listAdminAllowlistFromSupabase()
-          : Promise.resolve(db.adminAllowlist),
-      ]);
-      const summaries = buildAdminUserSummaries({
-        users,
-        orders,
-        complaints,
-        allowlist,
-      });
+  app.get('/api/admin/export/users', requirePermission('users'), async (req, res) => {
+    const format = String(req.query.format || 'json').toLowerCase();
+    const db = getDb();
+    const [users, orders, complaints, allowlist] = await Promise.all([
+      isSupabaseConfigured() ? listAllUsersFromSupabase(500) : Promise.resolve(db.users),
+      isSupabaseConfigured() ? listAllOrdersInSupabase() : Promise.resolve(db.orders),
+      isSupabaseConfigured() ? listAllComplaintsInSupabase() : Promise.resolve(db.complaints),
+      isSupabaseConfigured()
+        ? listAdminAllowlistFromSupabase()
+        : Promise.resolve(db.adminAllowlist),
+    ]);
+    const summaries = buildAdminUserSummaries({ users, orders, complaints, allowlist });
 
-      if (format === 'csv') {
-        const headers = [
-          'id',
-          'username',
-          'email',
-          'phone',
-          'favoriteUid',
-          'status',
-          'emailVerified',
-          'ordersCount',
-          'totalSpentDzd',
-          'createdAt',
-        ];
-        const rows = summaries.map((u) =>
-          [
-            u.id,
-            u.username,
-            u.email,
-            u.phone,
-            u.favoriteUid || '',
-            u.status,
-            u.emailVerified,
-            u.ordersCount,
-            u.totalSpentDzd,
-            u.createdAt,
-          ]
-            .map(csvEscape)
-            .join(',')
-        );
-        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-        res.setHeader(
-          'Content-Disposition',
-          'attachment; filename="krypton-users.csv"'
-        );
-        res.send([headers.join(','), ...rows].join('\n'));
-        return;
-      }
-
-      res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.setHeader(
-        'Content-Disposition',
-        'attachment; filename="krypton-users.json"'
+    if (format === 'csv') {
+      const headers = [
+        'id',
+        'username',
+        'email',
+        'phone',
+        'favoriteUid',
+        'status',
+        'emailVerified',
+        'ordersCount',
+        'totalSpentDzd',
+        'createdAt',
+      ];
+      const rows = summaries.map((u) =>
+        [
+          u.id,
+          u.username,
+          u.email,
+          u.phone,
+          u.favoriteUid || '',
+          u.status,
+          u.emailVerified,
+          u.ordersCount,
+          u.totalSpentDzd,
+          u.createdAt,
+        ]
+          .map(csvEscape)
+          .join(',')
       );
-      res.json(summaries);
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', 'attachment; filename="krypton-users.csv"');
+      res.send([headers.join(','), ...rows].join('\n'));
+      return;
     }
-  );
 
-  app.get(
-    '/api/admin/export/orders',
-    requirePermission('orders'),
-    async (req, res) => {
-      const format = String(req.query.format || 'json').toLowerCase();
-      const orders = isSupabaseConfigured()
-        ? await listAllOrdersInSupabase()
-        : getDb().orders;
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="krypton-users.json"');
+    res.json(summaries);
+  });
 
-      if (format === 'csv') {
-        const headers = [
-          'orderCode',
-          'playerUid',
-          'playerNickname',
-          'region',
-          'packageName',
-          'totalDiamonds',
-          'amountDzd',
-          'paymentReference',
-          'customerPhone',
-          'status',
-          'createdAt',
-        ];
-        const rows = orders.map((o) =>
-          [
-            o.orderCode,
-            o.playerUid,
-            o.playerNickname,
-            o.region,
-            o.packageName,
-            o.totalDiamonds,
-            o.amountDzd,
-            o.paymentReference,
-            o.customerPhone,
-            o.status,
-            o.createdAt,
-          ]
-            .map(csvEscape)
-            .join(',')
-        );
-        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-        res.setHeader(
-          'Content-Disposition',
-          'attachment; filename="krypton-orders.csv"'
-        );
-        res.send([headers.join(','), ...rows].join('\n'));
-        return;
-      }
+  app.get('/api/admin/export/orders', requirePermission('orders'), async (req, res) => {
+    const format = String(req.query.format || 'json').toLowerCase();
+    const orders = isSupabaseConfigured() ? await listAllOrdersInSupabase() : getDb().orders;
 
-      res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.setHeader(
-        'Content-Disposition',
-        'attachment; filename="krypton-orders.json"'
+    if (format === 'csv') {
+      const headers = [
+        'orderCode',
+        'playerUid',
+        'playerNickname',
+        'region',
+        'packageName',
+        'totalDiamonds',
+        'amountDzd',
+        'paymentReference',
+        'customerPhone',
+        'status',
+        'createdAt',
+      ];
+      const rows = orders.map((o) =>
+        [
+          o.orderCode,
+          o.playerUid,
+          o.playerNickname,
+          o.region,
+          o.packageName,
+          o.totalDiamonds,
+          o.amountDzd,
+          o.paymentReference,
+          o.customerPhone,
+          o.status,
+          o.createdAt,
+        ]
+          .map(csvEscape)
+          .join(',')
       );
-      res.json(orders);
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', 'attachment; filename="krypton-orders.csv"');
+      res.send([headers.join(','), ...rows].join('\n'));
+      return;
     }
-  );
+
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="krypton-orders.json"');
+    res.json(orders);
+  });
 
   // API 404 & Error Handlers
-  app.use('/api/*', (_req, res) => {
+  // FIX: '/api/*' breaks on Express 5 (path-to-regexp v8); a plain '/api' prefix works on 4 and 5
+  app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'Not found' });
   });
 
-  app.use(
-    '/api',
-    (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
-      console.error('API Error:', err);
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  );
+  app.use('/api', (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    console.error('API Error:', err);
+    if (res.headersSent) return;
+    res.status(500).json({ error: 'Internal server error' });
+  });
 
   // Frontend Vite Dev Middleware or Static Dist
-  const enableFrontend =
-    options.enableFrontend ?? (!process.env.VERCEL && !process.env.NETLIFY);
+  const enableFrontend = options.enableFrontend ?? (!process.env.VERCEL && !process.env.NETLIFY);
   if (enableFrontend) {
     const distDir = path.resolve(process.cwd(), 'dist');
-    const isProd =
-      process.env.NODE_ENV === 'production' && fs.existsSync(distDir);
+    const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(distDir);
 
     if (!isProd) {
       const vitePkg = 'vite';
@@ -3452,7 +3118,12 @@ export async function createApp(
       app.use(vite.middlewares);
     } else {
       app.use(express.static(distDir));
-      app.get('*', (_req, res) => {
+      // FIX: app.get('*') breaks on Express 5; a pathless middleware works on both versions
+      app.use((req, res, next) => {
+        if (req.method !== 'GET' || req.path.startsWith('/api')) {
+          next();
+          return;
+        }
         res.sendFile(path.join(distDir, 'index.html'));
       });
     }
@@ -3464,11 +3135,7 @@ export async function createApp(
 // Start standalone HTTP server when executed directly (dev / node server.ts)
 const currentFile = fileURLToPath(import.meta.url);
 const executedFile = process.argv[1] ? path.resolve(process.argv[1]) : '';
-if (
-  !process.env.VERCEL &&
-  !process.env.NETLIFY &&
-  executedFile === currentFile
-) {
+if (!process.env.VERCEL && !process.env.NETLIFY && executedFile === currentFile) {
   createApp({ enableFrontend: true })
     .then((app) => {
       app.listen(PORT, '0.0.0.0', () => {
