@@ -7,10 +7,15 @@ import {
   MessageSquare,
   Search,
 } from 'lucide-react';
+import { signOut } from 'firebase/auth';
 import { useCallback, useEffect, useState } from 'react';
 import { AccountCheckerSection } from './components/AccountCheckerSection.tsx';
 import { AdminDashboardPage } from './components/AdminDashboardPage.tsx';
-import { AuthModal, type PublicAuthTab } from './components/AuthModal.tsx';
+import {
+  AuthModal,
+  type AuthDeepLinkPayload,
+  type PublicAuthTab,
+} from './components/AuthModal.tsx';
 import { ComplaintsSection } from './components/ComplaintsSection.tsx';
 import { DiamondTopUpSection } from './components/DiamondTopUpSection.tsx';
 import { DnaBackground3D } from './components/DnaBackground3D.tsx';
@@ -30,6 +35,7 @@ import {
   readJsonSafe,
   setStoredAuthToken,
 } from './lib/api.ts';
+import { auth } from './lib/firebase.ts';
 import type {
   AuthUser,
   DiamondPackage,
@@ -211,6 +217,9 @@ export default function App() {
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalTab, setAuthModalTab] = useState<PublicAuthTab>('login');
+  const [authDeepLink, setAuthDeepLink] = useState<AuthDeepLinkPayload | null>(
+    null
+  );
 
   const [publicConfig, setPublicConfig] = useState<PublicAppConfig | null>(null);
   const [publicContent, setPublicContent] =
@@ -237,6 +246,63 @@ export default function App() {
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const mode = params.get('mode');
+    const oobCode = params.get('oobCode')?.trim() || '';
+    const authAction = params.get('authAction');
+    const legacyAction = params.get('action');
+    const emailParam = params.get('email')?.trim() || '';
+    const tokenParam = params.get('token')?.trim() || '';
+
+    let nextDeepLink: AuthDeepLinkPayload | null = null;
+    let nextTab: PublicAuthTab | null = null;
+
+    if (mode === 'verifyEmail' && oobCode) {
+      nextDeepLink = {
+        action: 'firebase-verify',
+        oobCode,
+        email: emailParam,
+      };
+      nextTab = 'verify';
+    } else if (mode === 'resetPassword' && oobCode) {
+      nextDeepLink = {
+        action: 'firebase-reset',
+        oobCode,
+        email: emailParam,
+      };
+      nextTab = 'forgot';
+    } else if (authAction === 'verify-email') {
+      nextDeepLink = {
+        action: 'firebase-verify-continue',
+        email: emailParam,
+      };
+      nextTab = 'verify';
+    } else if (legacyAction === 'reset-password' && emailParam && tokenParam) {
+      nextDeepLink = {
+        action: 'reset-password',
+        email: emailParam,
+        token: tokenParam,
+      };
+      nextTab = 'forgot';
+    }
+
+    if (nextDeepLink && nextTab) {
+      setAuthDeepLink(nextDeepLink);
+      setAuthModalTab(nextTab);
+      setAuthModalOpen(true);
+      setEnteredPlatform(true);
+      try {
+        window.sessionStorage.setItem('krypton_entered', '1');
+        const cleanUrl = `${window.location.pathname}${window.location.hash || ''}`;
+        window.history.replaceState(null, '', cleanUrl || '/');
+      } catch {
+        // ignore history error
+      }
+    }
   }, []);
 
   const loadCatalogAndConfig = useCallback(async () => {
@@ -414,10 +480,13 @@ export default function App() {
 
   const handleLogout = async () => {
     try {
-      await fetch(apiUrl('/api/auth/logout'), {
-        method: 'POST',
-        credentials: 'include',
-      });
+      await Promise.allSettled([
+        signOut(auth),
+        fetch(apiUrl('/api/auth/logout'), {
+          method: 'POST',
+          credentials: 'include',
+        }),
+      ]);
     } catch {
       // ignore
     }
@@ -648,6 +717,8 @@ export default function App() {
       <AuthModal
         open={authModalOpen}
         initialTab={authModalTab}
+        deepLink={authDeepLink}
+        onDeepLinkConsumed={() => setAuthDeepLink(null)}
         publicConfig={publicConfig}
         verificationSettings={publicContent?.verification}
         currentUser={currentUser}

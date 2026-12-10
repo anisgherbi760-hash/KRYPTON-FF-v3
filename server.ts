@@ -50,6 +50,11 @@ import {
   verifyPassword,
 } from './server/auth.ts';
 import {
+  getFirebaseProjectId,
+  isFirebaseAuthConfigured,
+  verifyFirebaseIdToken,
+} from './server/firebaseAuth.ts';
+import {
   adminTestAccountLookup,
   fetchActiveProviderImage,
   isFreeFireApiConfiguredAsync,
@@ -200,21 +205,27 @@ const CreateOrderSchema = z.object({
   proofImageBase64: z.string().max(3_200_000).optional(),
 });
 
-const RegisterSchema = z.object({
-  fullName: z.string().trim().min(2).max(80),
-  email: z.string().trim().email().max(120),
+const FirebasePrecheckSchema = z.object({
+  action: z.enum(['register', 'login', 'forgot_password']),
+  email: z.string().trim().email().max(120).optional(),
+  fullName: z.string().trim().min(2).max(80).optional(),
+  acceptTerms: z.boolean().optional(),
+  turnstileToken: z.string().optional(),
+  challengeProof: z.string().optional(),
+  lang: z.enum(['ar', 'en', 'fr']).optional(),
+});
+
+const FirebaseSessionSchema = z.object({
+  idToken: z.string().trim().min(20).max(8192),
+  fullName: z.string().trim().min(2).max(80).optional(),
   phone: z.string().trim().max(25).optional(),
   favoriteUid: z
     .string()
     .trim()
     .regex(/^\d{6,12}$/)
     .optional(),
-  password: z.string().min(8).max(128),
-  confirmPassword: z.string().min(8).max(128).optional(),
-  acceptTerms: z.literal(true),
-  turnstileToken: z.string().optional(),
-  challengeProof: z.string().optional(),
-  lang: z.enum(['ar', 'en', 'fr']).optional(),
+  rememberMe: z.boolean().optional(),
+  acceptTerms: z.boolean().optional(),
 });
 
 const LoginSchema = z.object({
@@ -224,11 +235,6 @@ const LoginSchema = z.object({
   turnstileToken: z.string().optional(),
   challengeProof: z.string().optional(),
   lang: z.enum(['ar', 'en', 'fr']).optional(),
-});
-
-const VerifyEmailSchema = z.object({
-  email: z.string().trim().email().max(120),
-  token: z.string().trim().min(4).max(128),
 });
 
 const ForgotPasswordSchema = z.object({
@@ -660,6 +666,8 @@ export async function createApp(
       aiAssistantConfigured: isAiAssistantConfigured(),
       humanVerificationEnabled: verif.enabled,
       maintenanceMode: sys.maintenanceMode,
+      firebaseAuthEnabled: isFirebaseAuthConfigured(),
+      firebaseProjectId: getFirebaseProjectId() || null,
     });
   });
 
@@ -1048,16 +1056,8 @@ export async function createApp(
   // AUTHENTICATION & OAUTH
   // --------------------------------------------------
 
-  app.post('/api/auth/register', authLimiter, async (req, res) => {
-    const sys = await getSystemSettings();
-    if (!sys.registrationEnabled) {
-      res.status(403).json({
-        error: 'التسجيل مغلق مؤقتاً من قبل الإدارة.',
-      });
-      return;
-    }
-
-    const parsed = RegisterSchema.safeParse(req.body);
+  app.post('/api/auth/firebase/precheck', authLimiter, async (req, res) => {
+    const parsed = FirebasePrecheckSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({
         error:
@@ -1067,23 +1067,61 @@ export async function createApp(
       return;
     }
 
-    if (
-      parsed.data.confirmPassword !== undefined &&
-      parsed.data.password !== parsed.data.confirmPassword
-    ) {
-      res.status(400).json({ error: 'كلمتا المرور غير متطابقتين.' });
-      return;
+    const { action, email, acceptTerms, turnstileToken, challengeProof, lang } =
+      parsed.data;
+
+    if (action === 'register') {
+      const sys = await getSystemSettings();
+      if (!sys.registrationEnabled) {
+        res.status(403).json({
+          error: 'التسجيل مغلق مؤقتاً من قبل الإدارة.',
+        });
+        return;
+      }
+      if (!acceptTerms) {
+        res.status(400).json({
+          error: 'يجب الموافقة على الشروط والأحكام لإنشاء الحساب.',
+        });
+        return;
+      }
+      if (email) {
+        const emailNorm = email.trim().toLowerCase();
+        const existing = isSupabaseConfigured()
+          ? await findUserByEmailFromSupabase(emailNorm)
+          : getDb().users.find((u) => u.email.toLowerCase() === emailNorm) ??
+            null;
+        if (existing) {
+          if (existing.status === 'suspended') {
+            res.status(403).json({
+              error: 'تم تعليق هذا الحساب مؤقتاً من قبل الإدارة.',
+            });
+            return;
+          }
+          if (existing.emailVerified) {
+            res.status(409).json({
+              error: 'يوجد حساب مسجّل بهذا البريد الإلكتروني مسبقاً.',
+            });
+            return;
+          }
+        }
+      }
     }
 
     const verif = await getVerificationSettings();
-    if (verif.enabled && verif.requireOnRegister) {
+    const shouldVerifyCaptcha =
+      verif.enabled &&
+      ((action === 'register' && verif.requireOnRegister) ||
+        (action === 'login' && verif.requireOnLogin) ||
+        (action === 'forgot_password' && verif.requireOnForgotPassword));
+
+    if (shouldVerifyCaptcha) {
       const captchaCheck = await verifyHumanCaptcha({
         req,
-        turnstileToken: parsed.data.turnstileToken,
-        challengeProof: parsed.data.challengeProof,
+        turnstileToken,
+        challengeProof,
         remoteIp: getClientIp(req),
-        expectedAction: 'register',
-        lang: parsed.data.lang,
+        expectedAction: action,
+        lang,
       });
       if (!captchaCheck.ok) {
         res.status(403).json({ error: captchaCheck.error });
@@ -1091,241 +1129,217 @@ export async function createApp(
       }
     }
 
-    const emailNorm = parsed.data.email.trim().toLowerCase();
-    const existing = isSupabaseConfigured()
-      ? await findUserByEmailFromSupabase(emailNorm)
-      : getDb().users.find((u) => u.email.toLowerCase() === emailNorm) ?? null;
-
-    if (existing) {
-      res.status(409).json({
-        error: 'يوجد حساب مسجّل بهذا البريد الإلكتروني مسبقاً.',
-      });
-      return;
-    }
-
-    const rawVerificationToken = crypto.randomBytes(16).toString('hex');
-    const hashedVerificationToken = hashToken(rawVerificationToken);
-    const verificationExpiresAt = new Date(
-      Date.now() + 24 * 60 * 60 * 1000
-    ).toISOString();
-    const nowIso = new Date().toISOString();
-
-    const userRecord: StoredUserRecord = {
-      id: crypto.randomUUID(),
-      username: parsed.data.fullName,
-      fullName: parsed.data.fullName,
-      email: emailNorm,
-      phone: parsed.data.phone || '0550000000',
-      favoriteUid: parsed.data.favoriteUid || undefined,
-      role: 'user',
-      status: 'active',
-      passwordHash: hashPassword(parsed.data.password),
-      emailVerified: false,
-      verificationToken: hashedVerificationToken,
-      verificationExpiresAt,
-      resetToken: null,
-      resetExpiresAt: null,
-      authProvider: 'local',
-      termsAcceptedAt: nowIso,
-      lastLoginAt: null,
-      tokenVersion: 1,
-      passwordChangedAt: null,
-      createdAt: nowIso,
-    };
-
-    const verifyUrl = `${getAppBaseUrl(req)}/?action=verify-email&email=${encodeURIComponent(
-      emailNorm
-    )}&token=${encodeURIComponent(rawVerificationToken)}`;
-
-    const emailResult = await sendEmailWithResend({
-      to: emailNorm,
-      subject: 'تأكيد حسابك في KRYPTON FF',
-      html: `<div style="background:#090D12;color:#F8FAFC;padding:24px;font-family:sans-serif;direction:rtl;"><h2>مرحباً بك في KRYPTON FF</h2><p>لتفعيل حسابك اضغط على الزر التالي أو أدخل رمز التأكيد في الموقع:</p><p style="margin:18px 0;"><a href="${verifyUrl}" style="display:inline-block;background:#18B982;color:#06090D;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:bold;">تأكيد الحساب الآن</a></p><p>رمز تأكيد بريدك الإلكتروني هو:</p><p style="font-size:20px;font-weight:bold;color:#18B982;">${rawVerificationToken}</p></div>`,
-      text: `رمز تأكيد حسابك في KRYPTON FF هو: ${rawVerificationToken}\nأو افتح الرابط التالي لتفعيل حسابك مباشرة:\n${verifyUrl}`,
-    });
-
-    if (!emailResult.ok) {
-      res.status(502).json({
-        error: `تعذّر إرسال رمز التحقق إلى بريدك الإلكتروني: ${
-          emailResult.error || 'خطأ في الإرسال.'
-        }`,
-      });
-      return;
-    }
-
-    if (isSupabaseConfigured()) {
-      const created = await createUserInSupabase(userRecord);
-      if (!created.ok) {
-        res.status(created.conflict ? 409 : 500).json({ error: created.error });
-        return;
-      }
-      await recordAuditLog({
-        actorUserId: created.user.id,
-        actorEmail: created.user.email,
-        actorRole: 'user',
-        action: 'USER_REGISTERED',
-        targetType: 'user',
-        targetId: created.user.id,
-        targetEmail: created.user.email,
-        ipAddress: getClientIp(req),
-      }).catch(() => {});
-      res.status(201).json({
-        requiresEmailVerification: true,
-        user: await buildPublicUserWithAccess(created.user),
-        message:
-          'تم إنشاء الحساب وإرسال رمز التحقق ورابط التفعيل إلى بريدك الإلكتروني.',
-      });
-      return;
-    }
-
-    const db = getDb();
-    db.users.push(userRecord);
-    saveDb();
-    await recordAuditLog({
-      actorUserId: userRecord.id,
-      actorEmail: userRecord.email,
-      actorRole: 'user',
-      action: 'USER_REGISTERED',
-      targetType: 'user',
-      targetId: userRecord.id,
-      targetEmail: userRecord.email,
-      ipAddress: getClientIp(req),
-    }).catch(() => {});
-
-    res.status(201).json({
-      requiresEmailVerification: true,
-      user: await buildPublicUserWithAccess(userRecord),
-      message:
-        'تم إنشاء الحساب وإرسال رمز التحقق ورابط التفعيل إلى بريدك الإلكتروني.',
-    });
+    res.json({ ok: true });
   });
 
-  app.post('/api/auth/verify-email', authLimiter, async (req, res) => {
-    const parsed = VerifyEmailSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({
-        error: 'يرجى إدخال البريد الإلكتروني ورمز التفعيل بشكل صحيح.',
+  app.post('/api/auth/firebase/session', authLimiter, async (req, res) => {
+    if (!isFirebaseAuthConfigured()) {
+      res.status(503).json({
+        error: 'خدمة مصادقة Firebase غير مضبوطة على الخادم.',
       });
       return;
     }
 
-    const emailNorm = parsed.data.email.trim().toLowerCase();
-    const userRecord = isSupabaseConfigured()
+    const parsed = FirebaseSessionSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: 'بيانات جلسة Firebase غير صالحة أو مفقودة.',
+      });
+      return;
+    }
+
+    const verified = await verifyFirebaseIdToken(parsed.data.idToken);
+    if (!verified.ok) {
+      res.status(verified.status).json({
+        error: verified.error,
+        code: verified.code,
+      });
+      return;
+    }
+
+    if (!verified.data.emailVerified) {
+      res.status(403).json({
+        requiresEmailVerification: true,
+        error:
+          'لم يتم تأكيد البريد الإلكتروني بعد. يرجى فتح بريدك والضغط على رابط التأكيد ثم الضغط على Check Verification.',
+      });
+      return;
+    }
+
+    const emailNorm = verified.data.email.trim().toLowerCase();
+    const nowIso = new Date().toISOString();
+
+    let userRecord = isSupabaseConfigured()
       ? await findUserByEmailFromSupabase(emailNorm)
       : getDb().users.find((u) => u.email.toLowerCase() === emailNorm) ?? null;
 
-    if (!userRecord || !userRecord.verificationToken) {
-      res.status(400).json({ error: 'رمز التحقق غير صالح أو منتهي الصلاحية.' });
-      return;
-    }
+    if (userRecord) {
+      if (userRecord.status === 'suspended') {
+        res.status(403).json({
+          error: 'تم تعليق هذا الحساب مؤقتاً من قبل الإدارة.',
+        });
+        return;
+      }
 
-    if (
-      userRecord.verificationExpiresAt &&
-      new Date(userRecord.verificationExpiresAt).getTime() < Date.now()
-    ) {
-      res.status(410).json({
-        error: 'انتهت صلاحية رمز التحقق. يرجى طلب رمز جديد.',
-      });
-      return;
-    }
+      const nextProvider =
+        userRecord.authProvider === 'google' ||
+        userRecord.authProvider === 'tiktok'
+          ? userRecord.authProvider
+          : 'firebase';
 
-    if (!secureTokenCompare(parsed.data.token, userRecord.verificationToken)) {
-      res.status(400).json({ error: 'رمز التحقق غير صحيح.' });
-      return;
-    }
+      userRecord.emailVerified = true;
+      userRecord.verificationToken = null;
+      userRecord.verificationExpiresAt = null;
+      userRecord.lastLoginAt = nowIso;
+      userRecord.authProvider = nextProvider;
+      if (parsed.data.fullName && (!userRecord.fullName || userRecord.fullName === emailNorm.split('@')[0])) {
+        userRecord.fullName = parsed.data.fullName;
+        userRecord.username = parsed.data.fullName;
+      }
+      if (parsed.data.favoriteUid && !userRecord.favoriteUid) {
+        userRecord.favoriteUid = parsed.data.favoriteUid;
+      }
+      if (parsed.data.phone && (!userRecord.phone || userRecord.phone === '0550000000')) {
+        userRecord.phone = parsed.data.phone;
+      }
 
-    const nowIso = new Date().toISOString();
-    userRecord.emailVerified = true;
-    userRecord.verificationToken = null;
-    userRecord.verificationExpiresAt = null;
-    userRecord.lastLoginAt = nowIso;
+      if (isSupabaseConfigured()) {
+        await updateUserInSupabase(userRecord.id, {
+          emailVerified: true,
+          verificationToken: null,
+          verificationExpiresAt: null,
+          lastLoginAt: nowIso,
+          authProvider: nextProvider,
+          fullName: userRecord.fullName,
+          username: userRecord.username,
+          favoriteUid: userRecord.favoriteUid,
+          phone: userRecord.phone,
+        });
+      } else {
+        saveDb();
+      }
+    } else {
+      const sys = await getSystemSettings();
+      if (!sys.registrationEnabled) {
+        res.status(403).json({
+          error: 'التسجيل مغلق مؤقتاً من قبل الإدارة.',
+        });
+        return;
+      }
 
-    if (isSupabaseConfigured()) {
-      await updateUserInSupabase(userRecord.id, {
+      const resolvedName =
+        parsed.data.fullName?.trim() ||
+        verified.data.displayName?.trim() ||
+        emailNorm.split('@')[0] ||
+        'KRYPTON Player';
+
+      const newUserRecord: StoredUserRecord = {
+        id: crypto.randomUUID(),
+        username: resolvedName.slice(0, 80),
+        fullName: resolvedName.slice(0, 80),
+        email: emailNorm,
+        phone: parsed.data.phone?.trim() || '0550000000',
+        favoriteUid: parsed.data.favoriteUid || undefined,
+        role: 'user',
+        status: 'active',
+        passwordHash: hashPassword(crypto.randomBytes(24).toString('hex')),
         emailVerified: true,
         verificationToken: null,
         verificationExpiresAt: null,
+        resetToken: null,
+        resetExpiresAt: null,
+        authProvider: 'firebase',
+        termsAcceptedAt: nowIso,
         lastLoginAt: nowIso,
-      });
-    } else {
-      saveDb();
+        tokenVersion: 1,
+        passwordChangedAt: null,
+        createdAt: nowIso,
+      };
+
+      if (isSupabaseConfigured()) {
+        const created = await createUserInSupabase(newUserRecord);
+        if (!created.ok) {
+          res.status(created.conflict ? 409 : 500).json({ error: created.error });
+          return;
+        }
+        userRecord = created.user;
+      } else {
+        const db = getDb();
+        db.users.push(newUserRecord);
+        saveDb();
+        userRecord = newUserRecord;
+      }
+
+      await recordAuditLog({
+        actorUserId: userRecord.id,
+        actorEmail: userRecord.email,
+        actorRole: 'user',
+        action: 'USER_REGISTERED',
+        targetType: 'user',
+        targetId: userRecord.id,
+        targetEmail: userRecord.email,
+        details: { method: 'firebase_email_link' },
+        ipAddress: getClientIp(req),
+      }).catch(() => {});
     }
 
     await activatePendingAdminInviteForVerifiedUser(userRecord);
     const publicUser = await buildPublicUserWithAccess(userRecord);
-    const sessionToken = signAuthToken({
-      sub: userRecord.id,
-      role: publicUser.role,
-      email: userRecord.email,
-      tokenVersion: userRecord.tokenVersion ?? 1,
-    });
-    setSessionCookie(req, res, USER_SESSION_COOKIE, sessionToken);
+    const sec = await getSecuritySettings();
+    const maxAgeSec = parsed.data.rememberMe
+      ? (sec.rememberMeDays || 30) * 86_400
+      : (sec.sessionDefaultHours || 24) * 3600;
+
+    const token = signAuthToken(
+      {
+        sub: userRecord.id,
+        role: publicUser.role,
+        email: userRecord.email,
+        tokenVersion: userRecord.tokenVersion ?? 1,
+      },
+      maxAgeSec
+    );
+
+    setSessionCookie(req, res, USER_SESSION_COOKIE, token, maxAgeSec);
+
+    if (publicUser.role === 'admin') {
+      await recordAuditLog({
+        actorUserId: userRecord.id,
+        actorEmail: userRecord.email,
+        actorRole: publicUser.adminRole || 'admin',
+        action: 'ADMIN_LOGIN',
+        targetType: 'session',
+        details: { method: 'firebase_auth_verified_session' },
+        ipAddress: getClientIp(req),
+      }).catch(() => {});
+    }
 
     res.json({
-      token: sessionToken,
+      token,
       user: publicUser,
-      message: 'تم تفعيل بريدك الإلكتروني وتسجيل دخولك بنجاح.',
+      message: 'تم تأكيد البريد الإلكتروني وتفعيل الجلسة بنجاح.',
     });
   });
 
-  app.post('/api/auth/resend-verification', authLimiter, async (req, res) => {
-    const email = String(req.body?.email ?? '')
-      .trim()
-      .toLowerCase();
-    if (!email || !email.includes('@')) {
-      res.status(400).json({ error: 'يرجى إدخال بريد إلكتروني صحيح.' });
-      return;
-    }
-
-    const userRecord = isSupabaseConfigured()
-      ? await findUserByEmailFromSupabase(email)
-      : getDb().users.find((u) => u.email.toLowerCase() === email) ?? null;
-
-    if (!userRecord) {
-      res.json({
-        message: 'إذا كان البريد مسجلاً، فقد تم إرسال رمز تحقق جديد.',
-      });
-      return;
-    }
-
-    if (userRecord.emailVerified) {
-      res.status(400).json({ error: 'هذا البريد الإلكتروني مؤكّد مسبقاً.' });
-      return;
-    }
-
-    const rawToken = crypto.randomBytes(16).toString('hex');
-    const hashed = hashToken(rawToken);
-    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
-
-    userRecord.verificationToken = hashed;
-    userRecord.verificationExpiresAt = expiresAt;
-    if (isSupabaseConfigured()) {
-      await updateUserInSupabase(userRecord.id, {
-        verificationToken: hashed,
-        verificationExpiresAt: expiresAt,
-      });
-    } else {
-      saveDb();
-    }
-
-    const verifyUrl = `${getAppBaseUrl(req)}/?action=verify-email&email=${encodeURIComponent(
-      email
-    )}&token=${encodeURIComponent(rawToken)}`;
-    const sent = await sendEmailWithResend({
-      to: email,
-      subject: 'إعادة إرسال رمز تأكيد حسابك — KRYPTON FF',
-      html: `<div style="background:#090D12;color:#F8FAFC;padding:24px;font-family:sans-serif;direction:rtl;"><h2>رمز التأكيد الجديد</h2><p><a href="${verifyUrl}" style="display:inline-block;background:#18B982;color:#06090D;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:bold;">تأكيد الحساب الآن</a></p><p style="font-size:20px;font-weight:bold;color:#18B982;">${rawToken}</p></div>`,
-      text: `رمز التفعيل: ${rawToken}\n${verifyUrl}`,
+  app.post('/api/auth/register', authLimiter, (_req, res) => {
+    res.status(410).json({
+      error:
+        'تم استبدال نظام OTP بنظام Firebase Email Verification. يرجى تحديث الصفحة للتسجيل عبر Firebase.',
     });
+  });
 
-    if (!sent.ok) {
-      res.status(502).json({
-        error: sent.error || 'تعذّر إرسال البريد الإلكتروني.',
-      });
-      return;
-    }
+  app.post('/api/auth/verify-email', authLimiter, (_req, res) => {
+    res.status(410).json({
+      error:
+        'تم إلغاء التحقق عبر الرمز المكوّن من 6 أرقام. استخدم رابط التأكيد المرسل من Firebase Authentication.',
+    });
+  });
 
-    res.json({ message: 'تم إرسال رمز تحقق جديد إلى بريدك الإلكتروني.' });
+  app.post('/api/auth/resend-verification', authLimiter, (_req, res) => {
+    res.status(410).json({
+      error:
+        'تُدار إعادة إرسال رابط التحقق مباشرة عبر Firebase Authentication من نافذة التفعيل.',
+    });
   });
 
   app.post('/api/auth/login', authLimiter, async (req, res) => {
@@ -1379,7 +1393,7 @@ export async function createApp(
       res.status(403).json({
         requiresEmailVerification: true,
         error:
-          'يرجى تأكيد بريدك الإلكتروني قبل تسجيل الدخول. أدخل رمز التحقق المرسل لبريدك.',
+          'يرجى تأكيد بريدك الإلكتروني عبر رابط التفعيل قبل تسجيل الدخول.',
       });
       return;
     }

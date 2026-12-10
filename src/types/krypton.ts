@@ -293,7 +293,7 @@ export interface AuthUser {
   role: 'user' | 'admin';
   adminRole?: AdminRole | null;
   adminPermissions?: AdminPermission[];
-  authProvider: 'local' | 'supabase' | 'google' | 'tiktok';
+  authProvider: 'local' | 'supabase' | 'google' | 'tiktok' | 'firebase';
   createdAt: string;
   lastLoginAt?: string | null;
 }
@@ -334,7 +334,7 @@ export interface AdminUserSummary {
   favoriteUid?: string;
   emailVerified: boolean;
   status: 'active' | 'suspended';
-  authProvider: 'local' | 'supabase' | 'google' | 'tiktok';
+  authProvider: 'local' | 'supabase' | 'google' | 'tiktok' | 'firebase';
   adminRole: AdminRole | null;
   ordersCount: number;
   totalSpentDzd: number;
@@ -453,6 +453,8 @@ export interface PublicAppConfig {
   aiAssistantConfigured: boolean;
   humanVerificationEnabled?: boolean;
   maintenanceMode?: boolean;
+  firebaseAuthEnabled?: boolean;
+  firebaseProjectId?: string | null;
 }
 
 export type KryptonChallengeType =

@@ -465,6 +465,13 @@ export async function requireAuth(
     });
     return;
   }
+  if (!userRecord.emailVerified) {
+    res.status(403).json({
+      requiresEmailVerification: true,
+      error: 'يجب تأكيد بريدك الإلكتروني أولاً للوصول إلى هذا القسم.',
+    });
+    return;
+  }
   req.auth = verified;
   req.userRecord = userRecord;
   const adminAccess = await resolveLiveAdminAccess(userRecord);

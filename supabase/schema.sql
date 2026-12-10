@@ -21,7 +21,7 @@ create table if not exists public.users (
   verification_expires_at timestamptz,
   reset_token_hash text,
   reset_expires_at timestamptz,
-  auth_provider text not null default 'local' check (auth_provider in ('local', 'supabase', 'google', 'tiktok')),
+  auth_provider text not null default 'local' check (auth_provider in ('local', 'supabase', 'google', 'tiktok', 'firebase')),
   terms_accepted_at timestamptz,
   last_login_at timestamptz,
   token_version integer not null default 1,
@@ -35,6 +35,15 @@ alter table public.users add column if not exists terms_accepted_at timestamptz;
 alter table public.users add column if not exists last_login_at timestamptz;
 alter table public.users add column if not exists token_version integer not null default 1;
 alter table public.users add column if not exists password_changed_at timestamptz;
+
+do $$
+begin
+  alter table public.users drop constraint if exists users_auth_provider_check;
+  alter table public.users add constraint users_auth_provider_check
+    check (auth_provider in ('local', 'supabase', 'google', 'tiktok', 'firebase'));
+exception when others then
+  null;
+end $$;
 
 create index if not exists idx_users_email on public.users(email);
 create index if not exists idx_users_created_at on public.users(created_at desc);

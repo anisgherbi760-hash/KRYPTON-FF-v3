@@ -493,6 +493,20 @@ export async function createUserInSupabase(
     error = fallback.error;
   }
 
+  if (error && error.message?.includes('users_auth_provider_check')) {
+    const compatRow = {
+      ...baseRow,
+      auth_provider: 'supabase',
+    };
+    const compat = await client
+      .from('users')
+      .insert(compatRow)
+      .select('*')
+      .single();
+    data = compat.data;
+    error = compat.error;
+  }
+
   if (error) {
     if (error.code === '23505') {
       return {
@@ -522,6 +536,7 @@ export async function updateUserInSupabase(
       | 'phone'
       | 'favoriteUid'
       | 'status'
+      | 'authProvider'
       | 'lastLoginAt'
       | 'tokenVersion'
       | 'passwordChangedAt'
@@ -550,6 +565,8 @@ export async function updateUserInSupabase(
   if (patch.favoriteUid !== undefined)
     rowPatch.favorite_uid = patch.favoriteUid ?? null;
   if (patch.status !== undefined) rowPatch.status = patch.status;
+  if (patch.authProvider !== undefined)
+    rowPatch.auth_provider = patch.authProvider;
   if (patch.lastLoginAt !== undefined)
     rowPatch.last_login_at = patch.lastLoginAt ?? null;
   if (patch.tokenVersion !== undefined)
@@ -558,6 +575,15 @@ export async function updateUserInSupabase(
     rowPatch.password_changed_at = patch.passwordChangedAt ?? null;
 
   let { error } = await client.from('users').update(rowPatch).eq('id', id);
+  if (
+    error &&
+    error.message?.includes('users_auth_provider_check') &&
+    rowPatch.auth_provider === 'firebase'
+  ) {
+    rowPatch.auth_provider = 'supabase';
+    const retry = await client.from('users').update(rowPatch).eq('id', id);
+    error = retry.error;
+  }
   if (
     error &&
     (error.message?.includes('token_version') ||

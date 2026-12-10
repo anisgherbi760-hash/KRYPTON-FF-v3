@@ -1,4 +1,16 @@
 import {
+  applyActionCode,
+  confirmPasswordReset,
+  createUserWithEmailAndPassword,
+  getIdToken,
+  reload,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  updateProfile,
+  verifyPasswordResetCode,
+  type User,
+} from 'firebase/auth';
+import {
   CheckCircle2,
   Eye,
   EyeOff,
@@ -8,12 +20,19 @@ import {
   LogOut,
   MailCheck,
   MessageSquare,
+  RefreshCw,
   ShieldAlert,
   UserCheck,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiUrl, getApiBaseUrl, readJsonSafe } from '../lib/api.ts';
+import {
+  auth,
+  mapFirebaseAuthError,
+  sendFirebaseVerificationEmailWithFallback,
+  syncVerifiedUserToFirestore,
+} from '../lib/firebase.ts';
 import type {
   AuthUser,
   HumanVerificationSettings,
@@ -21,19 +40,97 @@ import type {
   TopUpOrder,
 } from '../types/krypton.ts';
 import { BrandLogo } from './BrandLogo.tsx';
-import {
-  TurnstileWidget,
-  type TurnstilePayload,
-  type CaptchaPayload,
-} from './TurnstileWidget.tsx';
+import { TurnstileWidget, type CaptchaPayload } from './TurnstileWidget.tsx';
 
 export type PublicAuthTab = 'login' | 'register' | 'verify' | 'forgot' | 'account';
 type AuthUiLang = 'ar' | 'en' | 'fr';
 
 export interface AuthDeepLinkPayload {
-  action: 'verify-email' | 'reset-password';
+  action:
+    | 'firebase-verify'
+    | 'firebase-verify-continue'
+    | 'firebase-reset'
+    | 'reset-password';
+  email?: string;
+  token?: string;
+  oobCode?: string;
+}
+
+const RESEND_COOLDOWN_SECONDS = 60;
+const PENDING_PROFILE_STORAGE_KEY = 'krypton_pending_firebase_profile';
+
+interface PendingProfileMeta {
   email: string;
-  token: string;
+  fullName?: string;
+  phone?: string;
+  favoriteUid?: string;
+}
+
+function readPendingProfileMeta(email: string): PendingProfileMeta | null {
+  try {
+    const raw = window.sessionStorage.getItem(PENDING_PROFILE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PendingProfileMeta;
+    if (
+      parsed &&
+      parsed.email &&
+      parsed.email.toLowerCase() === email.trim().toLowerCase()
+    ) {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function writePendingProfileMeta(meta: PendingProfileMeta) {
+  try {
+    window.sessionStorage.setItem(
+      PENDING_PROFILE_STORAGE_KEY,
+      JSON.stringify(meta)
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function clearPendingProfileMeta() {
+  try {
+    window.sessionStorage.removeItem(PENDING_PROFILE_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function getCooldownStorageKey(email: string): string {
+  return `krypton_resend_until_${email.trim().toLowerCase()}`;
+}
+
+function readRemainingCooldownSeconds(email: string): number {
+  if (!email.trim()) return 0;
+  try {
+    const raw = window.sessionStorage.getItem(getCooldownStorageKey(email));
+    if (!raw) return 0;
+    const until = Number(raw);
+    if (!Number.isFinite(until)) return 0;
+    const remaining = Math.ceil((until - Date.now()) / 1000);
+    return remaining > 0 ? Math.min(remaining, RESEND_COOLDOWN_SECONDS) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function persistResendCooldown(email: string, seconds = RESEND_COOLDOWN_SECONDS) {
+  if (!email.trim()) return;
+  try {
+    window.sessionStorage.setItem(
+      getCooldownStorageKey(email),
+      String(Date.now() + seconds * 1000)
+    );
+  } catch {
+    // ignore storage errors
+  }
 }
 
 interface AuthModalProps {
@@ -210,11 +307,17 @@ export function AuthModal({
 
   // Verify Email fields
   const [verifyEmailAddr, setVerifyEmailAddr] = useState('');
-  const [verifyCode, setVerifyCode] = useState('');
+  const [checkingVerification, setCheckingVerification] = useState(false);
+  const [resendingVerification, setResendingVerification] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const [emailVerifiedStandalone, setEmailVerifiedStandalone] = useState(false);
 
   // Forgot / Reset Password fields
   const [forgotEmail, setForgotEmail] = useState('');
   const [resetCode, setResetCode] = useState('');
+  const [firebaseResetOobCode, setFirebaseResetOobCode] = useState<string | null>(
+    null
+  );
   const [resetNewPass, setResetNewPass] = useState('');
   const [resetConfirmPass, setResetConfirmPass] = useState('');
   const [showResetPass, setShowResetPass] = useState(false);
@@ -226,6 +329,8 @@ export function AuthModal({
 
   const wasOpenRef = useRef(false);
   const consumedDeepLinkRef = useRef<string | null>(null);
+  const resendLockRef = useRef(false);
+  const checkLockRef = useRef(false);
 
   const c = COPY[lang];
   const isRtl = lang === 'ar';
@@ -256,57 +361,249 @@ export function AuthModal({
     setCaptchaRefresh((n) => n + 1);
   }, [tab]);
 
-  const submitVerifyEmailCode = useCallback(
-    async (emailVal: string, tokenVal: string) => {
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = window.setInterval(() => {
+      setResendCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [resendCooldown]);
+
+  useEffect(() => {
+    if (!open) return;
+    const targetEmail =
+      verifyEmailAddr.trim() || auth.currentUser?.email || '';
+    if (targetEmail) {
+      const rem = readRemainingCooldownSeconds(targetEmail);
+      if (rem > 0) setResendCooldown(rem);
+    }
+  }, [open, tab, verifyEmailAddr]);
+
+  const completeVerifiedFirebaseSession = useCallback(
+    async (
+      firebaseUser: User,
+      options?: {
+        rememberMe?: boolean;
+        fullName?: string;
+        phone?: string;
+        favoriteUid?: string;
+        successNotice?: string;
+      }
+    ): Promise<boolean> => {
+      if (!firebaseUser.emailVerified) {
+        return false;
+      }
+      const idToken = await getIdToken(firebaseUser, true);
+      const pendingMeta = firebaseUser.email
+        ? readPendingProfileMeta(firebaseUser.email)
+        : null;
+      const resolvedName =
+        options?.fullName?.trim() ||
+        pendingMeta?.fullName?.trim() ||
+        firebaseUser.displayName?.trim() ||
+        undefined;
+      const resolvedPhone =
+        options?.phone?.trim() || pendingMeta?.phone?.trim() || undefined;
+      const resolvedUid =
+        options?.favoriteUid?.trim() ||
+        pendingMeta?.favoriteUid?.trim() ||
+        undefined;
+
+      const sessionRes = await fetch(apiUrl('/api/auth/firebase/session'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          idToken,
+          fullName: resolvedName,
+          phone: resolvedPhone,
+          favoriteUid: resolvedUid,
+          rememberMe: options?.rememberMe,
+          acceptTerms: true,
+        }),
+      });
+      const parsed = await readJsonSafe<{
+        token?: string;
+        user?: AuthUser;
+        requiresEmailVerification?: boolean;
+        message?: string;
+        error?: string;
+      }>(sessionRes);
+
+      if (!parsed.ok || !parsed.data?.user) {
+        if (parsed.data?.requiresEmailVerification) {
+          setTab('verify');
+        }
+        setError(
+          parsed.error ||
+            (lang === 'ar'
+              ? 'تعذّر تفعيل الجلسة بعد التحقق.'
+              : lang === 'fr'
+              ? 'Impossible d’activer la session vérifiée.'
+              : 'Could not activate verified session.')
+        );
+        return false;
+      }
+
+      if (firebaseUser.email) {
+        void syncVerifiedUserToFirestore({
+          uid: firebaseUser.uid,
+          displayName:
+            resolvedName ||
+            parsed.data.user.fullName ||
+            firebaseUser.email.split('@')[0] ||
+            'KRYPTON Player',
+          email: firebaseUser.email,
+          phone: resolvedPhone,
+          favoriteUid: resolvedUid,
+        }).catch(() => {});
+      }
+
+      clearPendingProfileMeta();
+      setEmailVerifiedStandalone(false);
+      onAuthSuccess(parsed.data.user, parsed.data.token ?? null);
+      setTab('account');
+      setNotice(
+        options?.successNotice ||
+          (lang === 'ar'
+            ? 'تم تأكيد البريد الإلكتروني وتسجيل الدخول بنجاح.'
+            : lang === 'fr'
+            ? 'E-mail vérifié et connexion réussie.'
+            : 'Email verified and signed in successfully.')
+      );
+      return true;
+    },
+    [lang, onAuthSuccess]
+  );
+
+  const handleCheckVerification = useCallback(
+    async (silentIfMissing = false) => {
+      if (checkLockRef.current) return;
+      checkLockRef.current = true;
       setError(null);
-      setNotice(null);
-      setLoading(true);
+      if (!silentIfMissing) setNotice(null);
+      setCheckingVerification(true);
       try {
-        const res = await fetch(apiUrl('/api/auth/verify-email'), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'include',
-          body: JSON.stringify({
-            email: emailVal.trim(),
-            token: tokenVal.trim(),
-          }),
-        });
-        const parsed = await readJsonSafe<{
-          token?: string;
-          user?: AuthUser;
-          message?: string;
-          error?: string;
-        }>(res);
-        if (!parsed.ok || !parsed.data?.user) {
-          setError(parsed.error || 'رمز التحقق غير صالح.');
+        const user = auth.currentUser;
+        if (!user) {
+          if (!silentIfMissing) {
+            setError(
+              lang === 'ar'
+                ? 'للمتابعة بعد الضغط على رابط التفعيل في بريدك، يرجى تسجيل الدخول ببريدك الإلكتروني وكلمة المرور.'
+                : lang === 'fr'
+                ? 'Après avoir cliqué sur le lien de vérification, connectez-vous avec votre e-mail et mot de passe.'
+                : 'After clicking the verification link in your inbox, sign in with your email and password.'
+            );
+          }
           return;
         }
-        onAuthSuccess(parsed.data.user, parsed.data.token ?? null);
-        setTab('account');
-        setNotice(parsed.data.message || 'تم تأكيد البريد الإلكتروني بنجاح.');
-      } catch {
-        setError('تعذّر التحقق من البريد الإلكتروني.');
+
+        await reload(user);
+
+        if (!user.emailVerified) {
+          setError(
+            lang === 'ar'
+              ? 'لم يتم تأكيد البريد الإلكتروني بعد. افتح رسالة Firebase في بريدك (أو مجلد Spam) واضغط على رابط التفعيل أولاً ثم اضغط Check Verification.'
+              : lang === 'fr'
+              ? "Votre e-mail n'est pas encore vérifié. Ouvrez le lien reçu par e-mail puis cliquez sur Check Verification."
+              : 'Email is not verified yet. Open the Firebase verification link in your inbox (check Spam too), then click Check Verification.'
+          );
+          return;
+        }
+
+        await completeVerifiedFirebaseSession(user, {
+          rememberMe,
+        });
+      } catch (err) {
+        setError(mapFirebaseAuthError(err, lang));
       } finally {
-        setLoading(false);
+        setCheckingVerification(false);
+        checkLockRef.current = false;
       }
     },
-    [onAuthSuccess]
+    [completeVerifiedFirebaseSession, lang, rememberMe]
   );
 
   useEffect(() => {
     if (!open || !deepLink) return;
-    const key = `${deepLink.action}:${deepLink.email}:${deepLink.token}`;
+    const key = `${deepLink.action}:${deepLink.email || ''}:${deepLink.oobCode || deepLink.token || ''}`;
     if (consumedDeepLinkRef.current === key) return;
     consumedDeepLinkRef.current = key;
 
-    if (deepLink.action === 'verify-email') {
-      setVerifyEmailAddr(deepLink.email);
-      setVerifyCode(deepLink.token);
+    if (deepLink.action === 'firebase-verify' && deepLink.oobCode) {
       setTab('verify');
-      void submitVerifyEmailCode(deepLink.email, deepLink.token);
+      setError(null);
+      setNotice(null);
+      setCheckingVerification(true);
+      void (async () => {
+        try {
+          await applyActionCode(auth, deepLink.oobCode!);
+          if (auth.currentUser) {
+            await reload(auth.currentUser);
+            if (auth.currentUser.emailVerified) {
+              await completeVerifiedFirebaseSession(auth.currentUser, {
+                rememberMe,
+              });
+              return;
+            }
+          }
+          setEmailVerifiedStandalone(true);
+          setNotice(
+            lang === 'ar'
+              ? 'تم تأكيد بريدك الإلكتروني بنجاح! يمكنك الآن تسجيل الدخول إلى حسابك في KRYPTON FF.'
+              : lang === 'fr'
+              ? 'Votre adresse e-mail est vérifiée ! Vous pouvez maintenant vous connecter.'
+              : 'Your email address has been verified! You can now sign in to KRYPTON FF.'
+          );
+        } catch (err) {
+          setError(mapFirebaseAuthError(err, lang));
+        } finally {
+          setCheckingVerification(false);
+        }
+      })();
+    } else if (deepLink.action === 'firebase-verify-continue') {
+      setTab('verify');
+      if (deepLink.email) setVerifyEmailAddr(deepLink.email);
+      setEmailVerifiedStandalone(true);
+      if (auth.currentUser) {
+        void handleCheckVerification(true);
+      } else {
+        setNotice(
+          lang === 'ar'
+            ? 'إذا قمت بتأكيد بريدك عبر الرابط، يمكنك تسجيل الدخول الآن أو الضغط على Check Verification.'
+            : lang === 'fr'
+            ? 'Si vous avez confirmé votre e-mail via le lien, connectez-vous maintenant.'
+            : 'If you completed email verification via the link, sign in now or click Check Verification.'
+        );
+      }
+    } else if (deepLink.action === 'firebase-reset' && deepLink.oobCode) {
+      setFirebaseResetOobCode(deepLink.oobCode);
+      setResetCode('');
+      setResetNewPass('');
+      setResetConfirmPass('');
+      setResetStage('confirm');
+      setTab('forgot');
+      setError(null);
+      void verifyPasswordResetCode(auth, deepLink.oobCode)
+        .then((verifiedEmail) => {
+          if (verifiedEmail) setForgotEmail(verifiedEmail);
+          setNotice(
+            lang === 'ar'
+              ? 'تم التحقق من رابط استعادة كلمة المرور. أدخل كلمة المرور الجديدة الآن.'
+              : lang === 'fr'
+              ? 'Lien de réinitialisation vérifié. Saisissez votre nouveau mot de passe.'
+              : 'Reset link verified. Enter your new password below.'
+          );
+        })
+        .catch((err) => {
+          setFirebaseResetOobCode(null);
+          setResetStage('request');
+          setError(mapFirebaseAuthError(err, lang));
+        });
     } else if (deepLink.action === 'reset-password') {
-      setForgotEmail(deepLink.email);
-      setResetCode(deepLink.token);
+      setFirebaseResetOobCode(null);
+      setForgotEmail(deepLink.email || '');
+      setResetCode(deepLink.token || '');
       setResetNewPass('');
       setResetConfirmPass('');
       setResetStage('confirm');
@@ -321,7 +618,15 @@ export function AuthModal({
       );
     }
     onDeepLinkConsumed?.();
-  }, [open, deepLink, onDeepLinkConsumed, submitVerifyEmailCode, lang]);
+  }, [
+    open,
+    deepLink,
+    onDeepLinkConsumed,
+    completeVerifiedFirebaseSession,
+    handleCheckVerification,
+    lang,
+    rememberMe,
+  ]);
 
   useEffect(() => {
     const handleOAuthMessage = async (event: MessageEvent) => {
@@ -431,49 +736,117 @@ export function AuthModal({
     if (loading) return;
     setError(null);
     setNotice(null);
-    if (requireLoginCaptcha && !(captcha.turnstileToken || captcha.challengeProof)) {
+    if (
+      requireLoginCaptcha &&
+      !(captcha.turnstileToken || captcha.challengeProof)
+    ) {
       setError(c.completeVerification);
       return;
     }
+
+    const emailTrimmed = loginEmail.trim().toLowerCase();
     setLoading(true);
     try {
-      const res = await fetch(apiUrl('/api/auth/login'), {
+      const precheckRes = await fetch(apiUrl('/api/auth/firebase/precheck'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
         body: JSON.stringify({
-          email: loginEmail.trim(),
-          password: loginPassword,
-          rememberMe,
+          action: 'login',
+          email: emailTrimmed,
           lang,
           ...(requireLoginCaptcha ? captcha : {}),
         }),
       });
-      const parsed = await readJsonSafe<{
-        token?: string;
-        user?: AuthUser;
-        requiresEmailVerification?: boolean;
-        error?: string;
-      }>(res);
-      if (!parsed.ok || !parsed.data?.user) {
+      const precheckParsed = await readJsonSafe<{ ok?: boolean; error?: string }>(
+        precheckRes
+      );
+      if (!precheckRes.ok || !precheckParsed.ok) {
         setCaptcha({});
         setCaptchaRefresh((n) => n + 1);
-        if (parsed.data?.requiresEmailVerification) {
-          setVerifyEmailAddr(loginEmail.trim());
-          setTab('verify');
-        }
-        setError(parsed.error || 'تعذّر تسجيل الدخول.');
+        setError(precheckParsed.error || 'تعذّر التحقق الأمني قبل تسجيل الدخول.');
         return;
       }
-      onAuthSuccess(parsed.data.user, parsed.data.token ?? null);
-      setTab('account');
-      setNotice(
-        lang === 'ar'
-          ? 'تم تسجيل الدخول بنجاح.'
-          : lang === 'fr'
-          ? 'Connecté avec succès.'
-          : 'Signed in successfully.'
-      );
+
+      try {
+        const cred = await signInWithEmailAndPassword(
+          auth,
+          emailTrimmed,
+          loginPassword
+        );
+        await reload(cred.user);
+
+        if (!cred.user.emailVerified) {
+          setVerifyEmailAddr(emailTrimmed);
+          setEmailVerifiedStandalone(false);
+          setTab('verify');
+          setError(
+            lang === 'ar'
+              ? 'حسابك غير مفعّل بعد. يرجى فتح رابط تأكيد البريد الإلكتروني المرسل إليك ثم الضغط على Check Verification.'
+              : lang === 'fr'
+              ? "Votre compte n'est pas encore vérifié. Ouvrez le lien reçu par e-mail puis cliquez sur Check Verification."
+              : 'Your email is not verified yet. Please click the verification link in your inbox, then click Check Verification.'
+          );
+          return;
+        }
+
+        await completeVerifiedFirebaseSession(cred.user, {
+          rememberMe,
+        });
+        return;
+      } catch (firebaseErr) {
+        const errCode = (firebaseErr as { code?: string })?.code || '';
+        const shouldTryLegacyFallback =
+          errCode === 'auth/user-not-found' ||
+          errCode === 'auth/invalid-credential';
+
+        if (!shouldTryLegacyFallback) {
+          setCaptcha({});
+          setCaptchaRefresh((n) => n + 1);
+          setError(mapFirebaseAuthError(firebaseErr, lang));
+          return;
+        }
+
+        // Legacy fallback ONLY for pre-existing verified accounts created before Firebase migration
+        const legacyRes = await fetch(apiUrl('/api/auth/login'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({
+            email: emailTrimmed,
+            password: loginPassword,
+            rememberMe,
+            lang,
+            ...(requireLoginCaptcha ? captcha : {}),
+          }),
+        });
+        const legacyParsed = await readJsonSafe<{
+          token?: string;
+          user?: AuthUser;
+          requiresEmailVerification?: boolean;
+          error?: string;
+        }>(legacyRes);
+        if (!legacyParsed.ok || !legacyParsed.data?.user) {
+          setCaptcha({});
+          setCaptchaRefresh((n) => n + 1);
+          if (legacyParsed.data?.requiresEmailVerification) {
+            setVerifyEmailAddr(emailTrimmed);
+            setTab('verify');
+          }
+          setError(legacyParsed.error || mapFirebaseAuthError(firebaseErr, lang));
+          return;
+        }
+
+        onAuthSuccess(legacyParsed.data.user, legacyParsed.data.token ?? null);
+        setTab('account');
+        setNotice(
+          lang === 'ar'
+            ? 'تم تسجيل الدخول بنجاح.'
+            : lang === 'fr'
+            ? 'Connecté avec succès.'
+            : 'Signed in successfully.'
+        );
+      }
     } catch {
       setError('تعذّر الاتصال بخادم المصادقة.');
     } finally {
@@ -495,85 +868,143 @@ export function AuthModal({
       setError(c.termsRequired);
       return;
     }
-    if (requireRegisterCaptcha && !(captcha.turnstileToken || captcha.challengeProof)) {
+    if (
+      requireRegisterCaptcha &&
+      !(captcha.turnstileToken || captcha.challengeProof)
+    ) {
       setError(c.completeVerification);
       return;
     }
 
+    const emailTrimmed = regEmail.trim().toLowerCase();
+    const fullNameTrimmed = regFullName.trim();
+
     setLoading(true);
     try {
-      const res = await fetch(apiUrl('/api/auth/register'), {
+      const precheckRes = await fetch(apiUrl('/api/auth/firebase/precheck'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
         body: JSON.stringify({
-          fullName: regFullName.trim(),
-          email: regEmail.trim(),
-          phone: regPhone.trim() || undefined,
-          favoriteUid: regUid.trim() || undefined,
-          password: regPassword,
-          confirmPassword: regConfirmPassword,
+          action: 'register',
+          email: emailTrimmed,
+          fullName: fullNameTrimmed,
           acceptTerms: true,
           lang,
           ...(requireRegisterCaptcha ? captcha : {}),
         }),
       });
-      const parsed = await readJsonSafe<{
-        requiresEmailVerification?: boolean;
-        message?: string;
-        error?: string;
-      }>(res);
-      if (!parsed.ok) {
+      const precheckParsed = await readJsonSafe<{ ok?: boolean; error?: string }>(
+        precheckRes
+      );
+      if (!precheckRes.ok || !precheckParsed.ok) {
         setCaptcha({});
         setCaptchaRefresh((n) => n + 1);
-        setError(parsed.error || 'تعذّر إنشاء الحساب.');
+        setError(precheckParsed.error || 'تعذّر إنشاء الحساب.');
         return;
       }
-      setVerifyEmailAddr(regEmail.trim());
+
+      const cred = await createUserWithEmailAndPassword(
+        auth,
+        emailTrimmed,
+        regPassword
+      );
+      if (fullNameTrimmed) {
+        await updateProfile(cred.user, {
+          displayName: fullNameTrimmed,
+        }).catch(() => {});
+      }
+
+      writePendingProfileMeta({
+        email: emailTrimmed,
+        fullName: fullNameTrimmed,
+        phone: regPhone.trim() || undefined,
+        favoriteUid: regUid.trim() || undefined,
+      });
+
+      await sendFirebaseVerificationEmailWithFallback(cred.user);
+      persistResendCooldown(emailTrimmed, RESEND_COOLDOWN_SECONDS);
+      setResendCooldown(RESEND_COOLDOWN_SECONDS);
+      setVerifyEmailAddr(emailTrimmed);
+      setEmailVerifiedStandalone(false);
       setTab('verify');
       setNotice(
-        parsed.data?.message ||
-          'تم إنشاء الحساب وإرسال رمز التحقق إلى بريدك الإلكتروني.'
+        lang === 'ar'
+          ? 'تم إنشاء حسابك وإرسال رابط تأكيد البريد الإلكتروني عبر Firebase Authentication. افتح بريدك واضغط على الرابط ثم اضغط Check Verification.'
+          : lang === 'fr'
+          ? 'Compte créé ! Un lien de vérification Firebase a été envoyé à votre e-mail. Cliquez dessus puis sur Check Verification.'
+          : 'Account created! A Firebase verification link has been sent to your email. Click the link, then click Check Verification.'
       );
-    } catch {
-      setError('تعذّر الاتصال بخادم التسجيل.');
+    } catch (err) {
+      setCaptcha({});
+      setCaptchaRefresh((n) => n + 1);
+      setError(mapFirebaseAuthError(err, lang));
     } finally {
       setLoading(false);
     }
-  };
-
-  const handleVerifyEmail = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (loading) return;
-    await submitVerifyEmailCode(verifyEmailAddr, verifyCode);
   };
 
   const handleResendVerification = async () => {
-    if (loading) return;
-    if (!verifyEmailAddr.trim()) {
-      setError('أدخل بريدك الإلكتروني أولاً.');
+    if (resendLockRef.current || resendingVerification || resendCooldown > 0) {
       return;
     }
+
+    const user = auth.currentUser;
+    const targetEmail = (
+      verifyEmailAddr.trim() ||
+      user?.email ||
+      ''
+    ).toLowerCase();
+
+    if (!targetEmail) {
+      setError(
+        lang === 'ar'
+          ? 'أدخل بريدك الإلكتروني أو سجّل الدخول أولاً لإعادة إرسال رابط التفعيل.'
+          : lang === 'fr'
+          ? 'Connectez-vous ou saisissez votre e-mail pour renvoyer le lien.'
+          : 'Sign in or enter your email first to resend the verification link.'
+      );
+      return;
+    }
+
+    if (!user || (user.email && user.email.toLowerCase() !== targetEmail)) {
+      setError(
+        lang === 'ar'
+          ? 'لأسباب أمنية في Firebase، يرجى إدخال بريدك وكلمة المرور في تبويب تسجيل الدخول أولاً ليتمكن النظام من إعادة إرسال رابط التحقق.'
+          : lang === 'fr'
+          ? 'Pour renvoyer le lien Firebase, veuillez d’abord vous identifier dans Connexion.'
+          : 'To resend your Firebase verification email securely, sign in first from the Sign In tab.'
+      );
+      return;
+    }
+
+    resendLockRef.current = true;
+    setResendingVerification(true);
     setError(null);
     setNotice(null);
-    setLoading(true);
+
     try {
-      const res = await fetch(apiUrl('/api/auth/resend-verification'), {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: verifyEmailAddr.trim() }),
-      });
-      const parsed = await readJsonSafe<{ message?: string; error?: string }>(res);
-      if (!parsed.ok) {
-        setError(parsed.error || 'تعذّر إعادة إرسال الرمز.');
+      await reload(user);
+      if (user.emailVerified) {
+        await completeVerifiedFirebaseSession(user, { rememberMe });
         return;
       }
-      setNotice(parsed.data?.message || 'تم إرسال رمز تحقق جديد.');
-    } catch {
-      setError('تعذّر إعادة إرسال البريد الإلكتروني.');
+
+      await sendFirebaseVerificationEmailWithFallback(user);
+      persistResendCooldown(targetEmail, RESEND_COOLDOWN_SECONDS);
+      setResendCooldown(RESEND_COOLDOWN_SECONDS);
+      setNotice(
+        lang === 'ar'
+          ? 'تم إرسال رابط تأكيد جديد إلى بريدك الإلكتروني بنجاح. يرجى فحص البريد الوارد والرسائل غير المرغوب فيها (Spam).'
+          : lang === 'fr'
+          ? 'Un nouveau lien de vérification a été envoyé à votre adresse e-mail.'
+          : 'A new verification email link has been sent to your inbox.'
+      );
+    } catch (err) {
+      setError(mapFirebaseAuthError(err, lang));
     } finally {
-      setLoading(false);
+      setResendingVerification(false);
+      resendLockRef.current = false;
     }
   };
 
@@ -582,36 +1013,52 @@ export function AuthModal({
     if (loading) return;
     setError(null);
     setNotice(null);
-    if (requireForgotCaptcha && !(captcha.turnstileToken || captcha.challengeProof)) {
+    if (
+      requireForgotCaptcha &&
+      !(captcha.turnstileToken || captcha.challengeProof)
+    ) {
       setError(c.completeVerification);
       return;
     }
+
+    const emailTrimmed = forgotEmail.trim().toLowerCase();
     setLoading(true);
     try {
-      const res = await fetch(apiUrl('/api/auth/forgot-password'), {
+      const precheckRes = await fetch(apiUrl('/api/auth/firebase/precheck'), {
         method: 'POST',
-        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify({
-          email: forgotEmail.trim(),
+          action: 'forgot_password',
+          email: emailTrimmed,
           lang,
           ...(requireForgotCaptcha ? captcha : {}),
         }),
       });
-      const parsed = await readJsonSafe<{ message?: string; error?: string }>(res);
-      if (!parsed.ok) {
+      const precheckParsed = await readJsonSafe<{ ok?: boolean; error?: string }>(
+        precheckRes
+      );
+      if (!precheckRes.ok || !precheckParsed.ok) {
         setCaptcha({});
         setCaptchaRefresh((n) => n + 1);
-        setError(parsed.error || 'تعذّر إرسال رمز استعادة كلمة المرور.');
+        setError(
+          precheckParsed.error || 'فشل التحقق الأمني. يرجى المحاولة مجدداً.'
+        );
         return;
       }
+
+      await sendPasswordResetEmail(auth, emailTrimmed);
       setNotice(
-        parsed.data?.message ||
-          'إذا كان البريد مسجلاً لدينا، فقد تم إرسال رمز الاستعادة.'
+        lang === 'ar'
+          ? 'تم إرسال رابط إعادة تعيين كلمة المرور إلى بريدك الإلكتروني عبر Firebase. افتح الرابط لتعيين كلمة مرور جديدة.'
+          : lang === 'fr'
+          ? 'Un lien de réinitialisation du mot de passe a été envoyé par Firebase à votre adresse e-mail.'
+          : 'A Firebase password reset link has been sent to your email address.'
       );
-      setResetStage('confirm');
-    } catch {
-      setError('تعذّر إرسال طلب الاستعادة.');
+    } catch (err) {
+      setCaptcha({});
+      setCaptchaRefresh((n) => n + 1);
+      setError(mapFirebaseAuthError(err, lang));
     } finally {
       setLoading(false);
     }
@@ -628,6 +1075,23 @@ export function AuthModal({
     }
     setLoading(true);
     try {
+      if (firebaseResetOobCode) {
+        await confirmPasswordReset(auth, firebaseResetOobCode, resetNewPass);
+        setFirebaseResetOobCode(null);
+        setResetNewPass('');
+        setResetConfirmPass('');
+        setResetStage('request');
+        setTab('login');
+        setNotice(
+          lang === 'ar'
+            ? 'تم تحديث كلمة المرور بنجاح. يمكنك تسجيل الدخول الآن.'
+            : lang === 'fr'
+            ? 'Mot de passe mis à jour avec succès.'
+            : 'Password updated successfully. You can now sign in.'
+        );
+        return;
+      }
+
       const res = await fetch(apiUrl('/api/auth/reset-password'), {
         method: 'POST',
         credentials: 'include',
@@ -650,8 +1114,8 @@ export function AuthModal({
       setResetCode('');
       setTab('login');
       setResetStage('request');
-    } catch {
-      setError('تعذّر إتمام العملية.');
+    } catch (err) {
+      setError(mapFirebaseAuthError(err, lang));
     } finally {
       setLoading(false);
     }
@@ -830,6 +1294,8 @@ export function AuthModal({
                     type="button"
                     onClick={() => {
                       setTab('forgot');
+                      setResetStage('request');
+                      setFirebaseResetOobCode(null);
                       setForgotEmail(loginEmail);
                       setError(null);
                       setNotice(null);
@@ -1082,58 +1548,129 @@ export function AuthModal({
             </div>
           )}
 
-          {/* VERIFY EMAIL TAB */}
+          {/* VERIFY EMAIL TAB (FIREBASE EMAIL LINK VERIFICATION) */}
           {tab === 'verify' && !currentUser && (
-            <form onSubmit={handleVerifyEmail} className="space-y-4">
-              <div className="rounded-xl border border-[#22D3EE]/30 bg-[#111820] p-4 text-xs text-[#94A3B8] flex items-start gap-2.5">
-                <MailCheck className="h-4 w-4 text-[#22D3EE] shrink-0 mt-0.5" />
-                <span>
-                  أدخل رمز التحقق المرسل إلى بريدك الإلكتروني لتفعيل حسابك وتسجيل الدخول.
-                </span>
+            <div className="space-y-4">
+              <div className="rounded-xl border border-[#22D3EE]/30 bg-[#111820] p-4 space-y-2 text-xs text-[#CBD5E1]">
+                <div className="flex items-start gap-2.5">
+                  <MailCheck className="h-5 w-5 text-[#22D3EE] shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <p className="font-semibold text-[#F8FAFC]">
+                      {lang === 'ar'
+                        ? 'افتح بريدك الإلكتروني لتأكيد حسابك'
+                        : lang === 'fr'
+                        ? 'Ouvrez votre boîte mail pour vérifier votre compte'
+                        : 'Open your email inbox to verify your account'}
+                    </p>
+                    <p className="text-[#94A3B8] leading-relaxed">
+                      {lang === 'ar'
+                        ? 'تم إرسال رابط تأكيد رسمي عبر Firebase Authentication. افتح الرسالة واضغط على رابط التفعيل، ثم عد إلى هنا واضغط على زر Check Verification للدخول.'
+                        : lang === 'fr'
+                        ? 'Un lien de confirmation Firebase a été envoyé. Cliquez sur le lien dans votre e-mail puis appuyez sur Check Verification.'
+                        : 'A Firebase verification link has been sent. Open your email, click the confirmation link, then return here and press Check Verification.'}
+                    </p>
+                    <p className="text-[11px] text-[#94A3B8]/80">
+                      {lang === 'ar'
+                        ? 'ملاحظة: إذا لم تجد الرسالة في البريد الوارد، تحقّق من مجلد الرسائل غير المرغوب فيها (Spam / Junk).'
+                        : lang === 'fr'
+                        ? 'Astuce : vérifiez aussi votre dossier Spam / Courrier indésirable.'
+                        : 'Tip: If you do not see it in your inbox, check your Spam / Junk folder.'}
+                    </p>
+                  </div>
+                </div>
               </div>
+
               <div>
                 <label className="block text-xs text-[#94A3B8] mb-1">
                   {c.email}
                 </label>
                 <input
                   type="email"
-                  required
-                  value={verifyEmailAddr}
+                  value={verifyEmailAddr || auth.currentUser?.email || ''}
                   onChange={(e) => setVerifyEmailAddr(e.target.value)}
-                  className="w-full rounded-xl border border-white/15 bg-[#06090D] px-3.5 py-2.5 text-sm text-[#F8FAFC]"
+                  placeholder="player@example.com"
+                  className="w-full rounded-xl border border-white/15 bg-[#06090D] px-3.5 py-2.5 text-sm font-mono-tabular text-[#F8FAFC] focus:border-[#18B982] focus:outline-none"
                 />
               </div>
-              <div>
-                <label className="block text-xs text-[#94A3B8] mb-1">
-                  Verification Token
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={verifyCode}
-                  onChange={(e) => setVerifyCode(e.target.value)}
-                  placeholder="أدخل رمز التفعيل من بريدك"
-                  className="w-full rounded-xl border border-white/15 bg-[#06090D] px-3.5 py-2.5 text-sm font-mono-tabular text-[#F8FAFC]"
-                />
-              </div>
+
               <div className="flex flex-col sm:flex-row gap-2.5">
                 <button
-                  type="submit"
-                  disabled={loading}
-                  className="flex-1 rounded-xl bg-[#18B982] py-2.5 text-sm font-bold text-[#06090D] hover:bg-[#1fd195] cursor-pointer"
+                  type="button"
+                  disabled={checkingVerification || resendingVerification}
+                  onClick={() => void handleCheckVerification(false)}
+                  className="flex-1 rounded-xl bg-[#18B982] py-2.5 px-4 text-sm font-bold text-[#06090D] hover:bg-[#1fd195] disabled:opacity-60 flex items-center justify-center gap-2 cursor-pointer"
                 >
-                  {loading ? '...' : c.verifyEmail}
+                  {checkingVerification ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <RefreshCw className="h-4 w-4" />
+                  )}
+                  <span>
+                    {lang === 'ar'
+                      ? 'Check Verification · تحقّق من التفعيل'
+                      : 'Check Verification'}
+                  </span>
                 </button>
+
                 <button
                   type="button"
-                  disabled={loading}
+                  disabled={
+                    resendingVerification ||
+                    checkingVerification ||
+                    resendCooldown > 0
+                  }
                   onClick={() => void handleResendVerification()}
-                  className="rounded-xl border border-white/15 px-4 py-2.5 text-xs font-semibold text-[#F8FAFC] hover:border-[#22D3EE] cursor-pointer"
+                  className="rounded-xl border border-[#22D3EE]/40 bg-[#111820] px-4 py-2.5 text-xs font-semibold text-[#F8FAFC] hover:border-[#22D3EE] disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 cursor-pointer"
                 >
-                  إعادة إرسال الرمز
+                  {resendingVerification && (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  )}
+                  <span>
+                    {resendCooldown > 0
+                      ? lang === 'ar'
+                        ? `Resend Verification Email (${resendCooldown}ث)`
+                        : `Resend Verification Email (${resendCooldown}s)`
+                      : lang === 'ar'
+                      ? 'Resend Verification Email · إعادة إرسال'
+                      : 'Resend Verification Email'}
+                  </span>
                 </button>
               </div>
-            </form>
+
+              {emailVerifiedStandalone && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLoginEmail(verifyEmailAddr || auth.currentUser?.email || '');
+                    setTab('login');
+                  }}
+                  className="w-full rounded-xl border border-[#18B982]/40 bg-[#18B982]/10 py-2.5 text-xs font-bold text-[#18B982] hover:bg-[#18B982]/20 cursor-pointer"
+                >
+                  {lang === 'ar'
+                    ? 'الانتقال إلى تسجيل الدخول'
+                    : lang === 'fr'
+                    ? 'Aller à la connexion'
+                    : 'Proceed to Sign In'}
+                </button>
+              )}
+
+              <div className="pt-2 border-t border-white/10 text-center text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError(null);
+                    setTab('login');
+                  }}
+                  className="text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
+                >
+                  {lang === 'ar'
+                    ? 'العودة إلى تسجيل الدخول'
+                    : lang === 'fr'
+                    ? 'Retour à la connexion'
+                    : 'Back to Sign In'}
+                </button>
+              </div>
+            </div>
           )}
 
           {/* FORGOT / RESET PASSWORD TAB */}
@@ -1144,7 +1681,11 @@ export function AuthModal({
                   <div className="rounded-xl border border-white/10 bg-[#111820] p-4 text-xs text-[#94A3B8] flex items-start gap-2.5">
                     <KeyRound className="h-4 w-4 text-[#22D3EE] shrink-0 mt-0.5" />
                     <span>
-                      أدخل بريدك الإلكتروني لإرسال رمز استعادة كلمة المرور.
+                      {lang === 'ar'
+                        ? 'أدخل بريدك الإلكتروني لإرسال رابط استعادة كلمة المرور عبر Firebase.'
+                        : lang === 'fr'
+                        ? 'Entrez votre e-mail pour recevoir un lien de réinitialisation Firebase.'
+                        : 'Enter your email to receive a Firebase password reset link.'}
                     </span>
                   </div>
                   <div>
@@ -1173,14 +1714,13 @@ export function AuthModal({
                     disabled={loading}
                     className="w-full rounded-xl bg-[#22D3EE] py-2.5 text-sm font-bold text-[#06090D] cursor-pointer"
                   >
-                    {loading ? '...' : 'إرسال رمز الاستعادة'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setResetStage('confirm')}
-                    className="w-full text-xs text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
-                  >
-                    لدي رمز الاستعادة بالفعل
+                    {loading
+                      ? '...'
+                      : lang === 'ar'
+                      ? 'إرسال رابط الاستعادة'
+                      : lang === 'fr'
+                      ? 'Envoyer le lien de réinitialisation'
+                      : 'Send Reset Link'}
                   </button>
                 </form>
               ) : (
@@ -1192,23 +1732,26 @@ export function AuthModal({
                     <input
                       type="email"
                       required
+                      readOnly={Boolean(firebaseResetOobCode)}
                       value={forgotEmail}
                       onChange={(e) => setForgotEmail(e.target.value)}
                       className="w-full rounded-xl border border-white/15 bg-[#06090D] px-3.5 py-2.5 text-sm text-[#F8FAFC]"
                     />
                   </div>
-                  <div>
-                    <label className="block text-xs text-[#94A3B8] mb-1">
-                      رمز الاستعادة
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={resetCode}
-                      onChange={(e) => setResetCode(e.target.value)}
-                      className="w-full rounded-xl border border-white/15 bg-[#06090D] px-3.5 py-2.5 text-sm font-mono-tabular text-[#F8FAFC]"
-                    />
-                  </div>
+                  {!firebaseResetOobCode && (
+                    <div>
+                      <label className="block text-xs text-[#94A3B8] mb-1">
+                        رمز الاستعادة
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={resetCode}
+                        onChange={(e) => setResetCode(e.target.value)}
+                        className="w-full rounded-xl border border-white/15 bg-[#06090D] px-3.5 py-2.5 text-sm font-mono-tabular text-[#F8FAFC]"
+                      />
+                    </div>
+                  )}
                   <div>
                     <label className="block text-xs text-[#94A3B8] mb-1">
                       كلمة المرور الجديدة (8+ أحرف)

@@ -51,7 +51,7 @@ export interface StoredUserRecord {
   verificationExpiresAt: string | null;
   resetToken: string | null;
   resetExpiresAt: string | null;
-  authProvider: 'local' | 'supabase' | 'google' | 'tiktok';
+  authProvider: 'local' | 'supabase' | 'google' | 'tiktok' | 'firebase';
   termsAcceptedAt?: string | null;
   lastLoginAt?: string | null;
   tokenVersion?: number;
