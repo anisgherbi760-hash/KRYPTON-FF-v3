@@ -25,6 +25,7 @@ import { HeroSection } from './components/HeroSection.tsx';
 import { KryptonAiChat } from './components/KryptonAiChat.tsx';
 import { Navbar, type ActiveAppView } from './components/Navbar.tsx';
 import { PaymentSection } from './components/PaymentSection.tsx';
+import { PwaInstallBanner } from './components/PwaInstallBanner.tsx';
 import { WelcomeGate } from './components/WelcomeGate.tsx';
 import {
   apiJson,
@@ -536,6 +537,7 @@ export default function App() {
       <DnaBackground3D />
 
       <div className="relative z-10 flex min-h-screen flex-col">
+        <PwaInstallBanner />
         <Navbar
           activeView={activeView}
           currentUser={currentUser}
