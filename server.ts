@@ -3136,7 +3136,12 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 const currentFile = fileURLToPath(import.meta.url);
 const executedFile = process.argv[1] ? path.resolve(process.argv[1]) : '';
 if (!process.env.VERCEL && !process.env.NETLIFY && executedFile === currentFile) {
-  createApp({ enableFrontend: true })
+ process.on('unhandledRejection', (reason) => {
+  console.error('UNHANDLED REJECTION:', reason);
+});
+process.on('uncaughtException', (err) => {
+  console.error('UNCAUGHT EXCEPTION:', err);
+});                                                                                           createApp({ enableFrontend: true })
     .then((app) => {
       app.listen(PORT, '0.0.0.0', () => {
         console.log(`KRYPTON FF server listening on http://0.0.0.0:${PORT}`);
