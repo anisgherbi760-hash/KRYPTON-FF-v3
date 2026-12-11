@@ -87,58 +87,31 @@ const REQUIRED_CORE_TABLES = [
   'admin_audit_logs',
 ] as const;
 
-async function ensureUsersTableExists(client: ReturnType<typeof getSupabaseAdmin>): Promise<boolean> {
-  if (!client) return false;
+export type SupabaseLookupErrorCode =
+  | 'SCHEMA_MISSING_TABLE'
+  | 'DATABASE_UNAVAILABLE';
+
+export function isSupabaseMissingTableError(
+  error: { code?: string | null; message?: string | null } | null | undefined
+): boolean {
+  if (!error) return false;
+  const code = String(error.code || '').toUpperCase();
+  const msg = String(error.message || '').toLowerCase();
+  return (
+    code === '42P01' ||
+    code === 'PGRST205' ||
+    msg.includes('could not find the table') ||
+    (msg.includes('relation') && msg.includes('does not exist'))
+  );
+}
+
+function getSupabaseHostSafe(): string {
+  const raw = process.env.SUPABASE_URL?.trim();
+  if (!raw) return 'unconfigured';
   try {
-    const { error } = await client.from('users').select('id', { head: true, count: 'exact' });
-    if (!error) return true;
-    const msg = error.message?.toLowerCase() || '';
-    const code = (error as { code?: string }).code || '';
-    if (
-      code === '42P01' ||
-      code === 'PGRST205' ||
-      msg.includes('could not find the table') ||
-      msg.includes('relation') && msg.includes('does not exist')
-    ) {
-      // Attempt to create public.users table if it was not provisioned yet
-      const createSql = `
-        create extension if not exists "pgcrypto";
-        create table if not exists public.users (
-          id uuid primary key default gen_random_uuid(),
-          username text not null,
-          email text not null unique,
-          phone text not null,
-          favorite_uid text,
-          role text not null default 'user',
-          password_hash text not null,
-          full_name text,
-          status text not null default 'active',
-          email_verified boolean not null default false,
-          verification_token_hash text,
-          verification_expires_at timestamptz,
-          reset_token_hash text,
-          reset_expires_at timestamptz,
-          auth_provider text not null default 'local',
-          terms_accepted_at timestamptz,
-          last_login_at timestamptz,
-          token_version integer not null default 1,
-          password_changed_at timestamptz,
-          created_at timestamptz not null default now()
-        );
-        create index if not exists idx_users_email on public.users(email);
-        create index if not exists idx_users_created_at on public.users(created_at desc);
-      `;
-      const rpcRes = client ? await client.rpc('exec_sql', { sql: createSql }) : null;
-      if (!rpcRes || rpcRes.error) {
-        // Fallback or direct check
-        const retry = await client.from('users').select('id', { head: true, count: 'exact' });
-        return !retry.error;
-      }
-      return true;
-    }
-    return false;
+    return new URL(raw).host;
   } catch {
-    return false;
+    return 'invalid-url';
   }
 }
 
@@ -186,14 +159,11 @@ export async function getSupabaseDiagnostics(): Promise<SupabaseDiagnosticStatus
     const missingTables: string[] = [];
     let authOrRlsError: string | null = null;
     let connError: string | null = null;
-
-    if (client) {
-      await ensureUsersTableExists(client);
-    }
+    const supabaseHost = getSupabaseHostSafe();
 
     const checks = await Promise.all(
       REQUIRED_CORE_TABLES.map(async (tableName) => {
-        const res = await client.from(tableName).select('*', { head: true, count: 'exact' });
+        const res = await client.from(tableName).select('*').limit(0);
         return { tableName, error: res.error };
       })
     );
@@ -203,12 +173,7 @@ export async function getSupabaseDiagnostics(): Promise<SupabaseDiagnosticStatus
       const msg = item.error.message || '';
       const code = (item.error as { code?: string }).code || '';
       const lower = msg.toLowerCase();
-      if (
-        code === '42P01' ||
-        code === 'PGRST205' ||
-        lower.includes('could not find the table') ||
-        lower.includes('relation') && lower.includes('does not exist')
-      ) {
+      if (isSupabaseMissingTableError(item.error)) {
         missingTables.push(item.tableName);
       } else if (
         lower.includes('invalid api key') ||
@@ -244,12 +209,16 @@ export async function getSupabaseDiagnostics(): Promise<SupabaseDiagnosticStatus
         missingTables,
         storageBucketOk,
         error: 'فشل التحقق من صلاحيات SUPABASE_SERVICE_ROLE_KEY أو سياسات RLS.',
-        details: authOrRlsError,
+        details: `${authOrRlsError} (host=${supabaseHost})`,
         timestamp,
       };
     }
 
     if (missingTables.length > 0) {
+      const migrationHint =
+        missingTables.length === 1 && missingTables[0] === 'users'
+          ? 'supabase/migrations/20261211_create_public_users.sql'
+          : 'supabase/schema.sql';
       return {
         configured: true,
         connected: false,
@@ -258,8 +227,8 @@ export async function getSupabaseDiagnostics(): Promise<SupabaseDiagnosticStatus
         missingEnvVars: [],
         missingTables,
         storageBucketOk,
-        error: `الاتصال يعمل لكن جداول SQL مفقودة: ${missingTables.join(', ')}. شغّل supabase/schema.sql في Supabase SQL Editor.`,
-        details: `Missing tables: ${missingTables.join(', ')}`,
+        error: `الاتصال يعمل لكن جداول SQL مفقودة (${missingTables.join(', ')}). شغّل ${migrationHint} في Supabase SQL Editor للمشروع (${supabaseHost}).`,
+        details: `Missing tables on ${supabaseHost}: ${missingTables.join(', ')}. Run ${migrationHint} + NOTIFY pgrst, 'reload schema'.`,
         timestamp,
       };
     }
@@ -472,13 +441,43 @@ function mapNotificationRow(row: Record<string, unknown>): UserNotification {
 // USERS (public.users single source of truth)
 // ==================================================
 
+function buildUsersTableError(
+  operation: string,
+  error: { code?: string | null; message?: string | null }
+): { code: SupabaseLookupErrorCode; error: string } {
+  const host = getSupabaseHostSafe();
+  if (isSupabaseMissingTableError(error)) {
+    console.error(
+      `[Supabase] ${operation} schema error (host=${host}, code=${error.code || 'unknown'}): ${error.message || 'public.users missing'}`
+    );
+    return {
+      code: 'SCHEMA_MISSING_TABLE',
+      error: `Missing table 'public.users' on Supabase (${host}). Run supabase/migrations/20261211_create_public_users.sql in Supabase SQL Editor.`,
+    };
+  }
+  console.error(
+    `[Supabase] ${operation} failed (host=${host}, code=${error.code || 'unknown'}): ${error.message || 'unknown error'}`
+  );
+  return {
+    code: 'DATABASE_UNAVAILABLE',
+    error: error.message || 'Supabase query failed.',
+  };
+}
+
 export async function lookupUserByEmailInSupabase(
   email: string
 ): Promise<
-  { ok: true; user: StoredUserRecord | null } | { ok: false; error: string }
+  | { ok: true; user: StoredUserRecord | null }
+  | { ok: false; code: SupabaseLookupErrorCode; error: string }
 > {
   const client = getSupabaseAdmin();
-  if (!client) return { ok: false, error: 'Supabase not configured.' };
+  if (!client) {
+    return {
+      ok: false,
+      code: 'DATABASE_UNAVAILABLE',
+      error: 'Supabase not configured.',
+    };
+  }
   try {
     const { data, error } = await client
       .from('users')
@@ -486,8 +485,8 @@ export async function lookupUserByEmailInSupabase(
       .eq('email', email.trim().toLowerCase())
       .maybeSingle();
     if (error) {
-      console.error('[Supabase] lookupUserByEmailInSupabase failed:', error.message);
-      return { ok: false, error: error.message };
+      const classified = buildUsersTableError('lookupUserByEmailInSupabase', error);
+      return { ok: false, ...classified };
     }
     return {
       ok: true,
@@ -495,18 +494,28 @@ export async function lookupUserByEmailInSupabase(
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Supabase query error.';
-    console.error('[Supabase] lookupUserByEmailInSupabase exception:', message);
-    return { ok: false, error: message };
+    console.error(
+      `[Supabase] lookupUserByEmailInSupabase exception (host=${getSupabaseHostSafe()}):`,
+      message
+    );
+    return { ok: false, code: 'DATABASE_UNAVAILABLE', error: message };
   }
 }
 
 export async function lookupUserByIdInSupabase(
   id: string
 ): Promise<
-  { ok: true; user: StoredUserRecord | null } | { ok: false; error: string }
+  | { ok: true; user: StoredUserRecord | null }
+  | { ok: false; code: SupabaseLookupErrorCode; error: string }
 > {
   const client = getSupabaseAdmin();
-  if (!client) return { ok: false, error: 'Supabase not configured.' };
+  if (!client) {
+    return {
+      ok: false,
+      code: 'DATABASE_UNAVAILABLE',
+      error: 'Supabase not configured.',
+    };
+  }
   try {
     const { data, error } = await client
       .from('users')
@@ -514,8 +523,8 @@ export async function lookupUserByIdInSupabase(
       .eq('id', id)
       .maybeSingle();
     if (error) {
-      console.error('[Supabase] lookupUserByIdInSupabase failed:', error.message);
-      return { ok: false, error: error.message };
+      const classified = buildUsersTableError('lookupUserByIdInSupabase', error);
+      return { ok: false, ...classified };
     }
     return {
       ok: true,
@@ -523,8 +532,11 @@ export async function lookupUserByIdInSupabase(
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Supabase query error.';
-    console.error('[Supabase] lookupUserByIdInSupabase exception:', message);
-    return { ok: false, error: message };
+    console.error(
+      `[Supabase] lookupUserByIdInSupabase exception (host=${getSupabaseHostSafe()}):`,
+      message
+    );
+    return { ok: false, code: 'DATABASE_UNAVAILABLE', error: message };
   }
 }
 
@@ -546,10 +558,21 @@ export async function createUserInSupabase(
   user: StoredUserRecord
 ): Promise<
   | { ok: true; user: StoredUserRecord }
-  | { ok: false; conflict?: boolean; error: string }
+  | {
+      ok: false;
+      conflict?: boolean;
+      code?: SupabaseLookupErrorCode;
+      error: string;
+    }
 > {
   const client = getSupabaseAdmin();
-  if (!client) return { ok: false, error: 'Supabase not configured.' };
+  if (!client) {
+    return {
+      ok: false,
+      code: 'DATABASE_UNAVAILABLE',
+      error: 'Supabase not configured.',
+    };
+  }
   const baseRow = {
     id: user.id,
     username: user.username,
@@ -570,55 +593,66 @@ export async function createUserInSupabase(
     last_login_at: user.lastLoginAt ?? null,
     created_at: user.createdAt,
   };
-  let { data, error } = await client
-    .from('users')
-    .insert({
-      ...baseRow,
-      token_version: user.tokenVersion ?? 1,
-      password_changed_at: user.passwordChangedAt ?? null,
-    })
-    .select('*')
-    .single();
-
-  if (
-    error &&
-    (error.message?.includes('token_version') ||
-      error.message?.includes('password_changed_at'))
-  ) {
-    const fallback = await client
+  try {
+    let { data, error } = await client
       .from('users')
-      .insert(baseRow)
+      .insert({
+        ...baseRow,
+        token_version: user.tokenVersion ?? 1,
+        password_changed_at: user.passwordChangedAt ?? null,
+      })
       .select('*')
       .single();
-    data = fallback.data;
-    error = fallback.error;
-  }
 
-  if (error && error.message?.includes('users_auth_provider_check')) {
-    const compatRow = {
-      ...baseRow,
-      auth_provider: 'supabase',
-    };
-    const compat = await client
-      .from('users')
-      .insert(compatRow)
-      .select('*')
-      .single();
-    data = compat.data;
-    error = compat.error;
-  }
-
-  if (error) {
-    if (error.code === '23505') {
-      return {
-        ok: false,
-        conflict: true,
-        error: 'يوجد حساب مسجّل بهذا البريد الإلكتروني مسبقاً.',
-      };
+    if (
+      error &&
+      !isSupabaseMissingTableError(error) &&
+      (error.message?.includes('token_version') ||
+        error.message?.includes('password_changed_at'))
+    ) {
+      const fallback = await client
+        .from('users')
+        .insert(baseRow)
+        .select('*')
+        .single();
+      data = fallback.data;
+      error = fallback.error;
     }
-    return { ok: false, error: error.message };
+
+    if (
+      error &&
+      !isSupabaseMissingTableError(error) &&
+      error.message?.includes('users_auth_provider_check')
+    ) {
+      const compatRow = {
+        ...baseRow,
+        auth_provider: 'supabase',
+      };
+      const compat = await client
+        .from('users')
+        .insert(compatRow)
+        .select('*')
+        .single();
+      data = compat.data;
+      error = compat.error;
+    }
+
+    if (error) {
+      if (error.code === '23505') {
+        return {
+          ok: false,
+          conflict: true,
+          error: 'يوجد حساب مسجّل بهذا البريد الإلكتروني مسبقاً.',
+        };
+      }
+      const classified = buildUsersTableError('createUserInSupabase', error);
+      return { ok: false, ...classified };
+    }
+    return { ok: true, user: mapUserRow(data as Record<string, unknown>) };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Supabase insert error.';
+    return { ok: false, code: 'DATABASE_UNAVAILABLE', error: message };
   }
-  return { ok: true, user: mapUserRow(data as Record<string, unknown>) };
 }
 
 export async function updateUserInSupabase(
@@ -643,9 +677,15 @@ export async function updateUserInSupabase(
       | 'passwordChangedAt'
     >
   >
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{ ok: boolean; code?: SupabaseLookupErrorCode; error?: string }> {
   const client = getSupabaseAdmin();
-  if (!client) return { ok: false, error: 'Supabase not configured.' };
+  if (!client) {
+    return {
+      ok: false,
+      code: 'DATABASE_UNAVAILABLE',
+      error: 'Supabase not configured.',
+    };
+  }
 
   const rowPatch: Record<string, unknown> = {};
   if (patch.emailVerified !== undefined)
@@ -675,29 +715,39 @@ export async function updateUserInSupabase(
   if (patch.passwordChangedAt !== undefined)
     rowPatch.password_changed_at = patch.passwordChangedAt ?? null;
 
-  let { error } = await client.from('users').update(rowPatch).eq('id', id);
-  if (
-    error &&
-    error.message?.includes('users_auth_provider_check') &&
-    rowPatch.auth_provider === 'firebase'
-  ) {
-    rowPatch.auth_provider = 'supabase';
-    const retry = await client.from('users').update(rowPatch).eq('id', id);
-    error = retry.error;
+  try {
+    let { error } = await client.from('users').update(rowPatch).eq('id', id);
+    if (
+      error &&
+      !isSupabaseMissingTableError(error) &&
+      error.message?.includes('users_auth_provider_check') &&
+      rowPatch.auth_provider === 'firebase'
+    ) {
+      rowPatch.auth_provider = 'supabase';
+      const retry = await client.from('users').update(rowPatch).eq('id', id);
+      error = retry.error;
+    }
+    if (
+      error &&
+      !isSupabaseMissingTableError(error) &&
+      (error.message?.includes('token_version') ||
+        error.message?.includes('password_changed_at'))
+    ) {
+      delete rowPatch.token_version;
+      delete rowPatch.password_changed_at;
+      if (Object.keys(rowPatch).length === 0) return { ok: true };
+      const retry = await client.from('users').update(rowPatch).eq('id', id);
+      error = retry.error;
+    }
+    if (error) {
+      const classified = buildUsersTableError('updateUserInSupabase', error);
+      return { ok: false, ...classified };
+    }
+    return { ok: true };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Supabase update error.';
+    return { ok: false, code: 'DATABASE_UNAVAILABLE', error: message };
   }
-  if (
-    error &&
-    (error.message?.includes('token_version') ||
-      error.message?.includes('password_changed_at'))
-  ) {
-    delete rowPatch.token_version;
-    delete rowPatch.password_changed_at;
-    if (Object.keys(rowPatch).length === 0) return { ok: true };
-    const retry = await client.from('users').update(rowPatch).eq('id', id);
-    error = retry.error;
-  }
-  if (error) return { ok: false, error: error.message };
-  return { ok: true };
 }
 
 export async function upsertOAuthUserInSupabase(params: {
@@ -707,15 +757,27 @@ export async function upsertOAuthUserInSupabase(params: {
   authProvider: 'google' | 'tiktok';
   passwordHash: string;
 }): Promise<
-  { ok: true; user: StoredUserRecord } | { ok: false; error: string }
+  | { ok: true; user: StoredUserRecord }
+  | { ok: false; code?: SupabaseLookupErrorCode; error: string }
 > {
-  const existing = await findUserByEmailFromSupabase(params.email);
+  const lookup = await lookupUserByEmailInSupabase(params.email);
+  if (!lookup.ok) {
+    return { ok: false, code: lookup.code, error: lookup.error };
+  }
+  const existing = lookup.user;
   const now = new Date().toISOString();
   if (existing) {
-    await updateUserInSupabase(existing.id, {
+    const upd = await updateUserInSupabase(existing.id, {
       emailVerified: true,
       lastLoginAt: now,
     });
+    if (!upd.ok) {
+      return {
+        ok: false,
+        code: upd.code,
+        error: upd.error || 'Failed to update existing user.',
+      };
+    }
     existing.emailVerified = true;
     existing.lastLoginAt = now;
     return { ok: true, user: existing };
@@ -741,7 +803,7 @@ export async function upsertOAuthUserInSupabase(params: {
   };
   const created = await createUserInSupabase(newUser);
   if (!created.ok) {
-    return { ok: false, error: created.error };
+    return { ok: false, code: created.code, error: created.error };
   }
   return { ok: true, user: created.user };
 }

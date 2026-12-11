@@ -451,3 +451,6 @@ create policy "Users update own notifications"
 -- Storage bucket policies for payment-proofs (private: server service_role access only)
 drop policy if exists "Authenticated users upload payment proofs" on storage.objects;
 drop policy if exists "Authenticated users read own payment proofs" on storage.objects;
+
+-- Refresh PostgREST schema cache after DDL execution
+notify pgrst, 'reload schema';

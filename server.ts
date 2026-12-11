@@ -99,8 +99,6 @@ import {
   findComplaintByIdInSupabase,
   findOrderByCodeInSupabase,
   findOrderByIdInSupabase,
-  findUserByEmailFromSupabase,
-  findUserByIdFromSupabase,
   getAiSettingsFromSupabase,
   getSupabaseDiagnostics,
   isSupabaseConfigured,
@@ -115,6 +113,7 @@ import {
   listOrdersByUserInSupabase,
   listRecentCheckLogsFromSupabase,
   lookupUserByEmailInSupabase,
+  lookupUserByIdInSupabase,
   markNotificationsReadInSupabase,
   persistAiConversationToSupabase,
   persistAppSettingToSupabase,
@@ -129,6 +128,7 @@ import {
   upsertAdminAllowlistInSupabase,
   upsertOAuthUserInSupabase,
   upsertPackageInSupabase,
+  type SupabaseLookupErrorCode,
 } from './server/supabase.ts';
 import {
   getTurnstileSiteKey,
@@ -171,6 +171,19 @@ const AccountCheckSchema = z.object({
   challengeProof: z.string().optional(),
   lang: z.enum(['ar', 'en', 'fr']).optional(),
 });
+
+function respondSupabaseUserError(
+  res: express.Response,
+  err: { code?: SupabaseLookupErrorCode; error?: string },
+  fallbackMessage: string
+): void {
+  const code = err.code || 'DATABASE_UNAVAILABLE';
+  const error =
+    code === 'SCHEMA_MISSING_TABLE'
+      ? 'جدول المستخدمين (public.users) غير موجود في قاعدة بيانات Supabase. يرجى تشغيل ملف supabase/migrations/20261211_create_public_users.sql في Supabase SQL Editor ثم إعادة المحاولة.'
+      : fallbackMessage;
+  res.status(503).json({ error, code });
+}
 
 const CreateOrderSchema = z.object({
   playerUid: z.string().trim().regex(/^\d{6,12}$/),
@@ -1026,10 +1039,11 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         if (isSupabaseConfigured()) {
           const lookup = await lookupUserByEmailInSupabase(emailNorm);
           if (!lookup.ok) {
-            res.status(503).json({
-              error: 'تعذّر الاتصال بقاعدة البيانات للتحقق من البريد الإلكتروني. يرجى المحاولة بعد قليل.',
-              code: 'DATABASE_UNAVAILABLE',
-            });
+            respondSupabaseUserError(
+              res,
+              lookup,
+              'تعذّر الاتصال بقاعدة البيانات للتحقق من البريد الإلكتروني. يرجى المحاولة بعد قليل.'
+            );
             return;
           }
           existing = lookup.user;
@@ -1111,10 +1125,11 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       if (isSupabaseConfigured()) {
         const lookup = await lookupUserByEmailInSupabase(emailNorm);
         if (!lookup.ok) {
-          res.status(503).json({
-            error: 'تعذّر الاتصال بقاعدة البيانات لإتمام تسجيل الدخول. يرجى المحاولة بعد قليل.',
-            code: 'DATABASE_UNAVAILABLE',
-          });
+          respondSupabaseUserError(
+            res,
+            lookup,
+            'تعذّر الاتصال بقاعدة البيانات لإتمام تسجيل الدخول. يرجى المحاولة بعد قليل.'
+          );
           return;
         }
         userRecord = lookup.user;
@@ -1166,6 +1181,14 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
           });
           if (!upd.ok) {
             console.error('[auth/firebase/session] updateUserInSupabase warning:', upd.error);
+            if (upd.code === 'SCHEMA_MISSING_TABLE') {
+              respondSupabaseUserError(
+                res,
+                upd,
+                'تعذّر تحديث بيانات الحساب في قاعدة البيانات.'
+              );
+              return;
+            }
           }
         } else {
           saveDb();
@@ -1209,7 +1232,15 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         if (isSupabaseConfigured()) {
           const created = await createUserInSupabase(newUserRecord);
           if (!created.ok) {
-            res.status(created.conflict ? 409 : 500).json({ error: created.error });
+            if (created.conflict) {
+              res.status(409).json({ error: created.error });
+              return;
+            }
+            respondSupabaseUserError(
+              res,
+              created,
+              'تعذّر حفظ بيانات الحساب في قاعدة البيانات. يرجى المحاولة بعد قليل.'
+            );
             return;
           }
           userRecord = created.user;
@@ -1335,10 +1366,11 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     if (isSupabaseConfigured()) {
       const lookup = await lookupUserByEmailInSupabase(emailNorm);
       if (!lookup.ok) {
-        res.status(503).json({
-          error: 'تعذّر الاتصال بقاعدة البيانات للتحقق من الحساب. يرجى المحاولة بعد قليل.',
-          code: 'DATABASE_UNAVAILABLE',
-        });
+        respondSupabaseUserError(
+          res,
+          lookup,
+          'تعذّر الاتصال بقاعدة البيانات للتحقق من الحساب. يرجى المحاولة بعد قليل.'
+        );
         return;
       }
       userRecord = lookup.user;
@@ -1435,9 +1467,21 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       'إذا كان البريد مسجلاً لدينا، فقد تم إرسال رمز استعادة كلمة المرور.';
 
     const emailNorm = parsed.data.email.trim().toLowerCase();
-    const userRecord = isSupabaseConfigured()
-      ? await findUserByEmailFromSupabase(emailNorm)
-      : getDb().users.find((u) => u.email.toLowerCase() === emailNorm) ?? null;
+    let userRecord: StoredUserRecord | null = null;
+    if (isSupabaseConfigured()) {
+      const lookup = await lookupUserByEmailInSupabase(emailNorm);
+      if (!lookup.ok) {
+        respondSupabaseUserError(
+          res,
+          lookup,
+          'تعذّر الاتصال بقاعدة البيانات للتحقق من البريد الإلكتروني. يرجى المحاولة بعد قليل.'
+        );
+        return;
+      }
+      userRecord = lookup.user;
+    } else {
+      userRecord = getDb().users.find((u) => u.email.toLowerCase() === emailNorm) ?? null;
+    }
 
     if (!userRecord) {
       res.json({ message: genericMessage });
@@ -1495,9 +1539,21 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     }
 
     const emailNorm = parsed.data.email.trim().toLowerCase();
-    const userRecord = isSupabaseConfigured()
-      ? await findUserByEmailFromSupabase(emailNorm)
-      : getDb().users.find((u) => u.email.toLowerCase() === emailNorm) ?? null;
+    let userRecord: StoredUserRecord | null = null;
+    if (isSupabaseConfigured()) {
+      const lookup = await lookupUserByEmailInSupabase(emailNorm);
+      if (!lookup.ok) {
+        respondSupabaseUserError(
+          res,
+          lookup,
+          'تعذّر الاتصال بقاعدة البيانات للتحقق من الحساب. يرجى المحاولة بعد قليل.'
+        );
+        return;
+      }
+      userRecord = lookup.user;
+    } else {
+      userRecord = getDb().users.find((u) => u.email.toLowerCase() === emailNorm) ?? null;
+    }
 
     if (!userRecord || !userRecord.resetToken) {
       res.status(400).json({ error: 'رمز الاستعادة غير صالح.' });
@@ -2156,9 +2212,21 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   app.get('/api/admin/users/:id/detail', requirePermission('users'), async (req, res) => {
     const userId = String(req.params.id || '');
     const db = getDb();
-    const user = isSupabaseConfigured()
-      ? await findUserByIdFromSupabase(userId)
-      : db.users.find((u) => u.id === userId) ?? null;
+    let user: StoredUserRecord | null = null;
+    if (isSupabaseConfigured()) {
+      const lookup = await lookupUserByIdInSupabase(userId);
+      if (!lookup.ok) {
+        respondSupabaseUserError(
+          res,
+          lookup,
+          'تعذّر الاتصال بقاعدة البيانات لجلب بيانات المستخدم.'
+        );
+        return;
+      }
+      user = lookup.user;
+    } else {
+      user = db.users.find((u) => u.id === userId) ?? null;
+    }
 
     if (!user) {
       res.status(404).json({ error: 'المستخدم غير موجود.' });
@@ -2196,9 +2264,21 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     const userId = String(req.params.id || '');
     const nextStatus = req.body?.status === 'suspended' ? 'suspended' : 'active';
     const db = getDb();
-    const user = isSupabaseConfigured()
-      ? await findUserByIdFromSupabase(userId)
-      : db.users.find((u) => u.id === userId) ?? null;
+    let user: StoredUserRecord | null = null;
+    if (isSupabaseConfigured()) {
+      const lookup = await lookupUserByIdInSupabase(userId);
+      if (!lookup.ok) {
+        respondSupabaseUserError(
+          res,
+          lookup,
+          'تعذّر الاتصال بقاعدة البيانات للتحقق من المستخدم.'
+        );
+        return;
+      }
+      user = lookup.user;
+    } else {
+      user = db.users.find((u) => u.id === userId) ?? null;
+    }
 
     if (!user) {
       res.status(404).json({ error: 'المستخدم غير موجود.' });
@@ -2272,9 +2352,21 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         ? requestedPerms
         : [...DEFAULT_ROLE_PERMISSIONS[adminRole]];
 
-    const existingUser = isSupabaseConfigured()
-      ? await findUserByEmailFromSupabase(email)
-      : getDb().users.find((u) => u.email.toLowerCase() === email) ?? null;
+    let existingUser: StoredUserRecord | null = null;
+    if (isSupabaseConfigured()) {
+      const lookup = await lookupUserByEmailInSupabase(email);
+      if (!lookup.ok) {
+        respondSupabaseUserError(
+          res,
+          lookup,
+          'تعذّر الاتصال بقاعدة البيانات للتحقق من حالة حساب المدعو.'
+        );
+        return;
+      }
+      existingUser = lookup.user;
+    } else {
+      existingUser = getDb().users.find((u) => u.email.toLowerCase() === email) ?? null;
+    }
 
     const now = new Date().toISOString();
     const isAlreadyVerified = Boolean(existingUser?.emailVerified);

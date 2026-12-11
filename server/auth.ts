@@ -18,6 +18,7 @@ import {
   isSupabaseConfigured,
   lookupUserByIdInSupabase,
   upsertAdminAllowlistInSupabase,
+  type SupabaseLookupErrorCode,
 } from './supabase.ts';
 
 export const USER_SESSION_COOKIE = 'krypton_session';
@@ -468,7 +469,10 @@ export async function buildPublicUserWithAccess(
 
 async function resolveLiveUserBySub(
   sub: string
-): Promise<{ ok: true; user: StoredUserRecord | null } | { ok: false; error: string }> {
+): Promise<
+  | { ok: true; user: StoredUserRecord | null }
+  | { ok: false; code?: SupabaseLookupErrorCode; error: string }
+> {
   if (!sub) return { ok: true, user: null };
   if (isSupabaseConfigured()) {
     return lookupUserByIdInSupabase(sub);
@@ -530,8 +534,12 @@ export async function requireAuth(
   }
   const lookup = await resolveLiveUserBySub(verified.sub);
   if (!lookup.ok) {
+    const isSchemaMissing = lookup.code === 'SCHEMA_MISSING_TABLE';
     res.status(503).json({
-      error: 'تعذّر التحقق من الجلسة بسبب خطأ في الاتصال بقاعدة البيانات.',
+      error: isSchemaMissing
+        ? 'جدول المستخدمين (public.users) غير مهيأ بعد في قاعدة البيانات. يرجى تشغيل ملف الترحيل في Supabase SQL Editor.'
+        : 'تعذّر التحقق من الجلسة بسبب خطأ في الاتصال بقاعدة البيانات.',
+      code: lookup.code || 'DATABASE_UNAVAILABLE',
     });
     return;
   }
