@@ -1,22 +1,21 @@
 -- ============================================================================
 -- KRYPTON FF - Production-Ready Idempotent SQL Migration: public.admin_allowlist
--- Target Environment: Supabase PostgreSQL Database (Zero Data Loss)
+-- Target Environment: Supabase PostgreSQL Database (Zero Data Loss & Safe)
 -- Author: KRYPTON FF Engineering
 -- ============================================================================
--- AUDIT REPORT & EXECUTION PRE-CHECKS:
--- 1. Primary Key & ID Column Analysis:
---    - If 'id' exists as a primary key or unique column (UUID or other type), it is preserved.
+-- AUDIT & SAFETY REPORT:
+-- 1. Non-destructive: Does NOT drop tables, columns, or user data.
+-- 2. Primary Key & ID Column Handling: 
+--    - If 'id' exists as PK or unique column, it is left completely untouched.
 --    - If 'id' is missing entirely, it is safely added as a UUID primary key.
--- 2. Mandatory Column "email":
---    - If 'email' is missing, migration aborts immediately with an explicit error to prevent data loss.
--- 3. Pre-flight Data Integrity Checks (Abort instead of silent deletion):
---    - Checks for invalid/unrecognized enum values in admin_role, invite_status, and account_status.
---    - Checks for duplicate or blank/null normalized emails (lower(trim(email))).
---    - Aborts transaction (RAISE EXCEPTION) if any violations are found, requiring manual review.
--- 4. Explicit GRANT/REVOKE & RLS:
---    - Revokes privileges from public, anon, and authenticated.
---    - Grants explicit SELECT, INSERT, UPDATE, DELETE to service_role.
---    - Drops only known managed policies safely and sets strict RLS.
+-- 3. Mandatory Column "email":
+--    - Verifies 'email' column existence. Aborts transaction if missing.
+-- 4. Pre-flight Data Integrity Checks:
+--    - Aborts transaction (RAISE EXCEPTION) if NULL/blank emails, duplicate normalized 
+--      emails (lower(trim(email))), or invalid role/status values are found. 
+--      No rows are deleted or modified automatically.
+-- 5. Robust Constraint Checks: Inspects pg_constraint catalog before adding CHECKs.
+-- 6. Explicit GRANT/REVOKE & RLS: Secures table permissions for anon/authenticated/service_role.
 -- ============================================================================
 
 BEGIN;
@@ -157,7 +156,7 @@ BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint c
         JOIN pg_class t ON c.conrelid = t.oid
-        JOIN pg_namespace n ON t.relnamespace = n.oid
+        JOIN pg_namespace n t.relnamespace = n.oid
         WHERE n.nspname = 'public' AND t.relname = 'admin_allowlist' AND c.conname = 'admin_allowlist_invite_status_check'
     ) THEN
         ALTER TABLE public.admin_allowlist 
@@ -247,7 +246,7 @@ CREATE POLICY "Allow service role update on admin_allowlist"
 
 CREATE POLICY "Allow service role delete on admin_allowlist"
     ON public.admin_allowlist
-    FOR DELETE
+    For DELETE
     TO service_role
     USING (true);
 
