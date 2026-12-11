@@ -43,7 +43,7 @@ export interface StoredUserRecord {
   email: string;
   phone: string;
   favoriteUid?: string;
-  role: 'user';
+  role: 'user' | 'admin';
   status: 'active' | 'suspended';
   passwordHash: string;
   emailVerified: boolean;
@@ -657,15 +657,22 @@ export function toPublicProviderConfig(
 }
 
 export function getOwnerAdminEmailsFromEnv(): string[] {
-  const raw =
-    process.env.OWNER_ADMIN_EMAIL?.trim() ||
-    process.env.ADMIN_EMAIL?.trim() ||
-    '';
-  if (!raw) return [];
-  return raw
+  const adminEnv = process.env.ADMIN_EMAIL?.trim() || '';
+  const ownerEnv = process.env.OWNER_ADMIN_EMAIL?.trim() || '';
+  const resolvedOwnerEnv =
+    ownerEnv && ownerEnv.toLowerCase() !== 'admin@krypton-ff.dz' ? ownerEnv : '';
+  const raw = adminEnv || resolvedOwnerEnv || 'anisgherbi760@gmail.com';
+  const emails = raw
     .split(',')
     .map((e) => e.trim().toLowerCase())
     .filter((e) => Boolean(e) && e.includes('@'));
+  return emails.length > 0 ? emails : ['anisgherbi760@gmail.com'];
+}
+
+export function isDesignatedAdminEmail(email: string): boolean {
+  const normalized = email.trim().toLowerCase();
+  if (!normalized) return false;
+  return getOwnerAdminEmailsFromEnv().includes(normalized);
 }
 
 export function createSeedAllowlistFromEnv(): StoredAdminAllowlistRecord[] {
@@ -750,7 +757,7 @@ export function getDb(): KryptonDatabase {
         ? parsed.users.map((u) => ({
             ...u,
             fullName: u.fullName ?? u.username,
-            role: 'user' as const,
+            role: u.role === 'admin' ? ('admin' as const) : ('user' as const),
             status: u.status === 'suspended' ? 'suspended' : 'active',
             emailVerified: Boolean(u.emailVerified ?? true),
             verificationToken: u.verificationToken ?? null,

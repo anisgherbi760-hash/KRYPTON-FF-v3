@@ -9,6 +9,8 @@ import {
   ALL_ADMIN_PERMISSIONS,
   DEFAULT_ROLE_PERMISSIONS,
   getDb,
+  getOwnerAdminEmailsFromEnv,
+  isDesignatedAdminEmail,
   saveDb,
   type StoredAdminAllowlistRecord,
   type StoredUserRecord,
@@ -357,10 +359,39 @@ export async function findAllowlistByEmail(
 ): Promise<StoredAdminAllowlistRecord | null> {
   const norm = email.trim().toLowerCase();
   if (!norm) return null;
+  let entry: StoredAdminAllowlistRecord | null = null;
   if (isSupabaseConfigured()) {
-    return findAdminAllowlistByEmailFromSupabase(norm);
+    entry = await findAdminAllowlistByEmailFromSupabase(norm);
+  } else {
+    entry = getDb().adminAllowlist.find((a) => a.email === norm) || null;
   }
-  return getDb().adminAllowlist.find((a) => a.email === norm) || null;
+  if (entry && entry.invitedByEmail === 'system-env' && !isDesignatedAdminEmail(norm)) {
+    entry = null;
+  }
+  if (!entry && isDesignatedAdminEmail(norm)) {
+    const now = new Date().toISOString();
+    entry = {
+      id: `owner-auto-${crypto.randomUUID()}`,
+      email: norm,
+      adminRole: 'super_admin',
+      permissions: [...ALL_ADMIN_PERMISSIONS],
+      inviteStatus: 'active',
+      accountStatus: 'active',
+      invitedByEmail: 'system-env',
+      addedAt: now,
+      acceptedAt: now,
+      lastLoginAt: now,
+      inviteTokenHash: null,
+      inviteExpiresAt: null,
+    };
+    if (isSupabaseConfigured()) {
+      await upsertAdminAllowlistInSupabase(entry).catch(() => {});
+    } else {
+      getDb().adminAllowlist.unshift(entry);
+      saveDb();
+    }
+  }
+  return entry;
 }
 
 export async function activatePendingAdminInviteForVerifiedUser(
@@ -512,10 +543,11 @@ export async function optionalAuth(
   next();
 }
 
-export async function requireAuth(
+async function authenticateRequest(
   req: AuthenticatedRequest,
   res: Response,
-  next: NextFunction
+  next: NextFunction,
+  unauthorizedStatus: 401 | 403
 ): Promise<void> {
   const usesBearer = Boolean(req.headers.authorization?.startsWith('Bearer '));
   if (!usesBearer && !verifySameOriginForCookieMutation(req)) {
@@ -524,12 +556,22 @@ export async function requireAuth(
   }
   const token = extractUserToken(req);
   if (!token) {
-    res.status(401).json({ error: 'يجب تسجيل الدخول أولاً.' });
+    res.status(unauthorizedStatus).json({
+      error:
+        unauthorizedStatus === 403
+          ? 'غير مصرح لك بالوصول إلى لوحة تحكم الإدارة.'
+          : 'يجب تسجيل الدخول أولاً.',
+    });
     return;
   }
   const verified = verifyAuthToken(token);
   if (!verified || !verified.sub) {
-    res.status(401).json({ error: 'انتهت صلاحية الجلسة أو الرمز غير صالح.' });
+    res.status(unauthorizedStatus).json({
+      error:
+        unauthorizedStatus === 403
+          ? 'غير مصرح لك بالوصول إلى لوحة تحكم الإدارة.'
+          : 'انتهت صلاحية الجلسة أو الرمز غير صالح.',
+    });
     return;
   }
   const lookup = await resolveLiveUserBySub(verified.sub);
@@ -545,11 +587,16 @@ export async function requireAuth(
   }
   const userRecord = lookup.user;
   if (!userRecord) {
-    res.status(401).json({ error: 'الحساب غير موجود أو انتهت الجلسة.' });
+    res.status(unauthorizedStatus).json({
+      error:
+        unauthorizedStatus === 403
+          ? 'غير مصرح لك بالوصول إلى لوحة تحكم الإدارة.'
+          : 'الحساب غير موجود أو انتهت الجلسة.',
+    });
     return;
   }
   if ((verified.tokenVersion ?? 1) !== (userRecord.tokenVersion ?? 1)) {
-    res.status(401).json({
+    res.status(unauthorizedStatus).json({
       error: 'انتهت صلاحية هذه الجلسة بعد تحديث بيانات الأمان. يرجى تسجيل الدخول مجدداً.',
     });
     return;
@@ -576,29 +623,42 @@ export async function requireAuth(
   next();
 }
 
+export async function requireAuth(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  await authenticateRequest(req, res, next, 401);
+}
+
 export async function requireAdmin(
   req: AuthenticatedRequest,
   res: Response,
   next: NextFunction
 ): Promise<void> {
-  await requireAuth(req, res, async () => {
-    if (!req.userRecord || !req.userRecord.emailVerified) {
-      res.status(403).json({
-        error: 'يتطلب الوصول الإداري بريداً إلكترونياً مؤكداً.',
-      });
-      return;
-    }
-    const adminAccess =
-      req.adminAccess ?? (await resolveLiveAdminAccess(req.userRecord));
-    if (!adminAccess) {
-      res.status(403).json({
-        error: 'صلاحيات الإدارة غير متوفرة أو تم سحبها لهذا الحساب.',
-      });
-      return;
-    }
-    req.adminAccess = adminAccess;
-    next();
-  });
+  await authenticateRequest(
+    req,
+    res,
+    async () => {
+      if (!req.userRecord || !req.userRecord.emailVerified) {
+        res.status(403).json({
+          error: 'يتطلب الوصول الإداري بريداً إلكترونياً مؤكداً.',
+        });
+        return;
+      }
+      const adminAccess =
+        req.adminAccess ?? (await resolveLiveAdminAccess(req.userRecord));
+      if (!adminAccess) {
+        res.status(403).json({
+          error: 'صلاحيات الإدارة غير متوفرة أو تم سحبها لهذا الحساب.',
+        });
+        return;
+      }
+      req.adminAccess = adminAccess;
+      next();
+    },
+    403
+  );
 }
 
 export async function requireSuperAdmin(

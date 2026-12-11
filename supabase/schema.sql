@@ -12,7 +12,7 @@ create table if not exists public.users (
   email text not null unique,
   phone text not null,
   favorite_uid text,
-  role text not null default 'user' check (role in ('user')),
+  role text not null default 'user' check (role in ('user', 'admin')),
   password_hash text not null,
   full_name text,
   status text not null default 'active' check (status in ('active', 'suspended')),
@@ -35,6 +35,15 @@ alter table public.users add column if not exists terms_accepted_at timestamptz;
 alter table public.users add column if not exists last_login_at timestamptz;
 alter table public.users add column if not exists token_version integer not null default 1;
 alter table public.users add column if not exists password_changed_at timestamptz;
+
+do $$
+begin
+  alter table public.users drop constraint if exists users_role_check;
+  alter table public.users add constraint users_role_check
+    check (role in ('user', 'admin'));
+exception when others then
+  null;
+end $$;
 
 do $$
 begin

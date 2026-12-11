@@ -338,7 +338,7 @@ function mapUserRow(row: Record<string, unknown>): StoredUserRecord {
     email: String(row.email).toLowerCase(),
     phone: String(row.phone),
     favoriteUid: row.favorite_uid ? String(row.favorite_uid) : undefined,
-    role: 'user',
+    role: row.role === 'admin' ? 'admin' : 'user',
     status: row.status === 'suspended' ? 'suspended' : 'active',
     passwordHash: String(row.password_hash),
     emailVerified: Boolean(row.email_verified),
@@ -580,7 +580,7 @@ export async function createUserInSupabase(
     email: user.email.toLowerCase(),
     phone: user.phone,
     favorite_uid: user.favoriteUid ?? null,
-    role: 'user',
+    role: user.role === 'admin' ? 'admin' : 'user',
     status: user.status ?? 'active',
     password_hash: user.passwordHash,
     email_verified: user.emailVerified,
@@ -637,6 +637,24 @@ export async function createUserInSupabase(
       error = compat.error;
     }
 
+    if (
+      error &&
+      !isSupabaseMissingTableError(error) &&
+      error.message?.includes('users_role_check') &&
+      baseRow.role === 'admin'
+    ) {
+      console.warn(
+        '[Supabase] users_role_check rejected role="admin". Run supabase/migrations/20261211_create_public_users.sql to allow admin role in public.users.'
+      );
+      const compat = await client
+        .from('users')
+        .insert({ ...baseRow, role: 'user' })
+        .select('*')
+        .single();
+      data = compat.data;
+      error = compat.error;
+    }
+
     if (error) {
       if (error.code === '23505') {
         return {
@@ -670,6 +688,7 @@ export async function updateUserInSupabase(
       | 'fullName'
       | 'phone'
       | 'favoriteUid'
+      | 'role'
       | 'status'
       | 'authProvider'
       | 'lastLoginAt'
@@ -705,6 +724,8 @@ export async function updateUserInSupabase(
   if (patch.phone !== undefined) rowPatch.phone = patch.phone;
   if (patch.favoriteUid !== undefined)
     rowPatch.favorite_uid = patch.favoriteUid ?? null;
+  if (patch.role !== undefined)
+    rowPatch.role = patch.role === 'admin' ? 'admin' : 'user';
   if (patch.status !== undefined) rowPatch.status = patch.status;
   if (patch.authProvider !== undefined)
     rowPatch.auth_provider = patch.authProvider;
@@ -724,6 +745,20 @@ export async function updateUserInSupabase(
       rowPatch.auth_provider === 'firebase'
     ) {
       rowPatch.auth_provider = 'supabase';
+      const retry = await client.from('users').update(rowPatch).eq('id', id);
+      error = retry.error;
+    }
+    if (
+      error &&
+      !isSupabaseMissingTableError(error) &&
+      error.message?.includes('users_role_check') &&
+      'role' in rowPatch
+    ) {
+      console.warn(
+        '[Supabase] users_role_check rejected role="admin" on update. Run supabase/migrations/20261211_create_public_users.sql.'
+      );
+      delete rowPatch.role;
+      if (Object.keys(rowPatch).length === 0) return { ok: true };
       const retry = await client.from('users').update(rowPatch).eq('id', id);
       error = retry.error;
     }

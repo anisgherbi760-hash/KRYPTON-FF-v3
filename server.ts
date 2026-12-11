@@ -37,11 +37,13 @@ import {
   clearSessionCookie,
   consumeLoginPrecheckToken,
   createLoginPrecheckToken,
+  findAllowlistByEmail,
   getTrustedOrigins,
   hashPassword,
   isProductionRuntime,
   optionalAuth,
   parseCookieHeader,
+  requireAdmin,
   requireAuth,
   requirePermission,
   requireSuperAdmin,
@@ -80,6 +82,7 @@ import {
   getDb,
   getOwnerAdminEmailsFromEnv,
   getProofsDir,
+  isDesignatedAdminEmail,
   saveDb,
   toPublicProviderConfig,
   type StoredAdminAllowlistRecord,
@@ -183,6 +186,26 @@ function respondSupabaseUserError(
       ? 'جدول المستخدمين (public.users) غير موجود في قاعدة بيانات Supabase. يرجى تشغيل ملف supabase/migrations/20261211_create_public_users.sql في Supabase SQL Editor ثم إعادة المحاولة.'
       : fallbackMessage;
   res.status(503).json({ error, code });
+}
+
+function rejectClientRoleOverride(req: Request, res: Response): boolean {
+  if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+    return false;
+  }
+  const body = req.body as Record<string, unknown>;
+  if (
+    'role' in body ||
+    'adminRole' in body ||
+    'adminPermissions' in body ||
+    'isAdmin' in body ||
+    'permissions' in body
+  ) {
+    res.status(403).json({
+      error: 'لا يُسمح بتحديد أو تعديل صلاحيات الحساب من المتصفح.',
+    });
+    return true;
+  }
+  return false;
 }
 
 const CreateOrderSchema = z.object({
@@ -1013,6 +1036,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   // --------------------------------------------------
 
   app.post('/api/auth/firebase/precheck', authLimiter, async (req, res) => {
+    if (rejectClientRoleOverride(req, res)) return;
     const parsed = FirebasePrecheckSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({
@@ -1092,6 +1116,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
   app.post('/api/auth/firebase/session', authLimiter, async (req, res) => {
     try {
+      if (rejectClientRoleOverride(req, res)) return;
+
       if (!isFirebaseAuthConfigured()) {
         res.status(503).json({ error: 'خدمة مصادقة Firebase غير مضبوطة على الخادم.' });
         return;
@@ -1120,6 +1146,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
       const emailNorm = verified.data.email.trim().toLowerCase();
       const nowIso = new Date().toISOString();
+      const isOwnerAdmin = isDesignatedAdminEmail(emailNorm);
 
       let userRecord: StoredUserRecord | null = null;
       if (isSupabaseConfigured()) {
@@ -1167,6 +1194,14 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
           userRecord.phone = parsed.data.phone;
         }
 
+        const activeAdminAccess = await activatePendingAdminInviteForVerifiedUser(
+          userRecord,
+          true
+        );
+        const desiredRole: 'user' | 'admin' =
+          isOwnerAdmin || Boolean(activeAdminAccess) ? 'admin' : 'user';
+        userRecord.role = desiredRole;
+
         if (isSupabaseConfigured()) {
           const upd = await updateUserInSupabase(userRecord.id, {
             emailVerified: true,
@@ -1174,6 +1209,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
             verificationExpiresAt: null,
             lastLoginAt: nowIso,
             authProvider: nextProvider,
+            role: desiredRole,
             fullName: userRecord.fullName,
             username: userRecord.username,
             favoriteUid: userRecord.favoriteUid,
@@ -1206,6 +1242,18 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
           emailNorm.split('@')[0] ||
           'KRYPTON Player';
 
+        const allowlistEntry = await findAllowlistByEmail(emailNorm);
+        const hasValidAdminInvite = Boolean(
+          allowlistEntry &&
+            allowlistEntry.inviteStatus !== 'revoked' &&
+            allowlistEntry.accountStatus !== 'suspended' &&
+            (allowlistEntry.inviteStatus === 'active' ||
+              !allowlistEntry.inviteExpiresAt ||
+              new Date(allowlistEntry.inviteExpiresAt).getTime() >= Date.now())
+        );
+        const assignedRole: 'user' | 'admin' =
+          isOwnerAdmin || hasValidAdminInvite ? 'admin' : 'user';
+
         const newUserRecord: StoredUserRecord = {
           id: crypto.randomUUID(),
           username: resolvedName.slice(0, 80),
@@ -1213,7 +1261,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
           email: emailNorm,
           phone: parsed.data.phone?.trim() || '0550000000',
           favoriteUid: parsed.data.favoriteUid || undefined,
-          role: 'user',
+          role: assignedRole,
           status: 'active',
           passwordHash: hashPassword(crypto.randomBytes(24).toString('hex')),
           emailVerified: true,
@@ -1251,20 +1299,21 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
           userRecord = newUserRecord;
         }
 
+        await activatePendingAdminInviteForVerifiedUser(userRecord, true);
+
         await recordAuditLog({
           actorUserId: userRecord.id,
           actorEmail: userRecord.email,
-          actorRole: 'user',
+          actorRole: assignedRole,
           action: 'USER_REGISTERED',
           targetType: 'user',
           targetId: userRecord.id,
           targetEmail: userRecord.email,
-          details: { method: 'firebase_email_link' },
+          details: { method: 'firebase_email_link', assignedRole },
           ipAddress: getClientIp(req),
         }).catch(() => {});
       }
 
-      await activatePendingAdminInviteForVerifiedUser(userRecord);
       const publicUser = await buildPublicUserWithAccess(userRecord);
       const sec = await getSecuritySettings();
       const maxAgeSec = parsed.data.rememberMe
@@ -1311,7 +1360,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     }
   });
 
-  app.post('/api/auth/register', authLimiter, (_req, res) => {
+  app.post('/api/auth/register', authLimiter, (req, res) => {
+    if (rejectClientRoleOverride(req, res)) return;
     res.status(410).json({
       error:
         'تم استبدال نظام OTP بنظام Firebase Email Verification. يرجى تحديث الصفحة للتسجيل عبر Firebase.',
@@ -1333,6 +1383,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   });
 
   app.post('/api/auth/login', authLimiter, async (req, res) => {
+    if (rejectClientRoleOverride(req, res)) return;
     const parsed = LoginSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'أدخل البريد الإلكتروني وكلمة المرور بشكل صحيح.' });
@@ -1397,9 +1448,19 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     }
 
     const nowIso = new Date().toISOString();
+    const activeAdminAccess = await activatePendingAdminInviteForVerifiedUser(
+      userRecord,
+      true
+    );
+    const desiredRole: 'user' | 'admin' =
+      isDesignatedAdminEmail(emailNorm) || Boolean(activeAdminAccess) ? 'admin' : 'user';
     userRecord.lastLoginAt = nowIso;
+    userRecord.role = desiredRole;
     if (isSupabaseConfigured()) {
-      const upd = await updateUserInSupabase(userRecord.id, { lastLoginAt: nowIso });
+      const upd = await updateUserInSupabase(userRecord.id, {
+        lastLoginAt: nowIso,
+        role: desiredRole,
+      });
       if (!upd.ok) {
         console.error('[auth/login] updateUserInSupabase warning:', upd.error);
       }
@@ -1407,7 +1468,6 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       saveDb();
     }
 
-    await activatePendingAdminInviteForVerifiedUser(userRecord);
     const publicUser = await buildPublicUserWithAccess(userRecord);
     const sec = await getSecuritySettings();
     const maxAgeSec = parsed.data.rememberMe
@@ -1441,6 +1501,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   });
 
   app.post('/api/auth/forgot-password', authLimiter, async (req, res) => {
+    if (rejectClientRoleOverride(req, res)) return;
     const parsed = ForgotPasswordSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'أدخل بريداً إلكترونياً صالحاً.' });
@@ -1523,6 +1584,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   });
 
   app.post('/api/auth/reset-password', authLimiter, async (req, res) => {
+    if (rejectClientRoleOverride(req, res)) return;
     const parsed = ResetPasswordSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({
@@ -1568,8 +1630,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       return;
     }
 
-    // FIX: the stored token is hashed, so hash the submitted raw token before comparing
-    if (!secureTokenCompare(hashToken(parsed.data.token), userRecord.resetToken)) {
+    if (!secureTokenCompare(parsed.data.token, userRecord.resetToken)) {
       res.status(400).json({ error: 'رمز الاستعادة غير صحيح.' });
       return;
     }
@@ -1794,7 +1855,20 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         throw new Error('تم تعليق هذا الحساب مؤقتاً من قبل الإدارة.');
       }
 
-      await activatePendingAdminInviteForVerifiedUser(userRecord);
+      const activeAdminAccess = await activatePendingAdminInviteForVerifiedUser(
+        userRecord,
+        true
+      );
+      const desiredRole: 'user' | 'admin' =
+        isDesignatedAdminEmail(email) || Boolean(activeAdminAccess) ? 'admin' : 'user';
+      if (userRecord.role !== desiredRole) {
+        userRecord.role = desiredRole;
+        if (isSupabaseConfigured()) {
+          await updateUserInSupabase(userRecord.id, { role: desiredRole }).catch(() => {});
+        } else {
+          saveDb();
+        }
+      }
       const publicUser = await buildPublicUserWithAccess(userRecord);
 
       // FIX: use the same configurable session lifetime as the other login routes
@@ -2101,6 +2175,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   // --------------------------------------------------
   // ADMIN DASHBOARD ROUTES (/api/admin/*)
   // --------------------------------------------------
+
+  app.use('/api/admin', requireAdmin);
 
   app.get('/api/admin/overview', requirePermission('overview'), async (_req, res) => {
     const db = getDb();
@@ -2410,6 +2486,15 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       saveDb();
     }
 
+    if (existingUser && isAlreadyVerified && existingUser.role !== 'admin') {
+      existingUser.role = 'admin';
+      if (isSupabaseConfigured()) {
+        await updateUserInSupabase(existingUser.id, { role: 'admin' }).catch(() => {});
+      } else {
+        saveDb();
+      }
+    }
+
     if (!isAlreadyVerified && process.env.RESEND_API_KEY?.trim()) {
       await sendEmailWithResend({
         to: email,
@@ -2510,6 +2595,40 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       saveDb();
     }
 
+    const targetUserLookup = isSupabaseConfigured()
+      ? await lookupUserByEmailInSupabase(entry.email.toLowerCase())
+      : {
+          ok: true as const,
+          user:
+            db.users.find((u) => u.email.toLowerCase() === entry.email.toLowerCase()) ??
+            null,
+        };
+    if (targetUserLookup.ok && targetUserLookup.user) {
+      const targetUser = targetUserLookup.user;
+      const shouldBeAdmin =
+        isDesignatedAdminEmail(entry.email) ||
+        (targetUser.emailVerified &&
+          entry.inviteStatus === 'active' &&
+          entry.accountStatus === 'active');
+      const nextUserRole: 'user' | 'admin' = shouldBeAdmin ? 'admin' : 'user';
+      const roleChanged = targetUser.role !== nextUserRole;
+      const bumpTokenVersion = entry.accountStatus === 'suspended';
+      if (roleChanged || bumpTokenVersion) {
+        targetUser.role = nextUserRole;
+        if (bumpTokenVersion) {
+          targetUser.tokenVersion = (targetUser.tokenVersion ?? 1) + 1;
+        }
+        if (isSupabaseConfigured()) {
+          await updateUserInSupabase(targetUser.id, {
+            role: nextUserRole,
+            ...(bumpTokenVersion ? { tokenVersion: targetUser.tokenVersion } : {}),
+          }).catch(() => {});
+        } else {
+          saveDb();
+        }
+      }
+    }
+
     await recordAuditLog({
       actorUserId: req.userRecord?.id ?? null,
       actorEmail: req.userRecord?.email ?? 'super_admin',
@@ -2550,6 +2669,28 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     } else {
       db.adminAllowlist = db.adminAllowlist.filter((a) => a.id !== id);
       saveDb();
+    }
+
+    const revokedUserLookup = isSupabaseConfigured()
+      ? await lookupUserByEmailInSupabase(entry.email.toLowerCase())
+      : {
+          ok: true as const,
+          user:
+            db.users.find((u) => u.email.toLowerCase() === entry.email.toLowerCase()) ??
+            null,
+        };
+    if (revokedUserLookup.ok && revokedUserLookup.user && !isDesignatedAdminEmail(entry.email)) {
+      const revokedUser = revokedUserLookup.user;
+      revokedUser.role = 'user';
+      revokedUser.tokenVersion = (revokedUser.tokenVersion ?? 1) + 1;
+      if (isSupabaseConfigured()) {
+        await updateUserInSupabase(revokedUser.id, {
+          role: 'user',
+          tokenVersion: revokedUser.tokenVersion,
+        }).catch(() => {});
+      } else {
+        saveDb();
+      }
     }
 
     await recordAuditLog({
@@ -3275,6 +3416,17 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         ? err.message
         : 'تعذّر تنفيذ الطلب.',
     });
+  });
+
+  // Server-side guard for direct /admin route navigation
+  app.use('/admin', optionalAuth, (req, res, next) => {
+    if (!req.userRecord || !req.userRecord.emailVerified || !req.adminAccess) {
+      res.status(403).json({
+        error: 'غير مصرح لك بالوصول إلى لوحة تحكم الإدارة.',
+      });
+      return;
+    }
+    next();
   });
 
   // Frontend Vite Dev Middleware or Static Dist

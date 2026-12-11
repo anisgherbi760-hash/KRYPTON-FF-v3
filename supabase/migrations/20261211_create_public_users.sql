@@ -13,7 +13,7 @@ create table if not exists public.users (
   email text not null unique,
   phone text not null default '0550000000',
   favorite_uid text,
-  role text not null default 'user' check (role in ('user')),
+ role text not null default 'user' check (role in ('user', 'admin')),
   password_hash text not null,
   full_name text,
   status text not null default 'active' check (status in ('active', 'suspended')),
@@ -47,6 +47,15 @@ alter table public.users add column if not exists last_login_at timestamptz;
 alter table public.users add column if not exists token_version integer not null default 1;
 alter table public.users add column if not exists password_changed_at timestamptz;
 alter table public.users add column if not exists created_at timestamptz not null default now();
+
+do $$
+begin
+  alter table public.users drop constraint if exists users_role_check;
+  alter table public.users add constraint users_role_check
+    check (role in ('user', 'admin'));
+exception when others then
+  null;
+end $$;
 
 -- 3. Ensure constraints safely support Firebase Auth and valid statuses/roles
 do $$
