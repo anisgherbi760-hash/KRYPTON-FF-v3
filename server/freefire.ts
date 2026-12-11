@@ -1,22 +1,22 @@
 import type {
+  CheckerRegion,
   FreeFireAccountProfile,
-  ServerRegion,
 } from '../src/types/krypton.ts';
-import { encryptSecret, extractApiKeyLast4 } from './crypto.ts';
 import {
-  buildFreeFireCommunityProviderConfig,
   clearProviderCache,
-  fetchGexImage,
-  lookupFreeFireAccountWithConfig,
-  lookupFreeFireCommunityAccount,
-  testProviderConnection,
+  fetchNftokenImage,
+  lookupNftokenAccount,
+  NFTOKEN_BASE_URL,
+  NFTOKEN_CONFIRMED_REGIONS,
+  NFTOKEN_PLAYER_ENDPOINT,
+  NFTOKEN_PROVIDER_NAME,
+  testNftokenConnection,
   validateProviderBaseUrl,
   validateProviderEndpoint,
-} from './providers/gex-provider.ts';
+} from './providers/nftoken-provider.ts';
 import {
   getDb,
   getEnvProviderConfig,
-  inferProviderTypeAndEndpoint,
   saveDb,
   type StoredApiProviderConfig,
 } from './store.ts';
@@ -30,55 +30,88 @@ import {
 export { clearProviderCache, validateProviderBaseUrl, validateProviderEndpoint };
 
 const providerTelemetry = {
+  initialized: false,
   requestsTotal: 0,
   errorsTotal: 0,
+  successCount: 0,
+  failedCount: 0,
   lastLatencyMs: null as number | null,
   avgLatencyMs: 0,
   latencyAccumulatorMs: 0,
+  lastSuccessAt: null as string | null,
 };
 
-function recordProviderTelemetry(ok: boolean, latencyMs: number) {
+function hydrateTelemetryFromStored(base: StoredApiProviderConfig): void {
+  if (providerTelemetry.initialized) return;
+  providerTelemetry.initialized = true;
+  providerTelemetry.requestsTotal = Number(base.requestsTotal ?? 0);
+  providerTelemetry.errorsTotal = Number(base.errorsTotal ?? 0);
+  providerTelemetry.successCount = Number(base.successCount ?? 0);
+  providerTelemetry.failedCount = Number(base.failedCount ?? 0);
+  providerTelemetry.lastLatencyMs = base.lastLatencyMs ?? null;
+  providerTelemetry.avgLatencyMs = Number(base.avgLatencyMs ?? 0);
+  providerTelemetry.latencyAccumulatorMs =
+    providerTelemetry.avgLatencyMs * providerTelemetry.requestsTotal;
+  providerTelemetry.lastSuccessAt = base.lastSuccessAt ?? null;
+}
+
+function recordLookupTelemetry(ok: boolean, latencyMs: number) {
   providerTelemetry.requestsTotal += 1;
   providerTelemetry.lastLatencyMs = latencyMs;
   providerTelemetry.latencyAccumulatorMs += latencyMs;
   providerTelemetry.avgLatencyMs = Math.round(
     providerTelemetry.latencyAccumulatorMs / providerTelemetry.requestsTotal
   );
-  if (!ok) {
+  if (ok) {
+    providerTelemetry.successCount += 1;
+  } else {
+    providerTelemetry.failedCount += 1;
     providerTelemetry.errorsTotal += 1;
   }
 }
 
 function isConfigValidAndEnabled(cfg: StoredApiProviderConfig): boolean {
   if (!cfg.enabled || !cfg.baseUrl) return false;
-  const check = validateProviderBaseUrl(cfg.baseUrl, { allowTemplate: true });
-  if (!check.valid) return false;
-  if (cfg.endpoint) {
-    const epCheck = validateProviderEndpoint(cfg.endpoint);
-    if (!epCheck.valid) return false;
-  }
-  return true;
+  const check = validateProviderBaseUrl(cfg.baseUrl);
+  return check.valid;
 }
 
 export async function resolveActiveProviderConfig(): Promise<StoredApiProviderConfig> {
   const base = isSupabaseConfigured()
     ? await getProviderConfigFromSupabase()
     : getDb().apiProvider || getEnvProviderConfig();
+  hydrateTelemetryFromStored(base);
   return {
     ...base,
+    providerType: 'nftoken',
+    name: NFTOKEN_PROVIDER_NAME,
+    baseUrl: NFTOKEN_BASE_URL,
+    endpoint: NFTOKEN_PLAYER_ENDPOINT,
+    hasApiKey: false,
+    apiKey: null,
+    encryptedApiKey: null,
+    apiKeyLast4: null,
+    apiKeySource: 'none',
+    apiKeyDisabled: true,
+    supportedRegions: [...NFTOKEN_CONFIRMED_REGIONS],
     requestsTotal: providerTelemetry.requestsTotal,
     errorsTotal: providerTelemetry.errorsTotal,
+    successCount: providerTelemetry.successCount,
+    failedCount: providerTelemetry.failedCount,
     lastLatencyMs: providerTelemetry.lastLatencyMs,
     avgLatencyMs: providerTelemetry.avgLatencyMs,
+    lastSuccessAt: providerTelemetry.lastSuccessAt ?? base.lastSuccessAt ?? null,
   };
 }
 
 export function isFreeFireApiConfigured(): boolean {
-  return Boolean(process.env.FREE_FIRE_API_KEY?.trim());
+  const cfg = getDb().apiProvider || getEnvProviderConfig();
+  return isConfigValidAndEnabled(cfg);
 }
 
 export async function isFreeFireApiConfiguredAsync(): Promise<boolean> {
-  return Boolean(process.env.FREE_FIRE_API_KEY?.trim());
+  const cfg = await resolveActiveProviderConfig();
+  return isConfigValidAndEnabled(cfg);
 }
 
 export async function updateActiveProviderConfig(patch: {
@@ -91,94 +124,46 @@ export async function updateActiveProviderConfig(patch: {
   timeoutMs?: number;
   cacheTtlSeconds?: number;
   rateLimitPerMinute?: number;
-  supportedRegions?: ServerRegion[];
+  supportedRegions?: CheckerRegion[];
 }): Promise<
   { ok: true; config: StoredApiProviderConfig } | { ok: false; error: string }
 > {
+  if (patch.baseUrl !== undefined && patch.baseUrl.trim()) {
+    const check = validateProviderBaseUrl(patch.baseUrl);
+    if (!check.valid) {
+      return { ok: false, error: check.error };
+    }
+  }
+
   const current = await resolveActiveProviderConfig();
-  const next: StoredApiProviderConfig = { ...current };
-  const nowIso = new Date().toISOString();
+  const next: StoredApiProviderConfig = {
+    ...current,
+    providerType: 'nftoken',
+    name: NFTOKEN_PROVIDER_NAME,
+    baseUrl: NFTOKEN_BASE_URL,
+    endpoint: NFTOKEN_PLAYER_ENDPOINT,
+    apiKey: null,
+    encryptedApiKey: null,
+    apiKeyLast4: null,
+    apiKeyUpdatedAt: null,
+    useEnvApiKeyFallback: false,
+    apiKeyDisabled: true,
+    apiKeySource: 'none',
+    hasApiKey: false,
+    supportedRegions: [...NFTOKEN_CONFIRMED_REGIONS],
+  };
 
-  if (patch.name !== undefined) next.name = patch.name.trim();
-  if (patch.baseUrl !== undefined) {
-    const rawUrl = patch.baseUrl.trim();
-    if (rawUrl) {
-      const check = validateProviderBaseUrl(rawUrl, { allowTemplate: true });
-      if (!check.valid) {
-        return { ok: false, error: check.error };
-      }
-      next.baseUrl = check.normalizedUrl;
-    } else {
-      next.baseUrl = '';
-      next.enabled = false;
-    }
+  if (patch.enabled !== undefined) next.enabled = patch.enabled;
+  if (patch.timeoutMs !== undefined) {
+    next.timeoutMs = Math.min(30_000, Math.max(1500, patch.timeoutMs));
   }
-  if (patch.endpoint !== undefined) {
-    const epCheck = validateProviderEndpoint(patch.endpoint);
-    if (!epCheck.valid) {
-      return { ok: false, error: epCheck.error };
-    }
-    next.endpoint = epCheck.normalizedEndpoint;
-  }
-
-  const inferred = inferProviderTypeAndEndpoint(next.baseUrl, next.endpoint);
-  next.providerType = inferred.providerType;
-  next.endpoint = inferred.endpoint;
-
-  if (patch.clearApiKey) {
-    next.apiKey = null;
-    next.encryptedApiKey = null;
-    next.apiKeyLast4 = null;
-    next.apiKeyUpdatedAt = nowIso;
-    next.useEnvApiKeyFallback = false;
-    next.apiKeyDisabled = true;
-    next.apiKeySource = 'none';
-    next.hasApiKey = false;
-  } else if (patch.apiKey !== undefined && patch.apiKey.trim().length > 0) {
-    const cleanKey = patch.apiKey.trim();
-    next.apiKey = cleanKey;
-    next.encryptedApiKey = encryptSecret(cleanKey);
-    next.apiKeyLast4 = extractApiKeyLast4(cleanKey);
-    next.apiKeyUpdatedAt = nowIso;
-    next.useEnvApiKeyFallback = true;
-    next.apiKeyDisabled = false;
-    next.apiKeySource = 'encrypted_db';
-    next.hasApiKey = true;
-  }
-
-  if (patch.enabled !== undefined) {
-    if (patch.enabled && !next.baseUrl) {
-      return {
-        ok: false,
-        error: 'أدخل رابط مزود Free Fire API (HTTPS) قبل التفعيل.',
-      };
-    }
-    next.enabled = patch.enabled;
-  }
-  if (patch.timeoutMs !== undefined) next.timeoutMs = patch.timeoutMs;
   if (patch.cacheTtlSeconds !== undefined) {
-    next.cacheTtlSeconds = patch.cacheTtlSeconds;
+    next.cacheTtlSeconds = Math.min(3600, Math.max(0, patch.cacheTtlSeconds));
   }
   if (patch.rateLimitPerMinute !== undefined) {
-    next.rateLimitPerMinute = patch.rateLimitPerMinute;
-  }
-  if (patch.supportedRegions !== undefined && patch.supportedRegions.length > 0) {
-    next.supportedRegions = patch.supportedRegions;
+    next.rateLimitPerMinute = Math.min(300, Math.max(1, patch.rateLimitPerMinute));
   }
 
-  const allowEnv = next.useEnvApiKeyFallback !== false;
-  const effectiveKey =
-    next.apiKey?.trim() ||
-    (allowEnv ? process.env.FREE_FIRE_API_KEY?.trim() : '') ||
-    '';
-  next.hasApiKey = Boolean(effectiveKey);
-  next.lastStatus = 'untested';
-  next.lastError = null;
-  next.lastHttpStatus = null;
-  next.lastContentType = null;
-  next.lastDiagnosticDetail = null;
-
-  // Keep in-memory store synced for fast checks
   const db = getDb();
   db.apiProvider = { ...next };
 
@@ -187,7 +172,7 @@ export async function updateActiveProviderConfig(patch: {
     if (!saved.ok) {
       return {
         ok: false,
-        error: saved.error || 'تعذّر حفظ إعدادات مزود API في قاعدة البيانات.',
+        error: saved.error || 'تعذّر حفظ إعدادات مزود NFTOKEN API في قاعدة البيانات.',
       };
     }
   } else {
@@ -210,7 +195,7 @@ export async function resetActiveProviderConfig(): Promise<{
       return {
         ok: false,
         config: await resolveActiveProviderConfig(),
-        error: res.error || 'تعذّر إعادة تعيين إعدادات مزود API في Supabase.',
+        error: res.error || 'تعذّر إعادة تعيين إعدادات NFTOKEN API في Supabase.',
       };
     }
   }
@@ -221,11 +206,15 @@ export async function resetActiveProviderConfig(): Promise<{
     saveDb();
   }
 
+  providerTelemetry.initialized = true;
   providerTelemetry.requestsTotal = 0;
   providerTelemetry.errorsTotal = 0;
+  providerTelemetry.successCount = 0;
+  providerTelemetry.failedCount = 0;
   providerTelemetry.lastLatencyMs = null;
   providerTelemetry.avgLatencyMs = 0;
   providerTelemetry.latencyAccumulatorMs = 0;
+  providerTelemetry.lastSuccessAt = null;
   clearProviderCache();
 
   return { ok: true, config: await resolveActiveProviderConfig() };
@@ -233,7 +222,7 @@ export async function resetActiveProviderConfig(): Promise<{
 
 export async function lookupFreeFireAccount(
   uid: string,
-  region: ServerRegion
+  region: CheckerRegion
 ): Promise<
   | {
       ok: true;
@@ -252,43 +241,87 @@ export async function lookupFreeFireAccount(
       latencyMs?: number;
     }
 > {
+  const cfg = await resolveActiveProviderConfig();
+  if (!isConfigValidAndEnabled(cfg)) {
+    return {
+      ok: false,
+      status: 503,
+      httpStatus: 503,
+      contentType: 'none',
+      latencyMs: 0,
+      error: 'خدمة فحص حسابات Free Fire (NFTOKEN API) موقوفة حالياً من الإدارة.',
+      diagnosticDetail: 'NFTOKEN provider is disabled in admin settings.',
+    };
+  }
+
   const startedAt = Date.now();
-  const res = await lookupFreeFireCommunityAccount(uid, region);
-  const latencyMs = Math.max(1, Date.now() - startedAt);
-  const countedOk = res.ok || res.status === 404;
-  recordProviderTelemetry(countedOk, latencyMs);
+  const res = await lookupNftokenAccount(uid, region, cfg);
+  const latencyMs = res.latencyMs ?? Math.max(1, Date.now() - startedAt);
+  recordLookupTelemetry(res.ok, latencyMs);
+
+  const isUpstreamOutage =
+    !res.ok &&
+    (res.upstreamOutage ??
+      (res.status >= 500 ||
+        res.status === 429 ||
+        (res.contentType || '').includes('html')));
 
   const db = getDb();
-  if (!db.apiProvider) {
-    db.apiProvider = buildFreeFireCommunityProviderConfig();
+  const next: StoredApiProviderConfig = {
+    ...(db.apiProvider || cfg),
+    providerType: 'nftoken',
+    name: NFTOKEN_PROVIDER_NAME,
+    baseUrl: NFTOKEN_BASE_URL,
+    endpoint: NFTOKEN_PLAYER_ENDPOINT,
+    // Keep 'untested' until live connection test succeeds, or drop to 'error' on upstream outage
+    lastStatus: isUpstreamOutage ? 'error' : cfg.lastStatus,
+    lastError: res.ok ? null : res.error,
+    lastHttpStatus: res.httpStatus ?? (res.ok ? 200 : res.status),
+    lastContentType: res.contentType ?? null,
+    lastDiagnosticDetail: res.ok ? null : res.diagnosticDetail ?? res.error,
+    requestsTotal: providerTelemetry.requestsTotal,
+    errorsTotal: providerTelemetry.errorsTotal,
+    successCount: providerTelemetry.successCount,
+    failedCount: providerTelemetry.failedCount,
+    lastLatencyMs: providerTelemetry.lastLatencyMs,
+    avgLatencyMs: providerTelemetry.avgLatencyMs,
+    lastSuccessAt: providerTelemetry.lastSuccessAt ?? cfg.lastSuccessAt ?? null,
+  };
+  db.apiProvider = next;
+
+  if (isSupabaseConfigured()) {
+    void saveProviderConfigToSupabase(next).catch(() => {});
+  } else {
+    saveDb();
   }
-  db.apiProvider.lastStatus = countedOk
-    ? 'ok'
-    : res.status >= 500
-    ? 'error'
-    : 'degraded';
-  db.apiProvider.lastError = countedOk ? null : res.error;
-  db.apiProvider.lastHttpStatus = res.httpStatus ?? (res.ok ? 200 : res.status);
-  db.apiProvider.lastContentType = res.contentType ?? null;
-  db.apiProvider.lastDiagnosticDetail = res.ok ? null : res.diagnosticDetail ?? res.error;
+
   return res;
 }
 
 export async function fetchActiveProviderImage(params: {
   kind?: 'avatar' | 'banner';
   uid?: string;
-  itemID?: string;
+  region?: string;
 }) {
   const cfg = await resolveActiveProviderConfig();
   if (!isConfigValidAndEnabled(cfg)) {
     return {
       ok: false as const,
       status: 503,
-      error:
-        'خدمة صور Free Fire غير مفعّلة حاليًا · Free Fire image provider is not configured · Service image Free Fire non configuré.',
+      error: 'خدمة صور Free Fire (NFTOKEN API) متوقفة حالياً.',
     };
   }
-  return fetchGexImage(cfg, params);
+  if (!params.kind || !params.uid) {
+    return {
+      ok: false as const,
+      status: 400,
+      error: 'Missing kind or uid parameter.',
+    };
+  }
+  return fetchNftokenImage(
+    { kind: params.kind, uid: params.uid, region: params.region },
+    cfg.timeoutMs
+  );
 }
 
 export interface ProviderDraftOverrides {
@@ -299,102 +332,54 @@ export interface ProviderDraftOverrides {
   timeoutMs?: number;
 }
 
-function buildEffectiveConfigWithDraft(
-  cfg: StoredApiProviderConfig,
-  draft?: ProviderDraftOverrides
-): { effectiveCfg: StoredApiProviderConfig; hasDraftOverrides: boolean; validationError?: string } {
-  const cleanKey = draft?.apiKey?.trim();
-  const cleanBase = draft?.baseUrl?.trim();
-  const cleanEndpoint = draft?.endpoint !== undefined ? draft.endpoint.trim() : undefined;
-
-  const hasDraftOverrides = Boolean(
-    cleanKey ||
-      (cleanBase !== undefined && cleanBase !== cfg.baseUrl) ||
-      (cleanEndpoint !== undefined && cleanEndpoint !== (cfg.endpoint || '')) ||
-      (draft?.enabled !== undefined && draft.enabled !== cfg.enabled)
-  );
-
-  if (cleanBase !== undefined && cleanBase !== '') {
-    const baseCheck = validateProviderBaseUrl(cleanBase, { allowTemplate: true });
-    if (!baseCheck.valid) {
-      return {
-        effectiveCfg: cfg,
-        hasDraftOverrides,
-        validationError: baseCheck.error,
-      };
-    }
-  }
-  if (cleanEndpoint !== undefined && cleanEndpoint !== '') {
-    const epCheck = validateProviderEndpoint(cleanEndpoint);
-    if (!epCheck.valid) {
-      return {
-        effectiveCfg: cfg,
-        hasDraftOverrides,
-        validationError: epCheck.error,
-      };
-    }
-  }
-
-  const nextBase = cleanBase !== undefined ? cleanBase.replace(/\/+$/, '') : cfg.baseUrl;
-  const nextEpRaw = cleanEndpoint !== undefined ? cleanEndpoint : cfg.endpoint;
-  const inferred = inferProviderTypeAndEndpoint(nextBase, nextEpRaw);
-
-  const effectiveCfg: StoredApiProviderConfig = {
-    ...cfg,
-    baseUrl: nextBase,
-    endpoint: inferred.endpoint,
-    providerType: inferred.providerType,
-    enabled: draft?.enabled !== undefined ? draft.enabled : nextBase ? true : cfg.enabled,
-    timeoutMs:
-      typeof draft?.timeoutMs === 'number' && draft.timeoutMs >= 1500
-        ? Math.min(30_000, draft.timeoutMs)
-        : cfg.timeoutMs,
-    apiKey: cleanKey || cfg.apiKey,
-    useEnvApiKeyFallback: cleanKey ? false : cfg.useEnvApiKeyFallback,
-    hasApiKey: Boolean(cleanKey || cfg.hasApiKey),
-  };
-
-  return { effectiveCfg, hasDraftOverrides };
-}
-
 export async function testActiveProviderConnection(
   draft?: string | ProviderDraftOverrides
 ) {
   const cfg = await resolveActiveProviderConfig();
   const normalizedDraft: ProviderDraftOverrides | undefined =
-    typeof draft === 'string' ? { apiKey: draft } : draft;
+    typeof draft === 'string' ? undefined : draft;
 
-  const { effectiveCfg, hasDraftOverrides, validationError } =
-    buildEffectiveConfigWithDraft(cfg, normalizedDraft);
-
-  if (validationError) {
-    return {
-      ok: false,
-      status: 'error' as const,
-      statusLabel: 'Bad Request (400)' as const,
-      httpStatus: 400,
-      contentType: 'none',
-      endpointTested: effectiveCfg.baseUrl || '',
-      message: validationError,
-      diagnosticDetail: validationError,
-      capabilities: [] as string[],
-      latencyMs: 0,
-      testedAt: new Date().toISOString(),
-      config: cfg,
-    };
+  if (normalizedDraft?.baseUrl !== undefined && normalizedDraft.baseUrl.trim()) {
+    const check = validateProviderBaseUrl(normalizedDraft.baseUrl);
+    if (!check.valid) {
+      return {
+        ok: false,
+        status: 'error' as const,
+        statusLabel: 'Blocked Provider URL (400)',
+        httpStatus: 400,
+        contentType: 'none',
+        endpointTested: normalizedDraft.baseUrl,
+        message: check.error,
+        diagnosticDetail: check.error,
+        capabilities: [] as string[],
+        latencyMs: 0,
+        testedAt: new Date().toISOString(),
+        config: cfg,
+      };
+    }
   }
+
+  const effectiveCfg: StoredApiProviderConfig = {
+    ...cfg,
+    enabled:
+      normalizedDraft?.enabled !== undefined ? normalizedDraft.enabled : cfg.enabled,
+    timeoutMs:
+      typeof normalizedDraft?.timeoutMs === 'number' &&
+      normalizedDraft.timeoutMs >= 1500
+        ? Math.min(30_000, normalizedDraft.timeoutMs)
+        : cfg.timeoutMs,
+  };
 
   if (!isConfigValidAndEnabled(effectiveCfg)) {
     return {
       ok: false,
       status: 'error' as const,
-      statusLabel: 'Provider Unavailable' as const,
+      statusLabel: 'Provider Disabled',
       httpStatus: 503,
       contentType: 'none',
-      endpointTested: effectiveCfg.baseUrl || '',
-      message:
-        'خدمة الفحص غير مفعّلة حاليًا. اضبط Provider Base URL و API Endpoint أو فعّل المزود.',
-      diagnosticDetail: 'Provider baseUrl is missing or provider is disabled.',
+      endpointTested: NFTOKEN_BASE_URL,
+      message: 'مزود NFTOKEN API معطّل حالياً. فعّل المزود أولاً لإجراء الاختبار.',
+      diagnosticDetail: 'NFTOKEN API provider is disabled.',
       capabilities: [] as string[],
       latencyMs: 0,
       testedAt: new Date().toISOString(),
@@ -402,71 +387,85 @@ export async function testActiveProviderConnection(
     };
   }
 
-  const result = await testProviderConnection(effectiveCfg);
-  const testedAt = new Date().toISOString();
-  recordProviderTelemetry(result.ok, result.latencyMs);
+  const result = await testNftokenConnection(effectiveCfg);
+  const testedAt = result.testedAt || new Date().toISOString();
 
-  // Only persist telemetry onto stored provider when testing the stored active configuration (not unsaved drafts)
-  if (!hasDraftOverrides) {
-    const next: StoredApiProviderConfig = {
-      ...cfg,
-      lastStatus: result.status,
-      lastError: result.ok ? null : result.message,
-      lastTestedAt: testedAt,
-      lastHttpStatus: result.httpStatus,
-      lastContentType: result.contentType,
-      lastDiagnosticDetail: result.diagnosticDetail,
-      capabilities: result.capabilities,
-      requestsTotal: providerTelemetry.requestsTotal,
-      errorsTotal: providerTelemetry.errorsTotal,
-      lastLatencyMs: providerTelemetry.lastLatencyMs,
-      avgLatencyMs: providerTelemetry.avgLatencyMs,
-    };
+  providerTelemetry.lastLatencyMs = result.latencyMs;
+  if (result.ok) {
+    providerTelemetry.lastSuccessAt = testedAt;
+  } else {
+    providerTelemetry.errorsTotal += 1;
+  }
 
-    const db = getDb();
-    db.apiProvider = { ...next };
-    if (isSupabaseConfigured()) {
-      await saveProviderConfigToSupabase(next).catch(() => {});
-    } else {
-      saveDb();
-    }
+  const next: StoredApiProviderConfig = {
+    ...cfg,
+    lastStatus: result.ok ? 'ok' : 'error',
+    lastError: result.ok ? null : result.message,
+    lastTestedAt: testedAt,
+    lastSuccessAt: result.ok
+      ? testedAt
+      : providerTelemetry.lastSuccessAt ?? cfg.lastSuccessAt ?? null,
+    lastHttpStatus: result.httpStatus,
+    lastContentType: result.contentType,
+    lastDiagnosticDetail: result.diagnosticDetail ?? null,
+    capabilities:
+      result.capabilities && result.capabilities.length > 0
+        ? result.capabilities
+        : cfg.capabilities,
+    requestsTotal: providerTelemetry.requestsTotal,
+    errorsTotal: providerTelemetry.errorsTotal,
+    successCount: providerTelemetry.successCount,
+    failedCount: providerTelemetry.failedCount,
+    lastLatencyMs: result.latencyMs,
+    avgLatencyMs: providerTelemetry.avgLatencyMs,
+  };
 
-    return {
-      ...result,
-      testedAt,
-      config: next,
-    };
+  const db = getDb();
+  db.apiProvider = { ...next };
+  if (isSupabaseConfigured()) {
+    await saveProviderConfigToSupabase(next).catch(() => {});
+  } else {
+    saveDb();
   }
 
   return {
     ...result,
     testedAt,
-    config: cfg,
+    config: next,
   };
 }
 
 export async function adminTestAccountLookup(params: {
   uid: string;
-  region: ServerRegion;
+  region: CheckerRegion;
   draft?: ProviderDraftOverrides;
 }) {
   const cfg = await resolveActiveProviderConfig();
-  const { effectiveCfg, validationError } = buildEffectiveConfigWithDraft(
-    cfg,
-    params.draft
-  );
 
-  if (validationError) {
-    return {
-      ok: false as const,
-      status: 400,
-      httpStatus: 400,
-      contentType: 'none',
-      error: validationError,
-      diagnosticDetail: validationError,
-      latencyMs: 0,
-    };
+  if (params.draft?.baseUrl !== undefined && params.draft.baseUrl.trim()) {
+    const check = validateProviderBaseUrl(params.draft.baseUrl);
+    if (!check.valid) {
+      return {
+        ok: false as const,
+        status: 400,
+        httpStatus: 400,
+        contentType: 'none',
+        error: check.error,
+        diagnosticDetail: check.error,
+        latencyMs: 0,
+      };
+    }
   }
+
+  const effectiveCfg: StoredApiProviderConfig = {
+    ...cfg,
+    enabled:
+      params.draft?.enabled !== undefined ? params.draft.enabled : cfg.enabled,
+    timeoutMs:
+      typeof params.draft?.timeoutMs === 'number' && params.draft.timeoutMs >= 1500
+        ? Math.min(30_000, params.draft.timeoutMs)
+        : cfg.timeoutMs,
+  };
 
   if (!isConfigValidAndEnabled(effectiveCfg)) {
     return {
@@ -474,14 +473,13 @@ export async function adminTestAccountLookup(params: {
       status: 503,
       httpStatus: 503,
       contentType: 'none',
-      error: 'مزود Free Fire API غير مفعّل أو الرابط غير مضبوط.',
-      diagnosticDetail: 'Provider baseUrl missing or disabled.',
+      error: 'مزود NFTOKEN API غير مفعّل حالياً.',
+      diagnosticDetail: 'NFTOKEN provider disabled.',
       latencyMs: 0,
     };
   }
 
-  return lookupFreeFireAccountWithConfig(params.uid, params.region, {
-    ...effectiveCfg,
-    cacheTtlSeconds: params.draft ? 0 : effectiveCfg.cacheTtlSeconds,
+  return lookupNftokenAccount(params.uid, params.region, effectiveCfg, {
+    bypassCache: Boolean(params.draft),
   });
 }

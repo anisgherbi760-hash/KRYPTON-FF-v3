@@ -32,28 +32,29 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
-import type {
-  AdminAuditLog,
-  AdminOverviewData,
-  AdminPermission,
-  AdminUserDetail,
-  AdminUserSummary,
-  ApiProviderPublicConfig,
-  AuthUser,
-  CmsFaqItem,
-  ComplaintStatus,
-  FreeFireAccountProfile,
-  GalleryMediaItem,
-  HumanVerificationSettings,
-  OrderStatus,
-  ProviderDiagnosticsResult,
-  PublicAppConfig,
-  SecuritySettings,
-  ServerRegion,
-  SupabaseDiagnosticStatus,
-  SystemSettings,
-  TopUpOrder,
-  WebsiteContentConfig,
+import {
+  NFTOKEN_SUPPORTED_REGIONS,
+  type AdminAuditLog,
+  type AdminOverviewData,
+  type AdminPermission,
+  type AdminUserDetail,
+  type AdminUserSummary,
+  type ApiProviderPublicConfig,
+  type AuthUser,
+  type CheckerRegion,
+  type CmsFaqItem,
+  type ComplaintStatus,
+  type FreeFireAccountProfile,
+  type GalleryMediaItem,
+  type HumanVerificationSettings,
+  type OrderStatus,
+  type ProviderDiagnosticsResult,
+  type PublicAppConfig,
+  type SecuritySettings,
+  type SupabaseDiagnosticStatus,
+  type SystemSettings,
+  type TopUpOrder,
+  type WebsiteContentConfig,
 } from '../types/krypton.ts';
 import { AdminAdminsManager } from './AdminAdminsManager.tsx';
 import { AdminCharts } from './AdminCharts.tsx';
@@ -136,7 +137,7 @@ export function AdminDashboardPage({
 
   // UID checker section state
   const [testUid, setTestUid] = useState('');
-  const [testRegion, setTestRegion] = useState<ServerRegion>('ME');
+  const [testRegion, setTestRegion] = useState<CheckerRegion>('AUTO');
   const [testCaptcha, setTestCaptcha] = useState<CaptchaPayload>({});
   const [testCaptchaRefresh, setTestCaptchaRefresh] = useState(0);
   const [uidCheckLoading, setUidCheckLoading] = useState(false);
@@ -167,27 +168,21 @@ export function AdminDashboardPage({
   const [testingAi, setTestingAi] = useState(false);
   const [aiTestMsg, setAiTestMsg] = useState<string | null>(null);
 
-  // Provider state
+  // Provider state (Single Provider: NFTOKEN API)
   const [providerInfo, setProviderInfo] = useState<ApiProviderPublicConfig | null>(null);
-  const [providerNameDraft, setProviderNameDraft] = useState('');
-  const [providerBaseUrlDraft, setProviderBaseUrlDraft] = useState('');
-  const [providerEndpointDraft, setProviderEndpointDraft] = useState('');
-  const [providerApiKeyDraft, setProviderApiKeyDraft] = useState('');
-  const [providerEnabledDraft, setProviderEnabledDraft] = useState(false);
+  const [providerEnabledDraft, setProviderEnabledDraft] = useState(true);
   const [providerTimeoutDraft, setProviderTimeoutDraft] = useState(8000);
-  const [providerRateLimitDraft, setProviderRateLimitDraft] = useState(25);
-  const [providerCacheTtlDraft, setProviderCacheTtlDraft] = useState(90);
+  const [providerRateLimitDraft, setProviderRateLimitDraft] = useState(30);
+  const [providerCacheTtlDraft, setProviderCacheTtlDraft] = useState(300);
   const [testingProvider, setTestingProvider] = useState(false);
   const [providerTestMsg, setProviderTestMsg] = useState<string | null>(null);
   const [providerDiagResult, setProviderDiagResult] = useState<ProviderDiagnosticsResult | null>(null);
-  const [draftKeyTestPassed, setDraftKeyTestPassed] = useState<string | null>(null);
-  const [confirmSaveUntestedKey, setConfirmSaveUntestedKey] = useState(false);
   const [confirmResetProvider, setConfirmResetProvider] = useState(false);
   const [resettingProvider, setResettingProvider] = useState(false);
 
   // Provider Test Account state
   const [providerTestUid, setProviderTestUid] = useState('');
-  const [providerTestRegion, setProviderTestRegion] = useState<ServerRegion>('ME');
+  const [providerTestRegion, setProviderTestRegion] = useState<CheckerRegion>('AUTO');
   const [providerTestAccountLoading, setProviderTestAccountLoading] = useState(false);
   const [providerTestAccountResult, setProviderTestAccountResult] = useState<FreeFireAccountProfile | null>(null);
   const [providerTestAccountError, setProviderTestAccountError] = useState<string | null>(null);
@@ -252,13 +247,12 @@ export function AdminDashboardPage({
 
   const syncProviderDrafts = (prov: ApiProviderPublicConfig) => {
     setProviderInfo(prov);
-    setProviderNameDraft(prov.name);
-    setProviderBaseUrlDraft(prov.baseUrl || '');
-    setProviderEndpointDraft(prov.endpoint || '');
     setProviderEnabledDraft(prov.enabled);
-    setProviderTimeoutDraft(prov.timeoutMs);
-    setProviderRateLimitDraft(prov.rateLimitPerMinute || 25);
-    setProviderCacheTtlDraft(prov.cacheTtlSeconds);
+    setProviderTimeoutDraft(prov.timeoutMs || 8000);
+    setProviderRateLimitDraft(prov.rateLimitPerMinute || 30);
+    setProviderCacheTtlDraft(
+      typeof prov.cacheTtlSeconds === 'number' ? prov.cacheTtlSeconds : 300
+    );
   };
 
   const loadOverview = useCallback(async () => {
@@ -690,41 +684,17 @@ export function AdminDashboardPage({
     }
   };
 
-  const handleSaveProvider = async (
-    e?: React.FormEvent,
-    bypassKeyWarning = false
-  ) => {
+  const handleSaveProvider = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    const draftKey = providerApiKeyDraft.trim();
-    if (
-      draftKey &&
-      providerInfo?.hasApiKey &&
-      draftKeyTestPassed !== draftKey &&
-      !bypassKeyWarning
-    ) {
-      setConfirmSaveUntestedKey(true);
-      setError(
-        'لم يتم التحقق من نجاح مفتاح API الجديد بعد. اضغط "Test Connection" أولاً أو أكّد الاستبدال أدناه.'
-      );
-      return;
-    }
-
-    setConfirmSaveUntestedKey(false);
     setSavingFlag(true);
     setError(null);
     try {
-      const payload: Record<string, unknown> = {
-        name: providerNameDraft.trim() || 'Free Fire Provider',
-        baseUrl: providerBaseUrlDraft.trim(),
-        endpoint: providerEndpointDraft.trim(),
+      const payload = {
         enabled: providerEnabledDraft,
         timeoutMs: providerTimeoutDraft,
         rateLimitPerMinute: providerRateLimitDraft,
         cacheTtlSeconds: providerCacheTtlDraft,
       };
-      if (draftKey) {
-        payload.apiKey = draftKey;
-      }
       const res = await fetch(apiUrl('/api/admin/provider'), {
         method: 'PUT',
         headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
@@ -736,20 +706,14 @@ export function AdminDashboardPage({
         error?: string;
       }>(res);
       if (!parsed.ok || !parsed.data?.provider) {
-        setError(parsed.error || 'تعذّر تحديث إعدادات مزود API.');
+        setError(parsed.error || 'تعذّر تحديث إعدادات مزود NFTOKEN API.');
         return;
       }
       syncProviderDrafts(parsed.data.provider);
-      setProviderApiKeyDraft('');
-      setDraftKeyTestPassed(null);
       setProviderDiagResult(null);
       setProviderTestMsg(null);
       onCatalogUpdated();
-      showNotice(
-        draftKey
-          ? 'تم حفظ إعدادات المزود وتفعيل مفتاح API الجديد فوراً.'
-          : 'تم حفظ إعدادات مزود API بنجاح.'
-      );
+      showNotice('تم حفظ إعدادات مزود NFTOKEN API بنجاح.');
     } finally {
       setSavingFlag(false);
     }
@@ -759,17 +723,12 @@ export function AdminDashboardPage({
     setTestingProvider(true);
     setProviderTestMsg(null);
     setError(null);
-    setConfirmSaveUntestedKey(false);
     try {
-      const draftKey = providerApiKeyDraft.trim();
       const res = await fetch(apiUrl('/api/admin/provider/test'), {
         method: 'POST',
         headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
         credentials: 'include',
         body: JSON.stringify({
-          baseUrl: providerBaseUrlDraft.trim(),
-          endpoint: providerEndpointDraft.trim(),
-          apiKey: draftKey || undefined,
           enabled: providerEnabledDraft,
           timeoutMs: providerTimeoutDraft,
         }),
@@ -780,22 +739,16 @@ export function AdminDashboardPage({
         error?: string;
       }>(res);
       if (parsed.data?.provider) {
-        if (!draftKey) {
-          syncProviderDrafts(parsed.data.provider);
-        } else {
-          setProviderInfo(parsed.data.provider);
-        }
+        syncProviderDrafts(parsed.data.provider);
       }
       if (parsed.data?.test) {
         setProviderDiagResult(parsed.data.test);
         setProviderTestMsg(
           `${parsed.data.test.statusLabel} · HTTP ${parsed.data.test.httpStatus} · ${parsed.data.test.contentType} · ${parsed.data.test.latencyMs}ms`
         );
-        if (draftKey) {
-          setDraftKeyTestPassed(parsed.data.test.ok ? draftKey : null);
-        }
+        await loadOverview();
       } else if (!parsed.ok) {
-        setError(parsed.error || 'فشل اختبار الاتصال بالمزود.');
+        setError(parsed.error || 'فشل اختبار الاتصال بمزود NFTOKEN API.');
       }
     } finally {
       setTestingProvider(false);
@@ -805,7 +758,6 @@ export function AdminDashboardPage({
   const handleResetProvider = async () => {
     setResettingProvider(true);
     setConfirmResetProvider(false);
-    setConfirmSaveUntestedKey(false);
     setError(null);
     try {
       const res = await fetch(apiUrl('/api/admin/provider/reset'), {
@@ -818,19 +770,18 @@ export function AdminDashboardPage({
         error?: string;
       }>(res);
       if (!parsed.ok || !parsed.data?.provider) {
-        setError(parsed.error || 'تعذّر إعادة تعيين إعدادات مزود API.');
+        setError(parsed.error || 'تعذّر إعادة تعيين إعدادات مزود NFTOKEN API.');
         return;
       }
       syncProviderDrafts(parsed.data.provider);
-      setProviderApiKeyDraft('');
-      setDraftKeyTestPassed(null);
       setProviderDiagResult(null);
       setProviderTestMsg(null);
       setProviderTestAccountResult(null);
       setProviderTestAccountError(null);
       setProviderTestAccountMeta(null);
       onCatalogUpdated();
-      showNotice('تمت إعادة تعيين إعدادات مزود API إلى الإعدادات الافتراضية للبيئة.');
+      await loadOverview();
+      showNotice('تمت إعادة تعيين إعدادات NFTOKEN API إلى القيم الافتراضية.');
     } finally {
       setResettingProvider(false);
     }
@@ -849,7 +800,6 @@ export function AdminDashboardPage({
     setProviderTestAccountMeta(null);
     setProviderTestBannerErr(false);
     try {
-      const draftKey = providerApiKeyDraft.trim();
       const res = await fetch(apiUrl('/api/admin/provider/test-account'), {
         method: 'POST',
         headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
@@ -857,9 +807,6 @@ export function AdminDashboardPage({
         body: JSON.stringify({
           uid: cleanUid,
           region: providerTestRegion,
-          baseUrl: providerBaseUrlDraft.trim() || undefined,
-          endpoint: providerEndpointDraft.trim(),
-          apiKey: draftKey || undefined,
           timeoutMs: providerTimeoutDraft,
         }),
       });
@@ -878,11 +825,13 @@ export function AdminDashboardPage({
       });
       if (!parsed.ok || !parsed.data?.profile) {
         setProviderTestAccountError(
-          parsed.data?.error || parsed.error || 'فشل فحص الحساب التجريبي.'
+          parsed.data?.error || parsed.error || 'فشل فحص الحساب التجريبي عبر NFTOKEN API.'
         );
+        await loadOverview();
         return;
       }
       setProviderTestAccountResult(parsed.data.profile);
+      await loadOverview();
     } finally {
       setProviderTestAccountLoading(false);
     }
@@ -1718,16 +1667,14 @@ export function AdminDashboardPage({
                   />
                   <select
                     value={testRegion}
-                    onChange={(e) => setTestRegion(e.target.value as ServerRegion)}
+                    onChange={(e) => setTestRegion(e.target.value as CheckerRegion)}
                     className="rounded-xl border border-white/15 bg-[#06090D] px-3.5 py-2.5 text-sm text-[#F8FAFC]"
                   >
-                    {(['ME', 'EU', 'BR', 'IND', 'SG', 'ID', 'TH'] as ServerRegion[]).map(
-                      (r) => (
-                        <option key={r} value={r}>
-                          {r}
-                        </option>
-                      )
-                    )}
+                    {NFTOKEN_SUPPORTED_REGIONS.map((r) => (
+                      <option key={r.code} value={r.code}>
+                        {r.label}
+                      </option>
+                    ))}
                   </select>
                   <button
                     type="submit"
@@ -1761,10 +1708,10 @@ export function AdminDashboardPage({
                       />
                       <div className="absolute inset-0 bg-gradient-to-t from-[#06090D] via-transparent to-transparent" />
                       <div className="absolute bottom-2 left-3 font-display text-base font-bold text-[#F8FAFC]">
-                        {uidCheckProfile.nickname}
+                        {uidCheckProfile.nickname} ({uidCheckProfile.accountRegion || uidCheckProfile.region})
                       </div>
                     </div>
-                    <div className="p-3.5 grid grid-cols-3 gap-3 font-mono-tabular">
+                    <div className="p-3.5 grid grid-cols-2 sm:grid-cols-3 gap-3 font-mono-tabular">
                       <div>
                         <span className="text-[#94A3B8] block">Level:</span>
                         <strong className="text-[#18B982]">
@@ -1782,7 +1729,28 @@ export function AdminDashboardPage({
                         </strong>
                       </div>
                       <div>
-                        <span className="text-[#94A3B8] block">Account Status:</span>
+                        <span className="text-[#94A3B8] block">Rank (BR / CS):</span>
+                        <strong className="text-[#F8FAFC]">
+                          {uidCheckProfile.brRank ? `BR #${uidCheckProfile.brRank}` : 'N/A'} /{' '}
+                          {uidCheckProfile.csRank ? `CS #${uidCheckProfile.csRank}` : 'N/A'}
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="text-[#94A3B8] block">Guild:</span>
+                        <strong className="text-[#F8FAFC]">
+                          {uidCheckProfile.guildName || 'غير متاح'}
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="text-[#94A3B8] block">Created:</span>
+                        <strong className="text-[#F8FAFC]">
+                          {uidCheckProfile.accountCreatedAt
+                            ? uidCheckProfile.accountCreatedAt.slice(0, 10)
+                            : 'غير متاح'}
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="text-[#94A3B8] block">Ban Status:</span>
                         <strong
                           className={
                             uidCheckProfile.banStatus === 'Banned'
@@ -1793,7 +1761,7 @@ export function AdminDashboardPage({
                           }
                         >
                           {uidCheckProfile.banStatus === 'Unknown'
-                            ? 'غير متاح'
+                            ? 'غير متاح من المزوّد'
                             : uidCheckProfile.banStatus}
                         </strong>
                       </div>
@@ -2322,72 +2290,111 @@ export function AdminDashboardPage({
             </div>
           )}
 
-          {/* 8. PROVIDER API SETTINGS */}
+          {/* 8. PROVIDER API SETTINGS (NFTOKEN API ONLY) */}
           {activeSection === 'providers' && (
             <div className="space-y-5 text-xs">
-              {/* Overview Metrics + Key Status */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 font-mono-tabular">
+              {/* Overview Metrics: Provider Name, Live Online Status, Last Successful Test, Latency, Success/Failed Counts */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 font-mono-tabular">
                 <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4">
-                  <div className="text-[#94A3B8]">Provider Status</div>
+                  <div className="text-[#94A3B8]">Provider Name</div>
+                  <div className="mt-1 font-bold text-[#F8FAFC]">
+                    {providerInfo?.name || 'NFTOKEN API'}
+                  </div>
+                  <div className="mt-1 text-[10px] text-[#22D3EE] truncate">
+                    {providerInfo?.baseUrl || 'https://api2.nftoken.info'} · Keyless
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4">
+                  <div className="text-[#94A3B8]">Connection Status</div>
                   <div
                     className={`mt-1 font-bold uppercase ${
                       providerInfo?.lastStatus === 'ok'
                         ? 'text-[#18B982]'
                         : providerInfo?.lastStatus === 'error'
-                        ? 'text-red-300'
+                        ? 'text-red-400'
                         : 'text-amber-300'
                     }`}
                   >
-                    {providerInfo?.lastStatus || 'untested'} (
-                    {providerInfo?.enabled ? 'Active' : 'Disabled'})
-                  </div>
-                </div>
-                <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4">
-                  <div className="text-[#94A3B8]">API Key Status</div>
-                  <div
-                    className={`mt-1 font-bold ${
-                      providerInfo?.hasApiKey ? 'text-[#22D3EE]' : 'text-red-300'
-                    }`}
-                  >
-                    {providerInfo?.hasApiKey
-                      ? `Configured (${providerInfo.apiKeyLast4 ? `••••${providerInfo.apiKeyLast4}` : 'Encrypted'})`
-                      : 'Missing'}
+                    {providerInfo?.lastStatus === 'ok'
+                      ? 'Online'
+                      : providerInfo?.lastStatus === 'error'
+                      ? 'Offline (Error)'
+                      : 'Not Tested'}
                   </div>
                   <div className="mt-1 text-[10px] text-[#94A3B8]">
-                    Source: {providerInfo?.apiKeySource || 'none'}
-                    {providerInfo?.apiKeyUpdatedAt
-                      ? ` · Updated ${providerInfo.apiKeyUpdatedAt.slice(0, 16).replace('T', ' ')}`
-                      : ''}
+                    {providerInfo?.enabled ? 'Service Enabled' : 'Service Paused'}
                   </div>
                 </div>
+
                 <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4">
-                  <div className="text-[#94A3B8]">Requests / Errors</div>
+                  <div className="text-[#94A3B8]">Last Successful Test</div>
                   <div className="mt-1 font-bold text-[#F8FAFC]">
-                    {providerInfo?.requestsTotal ?? 0} /{' '}
-                    <span className="text-red-300">{providerInfo?.errorsTotal ?? 0}</span>
+                    {providerInfo?.lastSuccessAt
+                      ? providerInfo.lastSuccessAt.slice(0, 19).replace('T', ' ')
+                      : 'لم يُختبر بنجاح بعد'}
+                  </div>
+                  {providerInfo?.lastTestedAt && (
+                    <div className="mt-1 text-[10px] text-[#94A3B8]">
+                      Last Attempt: {providerInfo.lastTestedAt.slice(0, 19).replace('T', ' ')}
+                    </div>
+                  )}
+                </div>
+
+                <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4">
+                  <div className="text-[#94A3B8]">Response Latency</div>
+                  <div className="mt-1 font-bold text-[#22D3EE]">
+                    {providerInfo?.lastLatencyMs ?? '-'}ms{' '}
+                    <span className="text-[11px] font-normal text-[#94A3B8]">
+                      (Avg {providerInfo?.avgLatencyMs ?? 0}ms)
+                    </span>
+                  </div>
+                  <div className="mt-1 text-[10px] text-[#94A3B8]">
+                    Cache: {providerInfo?.cacheTtlSeconds ?? 300}s (5m)
                   </div>
                 </div>
+
                 <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4">
-                  <div className="text-[#94A3B8]">Avg / Last Latency</div>
-                  <div className="mt-1 font-bold text-[#22D3EE]">
-                    {providerInfo?.avgLatencyMs ?? 0}ms /{' '}
-                    {providerInfo?.lastLatencyMs ?? '-'}ms
+                  <div className="text-[#94A3B8]">Checks (Success / Failed)</div>
+                  <div className="mt-1 font-bold text-[#F8FAFC]">
+                    <span className="text-[#18B982]">
+                      {providerInfo?.successCount ?? overview?.stats.successfulAccountChecks ?? 0} OK
+                    </span>
+                    {' / '}
+                    <span className="text-red-400">
+                      {providerInfo?.failedCount ?? overview?.stats.failedAccountChecks ?? 0} Failed
+                    </span>
+                  </div>
+                  <div className="mt-1 text-[10px] text-[#94A3B8]">
+                    Total Requests: {providerInfo?.requestsTotal ?? 0}
                   </div>
                 </div>
               </div>
 
-              {/* Provider API Settings Form */}
+              {/* Last Error Card */}
+              <div className="rounded-xl border border-white/10 bg-[#0B1117] px-4 py-3 flex flex-wrap items-center justify-between gap-2 font-mono-tabular">
+                <span className="text-[#94A3B8]">Last Provider Error:</span>
+                <span
+                  className={
+                    providerInfo?.lastError ? 'text-red-300 font-medium' : 'text-[#18B982]'
+                  }
+                >
+                  {providerInfo?.lastError || 'لا يوجد أخطاء مسجلة · No errors'}
+                </span>
+              </div>
+
+              {/* NFTOKEN Provider Settings Form */}
               <form
-                onSubmit={(e) => void handleSaveProvider(e, false)}
+                onSubmit={(e) => void handleSaveProvider(e)}
                 className="rounded-xl border border-white/10 bg-[#0B1117] p-5 space-y-4"
               >
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h3 className="font-display text-sm font-bold text-[#F8FAFC]">
-                      Provider API Settings (إعدادات مزود Free Fire API)
+                      NFTOKEN API Configuration (المزود الوحيد المعتمد)
                     </h3>
                     <p className="mt-0.5 text-[11px] text-[#94A3B8]">
-                      تُحفظ الإعدادات ومفتاح API بشكل مشفر (AES-256-GCM) في قاعدة البيانات وتُطبّق فوراً على الخادم دون كشف المفتاح للواجهة.
+                      يعمل الخادم مباشرة مع NFTOKEN API عبر HTTPS دون الحاجة إلى مفتاح API ودون أي حدود شهرية مصطنعة. حالة Online لا تظهر إلا بعد نجاح اختبار اتصال فعلي.
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
@@ -2397,7 +2404,7 @@ export function AdminDashboardPage({
                       onClick={() => void handleTestProvider()}
                       className="rounded-xl bg-[#22D3EE] px-4 py-2 font-bold text-[#06090D] hover:bg-[#38bdf8] disabled:opacity-60 cursor-pointer"
                     >
-                      {testingProvider ? 'Testing...' : 'Test Connection'}
+                      {testingProvider ? 'Testing Live...' : 'Test Connection'}
                     </button>
                     <button
                       type="button"
@@ -2413,7 +2420,7 @@ export function AdminDashboardPage({
                 {confirmResetProvider && (
                   <div className="rounded-xl border border-amber-400/40 bg-amber-500/10 p-3.5 flex flex-wrap items-center justify-between gap-3 text-amber-100">
                     <span>
-                      هل تريد إعادة تعيين إعدادات مزود API ومسح التعديلات المحفوظة للعودة إلى إعدادات البيئة؟
+                      هل تريد إعادة تعيين إعدادات NFTOKEN API والعدادات إلى القيم الافتراضية؟
                     </span>
                     <div className="flex gap-2">
                       <button
@@ -2434,32 +2441,8 @@ export function AdminDashboardPage({
                   </div>
                 )}
 
-                {confirmSaveUntestedKey && (
-                  <div className="rounded-xl border border-amber-400/45 bg-amber-500/15 p-3.5 flex flex-wrap items-center justify-between gap-3 text-amber-100">
-                    <span>
-                      تنبيه: مفتاح API الجديد لم ينجح في الاختبار أو لم يُختبر بعد. هل تريد حفظه واستبدال المفتاح النشط الحالي؟
-                    </span>
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() => void handleSaveProvider(undefined, true)}
-                        className="rounded-lg bg-[#18B982] px-3 py-1.5 font-bold text-[#06090D] cursor-pointer"
-                      >
-                        نعم، استبدل المفتاح
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmSaveUntestedKey(false)}
-                        className="rounded-lg border border-white/15 px-3 py-1.5 text-[#F8FAFC] cursor-pointer"
-                      >
-                        إلغاء
-                      </button>
-                    </div>
-                  </div>
-                )}
-
                 {/* Provider Diagnostics Card */}
-                {(providerDiagResult || providerTestMsg || providerInfo?.lastError) && (
+                {(providerDiagResult || providerTestMsg) && (
                   <div
                     className={`rounded-xl border p-4 space-y-2 font-mono-tabular ${
                       providerDiagResult
@@ -2471,9 +2454,7 @@ export function AdminDashboardPage({
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-bold">
-                        Provider Diagnostics:{' '}
-                        {providerDiagResult?.statusLabel ||
-                          (providerInfo?.lastStatus === 'ok' ? 'Connected' : 'Issue Detected')}
+                        Live Connection Result: {providerDiagResult?.statusLabel || 'Tested'}
                       </span>
                       <div className="flex flex-wrap gap-3 text-[11px]">
                         <span>
@@ -2495,7 +2476,7 @@ export function AdminDashboardPage({
                       </div>
                     )}
                     <div className="text-xs">
-                      {providerDiagResult?.message || providerTestMsg || providerInfo?.lastError}
+                      {providerDiagResult?.message || providerTestMsg}
                     </div>
                     {providerDiagResult?.diagnosticDetail && (
                       <div className="text-[11px] opacity-85">
@@ -2507,64 +2488,43 @@ export function AdminDashboardPage({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-[#94A3B8] mb-1">Provider Name</label>
+                    <label className="block text-[#94A3B8] mb-1">Provider Name (Fixed)</label>
                     <input
-                      value={providerNameDraft}
-                      onChange={(e) => setProviderNameDraft(e.target.value)}
-                      className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 text-[#F8FAFC]"
+                      readOnly
+                      value="NFTOKEN API"
+                      className="w-full rounded-lg border border-white/10 bg-[#06090D]/60 px-3 py-2 text-[#94A3B8]"
                     />
                   </div>
                   <div>
                     <label className="block text-[#94A3B8] mb-1">
-                      Provider Base URL (HTTPS · SSRF Protected)
+                      Base URL (Fixed · SSRF Protected)
                     </label>
                     <input
-                      type="url"
-                      value={providerBaseUrlDraft}
-                      onChange={(e) => {
-                        setProviderBaseUrlDraft(e.target.value);
-                        setConfirmSaveUntestedKey(false);
-                      }}
-                      placeholder="https://api.example.com"
-                      className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 font-mono-tabular text-[#F8FAFC]"
+                      readOnly
+                      value="https://api2.nftoken.info"
+                      className="w-full rounded-lg border border-white/10 bg-[#06090D]/60 px-3 py-2 font-mono-tabular text-[#22D3EE]"
                     />
                   </div>
                   <div>
-                    <label className="block text-[#94A3B8] mb-1">
-                      API Endpoint (e.g. /ff-info/get, /api/freefire/info, or /player?uid={'{uid}'})
-                    </label>
+                    <label className="block text-[#94A3B8] mb-1">Authentication</label>
                     <input
-                      type="text"
-                      value={providerEndpointDraft}
-                      onChange={(e) => setProviderEndpointDraft(e.target.value)}
-                      placeholder="/api/freefire/info or /ff-info/get"
-                      className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 font-mono-tabular text-[#F8FAFC]"
+                      readOnly
+                      value="Keyless (No API Key Required)"
+                      className="w-full rounded-lg border border-white/10 bg-[#06090D]/60 px-3 py-2 text-[#18B982]"
                     />
                   </div>
                   <div>
-                    <label className="block text-[#94A3B8] mb-1">
-                      API Key (Write-Only, leave blank to keep active key)
-                    </label>
+                    <label className="block text-[#94A3B8] mb-1">Confirmed Regions</label>
                     <input
-                      type="password"
-                      autoComplete="new-password"
-                      value={providerApiKeyDraft}
-                      onChange={(e) => {
-                        setProviderApiKeyDraft(e.target.value);
-                        setDraftKeyTestPassed(null);
-                        setConfirmSaveUntestedKey(false);
-                      }}
-                      placeholder={
-                        providerInfo?.hasApiKey
-                          ? `••••••••${providerInfo.apiKeyLast4 || '****'} (Configured)`
-                          : 'Enter new secret key'
-                      }
-                      className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 font-mono-tabular text-[#F8FAFC]"
+                      readOnly
+                      value="AUTO (All Active), IND, BD"
+                      className="w-full rounded-lg border border-white/10 bg-[#06090D]/60 px-3 py-2 font-mono-tabular text-[#F8FAFC]"
                     />
                   </div>
+
                   <div className="sm:col-span-2 grid grid-cols-3 gap-2">
                     <div>
-                      <label className="block text-[#94A3B8] mb-1">Timeout ms</label>
+                      <label className="block text-[#94A3B8] mb-1">Timeout (ms)</label>
                       <input
                         type="number"
                         min={1500}
@@ -2577,27 +2537,27 @@ export function AdminDashboardPage({
                       />
                     </div>
                     <div>
-                      <label className="block text-[#94A3B8] mb-1">Rate/Min</label>
+                      <label className="block text-[#94A3B8] mb-1">Rate Limit / Min</label>
                       <input
                         type="number"
                         min={1}
                         max={300}
                         value={providerRateLimitDraft}
                         onChange={(e) =>
-                          setProviderRateLimitDraft(Number(e.target.value) || 25)
+                          setProviderRateLimitDraft(Number(e.target.value) || 30)
                         }
                         className="w-full rounded-lg border border-white/15 bg-[#06090D] px-2.5 py-2 font-mono-tabular text-[#F8FAFC]"
                       />
                     </div>
                     <div>
-                      <label className="block text-[#94A3B8] mb-1">Cache Sec</label>
+                      <label className="block text-[#94A3B8] mb-1">Cache TTL (Sec, 300=5m)</label>
                       <input
                         type="number"
                         min={0}
                         max={3600}
                         value={providerCacheTtlDraft}
                         onChange={(e) =>
-                          setProviderCacheTtlDraft(Number(e.target.value) || 90)
+                          setProviderCacheTtlDraft(Number(e.target.value) || 300)
                         }
                         className="w-full rounded-lg border border-white/15 bg-[#06090D] px-2.5 py-2 font-mono-tabular text-[#F8FAFC]"
                       />
@@ -2612,12 +2572,8 @@ export function AdminDashboardPage({
                     onChange={(e) => setProviderEnabledDraft(e.target.checked)}
                     className="h-4 w-4 accent-[#18B982]"
                   />
-                  <span>Enable External Free Fire UID Lookup Provider</span>
+                  <span>Enable NFTOKEN API Free Fire UID Checker</span>
                 </label>
-
-                <div className="rounded-lg border border-white/10 bg-[#06090D] p-3 text-[11px] text-[#94A3B8]">
-                  ملاحظة بيئة الإنتاج (Vercel): التغييرات المحفوظة هنا تُخزّن مشفرة في Supabase وتعمل فوراً عبر الخادم دون الحاجة لإعادة النشر، بينما تعديل متغيرات البيئة الثابتة (<code className="text-[#22D3EE]">FREE_FIRE_API_URL</code> / <code className="text-[#22D3EE]">FREE_FIRE_API_KEY</code>) يتم من لوحة تحكم Vercel فقط.
-                </div>
 
                 <button
                   type="submit"
@@ -2628,17 +2584,17 @@ export function AdminDashboardPage({
                 </button>
               </form>
 
-              {/* Inline Test Account Tool inside Provider API Settings */}
+              {/* Inline Test Account Tool inside NFTOKEN Provider Settings */}
               <form
                 onSubmit={(e) => void handleProviderTestAccount(e)}
                 className="rounded-xl border border-white/10 bg-[#0B1117] p-5 space-y-4"
               >
                 <div>
                   <h3 className="font-display text-sm font-bold text-[#F8FAFC]">
-                    Test Account (تجربة فحص حساب Free Fire مباشر)
+                    Test Account (تجربة فحص حساب مباشر عبر NFTOKEN API)
                   </h3>
                   <p className="mt-0.5 text-[11px] text-[#94A3B8]">
-                    يختبر الإعدادات الحالية (أو المسودة أعلاه قبل حفظها) ويعرض النتيجة بالـ 5 عناصر المعتمدة فقط.
+                    يختبر الاتصال الفعلي بـ https://api2.nftoken.info ويعرض البيانات الحقيقية الكاملة المرجعة فقط.
                   </p>
                 </div>
 
@@ -2650,23 +2606,21 @@ export function AdminDashboardPage({
                     onChange={(e) =>
                       setProviderTestUid(e.target.value.replace(/\D/g, '').slice(0, 12))
                     }
-                    placeholder="Player UID (6-12 digits)"
+                    placeholder="Player UID (e.g. 338277714)"
                     className="rounded-xl border border-white/15 bg-[#06090D] px-3.5 py-2.5 text-sm font-mono-tabular text-[#F8FAFC]"
                   />
                   <select
                     value={providerTestRegion}
                     onChange={(e) =>
-                      setProviderTestRegion(e.target.value as ServerRegion)
+                      setProviderTestRegion(e.target.value as CheckerRegion)
                     }
                     className="rounded-xl border border-white/15 bg-[#06090D] px-3.5 py-2.5 text-sm text-[#F8FAFC]"
                   >
-                    {(['ME', 'EU', 'BR', 'IND', 'SG', 'ID', 'TH'] as ServerRegion[]).map(
-                      (r) => (
-                        <option key={r} value={r}>
-                          {r}
-                        </option>
-                      )
-                    )}
+                    {NFTOKEN_SUPPORTED_REGIONS.map((r) => (
+                      <option key={r.code} value={r.code}>
+                        {r.label}
+                      </option>
+                    ))}
                   </select>
                   <button
                     type="submit"
@@ -2707,10 +2661,10 @@ export function AdminDashboardPage({
                       />
                       <div className="absolute inset-0 bg-gradient-to-t from-[#06090D] via-transparent to-transparent" />
                       <div className="absolute bottom-2 left-3 font-display text-base font-bold text-[#F8FAFC]">
-                        {providerTestAccountResult.nickname}
+                        {providerTestAccountResult.nickname} ({providerTestAccountResult.accountRegion || providerTestAccountResult.region})
                       </div>
                     </div>
-                    <div className="p-3.5 grid grid-cols-3 gap-3 font-mono-tabular">
+                    <div className="p-3.5 grid grid-cols-2 sm:grid-cols-3 gap-3 font-mono-tabular">
                       <div>
                         <span className="text-[#94A3B8] block">Level:</span>
                         <strong className="text-[#18B982]">
@@ -2730,7 +2684,33 @@ export function AdminDashboardPage({
                         </strong>
                       </div>
                       <div>
-                        <span className="text-[#94A3B8] block">Account Status:</span>
+                        <span className="text-[#94A3B8] block">Rank (BR / CS):</span>
+                        <strong className="text-[#F8FAFC]">
+                          {providerTestAccountResult.brRank
+                            ? `BR #${providerTestAccountResult.brRank}`
+                            : 'N/A'}{' '}
+                          /{' '}
+                          {providerTestAccountResult.csRank
+                            ? `CS #${providerTestAccountResult.csRank}`
+                            : 'N/A'}
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="text-[#94A3B8] block">Guild:</span>
+                        <strong className="text-[#F8FAFC]">
+                          {providerTestAccountResult.guildName || 'غير متاح'}
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="text-[#94A3B8] block">Created:</span>
+                        <strong className="text-[#F8FAFC]">
+                          {providerTestAccountResult.accountCreatedAt
+                            ? providerTestAccountResult.accountCreatedAt.slice(0, 10)
+                            : 'غير متاح'}
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="text-[#94A3B8] block">Ban Status:</span>
                         <strong
                           className={
                             providerTestAccountResult.banStatus === 'Banned'
@@ -2741,7 +2721,7 @@ export function AdminDashboardPage({
                           }
                         >
                           {providerTestAccountResult.banStatus === 'Unknown'
-                            ? 'غير متاح'
+                            ? 'غير متاح من المزوّد'
                             : providerTestAccountResult.banStatus}
                         </strong>
                       </div>

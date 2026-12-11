@@ -1,5 +1,13 @@
 export type ServerRegion = 'ME' | 'EU' | 'BR' | 'IND' | 'SG' | 'ID' | 'TH';
 
+export type CheckerRegion = 'AUTO' | 'IND' | 'BD';
+
+export const NFTOKEN_SUPPORTED_REGIONS: { code: CheckerRegion; label: string }[] = [
+  { code: 'AUTO', label: 'AUTO — All Active NFTOKEN Regions (Auto-Detect)' },
+  { code: 'IND', label: 'IND — India' },
+  { code: 'BD', label: 'BD — Bangladesh' },
+];
+
 export type PaymentMethodId = 'flexy_ooredoo';
 
 export type OrderStatus =
@@ -38,7 +46,7 @@ export interface FreeFireEquippedItem {
 
 export interface FreeFireAccountProfile {
   uid: string;
-  region: ServerRegion;
+  region: CheckerRegion | ServerRegion;
   accountRegion?: string;
   seasonId?: number;
   nickname: string;
@@ -52,6 +60,7 @@ export interface FreeFireAccountProfile {
   csMaxRank?: string;
   csStars?: number;
   guildName?: string;
+  guildId?: string;
   guildLevel?: number;
   guildMembers?: number;
   guildCapacity?: number;
@@ -83,7 +92,7 @@ export interface FreeFireAccountProfile {
   checkedAt: string;
 }
 
-export type FreeFireProviderType = 'gex' | 'custom';
+export type FreeFireProviderType = 'nftoken';
 
 export interface ApiProviderPublicConfig {
   providerType: FreeFireProviderType;
@@ -97,18 +106,21 @@ export interface ApiProviderPublicConfig {
   apiKeyDisabled?: boolean;
   apiKeySource?: 'encrypted_db' | 'env' | 'none';
   userAgent: string;
-  supportedRegions: ServerRegion[];
+  supportedRegions: CheckerRegion[];
   timeoutMs: number;
   cacheTtlSeconds: number;
   rateLimitPerMinute: number;
   lastStatus: 'untested' | 'ok' | 'degraded' | 'error';
   lastError: string | null;
   lastTestedAt: string | null;
+  lastSuccessAt?: string | null;
   lastHttpStatus?: number | null;
   lastContentType?: string | null;
   lastDiagnosticDetail?: string | null;
   requestsTotal?: number;
   errorsTotal?: number;
+  successCount?: number;
+  failedCount?: number;
   lastLatencyMs?: number | null;
   avgLatencyMs?: number;
   capabilities: string[];
@@ -155,7 +167,7 @@ export interface AccountCheckLog {
   id: string;
   userId?: string | null;
   uid: string;
-  region: ServerRegion;
+  region: CheckerRegion | ServerRegion;
   nickname: string;
   level: number;
   success?: boolean;
@@ -553,7 +565,7 @@ export interface AdminOverviewData {
   recentUsers: AdminUserSummary[];
   recentAuditLogs: AdminAuditLog[];
   systemHealth: {
-    freeFireApi: 'healthy' | 'unconfigured' | 'error';
+    freeFireApi: 'healthy' | 'untested' | 'unconfigured' | 'error';
     supabase: 'healthy' | 'unconfigured' | 'error';
     resendMail: 'healthy' | 'unconfigured';
     aiAssistant: 'healthy' | 'unconfigured';

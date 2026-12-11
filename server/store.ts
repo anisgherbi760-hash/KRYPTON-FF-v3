@@ -10,6 +10,7 @@ import type {
   AiConversationRecord,
   AiSystemSettings,
   ApiProviderPublicConfig,
+  CheckerRegion,
   CmsFaqItem,
   Complaint,
   DiamondPackage,
@@ -24,11 +25,6 @@ import type {
   UserNotification,
   WebsiteContentConfig,
 } from '../src/types/krypton.ts';
-import {
-  decryptSecret,
-  encryptSecret,
-  extractApiKeyLast4,
-} from './crypto.ts';
 
 export interface StoredApiProviderConfig extends ApiProviderPublicConfig {
   apiKey: string | null;
@@ -478,181 +474,94 @@ export const DEFAULT_SYSTEM_SETTINGS: SystemSettings = {
   checkerEnabled: true,
 };
 
-export const FREE_FIRE_COMMUNITY_BASE_URL =
-  'https://developers.freefirecommunity.com/api/v1';
-export const FREE_FIRE_COMMUNITY_ENDPOINT = '/info';
-export const FREE_FIRE_COMMUNITY_REGION = 'sg';
-export const FREE_FIRE_COMMUNITY_USER_AGENT =
+export const NFTOKEN_PROVIDER_NAME = 'NFTOKEN API';
+export const NFTOKEN_BASE_URL = 'https://api2.nftoken.info';
+export const NFTOKEN_ENDPOINT = '/player-info';
+export const NFTOKEN_USER_AGENT =
   'KRYPTON-FF-Client/1.0 (+https://krypton-ff.dz)';
+export const NFTOKEN_CONFIRMED_CHECKER_REGIONS: CheckerRegion[] = [
+  'AUTO',
+  'IND',
+  'BD',
+];
 
 export function inferProviderTypeAndEndpoint(
-  rawBaseUrl: string,
-  rawEndpoint?: string | null
+  _rawBaseUrl: string,
+  _rawEndpoint?: string | null
 ): {
   providerType: FreeFireProviderType;
   endpoint: string;
 } {
-  const cleanBase = rawBaseUrl.trim().replace(/\/+$/, '');
-  let cleanEndpoint = (rawEndpoint ?? '').trim();
-  if (cleanEndpoint && !cleanEndpoint.startsWith('/')) {
-    cleanEndpoint = `/${cleanEndpoint}`;
-  }
-
-  let hostname = '';
-  let pathname = '';
-  if (cleanBase) {
-    try {
-      const parsed = new URL(cleanBase);
-      hostname = parsed.hostname.toLowerCase();
-      pathname = parsed.pathname || '';
-    } catch {
-      // Ignore parse error; validation catches invalid URLs
-    }
-  }
-
-  const isGex =
-    hostname.includes('gex-ff-backend') ||
-    cleanEndpoint.startsWith('/api/freefire/info') ||
-    pathname.startsWith('/api/freefire/');
-
-  if (isGex) {
-    return {
-      providerType: 'gex',
-      endpoint: cleanEndpoint || '/api/freefire/info',
-    };
-  }
-
-  if (hostname.includes('freefirecommunity.com')) {
-    return {
-      providerType: 'custom',
-      endpoint: cleanEndpoint || FREE_FIRE_COMMUNITY_ENDPOINT,
-    };
-  }
-
-  if (!cleanEndpoint && hostname.includes('gameskinbo.com') && (pathname === '' || pathname === '/')) {
-    cleanEndpoint = '/ff-info/get';
-  }
-
   return {
-    providerType: cleanBase ? 'custom' : 'custom',
-    endpoint: cleanEndpoint,
+    providerType: 'nftoken',
+    endpoint: NFTOKEN_ENDPOINT,
   };
 }
 
 export function getEnvProviderConfig(): StoredApiProviderConfig {
-  const envUrl = process.env.FREE_FIRE_API_URL?.trim() || '';
-  const envEndpoint = process.env.FREE_FIRE_API_ENDPOINT?.trim() || '';
-  const envKey = process.env.FREE_FIRE_API_KEY?.trim() || null;
-  const rawEnvUa = process.env.FREE_FIRE_API_USER_AGENT?.trim() || '';
-  const envUa =
-    rawEnvUa.length >= 10 &&
-    !/\b(curl|axios|node-fetch|python|bot)\b/i.test(rawEnvUa)
-      ? rawEnvUa
-      : FREE_FIRE_COMMUNITY_USER_AGENT;
-
-  let baseUrl = FREE_FIRE_COMMUNITY_BASE_URL;
-  let endpoint = envEndpoint || FREE_FIRE_COMMUNITY_ENDPOINT;
-  let providerType: FreeFireProviderType = 'custom';
-  let name = 'Free Fire Community API';
-  let enabled = Boolean(envKey);
-
-  if (envUrl) {
-    try {
-      const parsed = new URL(envUrl);
-      if (parsed.protocol === 'https:') {
-        const inferred = inferProviderTypeAndEndpoint(envUrl, envEndpoint);
-        providerType = inferred.providerType;
-        endpoint = inferred.endpoint;
-        if (providerType === 'gex' && parsed.hostname.toLowerCase().includes('gex-ff-backend')) {
-          baseUrl = parsed.origin;
-          name = 'GEX FF API';
-          enabled = true;
-        } else if (parsed.hostname.toLowerCase().includes('freefirecommunity.com')) {
-          baseUrl = envUrl.replace(/\/+$/, '');
-          name = 'Free Fire Community API';
-          enabled = Boolean(envKey);
-        } else {
-          baseUrl = envUrl.replace(/\/+$/, '');
-          name = parsed.hostname;
-          enabled = true;
-        }
-      } else {
-        baseUrl = '';
-        enabled = false;
-      }
-    } catch {
-      baseUrl = '';
-      enabled = false;
-    }
-  }
-
   return {
-    providerType,
-    name,
-    baseUrl,
-    endpoint,
-    enabled,
-    apiKey: envKey,
-    encryptedApiKey: envKey ? encryptSecret(envKey) : null,
-    useEnvApiKeyFallback: true,
-    hasApiKey: Boolean(envKey),
-    apiKeyLast4: extractApiKeyLast4(envKey),
+    providerType: 'nftoken',
+    name: NFTOKEN_PROVIDER_NAME,
+    baseUrl: NFTOKEN_BASE_URL,
+    endpoint: NFTOKEN_ENDPOINT,
+    enabled: true,
+    apiKey: null,
+    encryptedApiKey: null,
+    useEnvApiKeyFallback: false,
+    hasApiKey: false,
+    apiKeyLast4: null,
     apiKeyUpdatedAt: null,
-    apiKeyDisabled: false,
-    apiKeySource: envKey ? 'env' : 'none',
-    userAgent: envUa,
-    supportedRegions: [...ALL_REGIONS],
+    apiKeyDisabled: true,
+    apiKeySource: 'none',
+    userAgent: NFTOKEN_USER_AGENT,
+    supportedRegions: [...NFTOKEN_CONFIRMED_CHECKER_REGIONS],
     timeoutMs: 8000,
-    cacheTtlSeconds: 60,
-    rateLimitPerMinute: 25,
+    cacheTtlSeconds: 300,
+    rateLimitPerMinute: 30,
     lastStatus: 'untested',
     lastError: null,
     lastTestedAt: null,
+    lastSuccessAt: null,
     lastHttpStatus: null,
     lastContentType: null,
     lastDiagnosticDetail: null,
     requestsTotal: 0,
     errorsTotal: 0,
+    successCount: 0,
+    failedCount: 0,
     lastLatencyMs: null,
     avgLatencyMs: 0,
-    capabilities: enabled ? ['playerInfo'] : [],
+    capabilities: ['playerInfo', 'bannerImage', 'avatarImage', 'keyless'],
   };
 }
 
 export function toPublicProviderConfig(
   cfg: StoredApiProviderConfig,
-  options: { includeKeyMeta?: boolean } = {}
+  _options: { includeKeyMeta?: boolean } = {}
 ): ApiProviderPublicConfig {
   const {
-    apiKey,
+    apiKey: _apiKey,
     encryptedApiKey: _encryptedApiKey,
-    useEnvApiKeyFallback,
+    useEnvApiKeyFallback: _useEnvApiKeyFallback,
     ...rest
   } = cfg;
-  const allowEnvFallback = useEnvApiKeyFallback !== false;
-  const effectiveKey =
-    apiKey?.trim() ||
-    (allowEnvFallback ? process.env.FREE_FIRE_API_KEY?.trim() : '') ||
-    '';
-  const source: ApiProviderPublicConfig['apiKeySource'] = apiKey?.trim()
-    ? 'encrypted_db'
-    : allowEnvFallback && process.env.FREE_FIRE_API_KEY?.trim()
-    ? 'env'
-    : 'none';
 
   return {
     ...rest,
-    endpoint: rest.endpoint || '',
-    rateLimitPerMinute: Number(rest.rateLimitPerMinute) || 25,
-    hasApiKey: Boolean(effectiveKey),
-    apiKeyDisabled: !allowEnvFallback && !apiKey?.trim(),
-    apiKeySource: source,
-    apiKeyLast4: options.includeKeyMeta
-      ? cfg.apiKeyLast4 ?? extractApiKeyLast4(effectiveKey)
-      : undefined,
-    apiKeyUpdatedAt: options.includeKeyMeta
-      ? cfg.apiKeyUpdatedAt ?? null
-      : undefined,
+    providerType: 'nftoken',
+    name: NFTOKEN_PROVIDER_NAME,
+    baseUrl: NFTOKEN_BASE_URL,
+    endpoint: NFTOKEN_ENDPOINT,
+    supportedRegions: [...NFTOKEN_CONFIRMED_CHECKER_REGIONS],
+    rateLimitPerMinute: Number(rest.rateLimitPerMinute) || 30,
+    hasApiKey: false,
+    apiKeyDisabled: true,
+    apiKeySource: 'none',
+    apiKeyLast4: null,
+    apiKeyUpdatedAt: null,
+    lastSuccessAt: rest.lastSuccessAt ?? null,
+    successCount: Number(rest.successCount ?? 0),
+    failedCount: Number(rest.failedCount ?? 0),
   };
 }
 
@@ -828,34 +737,44 @@ export function getDb(): KryptonDatabase {
         },
         apiProvider: parsed.apiProvider
           ? (() => {
-              const savedProv = parsed.apiProvider as StoredApiProviderConfig;
+              const savedProv = parsed.apiProvider as Partial<StoredApiProviderConfig>;
               const envProv = getEnvProviderConfig();
-              const resolvedBaseUrl =
-                typeof savedProv.baseUrl === 'string' && savedProv.baseUrl.trim()
-                  ? savedProv.baseUrl.trim()
-                  : envProv.baseUrl;
-              const inferred = inferProviderTypeAndEndpoint(
-                resolvedBaseUrl,
-                savedProv.endpoint ?? envProv.endpoint
-              );
-              const allowEnv = savedProv.useEnvApiKeyFallback !== false;
-              const decrypted =
-                decryptSecret(savedProv.encryptedApiKey) ||
-                decryptSecret(savedProv.apiKey) ||
-                (allowEnv ? process.env.FREE_FIRE_API_KEY?.trim() || null : null);
+              const isAlreadyNftoken =
+                savedProv.providerType === 'nftoken' &&
+                savedProv.baseUrl === NFTOKEN_BASE_URL;
+              if (!isAlreadyNftoken) {
+                return envProv;
+              }
               return {
                 ...envProv,
-                ...savedProv,
-                baseUrl: resolvedBaseUrl,
-                endpoint: inferred.endpoint,
-                providerType: inferred.providerType,
-                useEnvApiKeyFallback: allowEnv,
-                apiKey: decrypted,
-                encryptedApiKey: decrypted ? encryptSecret(decrypted) : null,
-                apiKeyLast4:
-                  savedProv.apiKeyLast4 ?? extractApiKeyLast4(decrypted),
-                apiKeyDisabled: !allowEnv && !decrypted,
-                hasApiKey: Boolean(decrypted),
+                enabled: typeof savedProv.enabled === 'boolean' ? savedProv.enabled : true,
+                timeoutMs:
+                  typeof savedProv.timeoutMs === 'number' && savedProv.timeoutMs >= 1500
+                    ? Math.min(30_000, savedProv.timeoutMs)
+                    : envProv.timeoutMs,
+                cacheTtlSeconds:
+                  typeof savedProv.cacheTtlSeconds === 'number' &&
+                  savedProv.cacheTtlSeconds >= 0
+                    ? savedProv.cacheTtlSeconds
+                    : envProv.cacheTtlSeconds,
+                rateLimitPerMinute:
+                  typeof savedProv.rateLimitPerMinute === 'number' &&
+                  savedProv.rateLimitPerMinute >= 1
+                    ? savedProv.rateLimitPerMinute
+                    : envProv.rateLimitPerMinute,
+                lastStatus: savedProv.lastStatus ?? 'untested',
+                lastError: savedProv.lastError ?? null,
+                lastTestedAt: savedProv.lastTestedAt ?? null,
+                lastSuccessAt: savedProv.lastSuccessAt ?? null,
+                lastHttpStatus: savedProv.lastHttpStatus ?? null,
+                lastContentType: savedProv.lastContentType ?? null,
+                lastDiagnosticDetail: savedProv.lastDiagnosticDetail ?? null,
+                requestsTotal: Number(savedProv.requestsTotal ?? 0),
+                errorsTotal: Number(savedProv.errorsTotal ?? 0),
+                successCount: Number(savedProv.successCount ?? 0),
+                failedCount: Number(savedProv.failedCount ?? 0),
+                lastLatencyMs: savedProv.lastLatencyMs ?? null,
+                avgLatencyMs: Number(savedProv.avgLatencyMs ?? 0),
               };
             })()
           : getEnvProviderConfig(),
@@ -918,15 +837,16 @@ export function saveDb(): void {
   ensureDataDirs();
   const tmpPath = `${DB_FILE}.tmp`;
   const prov = dbCache.apiProvider;
-  const encryptedProvKey = prov?.apiKey ? encryptSecret(prov.apiKey) : null;
   const persistable: KryptonDatabase = {
     ...dbCache,
     apiProvider: {
       ...prov,
       apiKey: null,
-      encryptedApiKey: encryptedProvKey,
-      apiKeyLast4: prov?.apiKeyLast4 ?? extractApiKeyLast4(prov?.apiKey),
-      hasApiKey: Boolean(prov?.apiKey),
+      encryptedApiKey: null,
+      apiKeyLast4: null,
+      hasApiKey: false,
+      apiKeySource: 'none',
+      apiKeyDisabled: true,
     },
     users: dbCache.users,
   };

@@ -1,5 +1,7 @@
 import {
   AlertTriangle,
+  Award,
+  Calendar,
   CheckCircle2,
   Gem,
   Heart,
@@ -8,14 +10,17 @@ import {
   Shield,
   Sparkles,
   UserCheck,
+  Users,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { apiUrl, readJsonSafe } from '../lib/api.ts';
-import type {
-  AccountCheckLog,
-  FreeFireAccountProfile,
-  PublicAppConfig,
-  ServerRegion,
+import {
+  NFTOKEN_SUPPORTED_REGIONS,
+  type AccountCheckLog,
+  type CheckerRegion,
+  type FreeFireAccountProfile,
+  type PublicAppConfig,
+  type ServerRegion,
 } from '../types/krypton.ts';
 import {
   TurnstileWidget,
@@ -29,15 +34,16 @@ interface AccountCheckerSectionProps {
   onTopUpWithAccount: (uid: string, region: ServerRegion, nickname: string) => void;
 }
 
-const REGIONS: { code: ServerRegion; label: string }[] = [
-  { code: 'ME', label: 'ME — Middle East & Algeria' },
-  { code: 'EU', label: 'EU — Europe' },
-  { code: 'BR', label: 'BR — Brazil' },
-  { code: 'IND', label: 'IND — India' },
-  { code: 'SG', label: 'SG — Singapore' },
-  { code: 'ID', label: 'ID — Indonesia' },
-  { code: 'TH', label: 'TH — Thailand' },
-];
+function formatDateReadable(iso?: string): string {
+  if (!iso) return 'غير متاح';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'غير متاح';
+  return d.toLocaleDateString('en-GB', {
+    year: 'numeric',
+    month: 'short',
+    day: '2-digit',
+  });
+}
 
 export function AccountCheckerSection({
   initialUid,
@@ -46,7 +52,7 @@ export function AccountCheckerSection({
   onTopUpWithAccount,
 }: AccountCheckerSectionProps) {
   const [uid, setUid] = useState(initialUid || '');
-  const [region, setRegion] = useState<ServerRegion>('ME');
+  const [region, setRegion] = useState<CheckerRegion>('AUTO');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [profile, setProfile] = useState<FreeFireAccountProfile | null>(null);
@@ -55,12 +61,13 @@ export function AccountCheckerSection({
   const [captchaRefresh, setCaptchaRefresh] = useState(0);
   const [charImgError, setCharImgError] = useState(false);
   const [bannerImgError, setBannerImgError] = useState(false);
+  const [avatarImgError, setAvatarImgError] = useState(false);
 
-  const runCheck = async (targetUid: string, targetRegion: ServerRegion) => {
+  const runCheck = async (targetUid: string, targetRegion: CheckerRegion) => {
     const cleanUid = targetUid.trim();
     if (!/^\d{6,12}$/.test(cleanUid)) {
       setError(
-        'أدخل معرف Free Fire UID صحيح (6–12 رقماً) · Enter a valid 6–12 digit Free Fire UID · Entrez un UID Free Fire valide (6 à 12 chiffres).'
+        'أدخل معرف Free Fire UID صحيح (6–12 رقماً) · Enter a valid 6–12 digit Free Fire UID.'
       );
       return;
     }
@@ -68,7 +75,7 @@ export function AccountCheckerSection({
     const hasCaptcha = Boolean(captcha.turnstileToken || captcha.challengeProof);
     if (captchaRequired && !hasCaptcha) {
       setError(
-        'أكمل التحقق البشري (Cloudflare Turnstile) أولاً · Complete the human verification first · Complétez la vérification humaine d’abord.'
+        'أكمل التحقق البشري (Cloudflare Turnstile) أولاً · Complete the human verification first.'
       );
       return;
     }
@@ -77,6 +84,7 @@ export function AccountCheckerSection({
     setProfile(null);
     setCharImgError(false);
     setBannerImgError(false);
+    setAvatarImgError(false);
     try {
       const res = await fetch(apiUrl('/api/freefire/check-account'), {
         method: 'POST',
@@ -95,57 +103,47 @@ export function AccountCheckerSection({
       if (!parsed.ok || !parsed.data?.profile) {
         if (parsed.data?.error || parsed.error) {
           setError(parsed.data?.error || parsed.error || null);
-        } else if (res.status === 401) {
-          setError(
-            'مفتاح API غير صحيح أو غير صالح (401 Unauthorized) · Invalid or expired Free Fire API key.'
-          );
         } else if (res.status === 403) {
           setError(
-            'تم رفض الوصول أو تعذّر التحقق البشري (403 Forbidden) · Access denied by server or API.'
+            'تعذّر التحقق البشري أو تم رفض الوصول (403 Forbidden).'
           );
         } else if (res.status === 404) {
           setError(
-            'لم يتم العثور على الحساب لهذا الـ UID (404 Not Found) · Free Fire account not found.'
+            'لم يتم العثور على الحساب لهذا الـ UID في NFTOKEN API (404 Not Found).'
           );
         } else if (res.status === 429) {
           setError(
-            'تم تجاوز حد الطلبات المسموح به، يرجى الانتظار قليلاً (429 Rate Limited).'
-          );
-        } else if (res.status === 500) {
-          setError(
-            'خطأ داخلي في خادم مزوّد Free Fire API (500 Internal Server Error) · Upstream server error.'
-          );
-        } else if (res.status === 503) {
-          setError(
-            'خدمة فحص Free Fire API غير متوفرة حالياً (503) · Free Fire API provider unavailable.'
+            'تم تجاوز حد الطلبات المسموح به في NFTOKEN API، يرجى الانتظار قليلاً (429).'
           );
         } else if (res.status >= 500) {
           setError(
-            `خطأ من الخادم أو مزوّد Free Fire API (${res.status}) · Upstream server error.`
+            `خطأ من خادم NFTOKEN API (${res.status}) · يرجى المحاولة بعد لحظات.`
           );
         } else {
           setError(
-            'تعذّر جلب بيانات الحساب من مزود API · Unable to fetch account data · Impossible de récupérer les données du compte.'
+            'تعذّر جلب بيانات الحساب من مزود NFTOKEN API.'
           );
         }
       } else {
         const fetchedProfile = parsed.data.profile;
         setProfile(fetchedProfile);
-        setRecentChecks((prev) => [
-          {
-            id: `${fetchedProfile.uid}-${Date.now()}`,
-            uid: fetchedProfile.uid,
-            region: fetchedProfile.region,
-            nickname: fetchedProfile.nickname,
-            level: fetchedProfile.level ?? 0,
-            checkedAt: fetchedProfile.checkedAt,
-          },
-          ...prev.filter((item) => item.uid !== fetchedProfile.uid),
-        ].slice(0, 4));
+        setRecentChecks((prev) =>
+          [
+            {
+              id: `${fetchedProfile.uid}-${Date.now()}`,
+              uid: fetchedProfile.uid,
+              region: fetchedProfile.region,
+              nickname: fetchedProfile.nickname,
+              level: fetchedProfile.level ?? 0,
+              checkedAt: fetchedProfile.checkedAt,
+            },
+            ...prev.filter((item) => item.uid !== fetchedProfile.uid),
+          ].slice(0, 4)
+        );
       }
     } catch {
       setError(
-        'خطأ في الشبكة أثناء الاتصال بخادم فحص UID · Network error contacting UID checker · Erreur réseau lors de la vérification UID.'
+        'خطأ في الشبكة أثناء الاتصال بخادم فحص UID · Network error contacting UID checker.'
       );
     } finally {
       setLoading(false);
@@ -172,15 +170,14 @@ export function AccountCheckerSection({
         <div className="mb-8 flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div>
             <p className="text-xs font-semibold tracking-wider text-[#18B982]">
-              01. LIVE ACCOUNT CHECKER
+              01. LIVE ACCOUNT CHECKER · NFTOKEN API
             </p>
             <h2 className="mt-1 font-display text-2xl sm:text-4xl font-bold text-[#F8FAFC] text-balance">
               Free Fire Account Information Checker
             </h2>
           </div>
           <p className="max-w-md text-sm text-[#94A3B8]">
-            Connected strictly to an authorized external Free Fire UID API. No game
-            password or OTP is requested, and no simulated data is ever fabricated.
+            Connected exclusively to <span className="text-[#F8FAFC] font-semibold">NFTOKEN API</span> via our secure backend with a 5-minute cache. No password, OTP, or API key is required, and no data is ever fabricated.
           </p>
         </div>
 
@@ -191,10 +188,10 @@ export function AccountCheckerSection({
                 <AlertTriangle className="h-4 w-4 text-amber-300 shrink-0 mt-0.5" />
                 <div className="space-y-1">
                   <div className="font-bold">
-                    مزود فحص Free Fire API غير مربوط حالياً · External Free Fire API Provider Unavailable · Fournisseur API Free Fire non configuré
+                    خدمة فحص NFTOKEN API متوقفة مؤقتاً من الإدارة
                   </div>
                   <p className="text-amber-100/85">
-                    لا يعرض النظام أي نتائج وهمية. اضبط <code className="font-mono-tabular">FREE_FIRE_API_KEY</code> على الخادم لتفعيل الفحص المباشر (No mock data is ever fabricated / Aucune donnée fictive).
+                    لا يعرض النظام أي نتائج وهمية عند إيقاف المزوّد. يرجى المحاولة لاحقاً.
                   </p>
                 </div>
               </div>
@@ -231,15 +228,15 @@ export function AccountCheckerSection({
                     htmlFor="ff-region-select"
                     className="block text-xs font-medium text-[#94A3B8] mb-1.5"
                   >
-                    Server Region
+                    NFTOKEN Confirmed Region
                   </label>
                   <select
                     id="ff-region-select"
                     value={region}
-                    onChange={(e) => setRegion(e.target.value as ServerRegion)}
+                    onChange={(e) => setRegion(e.target.value as CheckerRegion)}
                     className="w-full rounded-xl border border-white/15 bg-[#06090D] px-3.5 py-3 text-sm text-[#F8FAFC] focus:border-[#18B982] focus:outline-none"
                   >
-                    {REGIONS.map((r) => (
+                    {NFTOKEN_SUPPORTED_REGIONS.map((r) => (
                       <option key={r.code} value={r.code}>
                         {r.label}
                       </option>
@@ -280,14 +277,14 @@ export function AccountCheckerSection({
               )}
             </form>
 
-            {/* Real API Profile Output (Strictly 5 Core Elements) */}
+            {/* Real NFTOKEN API Profile Output */}
             {profile ? (
               <div
                 data-testid="account-checker-result"
                 className="rounded-xl border border-white/10 bg-[#06090D]/90 overflow-hidden"
               >
-                {/* 1. Banner */}
-                <div className="relative h-36 sm:h-44 w-full overflow-hidden border-b border-white/10 bg-[#0B1117]">
+                {/* Banner + Player Identity */}
+                <div className="relative h-40 sm:h-48 w-full overflow-hidden border-b border-white/10 bg-[#0B1117]">
                   <img
                     src={resolvedBannerSrc}
                     alt={`${profile.nickname} banner`}
@@ -295,16 +292,40 @@ export function AccountCheckerSection({
                     onError={() => setBannerImgError(true)}
                     className="h-full w-full object-cover"
                   />
-                  <div className="absolute inset-0 bg-gradient-to-t from-[#06090D] via-[#06090D]/40 to-transparent" />
+                  <div className="absolute inset-0 bg-gradient-to-t from-[#06090D] via-[#06090D]/45 to-transparent" />
+
+                  <div className="absolute top-3 right-3 flex items-center gap-2">
+                    {profile.accountRegion && (
+                      <span className="rounded-lg border border-white/15 bg-[#06090D]/80 px-2.5 py-1 text-[11px] font-mono-tabular font-semibold text-[#22D3EE] backdrop-blur-sm">
+                        Region: {profile.accountRegion}
+                      </span>
+                    )}
+                    {profile.cached && (
+                      <span className="rounded-lg border border-[#18B982]/35 bg-[#06090D]/80 px-2.5 py-1 text-[11px] font-mono-tabular text-[#18B982] backdrop-blur-sm">
+                        Cached (5m)
+                      </span>
+                    )}
+                  </div>
+
                   <div className="absolute bottom-3 inset-x-4 sm:inset-x-6 flex flex-wrap items-end justify-between gap-3">
-                    <div>
-                      <div className="text-[11px] font-medium uppercase tracking-wider text-[#94A3B8]">
-                        الاسم / Player Name
+                    <div className="flex items-center gap-3">
+                      {profile.avatarUrl && !avatarImgError && (
+                        <img
+                          src={apiUrl(profile.avatarUrl)}
+                          alt={`${profile.nickname} avatar`}
+                          referrerPolicy="no-referrer"
+                          onError={() => setAvatarImgError(true)}
+                          className="h-12 w-12 sm:h-14 sm:w-14 rounded-xl border border-white/20 bg-[#0B1117] object-cover shrink-0"
+                        />
+                      )}
+                      <div>
+                        <div className="text-[11px] font-medium uppercase tracking-wider text-[#94A3B8]">
+                          الاسم / Player Name · UID {profile.uid}
+                        </div>
+                        <h3 className="font-display text-xl sm:text-2xl font-bold text-[#F8FAFC] leading-tight">
+                          {profile.nickname}
+                        </h3>
                       </div>
-                      {/* 2. Name */}
-                      <h3 className="font-display text-xl sm:text-2xl font-bold text-[#F8FAFC] leading-tight">
-                        {profile.nickname}
-                      </h3>
                     </div>
 
                     <button
@@ -312,7 +333,7 @@ export function AccountCheckerSection({
                       onClick={() =>
                         onTopUpWithAccount(
                           profile.uid,
-                          profile.region,
+                          profile.accountRegion === 'IND' ? 'IND' : 'ME',
                           profile.nickname
                         )
                       }
@@ -324,42 +345,115 @@ export function AccountCheckerSection({
                   </div>
                 </div>
 
-                {/* 3, 4, 5. Level, Likes & Account Status */}
-                <div className="p-4 sm:p-6 grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  {/* 3. Level */}
+                {/* Real Account Details Grid */}
+                <div className="p-4 sm:p-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                  {/* Level */}
                   <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4 space-y-1">
                     <div className="text-xs text-[#94A3B8] inline-flex items-center gap-1.5">
                       <Sparkles className="h-3.5 w-3.5 text-[#18B982]" />
                       <span>المستوى / Level</span>
                     </div>
-                    <div className="font-mono-tabular text-xl font-bold text-[#F8FAFC]">
+                    <div className="font-mono-tabular text-lg font-bold text-[#F8FAFC]">
                       {typeof profile.level === 'number' && profile.level > 0
                         ? `Lv. ${profile.level}`
                         : 'غير متاح'}
                     </div>
+                    {typeof profile.exp === 'number' && (
+                      <div className="text-[11px] font-mono-tabular text-[#94A3B8]">
+                        EXP: {profile.exp.toLocaleString()}
+                      </div>
+                    )}
                   </div>
 
-                  {/* 4. Likes */}
+                  {/* Likes */}
                   <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4 space-y-1">
                     <div className="text-xs text-[#94A3B8] inline-flex items-center gap-1.5">
                       <Heart className="h-3.5 w-3.5 text-[#9333EA]" />
                       <span>الإعجابات / Likes</span>
                     </div>
-                    <div className="font-mono-tabular text-xl font-bold text-[#F8FAFC]">
+                    <div className="font-mono-tabular text-lg font-bold text-[#F8FAFC]">
                       {typeof profile.likes === 'number' && profile.likes >= 0
                         ? profile.likes.toLocaleString()
                         : 'غير متاح'}
                     </div>
                   </div>
 
-                  {/* 5. Account Status */}
+                  {/* Ranks (BR & CS) */}
+                  <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4 space-y-1">
+                    <div className="text-xs text-[#94A3B8] inline-flex items-center gap-1.5">
+                      <Award className="h-3.5 w-3.5 text-amber-300" />
+                      <span>الرتبة / Rank</span>
+                    </div>
+                    <div className="font-mono-tabular text-sm font-bold text-[#F8FAFC] space-y-0.5">
+                      <div>
+                        BR:{' '}
+                        {profile.brRank
+                          ? `#${profile.brRank}${
+                              typeof profile.brPoints === 'number'
+                                ? ` (${profile.brPoints.toLocaleString()} pts)`
+                                : ''
+                            }`
+                          : 'غير متاح'}
+                      </div>
+                      <div className="text-xs text-[#94A3B8]">
+                        CS:{' '}
+                        {profile.csRank
+                          ? `#${profile.csRank}${
+                              typeof profile.csStars === 'number'
+                                ? ` (${profile.csStars} ★)`
+                                : ''
+                            }`
+                          : 'غير متاح'}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Guild / Clan */}
+                  <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4 space-y-1">
+                    <div className="text-xs text-[#94A3B8] inline-flex items-center gap-1.5">
+                      <Users className="h-3.5 w-3.5 text-[#22D3EE]" />
+                      <span>النقابة / Guild</span>
+                    </div>
+                    <div className="text-sm font-bold text-[#F8FAFC] truncate">
+                      {profile.guildName || 'بدون نقابة / غير متاح'}
+                    </div>
+                    {profile.guildName && (
+                      <div className="text-[11px] font-mono-tabular text-[#94A3B8]">
+                        {typeof profile.guildLevel === 'number'
+                          ? `Lv.${profile.guildLevel}`
+                          : ''}
+                        {typeof profile.guildMembers === 'number' &&
+                        typeof profile.guildCapacity === 'number'
+                          ? ` · ${profile.guildMembers}/${profile.guildCapacity} members`
+                          : ''}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Account Created Date */}
+                  <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4 space-y-1">
+                    <div className="text-xs text-[#94A3B8] inline-flex items-center gap-1.5">
+                      <Calendar className="h-3.5 w-3.5 text-[#18B982]" />
+                      <span>تاريخ الإنشاء / Created</span>
+                    </div>
+                    <div className="font-mono-tabular text-sm font-bold text-[#F8FAFC]">
+                      {formatDateReadable(profile.accountCreatedAt)}
+                    </div>
+                    {profile.lastLogin && (
+                      <div className="text-[11px] font-mono-tabular text-[#94A3B8]">
+                        Last Login: {formatDateReadable(profile.lastLogin)}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Ban Status */}
                   <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4 space-y-1">
                     <div className="text-xs text-[#94A3B8] inline-flex items-center gap-1.5">
                       <UserCheck className="h-3.5 w-3.5 text-[#22D3EE]" />
-                      <span>حالة الحساب / Account Status</span>
+                      <span>حالة الحظر / Ban Status</span>
                     </div>
                     <div
-                      className={`inline-flex items-center gap-1.5 text-sm sm:text-base font-bold ${
+                      className={`inline-flex items-center gap-1.5 text-sm font-bold ${
                         profile.banStatus === 'Banned'
                           ? 'text-red-400'
                           : profile.banStatus === 'Clean'
@@ -384,12 +478,26 @@ export function AccountCheckerSection({
                         </>
                       )}
                     </div>
+                    {profile.banNote && (
+                      <div className="text-[11px] text-[#94A3B8] leading-snug">
+                        {profile.banNote}
+                      </div>
+                    )}
                   </div>
                 </div>
+
+                {profile.signature && (
+                  <div className="px-4 sm:px-6 pb-4 text-xs text-[#94A3B8] border-t border-white/5 pt-3">
+                    <span className="text-[#F8FAFC] font-semibold">Bio:</span>{' '}
+                    {profile.signature}
+                  </div>
+                )}
               </div>
             ) : (
               <div className="rounded-xl border border-white/10 bg-[#06090D]/70 p-6 text-xs sm:text-sm text-[#94A3B8] text-center">
-                أدخل معرف حساب Free Fire واضغط على <strong className="text-[#F8FAFC]">Inspect UID</strong> لجلب المعلومات والبيانات الحقيقية من المزود الرسمي المربوط بالخادم.
+                أدخل معرف حساب Free Fire واضغط على{' '}
+                <strong className="text-[#F8FAFC]">Inspect UID</strong> لجلب
+                البيانات الحقيقية مباشرة من <strong className="text-[#18B982]">NFTOKEN API</strong>.
               </div>
             )}
           </div>
@@ -421,10 +529,10 @@ export function AccountCheckerSection({
               <div className="absolute inset-0 z-20 bg-gradient-to-t from-[#06090D] via-transparent to-transparent pointer-events-none" />
               <div className="absolute bottom-0 inset-x-0 z-30 p-5">
                 <div className="text-xs text-[#22D3EE]">
-                  REAL-TIME UID DIAGNOSTICS
+                  NFTOKEN API · REAL-TIME DIAGNOSTICS
                 </div>
                 <div className="mt-1 text-base font-bold text-[#F8FAFC]">
-                  Live External API Verification
+                  Live Keyless UID Verification
                 </div>
               </div>
             </div>
@@ -435,30 +543,36 @@ export function AccountCheckerSection({
                   Verified Recent Lookups
                 </div>
                 <div className="divide-y divide-white/10">
-                  {recentChecks.slice(0, 4).map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => {
-                        setUid(item.uid);
-                        setRegion(item.region);
-                        void runCheck(item.uid, item.region);
-                      }}
-                      className="w-full py-2.5 flex items-center justify-between text-left hover:text-[#18B982] transition-colors cursor-pointer"
-                    >
-                      <div>
-                        <div className="text-sm font-medium text-[#F8FAFC]">
-                          {item.nickname}
+                  {recentChecks.slice(0, 4).map((item) => {
+                    const resolvedRegion: CheckerRegion =
+                      item.region === 'IND' || item.region === 'BD'
+                        ? item.region
+                        : 'AUTO';
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          setUid(item.uid);
+                          setRegion(resolvedRegion);
+                          void runCheck(item.uid, resolvedRegion);
+                        }}
+                        className="w-full py-2.5 flex items-center justify-between text-left hover:text-[#18B982] transition-colors cursor-pointer"
+                      >
+                        <div>
+                          <div className="text-sm font-medium text-[#F8FAFC]">
+                            {item.nickname}
+                          </div>
+                          <div className="text-xs text-[#94A3B8] font-mono-tabular">
+                            {item.uid} · {resolvedRegion}
+                          </div>
                         </div>
-                        <div className="text-xs text-[#94A3B8] font-mono-tabular">
-                          {item.uid} · {item.region}
-                        </div>
-                      </div>
-                      <span className="text-xs font-mono-tabular text-[#18B982]">
-                        {item.level > 0 ? `Lv.${item.level}` : 'غير متاح'}
-                      </span>
-                    </button>
-                  ))}
+                        <span className="text-xs font-mono-tabular text-[#18B982]">
+                          {item.level > 0 ? `Lv.${item.level}` : 'غير متاح'}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             )}

@@ -76,13 +76,13 @@ import {
 import { createRateLimiter } from './server/rateLimit.ts';
 import {
   ALL_ADMIN_PERMISSIONS,
-  ALL_REGIONS,
   DEFAULT_PACKAGES,
   DEFAULT_ROLE_PERMISSIONS,
   getDb,
   getOwnerAdminEmailsFromEnv,
   getProofsDir,
   isDesignatedAdminEmail,
+  NFTOKEN_CONFIRMED_CHECKER_REGIONS,
   saveDb,
   toPublicProviderConfig,
   type StoredAdminAllowlistRecord,
@@ -144,9 +144,9 @@ import type {
   AdminPermission,
   AdminRole,
   AiConversationRecord,
+  CheckerRegion,
   Complaint,
   DiamondPackage,
-  ServerRegion,
   TopUpOrder,
   UserNotification,
 } from './src/types/krypton.ts';
@@ -168,7 +168,7 @@ const AccountCheckSchema = z.object({
   uid: z.string().trim().regex(/^\d{6,12}$/),
   region: z.preprocess(
     (v) => (typeof v === 'string' ? v.trim().toUpperCase() : v),
-    z.enum(['ME', 'EU', 'BR', 'IND', 'SG', 'ID', 'TH']).default('ME')
+    z.enum(['AUTO', 'IND', 'BD']).default('AUTO')
   ),
   turnstileToken: z.string().optional(),
   challengeProof: z.string().optional(),
@@ -732,7 +732,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     const parsed = AccountCheckSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({
-        error: 'أدخل معرف Free Fire UID صحيح (6 إلى 12 رقماً) واختر السيرفر المناسب.',
+        error:
+          'أدخل معرف Free Fire UID صحيح (6 إلى 12 رقماً) واختر منطقة مدعومة من NFTOKEN API (AUTO أو IND أو BD).',
       });
       return;
     }
@@ -796,24 +797,26 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       typeof req.query.uid === 'string' && /^\d{6,12}$/.test(req.query.uid)
         ? req.query.uid
         : undefined;
-    const itemID =
-      typeof req.query.itemID === 'string' && /^[a-zA-Z0-9_-]{1,32}$/.test(req.query.itemID)
-        ? req.query.itemID
+    const regionParam =
+      typeof req.query.region === 'string'
+        ? req.query.region.trim().toUpperCase()
         : undefined;
+    const region =
+      regionParam === 'IND' || regionParam === 'BD' ? regionParam : undefined;
 
-    if (!itemID && !(kind && uid)) {
+    if (!kind || !uid) {
       res.status(400).json({ error: 'Invalid image request parameters.' });
       return;
     }
 
-    const img = await fetchActiveProviderImage({ kind, uid, itemID });
+    const img = await fetchActiveProviderImage({ kind, uid, region });
     if (!img.ok) {
       res.status(img.status).json({ error: img.error });
       return;
     }
 
     res.setHeader('Content-Type', img.contentType);
-    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.setHeader('Cache-Control', img.cacheControl || 'public, max-age=1800');
     res.send(img.buffer);
   });
 
@@ -905,7 +908,9 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
     let playerNickname = `Player_${parsed.data.playerUid.slice(-4)}`;
     try {
-      const ffRes = await lookupFreeFireAccount(parsed.data.playerUid, parsed.data.region);
+      const checkerRegion: CheckerRegion =
+        parsed.data.region === 'IND' ? 'IND' : 'AUTO';
+      const ffRes = await lookupFreeFireAccount(parsed.data.playerUid, checkerRegion);
       if (ffRes.ok && ffRes.profile.nickname) {
         playerNickname = ffRes.profile.nickname;
       }
@@ -2226,7 +2231,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       complaints,
       aiConversationsCount: aiConversations.length,
       aiRequestsTotal: aiMetrics.requestsTotal,
-      providerAvailable: ffConfigured,
+      providerAvailable: ffConfigured && providerCfg.lastStatus === 'ok',
     });
 
     const charts = buildChartsPayload({ users, orders, checkLogs: recentChecks });
@@ -2254,9 +2259,11 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       systemHealth: {
         freeFireApi: !ffConfigured
           ? 'unconfigured'
+          : providerCfg.lastStatus === 'ok'
+          ? 'healthy'
           : providerCfg.lastStatus === 'error'
           ? 'error'
-          : 'healthy',
+          : 'untested',
         supabase: !isSupabaseConfigured()
           ? 'unconfigured'
           : supabaseConnected
@@ -2990,13 +2997,10 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     res.json({ test, metrics: getAiRuntimeMetrics() });
   });
 
-  // Admin: Free Fire Provider
+  // Admin: Free Fire Provider (NFTOKEN API)
   app.put('/api/admin/provider', requirePermission('providers'), async (req, res) => {
     const updated = await updateActiveProviderConfig({
-      name: typeof req.body?.name === 'string' ? req.body.name : undefined,
       baseUrl: typeof req.body?.baseUrl === 'string' ? req.body.baseUrl : undefined,
-      endpoint: typeof req.body?.endpoint === 'string' ? req.body.endpoint : undefined,
-      apiKey: typeof req.body?.apiKey === 'string' ? req.body.apiKey : undefined,
       enabled: typeof req.body?.enabled === 'boolean' ? req.body.enabled : undefined,
       timeoutMs:
         typeof req.body?.timeoutMs === 'number'
@@ -3012,7 +3016,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
           : undefined,
       supportedRegions: Array.isArray(req.body?.supportedRegions)
         ? req.body.supportedRegions.filter((r: unknown) =>
-            ALL_REGIONS.includes(r as ServerRegion)
+            NFTOKEN_CONFIRMED_CHECKER_REGIONS.includes(r as CheckerRegion)
           )
         : undefined,
     });
@@ -3022,7 +3026,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       return;
     }
 
-    const pub = toPublicProviderConfig(updated.config, { includeKeyMeta: true });
+    const pub = toPublicProviderConfig(updated.config);
     await recordAuditLog({
       actorUserId: req.userRecord?.id ?? null,
       actorEmail: req.userRecord?.email ?? 'admin',
@@ -3032,8 +3036,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       details: {
         enabled: pub.enabled,
         baseUrl: pub.baseUrl,
-        endpoint: pub.endpoint || '',
-        apiKeyUpdated: Boolean(typeof req.body?.apiKey === 'string' && req.body.apiKey.trim()),
+        cacheTtlSeconds: pub.cacheTtlSeconds,
+        timeoutMs: pub.timeoutMs,
       },
       ipAddress: getClientIp(req),
     });
@@ -3111,28 +3115,29 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     async (req, res) => {
       const schema = z.object({
         uid: z.string().trim().regex(/^\d{6,12}$/),
-        region: z.enum(['ME', 'EU', 'BR', 'IND', 'SG', 'ID', 'TH']).default('ME'),
+        region: z.preprocess(
+          (v) => (typeof v === 'string' ? v.trim().toUpperCase() : v),
+          z.enum(['AUTO', 'IND', 'BD']).default('AUTO')
+        ),
         baseUrl: z.string().optional(),
         endpoint: z.string().optional(),
-        apiKey: z.string().optional(),
         timeoutMs: z.number().optional(),
       });
       const parsed = schema.safeParse(req.body);
       if (!parsed.success) {
         res.status(400).json({
-          error: 'أدخل معرف Free Fire UID صحيح (6 إلى 12 رقماً) واختر السيرفر المناسب.',
+          error:
+            'أدخل معرف Free Fire UID صحيح (6 إلى 12 رقماً) واختر منطقة مدعومة من NFTOKEN API (AUTO أو IND أو BD).',
         });
         return;
       }
 
-      const { uid, region, baseUrl, endpoint, apiKey, timeoutMs } = parsed.data;
-      const hasDraft = Boolean(
-        baseUrl !== undefined || endpoint !== undefined || apiKey?.trim()
-      );
+      const { uid, region, baseUrl, endpoint, timeoutMs } = parsed.data;
+      const hasDraft = Boolean(baseUrl !== undefined || endpoint !== undefined);
       const result = await adminTestAccountLookup({
         uid,
         region,
-        draft: hasDraft ? { baseUrl, endpoint, apiKey, enabled: true, timeoutMs } : undefined,
+        draft: hasDraft ? { baseUrl, endpoint, enabled: true, timeoutMs } : undefined,
       });
 
       await recordAuditLog({

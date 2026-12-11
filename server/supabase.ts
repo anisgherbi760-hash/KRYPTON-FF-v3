@@ -15,17 +15,11 @@ import type {
   UserNotification,
 } from '../src/types/krypton.ts';
 import {
-  decryptSecret,
-  encryptSecret,
-  extractApiKeyLast4,
-} from './crypto.ts';
-import {
   ALL_ADMIN_PERMISSIONS,
   createSeedAllowlistFromEnv,
   DEFAULT_AI_SETTINGS,
   DEFAULT_PACKAGES,
   getEnvProviderConfig,
-  inferProviderTypeAndEndpoint,
   type StoredAdminAllowlistRecord,
   type StoredApiProviderConfig,
   type StoredHumanChallengeRecord,
@@ -1495,54 +1489,58 @@ export async function getProviderConfigFromSupabase(): Promise<StoredApiProvider
     return envCfg;
   }
   const saved = data.value as Partial<StoredApiProviderConfig>;
-  const resolvedBaseUrl =
-    typeof saved.baseUrl === 'string' && saved.baseUrl.trim()
-      ? saved.baseUrl.trim()
-      : envCfg.baseUrl;
-  const resolvedEndpointInput =
-    typeof saved.endpoint === 'string' ? saved.endpoint.trim() : envCfg.endpoint;
-  const inferred = inferProviderTypeAndEndpoint(
-    resolvedBaseUrl,
-    resolvedEndpointInput
-  );
-  const allowEnv = saved.useEnvApiKeyFallback !== false;
-  const decryptedSavedKey =
-    decryptSecret(saved.encryptedApiKey) || decryptSecret(saved.apiKey);
-  const resolvedApiKey =
-    decryptedSavedKey || (allowEnv ? envCfg.apiKey : null);
+  const isAlreadyNftoken =
+    saved.providerType === 'nftoken' &&
+    saved.baseUrl === envCfg.baseUrl;
+  if (!isAlreadyNftoken) {
+    return envCfg;
+  }
   return {
     ...envCfg,
-    ...saved,
-    baseUrl: resolvedBaseUrl,
-    endpoint: inferred.endpoint,
-    providerType: inferred.providerType,
-    useEnvApiKeyFallback: allowEnv,
-    apiKey: resolvedApiKey,
-    encryptedApiKey: decryptedSavedKey ? encryptSecret(decryptedSavedKey) : null,
-    apiKeyLast4: saved.apiKeyLast4 ?? extractApiKeyLast4(resolvedApiKey),
-    apiKeyUpdatedAt: saved.apiKeyUpdatedAt ?? null,
-    apiKeyDisabled: !allowEnv && !resolvedApiKey,
-    hasApiKey: Boolean(resolvedApiKey),
-    lastHttpStatus: saved.lastHttpStatus ?? null,
-    lastContentType: saved.lastContentType ?? null,
-    lastDiagnosticDetail: saved.lastDiagnosticDetail ?? null,
+    enabled: typeof saved.enabled === 'boolean' ? saved.enabled : envCfg.enabled,
+    timeoutMs:
+      typeof saved.timeoutMs === 'number' && saved.timeoutMs >= 1500
+        ? Math.min(30_000, saved.timeoutMs)
+        : envCfg.timeoutMs,
+    cacheTtlSeconds:
+      typeof saved.cacheTtlSeconds === 'number' && saved.cacheTtlSeconds >= 0
+        ? saved.cacheTtlSeconds
+        : envCfg.cacheTtlSeconds,
     rateLimitPerMinute:
       typeof saved.rateLimitPerMinute === 'number' && saved.rateLimitPerMinute >= 1
         ? saved.rateLimitPerMinute
         : envCfg.rateLimitPerMinute,
+    lastStatus: saved.lastStatus ?? 'untested',
+    lastError: saved.lastError ?? null,
+    lastTestedAt: saved.lastTestedAt ?? null,
+    lastSuccessAt: saved.lastSuccessAt ?? null,
+    lastHttpStatus: saved.lastHttpStatus ?? null,
+    lastContentType: saved.lastContentType ?? null,
+    lastDiagnosticDetail: saved.lastDiagnosticDetail ?? null,
+    requestsTotal: Number(saved.requestsTotal ?? 0),
+    errorsTotal: Number(saved.errorsTotal ?? 0),
+    successCount: Number(saved.successCount ?? 0),
+    failedCount: Number(saved.failedCount ?? 0),
+    lastLatencyMs: saved.lastLatencyMs ?? null,
+    avgLatencyMs: Number(saved.avgLatencyMs ?? 0),
   };
 }
 
 export async function saveProviderConfigToSupabase(
   cfg: StoredApiProviderConfig
 ): Promise<{ ok: boolean; error?: string }> {
-  const encryptedKey = cfg.apiKey ? encryptSecret(cfg.apiKey) : null;
   const sanitizedForStorage: StoredApiProviderConfig = {
     ...cfg,
+    providerType: 'nftoken',
+    baseUrl: 'https://api2.nftoken.info',
+    endpoint: '/player-info',
     apiKey: null,
-    encryptedApiKey: encryptedKey,
-    apiKeyLast4: cfg.apiKeyLast4 ?? extractApiKeyLast4(cfg.apiKey),
-    hasApiKey: Boolean(cfg.apiKey),
+    encryptedApiKey: null,
+    apiKeyLast4: null,
+    hasApiKey: false,
+    apiKeySource: 'none',
+    apiKeyDisabled: true,
+    useEnvApiKeyFallback: false,
   };
   return persistAppSettingToSupabase('api_provider', sanitizedForStorage);
 }

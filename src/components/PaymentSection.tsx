@@ -117,7 +117,11 @@ export function PaymentSection({
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ uid: cleanUid, region, ...captcha }),
+        body: JSON.stringify({
+          uid: cleanUid,
+          region: region === 'IND' ? 'IND' : 'AUTO',
+          ...captcha,
+        }),
       });
       const parsed = await readJsonSafe<{
         profile?: FreeFireAccountProfile;
