@@ -758,16 +758,21 @@ export function AuthModal({
           ...(requireLoginCaptcha ? captcha : {}),
         }),
       });
-      const precheckParsed = await readJsonSafe<{ ok?: boolean; error?: string }>(
-        precheckRes
-      );
+      const precheckParsed = await readJsonSafe<{
+        ok?: boolean;
+        precheckToken?: string;
+        error?: string;
+      }>(precheckRes);
       if (!precheckRes.ok || !precheckParsed.ok) {
         setCaptcha({});
         setCaptchaRefresh((n) => n + 1);
         setError(precheckParsed.error || 'تعذّر التحقق الأمني قبل تسجيل الدخول.');
         return;
       }
+      const precheckToken = precheckParsed.data?.precheckToken;
 
+      let signedInUser: User | null = null;
+      let firebaseSignInError: unknown = null;
       try {
         const cred = await signInWithEmailAndPassword(
           auth,
@@ -775,8 +780,13 @@ export function AuthModal({
           loginPassword
         );
         await reload(cred.user);
+        signedInUser = cred.user;
+      } catch (firebaseErr) {
+        firebaseSignInError = firebaseErr;
+      }
 
-        if (!cred.user.emailVerified) {
+      if (signedInUser) {
+        if (!signedInUser.emailVerified) {
           setVerifyEmailAddr(emailTrimmed);
           setEmailVerifiedStandalone(false);
           setTab('verify');
@@ -790,63 +800,69 @@ export function AuthModal({
           return;
         }
 
-        await completeVerifiedFirebaseSession(cred.user, {
+        await completeVerifiedFirebaseSession(signedInUser, {
           rememberMe,
         });
         return;
-      } catch (firebaseErr) {
-        const errCode = (firebaseErr as { code?: string })?.code || '';
-        const shouldTryLegacyFallback =
-          errCode === 'auth/user-not-found' ||
-          errCode === 'auth/invalid-credential';
-
-        if (!shouldTryLegacyFallback) {
-          setCaptcha({});
-          setCaptchaRefresh((n) => n + 1);
-          setError(mapFirebaseAuthError(firebaseErr, lang));
-          return;
-        }
-
-        // Legacy fallback ONLY for pre-existing verified accounts created before Firebase migration
-        const legacyRes = await fetch(apiUrl('/api/auth/login'), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'include',
-          body: JSON.stringify({
-            email: emailTrimmed,
-            password: loginPassword,
-            rememberMe,
-            lang,
-            ...(requireLoginCaptcha ? captcha : {}),
-          }),
-        });
-        const legacyParsed = await readJsonSafe<{
-          token?: string;
-          user?: AuthUser;
-          requiresEmailVerification?: boolean;
-          error?: string;
-        }>(legacyRes);
-        if (!legacyParsed.ok || !legacyParsed.data?.user) {
-          setCaptcha({});
-          setCaptchaRefresh((n) => n + 1);
-          if (legacyParsed.data?.requiresEmailVerification) {
-            setVerifyEmailAddr(emailTrimmed);
-            setTab('verify');
-          }
-          setError(legacyParsed.error || mapFirebaseAuthError(firebaseErr, lang));
-          return;
-        }
-
-        onAuthSuccess(legacyParsed.data.user, legacyParsed.data.token ?? null);
-        setTab('account');
-        setNotice(
-          lang === 'ar'
-            ? 'تم تسجيل الدخول بنجاح.'
-            : lang === 'fr'
-            ? 'Connecté avec succès.'
-            : 'Signed in successfully.'
-        );
       }
+
+      const errCode = (firebaseSignInError as { code?: string })?.code || '';
+      const shouldTryLegacyFallback =
+        errCode === 'auth/user-not-found' ||
+        errCode === 'auth/invalid-credential';
+
+      if (!shouldTryLegacyFallback) {
+        setCaptcha({});
+        setCaptchaRefresh((n) => n + 1);
+        setError(mapFirebaseAuthError(firebaseSignInError, lang));
+        return;
+      }
+
+      // Legacy fallback ONLY for pre-existing verified accounts created before Firebase migration
+      const legacyRes = await fetch(apiUrl('/api/auth/login'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          email: emailTrimmed,
+          password: loginPassword,
+          rememberMe,
+          lang,
+          ...(precheckToken
+            ? { precheckToken }
+            : requireLoginCaptcha
+            ? captcha
+            : {}),
+        }),
+      });
+      const legacyParsed = await readJsonSafe<{
+        token?: string;
+        user?: AuthUser;
+        requiresEmailVerification?: boolean;
+        error?: string;
+      }>(legacyRes);
+      if (!legacyParsed.ok || !legacyParsed.data?.user) {
+        setCaptcha({});
+        setCaptchaRefresh((n) => n + 1);
+        if (legacyParsed.data?.requiresEmailVerification) {
+          setVerifyEmailAddr(emailTrimmed);
+          setTab('verify');
+        }
+        setError(
+          legacyParsed.error || mapFirebaseAuthError(firebaseSignInError, lang)
+        );
+        return;
+      }
+
+      onAuthSuccess(legacyParsed.data.user, legacyParsed.data.token ?? null);
+      setTab('account');
+      setNotice(
+        lang === 'ar'
+          ? 'تم تسجيل الدخول بنجاح.'
+          : lang === 'fr'
+          ? 'Connecté avec succès.'
+          : 'Signed in successfully.'
+      );
     } catch {
       setError('تعذّر الاتصال بخادم المصادقة.');
     } finally {

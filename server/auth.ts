@@ -15,8 +15,8 @@ import {
 } from './store.ts';
 import {
   findAdminAllowlistByEmailFromSupabase,
-  findUserByIdFromSupabase,
   isSupabaseConfigured,
+  lookupUserByIdInSupabase,
   upsertAdminAllowlistInSupabase,
 } from './supabase.ts';
 
@@ -35,10 +35,18 @@ export function isSessionSecretConfigured(): boolean {
   return Boolean(configured && configured.length >= 32);
 }
 
+let warnedWeakSessionSecret = false;
+
 export function getSessionSecret(): string {
   const configured = process.env.SESSION_SECRET?.trim();
   if (configured && configured.length >= 32) {
     return configured;
+  }
+  if (isProductionRuntime() && !warnedWeakSessionSecret) {
+    warnedWeakSessionSecret = true;
+    console.warn(
+      '[auth] SESSION_SECRET is missing or shorter than 32 characters in production. Set a strong SESSION_SECRET environment variable.'
+    );
   }
   return configured && configured.length > 0
     ? configured.padEnd(32, '0')
@@ -52,14 +60,19 @@ export function hashPassword(password: string): string {
 }
 
 export function verifyPassword(password: string, storedHash: string): boolean {
+  if (typeof password !== 'string' || typeof storedHash !== 'string') return false;
   const parts = storedHash.split(':');
   if (parts.length !== 2) return false;
   const [salt, expectedHex] = parts;
   if (!salt || !expectedHex) return false;
-  const derived = crypto.scryptSync(password, salt, 64);
-  const expected = Buffer.from(expectedHex, 'hex');
-  if (derived.length !== expected.length) return false;
-  return crypto.timingSafeEqual(derived, expected);
+  try {
+    const derived = crypto.scryptSync(password, salt, 64);
+    const expected = Buffer.from(expectedHex, 'hex');
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  } catch {
+    return false;
+  }
 }
 
 export interface TokenPayload {
@@ -136,9 +149,78 @@ export function parseCookieHeader(
   return null;
 }
 
+const usedPrecheckJtis = new Map<string, number>();
+
+export function createLoginPrecheckToken(email: string): string {
+  const normalized = email.trim().toLowerCase();
+  const payload = {
+    purpose: 'login_precheck' as const,
+    email: normalized,
+    jti: crypto.randomUUID(),
+    exp: Date.now() + 120_000,
+  };
+  const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', getSessionSecret())
+    .update(encoded)
+    .digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+export function consumeLoginPrecheckToken(
+  token: string | undefined,
+  expectedEmail: string
+): boolean {
+  if (!token || typeof token !== 'string') return false;
+  const segments = token.trim().split('.');
+  if (segments.length !== 2) return false;
+  const [encoded, sig] = segments;
+  if (!encoded || !sig) return false;
+
+  try {
+    const expectedSig = crypto
+      .createHmac('sha256', getSessionSecret())
+      .update(encoded)
+      .digest('base64url');
+    const sigBuf = Buffer.from(sig);
+    const expectedBuf = Buffer.from(expectedSig);
+    if (sigBuf.length !== expectedBuf.length) return false;
+    if (!crypto.timingSafeEqual(sigBuf, expectedBuf)) return false;
+
+    const parsed = JSON.parse(
+      Buffer.from(encoded, 'base64url').toString('utf8')
+    ) as { purpose?: string; email?: string; jti?: string; exp?: number };
+
+    const now = Date.now();
+    if (
+      parsed.purpose !== 'login_precheck' ||
+      !parsed.jti ||
+      !parsed.exp ||
+      parsed.exp < now ||
+      parsed.email !== expectedEmail.trim().toLowerCase()
+    ) {
+      return false;
+    }
+
+    for (const [k, exp] of usedPrecheckJtis.entries()) {
+      if (exp < now) usedPrecheckJtis.delete(k);
+    }
+    if (usedPrecheckJtis.has(parsed.jti)) {
+      return false;
+    }
+    usedPrecheckJtis.set(parsed.jti, parsed.exp);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function getCookieSameSiteDirective(req: Request): string {
-  const isHttps =
-    req.secure || req.headers['x-forwarded-proto'] === 'https';
+  const forwardedProto = String(req.headers['x-forwarded-proto'] || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  const isHttps = req.secure || forwardedProto === 'https';
   if (!isHttps) {
     return 'SameSite=Lax';
   }
@@ -386,12 +468,12 @@ export async function buildPublicUserWithAccess(
 
 async function resolveLiveUserBySub(
   sub: string
-): Promise<StoredUserRecord | null> {
-  if (!sub) return null;
+): Promise<{ ok: true; user: StoredUserRecord | null } | { ok: false; error: string }> {
+  if (!sub) return { ok: true, user: null };
   if (isSupabaseConfigured()) {
-    return findUserByIdFromSupabase(sub);
+    return lookupUserByIdInSupabase(sub);
   }
-  return getDb().users.find((u) => u.id === sub) || null;
+  return { ok: true, user: getDb().users.find((u) => u.id === sub) || null };
 }
 
 export async function optionalAuth(
@@ -404,7 +486,8 @@ export async function optionalAuth(
     if (token) {
       const verified = verifyAuthToken(token);
       if (verified && verified.sub) {
-        const userRecord = await resolveLiveUserBySub(verified.sub);
+        const lookup = await resolveLiveUserBySub(verified.sub);
+        const userRecord = lookup.ok ? lookup.user : null;
         const tokenVerMatches =
           (verified.tokenVersion ?? 1) === (userRecord?.tokenVersion ?? 1);
         if (
@@ -445,7 +528,14 @@ export async function requireAuth(
     res.status(401).json({ error: 'انتهت صلاحية الجلسة أو الرمز غير صالح.' });
     return;
   }
-  const userRecord = await resolveLiveUserBySub(verified.sub);
+  const lookup = await resolveLiveUserBySub(verified.sub);
+  if (!lookup.ok) {
+    res.status(503).json({
+      error: 'تعذّر التحقق من الجلسة بسبب خطأ في الاتصال بقاعدة البيانات.',
+    });
+    return;
+  }
+  const userRecord = lookup.user;
   if (!userRecord) {
     res.status(401).json({ error: 'الحساب غير موجود أو انتهت الجلسة.' });
     return;

@@ -35,6 +35,8 @@ import {
   activatePendingAdminInviteForVerifiedUser,
   buildPublicUserWithAccess,
   clearSessionCookie,
+  consumeLoginPrecheckToken,
+  createLoginPrecheckToken,
   getTrustedOrigins,
   hashPassword,
   isProductionRuntime,
@@ -112,6 +114,7 @@ import {
   listNotificationsByUserInSupabase,
   listOrdersByUserInSupabase,
   listRecentCheckLogsFromSupabase,
+  lookupUserByEmailInSupabase,
   markNotificationsReadInSupabase,
   persistAiConversationToSupabase,
   persistAppSettingToSupabase,
@@ -210,6 +213,7 @@ const LoginSchema = z.object({
   rememberMe: z.boolean().optional(),
   turnstileToken: z.string().optional(),
   challengeProof: z.string().optional(),
+  precheckToken: z.string().optional(),
   lang: z.enum(['ar', 'en', 'fr']).optional(),
 });
 
@@ -1018,9 +1022,20 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       }
       if (email) {
         const emailNorm = email.trim().toLowerCase();
-        const existing = isSupabaseConfigured()
-          ? await findUserByEmailFromSupabase(emailNorm)
-          : getDb().users.find((u) => u.email.toLowerCase() === emailNorm) ?? null;
+        let existing: StoredUserRecord | null = null;
+        if (isSupabaseConfigured()) {
+          const lookup = await lookupUserByEmailInSupabase(emailNorm);
+          if (!lookup.ok) {
+            res.status(503).json({
+              error: 'تعذّر الاتصال بقاعدة البيانات للتحقق من البريد الإلكتروني. يرجى المحاولة بعد قليل.',
+              code: 'DATABASE_UNAVAILABLE',
+            });
+            return;
+          }
+          existing = lookup.user;
+        } else {
+          existing = getDb().users.find((u) => u.email.toLowerCase() === emailNorm) ?? null;
+        }
         if (existing) {
           if (existing.status === 'suspended') {
             res.status(403).json({ error: 'تم تعليق هذا الحساب مؤقتاً من قبل الإدارة.' });
@@ -1056,7 +1071,9 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       }
     }
 
-    res.json({ ok: true });
+    const precheckToken =
+      action === 'login' && email ? createLoginPrecheckToken(email) : undefined;
+    res.json({ ok: true, ...(precheckToken ? { precheckToken } : {}) });
   });
 
   app.post('/api/auth/firebase/session', authLimiter, async (req, res) => {
@@ -1090,9 +1107,20 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       const emailNorm = verified.data.email.trim().toLowerCase();
       const nowIso = new Date().toISOString();
 
-      let userRecord = isSupabaseConfigured()
-        ? await findUserByEmailFromSupabase(emailNorm)
-        : getDb().users.find((u) => u.email.toLowerCase() === emailNorm) ?? null;
+      let userRecord: StoredUserRecord | null = null;
+      if (isSupabaseConfigured()) {
+        const lookup = await lookupUserByEmailInSupabase(emailNorm);
+        if (!lookup.ok) {
+          res.status(503).json({
+            error: 'تعذّر الاتصال بقاعدة البيانات لإتمام تسجيل الدخول. يرجى المحاولة بعد قليل.',
+            code: 'DATABASE_UNAVAILABLE',
+          });
+          return;
+        }
+        userRecord = lookup.user;
+      } else {
+        userRecord = getDb().users.find((u) => u.email.toLowerCase() === emailNorm) ?? null;
+      }
 
       if (userRecord) {
         if (userRecord.status === 'suspended') {
@@ -1125,7 +1153,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         }
 
         if (isSupabaseConfigured()) {
-          await updateUserInSupabase(userRecord.id, {
+          const upd = await updateUserInSupabase(userRecord.id, {
             emailVerified: true,
             verificationToken: null,
             verificationExpiresAt: null,
@@ -1136,6 +1164,9 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
             favoriteUid: userRecord.favoriteUid,
             phone: userRecord.phone,
           });
+          if (!upd.ok) {
+            console.error('[auth/firebase/session] updateUserInSupabase warning:', upd.error);
+          }
         } else {
           saveDb();
         }
@@ -1239,8 +1270,12 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         message: 'تم تأكيد البريد الإلكتروني وتفعيل الجلسة بنجاح.',
       });
     } catch (err) {
+      console.error('[auth/firebase/session] Unexpected error:', {
+        name: err instanceof Error ? err.name : typeof err,
+        message: err instanceof Error ? err.message : String(err),
+      });
       res.status(500).json({
-        error: err instanceof Error ? err.message : 'خطأ غير متوقع في مصادقة Firebase.',
+        error: 'حدث خطأ غير متوقع في خادم مصادقة Firebase. يرجى المحاولة مرة أخرى.',
       });
     }
   });
@@ -1273,26 +1308,43 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       return;
     }
 
+    const emailNorm = parsed.data.email.trim().toLowerCase();
     const verif = await getVerificationSettings();
     if (verif.enabled && verif.requireOnLogin) {
-      const captchaCheck = await verifyHumanCaptcha({
-        req,
-        turnstileToken: parsed.data.turnstileToken,
-        challengeProof: parsed.data.challengeProof,
-        remoteIp: getClientIp(req),
-        expectedAction: 'login',
-        lang: parsed.data.lang,
-      });
-      if (!captchaCheck.ok) {
-        res.status(403).json({ error: captchaCheck.error });
-        return;
+      const hasValidPrecheck = consumeLoginPrecheckToken(
+        parsed.data.precheckToken,
+        emailNorm
+      );
+      if (!hasValidPrecheck) {
+        const captchaCheck = await verifyHumanCaptcha({
+          req,
+          turnstileToken: parsed.data.turnstileToken,
+          challengeProof: parsed.data.challengeProof,
+          remoteIp: getClientIp(req),
+          expectedAction: 'login',
+          lang: parsed.data.lang,
+        });
+        if (!captchaCheck.ok) {
+          res.status(403).json({ error: captchaCheck.error });
+          return;
+        }
       }
     }
 
-    const emailNorm = parsed.data.email.trim().toLowerCase();
-    const userRecord = isSupabaseConfigured()
-      ? await findUserByEmailFromSupabase(emailNorm)
-      : getDb().users.find((u) => u.email.toLowerCase() === emailNorm) ?? null;
+    let userRecord: StoredUserRecord | null = null;
+    if (isSupabaseConfigured()) {
+      const lookup = await lookupUserByEmailInSupabase(emailNorm);
+      if (!lookup.ok) {
+        res.status(503).json({
+          error: 'تعذّر الاتصال بقاعدة البيانات للتحقق من الحساب. يرجى المحاولة بعد قليل.',
+          code: 'DATABASE_UNAVAILABLE',
+        });
+        return;
+      }
+      userRecord = lookup.user;
+    } else {
+      userRecord = getDb().users.find((u) => u.email.toLowerCase() === emailNorm) ?? null;
+    }
 
     if (!userRecord || !verifyPassword(parsed.data.password, userRecord.passwordHash)) {
       res.status(401).json({ error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.' });
@@ -1315,7 +1367,10 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     const nowIso = new Date().toISOString();
     userRecord.lastLoginAt = nowIso;
     if (isSupabaseConfigured()) {
-      await updateUserInSupabase(userRecord.id, { lastLoginAt: nowIso });
+      const upd = await updateUserInSupabase(userRecord.id, { lastLoginAt: nowIso });
+      if (!upd.ok) {
+        console.error('[auth/login] updateUserInSupabase warning:', upd.error);
+      }
     } else {
       saveDb();
     }
@@ -3096,10 +3151,38 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     res.status(404).json({ error: 'Not found' });
   });
 
-  app.use('/api', (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
-    console.error('API Error:', err);
+  app.use('/api', (err: unknown, req: Request, res: Response, _next: NextFunction) => {
+    const statusCandidate =
+      typeof (err as { status?: unknown })?.status === 'number'
+        ? (err as { status: number }).status
+        : typeof (err as { statusCode?: unknown })?.statusCode === 'number'
+        ? (err as { statusCode: number }).statusCode
+        : 500;
+    const isJsonSyntaxError =
+      err instanceof SyntaxError &&
+      ((err as { type?: string }).type === 'entity.parse.failed' ||
+        statusCandidate === 400);
+    const status = isJsonSyntaxError
+      ? 400
+      : statusCandidate >= 400 && statusCandidate < 600
+      ? statusCandidate
+      : 500;
+
+    console.error(`[API Error] ${req.method} ${req.originalUrl} -> ${status}:`, {
+      name: err instanceof Error ? err.name : typeof err,
+      message: err instanceof Error ? err.message : String(err),
+    });
+
     if (res.headersSent) return;
-    res.status(500).json({ error: 'Internal server error' });
+    res.status(status).json({
+      error: isJsonSyntaxError
+        ? 'تنسيق بيانات الطلب (JSON) غير صالح.'
+        : status >= 500
+        ? 'حدث خطأ داخلي في الخادم. يرجى المحاولة مرة أخرى.'
+        : err instanceof Error && err.message
+        ? err.message
+        : 'تعذّر تنفيذ الطلب.',
+    });
   });
 
   // Frontend Vite Dev Middleware or Static Dist
@@ -3133,15 +3216,28 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 }
 
 // Start standalone HTTP server when executed directly (dev / node server.ts)
-const currentFile = fileURLToPath(import.meta.url);
-const executedFile = process.argv[1] ? path.resolve(process.argv[1]) : '';
-if (!process.env.VERCEL && !process.env.NETLIFY && executedFile === currentFile) {
- process.on('unhandledRejection', (reason) => {
-  console.error('UNHANDLED REJECTION:', reason);
-});
-process.on('uncaughtException', (err) => {
-  console.error('UNCAUGHT EXCEPTION:', err);
-});                                                                                           createApp({ enableFrontend: true })
+const isDirectExecution = (() => {
+  if (process.env.VERCEL || process.env.NETLIFY) return false;
+  if (!process.argv[1]) return false;
+  try {
+    if (typeof import.meta !== 'undefined' && typeof import.meta.url === 'string') {
+      return path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+    }
+  } catch {
+    return false;
+  }
+  return false;
+})();
+
+if (isDirectExecution) {
+  process.on('unhandledRejection', (reason) => {
+    console.error('UNHANDLED REJECTION:', reason);
+  });
+  process.on('uncaughtException', (err) => {
+    console.error('UNCAUGHT EXCEPTION:', err);
+  });
+
+  createApp({ enableFrontend: true })
     .then((app) => {
       app.listen(PORT, '0.0.0.0', () => {
         console.log(`KRYPTON FF server listening on http://0.0.0.0:${PORT}`);

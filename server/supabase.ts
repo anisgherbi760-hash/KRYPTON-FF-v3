@@ -413,32 +413,74 @@ function mapNotificationRow(row: Record<string, unknown>): UserNotification {
 // USERS (public.users single source of truth)
 // ==================================================
 
+export async function lookupUserByEmailInSupabase(
+  email: string
+): Promise<
+  { ok: true; user: StoredUserRecord | null } | { ok: false; error: string }
+> {
+  const client = getSupabaseAdmin();
+  if (!client) return { ok: false, error: 'Supabase not configured.' };
+  try {
+    const { data, error } = await client
+      .from('users')
+      .select('*')
+      .eq('email', email.trim().toLowerCase())
+      .maybeSingle();
+    if (error) {
+      console.error('[Supabase] lookupUserByEmailInSupabase failed:', error.message);
+      return { ok: false, error: error.message };
+    }
+    return {
+      ok: true,
+      user: data ? mapUserRow(data as Record<string, unknown>) : null,
+    };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Supabase query error.';
+    console.error('[Supabase] lookupUserByEmailInSupabase exception:', message);
+    return { ok: false, error: message };
+  }
+}
+
+export async function lookupUserByIdInSupabase(
+  id: string
+): Promise<
+  { ok: true; user: StoredUserRecord | null } | { ok: false; error: string }
+> {
+  const client = getSupabaseAdmin();
+  if (!client) return { ok: false, error: 'Supabase not configured.' };
+  try {
+    const { data, error } = await client
+      .from('users')
+      .select('*')
+      .eq('id', id)
+      .maybeSingle();
+    if (error) {
+      console.error('[Supabase] lookupUserByIdInSupabase failed:', error.message);
+      return { ok: false, error: error.message };
+    }
+    return {
+      ok: true,
+      user: data ? mapUserRow(data as Record<string, unknown>) : null,
+    };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Supabase query error.';
+    console.error('[Supabase] lookupUserByIdInSupabase exception:', message);
+    return { ok: false, error: message };
+  }
+}
+
 export async function findUserByEmailFromSupabase(
   email: string
 ): Promise<StoredUserRecord | null> {
-  const client = getSupabaseAdmin();
-  if (!client) return null;
-  const { data, error } = await client
-    .from('users')
-    .select('*')
-    .eq('email', email.trim().toLowerCase())
-    .maybeSingle();
-  if (error || !data) return null;
-  return mapUserRow(data as Record<string, unknown>);
+  const res = await lookupUserByEmailInSupabase(email);
+  return res.ok ? res.user : null;
 }
 
 export async function findUserByIdFromSupabase(
   id: string
 ): Promise<StoredUserRecord | null> {
-  const client = getSupabaseAdmin();
-  if (!client) return null;
-  const { data, error } = await client
-    .from('users')
-    .select('*')
-    .eq('id', id)
-    .maybeSingle();
-  if (error || !data) return null;
-  return mapUserRow(data as Record<string, unknown>);
+  const res = await lookupUserByIdInSupabase(id);
+  return res.ok ? res.user : null;
 }
 
 export async function createUserInSupabase(
