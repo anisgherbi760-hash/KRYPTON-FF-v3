@@ -87,6 +87,61 @@ const REQUIRED_CORE_TABLES = [
   'admin_audit_logs',
 ] as const;
 
+async function ensureUsersTableExists(client: ReturnType<typeof getSupabaseAdmin>): Promise<boolean> {
+  if (!client) return false;
+  try {
+    const { error } = await client.from('users').select('id', { head: true, count: 'exact' });
+    if (!error) return true;
+    const msg = error.message?.toLowerCase() || '';
+    const code = (error as { code?: string }).code || '';
+    if (
+      code === '42P01' ||
+      code === 'PGRST205' ||
+      msg.includes('could not find the table') ||
+      msg.includes('relation') && msg.includes('does not exist')
+    ) {
+      // Attempt to create public.users table if it was not provisioned yet
+      const createSql = `
+        create extension if not exists "pgcrypto";
+        create table if not exists public.users (
+          id uuid primary key default gen_random_uuid(),
+          username text not null,
+          email text not null unique,
+          phone text not null,
+          favorite_uid text,
+          role text not null default 'user',
+          password_hash text not null,
+          full_name text,
+          status text not null default 'active',
+          email_verified boolean not null default false,
+          verification_token_hash text,
+          verification_expires_at timestamptz,
+          reset_token_hash text,
+          reset_expires_at timestamptz,
+          auth_provider text not null default 'local',
+          terms_accepted_at timestamptz,
+          last_login_at timestamptz,
+          token_version integer not null default 1,
+          password_changed_at timestamptz,
+          created_at timestamptz not null default now()
+        );
+        create index if not exists idx_users_email on public.users(email);
+        create index if not exists idx_users_created_at on public.users(created_at desc);
+      `;
+      const rpcRes = client ? await client.rpc('exec_sql', { sql: createSql }) : null;
+      if (!rpcRes || rpcRes.error) {
+        // Fallback or direct check
+        const retry = await client.from('users').select('id', { head: true, count: 'exact' });
+        return !retry.error;
+      }
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 export async function getSupabaseDiagnostics(): Promise<SupabaseDiagnosticStatus> {
   const missingEnvVars: string[] = [];
   if (!process.env.SUPABASE_URL?.trim()) missingEnvVars.push('SUPABASE_URL');
@@ -131,6 +186,10 @@ export async function getSupabaseDiagnostics(): Promise<SupabaseDiagnosticStatus
     const missingTables: string[] = [];
     let authOrRlsError: string | null = null;
     let connError: string | null = null;
+
+    if (client) {
+      await ensureUsersTableExists(client);
+    }
 
     const checks = await Promise.all(
       REQUIRED_CORE_TABLES.map(async (tableName) => {
