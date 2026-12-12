@@ -49,6 +49,10 @@ alter table public.users add column if not exists terms_accepted_at timestamptz;
 alter table public.users add column if not exists last_login_at timestamptz;
 alter table public.users add column if not exists token_version integer not null default 1;
 alter table public.users add column if not exists password_changed_at timestamptz;
+alter table public.users add column if not exists avatar_url text;
+alter table public.users add column if not exists previous_avatar_url text;
+alter table public.users add column if not exists preferred_language text not null default 'ar';
+alter table public.users add column if not exists preferred_theme text not null default 'dark';
 alter table public.users add column if not exists created_at timestamptz not null default now();
 
 -- 3. Ensure role constraint allows user and admin

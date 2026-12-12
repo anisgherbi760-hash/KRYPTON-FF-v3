@@ -21,7 +21,7 @@ export function BrandLogo({
   const [imgError, setImgError] = useState(false);
 
   return (
-    <span className={`inline-flex items-center gap-3 shrink-0 ${className}`}>
+    <span className={`inline-flex items-center ${size === 'sm' ? 'gap-1.5 sm:gap-2.5' : 'gap-3'} shrink-0 ${className}`}>
       <span
         className={`relative inline-flex items-center justify-center rounded-lg bg-[#090D12] border border-[#18B982]/30 overflow-hidden shrink-0 ${SIZE_MAP[size]}`}
       >
@@ -40,7 +40,11 @@ export function BrandLogo({
         )}
       </span>
       {showWordmark && (
-        <span className="font-display text-lg font-bold tracking-tight text-[#F8FAFC] whitespace-nowrap shrink-0">
+        <span
+          className={`font-display font-bold tracking-tight text-[#F8FAFC] whitespace-nowrap shrink-0 ${
+            size === 'sm' ? 'text-xs min-[360px]:text-sm sm:text-lg' : 'text-lg'
+          }`}
+        >
           KRYPTON <span className="text-[#18B982]">FF</span>
         </span>
       )}

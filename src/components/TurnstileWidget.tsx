@@ -376,14 +376,17 @@ export function TurnstileWidget({
         )}
       </div>
 
-      <div className="min-h-[68px] flex items-center justify-center py-1">
+      <div className="min-h-[68px] flex items-center justify-center py-1 overflow-x-auto max-w-full">
         {!scriptLoaded && !errorMsg && (
           <div className="flex items-center gap-2 text-xs text-[#94A3B8]">
             <Loader2 className="h-4 w-4 animate-spin text-[#18B982]" />
             <span>{c.loading}</span>
           </div>
         )}
-        <div ref={containerRef} className="w-full flex justify-center" />
+        <div
+          ref={containerRef}
+          className="w-full flex justify-center max-w-full [&>*]:max-w-full"
+        />
       </div>
 
       {errorMsg && (

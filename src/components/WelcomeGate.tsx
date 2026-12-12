@@ -10,7 +10,7 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
   return (
     <div
       dir="rtl"
-      className="relative min-h-screen w-full overflow-hidden bg-[#06090D] text-[#F8FAFC] flex items-center justify-center px-4 py-10"
+      className="relative min-h-dvh w-full overflow-x-clip bg-[#06090D] text-[#F8FAFC] flex items-center justify-center px-3 sm:px-4 py-6 sm:py-10"
     >
       <img
         src="/assets/freefire/ff_hero_bg.jpg"
@@ -25,17 +25,17 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
         initial={{ opacity: 0, y: 18 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-        className="relative z-10 max-w-2xl w-full rounded-3xl border border-white/15 bg-[#090D12]/90 backdrop-blur-md p-8 sm:p-12 text-center shadow-2xl space-y-8"
+        className="relative z-10 max-w-2xl w-full rounded-2xl sm:rounded-3xl border border-white/15 bg-[#090D12]/90 backdrop-blur-md p-5 sm:p-12 text-center shadow-2xl space-y-6 sm:space-y-8"
       >
-        <div className="flex flex-col items-center gap-4">
+        <div className="flex flex-col items-center gap-3 sm:gap-4">
           <div className="rounded-2xl p-1.5 bg-gradient-to-br from-[#18B982]/50 via-[#22D3EE]/25 to-[#9333EA]/40 shadow-lg">
             <BrandLogo size="xl" showWordmark={false} />
           </div>
           <div className="space-y-1.5">
-            <div className="font-display text-3xl sm:text-5xl font-extrabold tracking-wider text-[#F8FAFC]">
+            <div className="font-display text-2xl sm:text-5xl font-extrabold tracking-wider text-[#F8FAFC]">
               KRYPTON <span className="text-[#18B982]">FF</span>
             </div>
-            <p className="text-xs sm:text-sm tracking-[0.22em] text-[#22D3EE] font-medium">
+            <p className="text-[11px] sm:text-sm tracking-[0.14em] sm:tracking-[0.22em] text-[#22D3EE] font-medium">
               UNLOCK YOUR GAMING IDENTITY
             </p>
           </div>
@@ -71,7 +71,7 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
           <button
             type="button"
             onClick={onEnterPlatform}
-            className="w-full sm:w-auto min-w-[260px] inline-flex items-center justify-center gap-3 rounded-xl bg-[#18B982] px-8 py-4 text-base font-extrabold text-[#06090D] hover:bg-[#1fd195] transition-colors shadow-lg cursor-pointer"
+            className="w-full sm:w-auto sm:min-w-[260px] min-h-[48px] inline-flex items-center justify-center gap-3 rounded-xl bg-[#18B982] px-5 sm:px-8 py-3.5 sm:py-4 text-base font-extrabold text-[#06090D] hover:bg-[#1fd195] transition-colors shadow-lg cursor-pointer"
           >
             <span>دخول إلى المنصة</span>
             <ArrowLeft className="h-5 w-5" />

@@ -34,11 +34,11 @@ export function HeroSection({
         )}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-stretch">
           {/* Left column: Value proposition and primary actions */}
-          <div className="lg:col-span-6 flex flex-col justify-between rounded-2xl krypton-surface-elevated p-6 sm:p-10">
-            <div className="space-y-6">
-              <div className="flex items-center gap-4">
+          <div className="lg:col-span-6 min-w-0 flex flex-col justify-between rounded-2xl krypton-surface-elevated p-5 sm:p-10">
+            <div className="space-y-5 sm:space-y-6">
+              <div className="flex items-center gap-3 sm:gap-4 min-w-0">
                 <BrandLogo size="lg" showWordmark={false} />
-                <div className="text-xs sm:text-sm text-[#94A3B8] tracking-wide">
+                <div className="text-xs sm:text-sm text-[#94A3B8] tracking-wide min-w-0">
                   <span>Algeria</span>
                   <span className="mx-2 text-white/25" aria-hidden="true">
                     ·
@@ -47,12 +47,12 @@ export function HeroSection({
                 </div>
               </div>
 
-              <h1 className="font-display text-[clamp(2.1rem,4vw,3.5rem)] font-extrabold leading-[1.08] tracking-tight text-[#F8FAFC] text-balance">
+              <h1 className="font-display text-[clamp(1.6rem,5.5vw,3.5rem)] font-extrabold leading-[1.12] tracking-tight text-[#F8FAFC] text-balance break-words">
                 {titlePrefix}{' '}
                 <span className="text-[#18B982]">{titleHighlight}</span>
               </h1>
 
-              <p className="max-w-xl text-base sm:text-lg leading-relaxed text-[#94A3B8]">
+              <p className="max-w-xl text-sm sm:text-lg leading-relaxed text-[#94A3B8]">
                 {subtitle}
               </p>
 
@@ -60,7 +60,7 @@ export function HeroSection({
                 <button
                   type="button"
                   onClick={onGoToChecker}
-                  className="inline-flex items-center justify-center gap-2.5 rounded-xl bg-[#18B982] px-6 py-3.5 text-sm font-bold tracking-wide text-[#06090D] hover:bg-[#1fd195] transition-colors whitespace-nowrap min-h-[48px] cursor-pointer"
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 rounded-xl bg-[#18B982] px-5 sm:px-6 py-3.5 text-sm font-bold tracking-wide text-[#06090D] hover:bg-[#1fd195] transition-colors sm:whitespace-nowrap text-center min-h-[48px] cursor-pointer"
                 >
                   <Search className="h-4 w-4 shrink-0" />
                   <span>{t.hero.checkAccountBtn}</span>
@@ -69,7 +69,7 @@ export function HeroSection({
                 <button
                   type="button"
                   onClick={onGoToTopUp}
-                  className="inline-flex items-center justify-center gap-2.5 rounded-xl border border-[#22D3EE]/40 bg-[#111820] px-6 py-3.5 text-sm font-bold tracking-wide text-[#F8FAFC] hover:border-[#22D3EE] hover:bg-[#16202b] transition-colors whitespace-nowrap min-h-[48px] cursor-pointer"
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 rounded-xl border border-[#22D3EE]/40 bg-[#111820] px-5 sm:px-6 py-3.5 text-sm font-bold tracking-wide text-[#F8FAFC] hover:border-[#22D3EE] hover:bg-[#16202b] transition-colors sm:whitespace-nowrap text-center min-h-[48px] cursor-pointer"
                 >
                   <Gem className="h-4 w-4 shrink-0 text-[#22D3EE]" />
                   <span>{t.hero.buyDiamondsBtn}</span>
@@ -95,7 +95,7 @@ export function HeroSection({
           </div>
 
           {/* Right column: Official Garena Free Fire Artwork */}
-          <div className="lg:col-span-6 relative rounded-2xl overflow-hidden border border-white/10 bg-[#111820] min-h-[300px] lg:min-h-full">
+          <div className="lg:col-span-6 relative rounded-2xl overflow-hidden border border-white/10 bg-[#111820] min-h-[240px] sm:min-h-[300px] lg:min-h-full">
             {!heroImgError ? (
               <img
                 src="/assets/freefire/ff_event_1.jpg"
@@ -128,7 +128,7 @@ export function HeroSection({
         </div>
 
         {/* Full-width 4-column trust strip below hero split */}
-        <div className="mt-6 grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="mt-6 grid grid-cols-1 min-[380px]:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
           <div className="rounded-xl krypton-surface p-4">
             <div className="text-xs text-[#94A3B8]">Exclusive Payment</div>
             <div className="mt-1 text-base font-semibold text-[#F8FAFC]">

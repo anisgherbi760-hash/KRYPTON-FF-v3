@@ -301,8 +301,8 @@ export function PaymentSection({
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Left: Flexy Ooredoo Instructions & Order Tracker */}
-          <div className="lg:col-span-5 space-y-6">
-            <div className="rounded-2xl krypton-surface p-6 space-y-5">
+          <div className="lg:col-span-5 min-w-0 space-y-6">
+            <div className="rounded-2xl krypton-surface p-4 sm:p-6 space-y-5">
               <div className="flex items-center justify-between">
                 <h3 className="font-display text-lg font-bold text-[#F8FAFC]">
                   Flexy Ooredoo Instructions
@@ -344,14 +344,14 @@ export function PaymentSection({
                 <div className="text-xs text-[#94A3B8]">
                   Official Ooredoo Merchant Line
                 </div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono-tabular text-lg font-bold text-[#18B982]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-mono-tabular text-base sm:text-lg font-bold text-[#18B982] break-all min-w-0">
                     {displayNumber || flexyOoredooNumber || '...'}
                   </span>
                   <button
                     type="button"
                     onClick={handleCopyNumber}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#111820] px-3 py-1.5 text-xs font-semibold text-[#F8FAFC] hover:border-[#18B982] cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#111820] px-3 py-2 min-h-[40px] text-xs font-semibold text-[#F8FAFC] hover:border-[#18B982] shrink-0 cursor-pointer"
                   >
                     <Copy className="h-3.5 w-3.5" />
                     <span>{copiedNum ? 'Copied' : 'Copy'}</span>
@@ -369,7 +369,7 @@ export function PaymentSection({
             </div>
 
             {/* Live Order Status Tracker */}
-            <div className="rounded-2xl krypton-surface p-6 space-y-4">
+            <div className="rounded-2xl krypton-surface p-4 sm:p-6 space-y-4">
               <div>
                 <h3 className="font-display text-lg font-bold text-[#F8FAFC]">
                   Order Verification Status
@@ -381,17 +381,17 @@ export function PaymentSection({
               </div>
 
               <form onSubmit={handleTrackOrder} className="space-y-3">
-                <div className="flex gap-2">
+                <div className="flex flex-col sm:flex-row gap-2">
                   <input
                     type="text"
                     value={trackCode}
                     onChange={(e) => setTrackCode(e.target.value.toUpperCase())}
                     placeholder="KFF-XXXXXX"
-                    className="flex-1 min-w-0 rounded-xl border border-white/15 bg-[#06090D] px-3.5 py-2.5 text-xs font-mono-tabular text-[#F8FAFC] placeholder:text-[#94A3B8]/50 focus:border-[#18B982] focus:outline-none"
+                    className="flex-1 min-w-0 min-h-[44px] rounded-xl border border-white/15 bg-[#06090D] px-3.5 py-2.5 text-xs font-mono-tabular text-[#F8FAFC] placeholder:text-[#94A3B8]/50 focus:border-[#18B982] focus:outline-none"
                   />
                   <button
                     type="submit"
-                    className="rounded-xl bg-[#111820] border border-white/15 px-4 py-2.5 text-xs font-semibold text-[#F8FAFC] hover:border-[#18B982] cursor-pointer whitespace-nowrap"
+                    className="min-h-[44px] rounded-xl bg-[#111820] border border-white/15 px-4 py-2.5 text-xs font-semibold text-[#F8FAFC] hover:border-[#18B982] cursor-pointer whitespace-nowrap"
                   >
                     Check Status
                   </button>
@@ -402,30 +402,30 @@ export function PaymentSection({
                 )}
 
                 {trackedOrder && (
-                  <div className="rounded-xl border border-white/10 bg-[#06090D] p-4 text-xs space-y-1.5">
-                    <div className="flex justify-between font-mono-tabular">
+                  <div className="rounded-xl border border-white/10 bg-[#06090D] p-4 text-xs space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 font-mono-tabular">
                       <span className="text-[#94A3B8]">Order Code</span>
-                      <span className="text-[#F8FAFC] font-bold">
+                      <span className="text-[#F8FAFC] font-bold text-end break-words">
                         {trackedOrder.orderCode}
                       </span>
                     </div>
-                    <div className="flex justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
                       <span className="text-[#94A3B8]">Player</span>
-                      <span className="text-[#F8FAFC]">
+                      <span className="text-[#F8FAFC] text-end break-words">
                         {trackedOrder.playerNickname} ({trackedOrder.playerUid})
                       </span>
                     </div>
-                    <div className="flex justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
                       <span className="text-[#94A3B8]">Package</span>
-                      <span className="text-[#F8FAFC]">
+                      <span className="text-[#F8FAFC] text-end break-words">
                         {trackedOrder.packageName} ·{' '}
                         {trackedOrder.amountDzd.toLocaleString()} DZD
                       </span>
                     </div>
-                    <div className="flex justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
                       <span className="text-[#94A3B8]">Status</span>
                       <span
-                        className={`font-semibold ${
+                        className={`font-semibold text-end break-words ${
                           trackedOrder.status === 'completed'
                             ? 'text-[#18B982]'
                             : trackedOrder.status === 'rejected'
@@ -447,7 +447,7 @@ export function PaymentSection({
           </div>
 
           {/* Right: Flexy Ooredoo Payment Proof Submission Form */}
-          <div className="lg:col-span-7 rounded-2xl krypton-surface-elevated p-6 sm:p-8 space-y-6">
+          <div className="lg:col-span-7 min-w-0 rounded-2xl krypton-surface-elevated p-4 sm:p-8 space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-white/10 pb-4">
               <div>
                 <div className="text-xs text-[#94A3B8]">
@@ -473,7 +473,7 @@ export function PaymentSection({
                 >
                   1. Free Fire Player UID & Server
                 </label>
-                <div className="flex gap-2">
+                <div className="grid grid-cols-2 sm:flex gap-2">
                   <input
                     id="pay-uid"
                     type="text"
@@ -485,13 +485,13 @@ export function PaymentSection({
                       setVerifiedNickname(null);
                     }}
                     placeholder="Enter 6-12 digit UID"
-                    className="flex-1 min-w-0 rounded-xl border border-white/15 bg-[#06090D] px-3.5 py-3 text-sm font-mono-tabular text-[#F8FAFC] focus:border-[#18B982] focus:outline-none"
+                    className="col-span-2 sm:flex-1 min-w-0 min-h-[46px] rounded-xl border border-white/15 bg-[#06090D] px-3.5 py-2.5 text-sm font-mono-tabular text-[#F8FAFC] focus:border-[#18B982] focus:outline-none"
                   />
                   <select
                     aria-label="Top-up server region"
                     value={region}
                     onChange={(e) => setRegion(e.target.value as ServerRegion)}
-                    className="rounded-xl border border-white/15 bg-[#06090D] px-3 py-3 text-sm text-[#F8FAFC] focus:border-[#18B982] focus:outline-none"
+                    className="min-h-[46px] rounded-xl border border-white/15 bg-[#06090D] px-3 py-2.5 text-sm text-[#F8FAFC] focus:border-[#18B982] focus:outline-none"
                   >
                     <option value="ME">ME</option>
                     <option value="EU">EU</option>
@@ -505,7 +505,7 @@ export function PaymentSection({
                     type="button"
                     onClick={handleVerifyUid}
                     disabled={verifyingUid}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#18B982]/40 bg-[#18B982]/10 px-4 py-3 text-xs font-semibold text-[#18B982] hover:bg-[#18B982] hover:text-[#06090D] transition-colors cursor-pointer whitespace-nowrap"
+                    className="min-h-[46px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#18B982]/40 bg-[#18B982]/10 px-4 py-2.5 text-xs font-semibold text-[#18B982] hover:bg-[#18B982] hover:text-[#06090D] transition-colors cursor-pointer whitespace-nowrap"
                   >
                     {verifyingUid ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -551,7 +551,7 @@ export function PaymentSection({
                       value={paymentReference}
                       onChange={(e) => setPaymentReference(e.target.value)}
                       placeholder="e.g. OOREDOO-849201"
-                      className="w-full rounded-xl border border-white/15 bg-[#06090D] pl-9 pr-3 py-3 text-sm text-[#F8FAFC] focus:border-[#18B982] focus:outline-none"
+                      className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#06090D] pl-9 pr-3 py-2.5 text-sm text-[#F8FAFC] focus:border-[#18B982] focus:outline-none"
                     />
                   </div>
                 </div>
@@ -572,7 +572,7 @@ export function PaymentSection({
                       value={customerPhone}
                       onChange={(e) => setCustomerPhone(e.target.value)}
                       placeholder="0550123456"
-                      className="w-full rounded-xl border border-white/15 bg-[#06090D] pl-9 pr-3 py-3 text-sm font-mono-tabular text-[#F8FAFC] focus:border-[#18B982] focus:outline-none"
+                      className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#06090D] pl-9 pr-3 py-2.5 text-sm font-mono-tabular text-[#F8FAFC] focus:border-[#18B982] focus:outline-none"
                     />
                   </div>
                 </div>
@@ -589,7 +589,7 @@ export function PaymentSection({
                 <div className="flex items-center gap-2">
                   <label
                     htmlFor="flexy-proof"
-                    className="flex-1 min-w-0 flex items-center justify-between gap-3 rounded-xl border border-dashed border-white/20 bg-[#06090D] px-4 py-3 text-xs text-[#94A3B8] hover:border-[#18B982]/60 cursor-pointer"
+                    className="flex-1 min-w-0 min-h-[46px] flex items-center justify-between gap-3 rounded-xl border border-dashed border-white/20 bg-[#06090D] px-4 py-2.5 text-xs text-[#94A3B8] hover:border-[#18B982]/60 cursor-pointer"
                   >
                     <span className="inline-flex items-center gap-2 truncate">
                       <ImagePlus className="h-4 w-4 text-[#22D3EE] shrink-0" />
@@ -610,7 +610,7 @@ export function PaymentSection({
                         setProofName(null);
                         if (proofInputRef.current) proofInputRef.current.value = '';
                       }}
-                      className="rounded-xl border border-white/15 bg-[#06090D] p-3 text-[#94A3B8] hover:text-red-300 cursor-pointer"
+                      className="min-h-[46px] min-w-[46px] flex items-center justify-center rounded-xl border border-white/15 bg-[#06090D] p-3 text-[#94A3B8] hover:text-red-300 cursor-pointer shrink-0"
                     >
                       <X className="h-4 w-4" />
                     </button>

@@ -48,7 +48,7 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
 
   const chartWidth = 560;
   const chartHeight = 170;
-  const padX = 28;
+  const padX = 34;
   const padY = 18;
   const plotW = chartWidth - padX * 2;
   const plotH = chartHeight - padY * 2;
@@ -119,7 +119,7 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
         <div
           role="group"
           aria-label="Chart timeframe"
-          className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#06090D] p-1"
+          className="flex flex-wrap sm:inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#06090D] p-1 w-full sm:w-auto"
         >
           {(['daily', 'weekly', 'monthly', 'yearly'] as AnalyticsTimeframe[]).map(
             (tf) => (
@@ -130,7 +130,7 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
                   setTimeframe(tf);
                   setHoveredIdx(null);
                 }}
-                className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                className={`flex-1 sm:flex-none min-h-[38px] rounded-md px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
                   timeframe === tf
                     ? 'bg-[#18B982] text-[#06090D]'
                     : 'text-[#94A3B8] hover:text-[#F8FAFC]'
@@ -159,7 +159,7 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
           </div>
           <svg
             viewBox={`0 0 ${chartWidth} ${chartHeight}`}
-            className="w-full h-44 overflow-visible"
+            className="w-full h-44 overflow-hidden"
             role="img"
             aria-label={METRIC_LABELS.revenue[lang]}
           >
@@ -213,6 +213,7 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
                   key={pt.label}
                   onMouseEnter={() => setHoveredIdx(idx)}
                   onMouseLeave={() => setHoveredIdx(null)}
+                  onClick={() => setHoveredIdx(hoveredIdx === idx ? null : idx)}
                   className="cursor-pointer"
                 >
                   <circle
@@ -248,7 +249,7 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
           </div>
           <svg
             viewBox={`0 0 ${chartWidth} ${chartHeight}`}
-            className="w-full h-44 overflow-visible"
+            className="w-full h-44 overflow-hidden"
             role="img"
             aria-label={METRIC_LABELS.users[lang]}
           >
@@ -278,6 +279,7 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
                   key={pt.label}
                   onMouseEnter={() => setHoveredIdx(idx)}
                   onMouseLeave={() => setHoveredIdx(null)}
+                  onClick={() => setHoveredIdx(hoveredIdx === idx ? null : idx)}
                   className="cursor-pointer"
                 >
                   <rect
@@ -316,7 +318,7 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
           </div>
           <svg
             viewBox={`0 0 ${chartWidth} ${chartHeight}`}
-            className="w-full h-44 overflow-visible"
+            className="w-full h-44 overflow-hidden"
             role="img"
             aria-label={METRIC_LABELS.uid[lang]}
           >
@@ -347,6 +349,7 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
                   key={pt.label}
                   onMouseEnter={() => setHoveredIdx(idx)}
                   onMouseLeave={() => setHoveredIdx(null)}
+                  onClick={() => setHoveredIdx(hoveredIdx === idx ? null : idx)}
                   className="cursor-pointer"
                 >
                   <rect

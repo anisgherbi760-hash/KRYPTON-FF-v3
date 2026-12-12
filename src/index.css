@@ -21,12 +21,20 @@
     background-color: #090D12;
     color: #F8FAFC;
     font-family: var(--font-sans);
+    max-width: 100%;
+    overflow-x: clip;
+    -webkit-text-size-adjust: 100%;
+    touch-action: manipulation;
   }
 
   body {
     background-color: #090D12;
     color: #F8FAFC;
-    overflow-x: hidden;
+    max-width: 100%;
+    overflow-x: clip;
+    min-height: 100dvh;
+    padding-bottom: env(safe-area-inset-bottom);
+    -webkit-overflow-scrolling: touch;
   }
 
   :focus-visible {
@@ -168,5 +176,13 @@ html.theme-light body {
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }

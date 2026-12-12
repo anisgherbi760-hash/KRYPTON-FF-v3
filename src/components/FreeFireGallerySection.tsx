@@ -157,7 +157,7 @@ export function FreeFireGallerySection({
             </h2>
           </div>
 
-          <div className="inline-flex items-center gap-1 rounded-xl bg-[#111820] p-1 border border-white/10 self-start">
+          <div className="flex flex-wrap sm:inline-flex items-center gap-1 rounded-xl bg-[#111820] p-1 border border-white/10 w-full sm:w-auto self-start">
             {(
               [
                 { id: 'all', label: 'All Media' },
@@ -169,7 +169,7 @@ export function FreeFireGallerySection({
                 key={tab.id}
                 type="button"
                 onClick={() => setFilter(tab.id)}
-                className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`flex-1 sm:flex-none justify-center rounded-lg px-3 sm:px-3.5 py-2 min-h-[40px] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   filter === tab.id
                     ? 'bg-[#18B982] text-[#06090D]'
                     : 'text-[#94A3B8] hover:text-[#F8FAFC]'
@@ -265,14 +265,14 @@ export function FreeFireGallerySection({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="relative max-w-4xl w-full rounded-2xl border border-white/15 bg-[#090D12] overflow-hidden"
+            className="relative max-w-4xl w-full max-h-[92dvh] flex flex-col rounded-2xl border border-white/15 bg-[#090D12] overflow-hidden"
           >
-            <div className="flex items-center justify-between px-5 py-3 border-b border-white/10">
-              <div>
-                <div className="font-display text-sm font-bold text-[#F8FAFC]">
+            <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3 border-b border-white/10">
+              <div className="min-w-0">
+                <div className="font-display text-sm font-bold text-[#F8FAFC] truncate">
                   {lightboxItem.title}
                 </div>
-                <div className="text-xs text-[#94A3B8]">
+                <div className="text-xs text-[#94A3B8] truncate">
                   {lightboxItem.subtitle}
                 </div>
               </div>
@@ -280,12 +280,12 @@ export function FreeFireGallerySection({
                 type="button"
                 aria-label="Close image preview"
                 onClick={() => setLightboxItem(null)}
-                className="rounded-lg p-2 text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
+                className="rounded-lg p-2 min-h-[40px] min-w-[40px] flex items-center justify-center shrink-0 text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="relative bg-[#06090D] flex items-center justify-center p-4 min-h-[240px] max-h-[75vh]">
+            <div className="relative bg-[#06090D] flex items-center justify-center p-3 sm:p-4 min-h-[220px] max-h-[75dvh] overflow-hidden">
               {!lightboxLoaded && !lightboxUnavailable && (
                 <div
                   aria-hidden="true"
@@ -318,7 +318,7 @@ export function FreeFireGallerySection({
                       setLightboxLoaded(true);
                     }
                   }}
-                  className="max-h-[68vh] w-auto object-contain rounded-lg"
+                  className="max-h-[68dvh] w-auto object-contain rounded-lg"
                 />
               )}
             </div>

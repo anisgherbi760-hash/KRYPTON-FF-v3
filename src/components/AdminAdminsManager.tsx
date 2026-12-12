@@ -406,11 +406,11 @@ export function AdminAdminsManager({
             <p className="text-xs text-[#94A3B8] mb-2">
               Granular Section Permissions ({invitePerms.length} selected)
             </p>
-            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2">
+            <div className="grid grid-cols-1 min-[360px]:grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2">
               {allPermissions.map((perm) => (
                 <label
                   key={perm}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#06090D] px-2.5 py-1.5 text-[11px] text-[#F8FAFC] cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#06090D] px-2.5 py-2 min-h-[38px] text-[11px] text-[#F8FAFC] cursor-pointer"
                 >
                   <input
                     type="checkbox"
@@ -428,14 +428,14 @@ export function AdminAdminsManager({
 
       {/* Search & Filter Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="relative flex-1 min-w-[220px] max-w-sm">
+        <div className="relative w-full sm:flex-1 sm:min-w-[220px] sm:max-w-sm">
           <Search className="h-4 w-4 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Filter by admin email..."
-            className="w-full rounded-xl border border-white/15 bg-[#06090D] pl-9 pr-3 py-2 text-xs text-[#F8FAFC]"
+            className="w-full min-h-[42px] rounded-xl border border-white/15 bg-[#06090D] pl-9 pr-3 py-2 text-xs text-[#F8FAFC]"
           />
         </div>
 
@@ -678,7 +678,7 @@ export function AdminAdminsManager({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
           <form
             onSubmit={handleSaveRoleEdit}
-            className="w-full max-w-lg rounded-2xl border border-white/15 bg-[#090D12] p-5 space-y-4"
+            className="w-full max-w-lg max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl border border-white/15 bg-[#090D12] p-4 sm:p-5 space-y-4"
           >
             <div className="flex items-center justify-between">
               <h4 className="font-display text-sm font-bold text-[#F8FAFC] flex items-center gap-2">
@@ -745,7 +745,7 @@ export function AdminAdminsManager({
       {/* Confirmation Modal */}
       {confirmAction && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
-          <div className="w-full max-w-md rounded-2xl border border-white/15 bg-[#090D12] p-5 space-y-4">
+          <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl border border-white/15 bg-[#090D12] p-4 sm:p-5 space-y-4">
             <h4 className="font-display text-base font-bold text-[#F8FAFC]">
               Confirm Admin Security Action
             </h4>

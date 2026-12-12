@@ -7,6 +7,7 @@ import type {
   AdminUserSummary,
   AnalyticsSeriesPoint,
   AnalyticsTimeframe,
+  AvatarPresetItem,
   CmsFaqItem,
   Complaint,
   DiamondPackage,
@@ -18,6 +19,7 @@ import type {
   WebsiteContentConfig,
 } from '../src/types/krypton.ts';
 import {
+  DEFAULT_AVATAR_PRESETS,
   DEFAULT_FAQS,
   DEFAULT_GALLERY_ITEMS,
   DEFAULT_SECURITY_SETTINGS,
@@ -112,6 +114,31 @@ export async function saveCmsGallery(
   }
   const db = getDb();
   db.siteGallery = items;
+  saveDb();
+  return items;
+}
+
+export async function getAvatarPresets(): Promise<AvatarPresetItem[]> {
+  if (isSupabaseConfigured()) {
+    const items = await getAppSettingFromSupabase<AvatarPresetItem[]>(
+      'avatar_presets',
+      DEFAULT_AVATAR_PRESETS
+    );
+    return Array.isArray(items) && items.length > 0 ? items : DEFAULT_AVATAR_PRESETS;
+  }
+  const db = getDb();
+  return db.avatarPresets?.length ? db.avatarPresets : DEFAULT_AVATAR_PRESETS;
+}
+
+export async function saveAvatarPresets(
+  items: AvatarPresetItem[]
+): Promise<AvatarPresetItem[]> {
+  if (isSupabaseConfigured()) {
+    await persistAppSettingToSupabase('avatar_presets', items);
+    return items;
+  }
+  const db = getDb();
+  db.avatarPresets = items;
   saveDb();
   return items;
 }
@@ -408,6 +435,9 @@ export function buildAdminUserSummaries(params: {
       email: u.email,
       phone: u.phone,
       favoriteUid: u.favoriteUid,
+      avatarUrl: u.avatarUrl ?? null,
+      preferredLanguage: u.preferredLanguage ?? undefined,
+      preferredTheme: u.preferredTheme ?? undefined,
       emailVerified: u.emailVerified,
       status: u.status || 'active',
       authProvider: u.authProvider,

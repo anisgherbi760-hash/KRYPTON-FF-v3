@@ -9,6 +9,7 @@ import {
   buildChartsPayload,
   buildAdminUserSummaries,
   computeOverviewStats,
+  getAvatarPresets,
   getCmsFaqs,
   getCmsGallery,
   getSecuritySettings,
@@ -16,6 +17,7 @@ import {
   getVerificationSettings,
   getWebsiteContent,
   recordAuditLog,
+  saveAvatarPresets,
   saveCmsFaqs,
   saveCmsGallery,
   saveSecuritySettings,
@@ -122,6 +124,7 @@ import {
   createOrderInSupabase,
   createUserInSupabase,
   deleteAdminAllowlistInSupabase,
+  downloadAvatarFromSupabaseStorage,
   downloadProofFromSupabaseStorage,
   fetchActivePackagesFromSupabase,
   fetchAllPackagesFromSupabase,
@@ -156,6 +159,7 @@ import {
   syncPackagesToSupabase,
   updateOrderStatusInSupabase,
   updateUserInSupabase,
+  uploadAvatarToSupabaseStorage,
   uploadProofToSupabaseStorage,
   upsertAdminAllowlistInSupabase,
   upsertOAuthUserInSupabase,
@@ -173,6 +177,7 @@ import type {
   AdminPermission,
   AdminRole,
   AiConversationRecord,
+  AvatarPresetItem,
   CheckerRegion,
   Complaint,
   DiamondPackage,
@@ -857,16 +862,19 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   });
 
   app.get('/api/content/public', async (_req, res) => {
-    const [gallery, faqs, websiteContent, verification, system] = await Promise.all([
-      getCmsGallery(),
-      getCmsFaqs(),
-      getWebsiteContent(),
-      getVerificationSettings(),
-      getSystemSettings(),
-    ]);
+    const [gallery, faqs, avatarPresets, websiteContent, verification, system] =
+      await Promise.all([
+        getCmsGallery(),
+        getCmsFaqs(),
+        getAvatarPresets(),
+        getWebsiteContent(),
+        getVerificationSettings(),
+        getSystemSettings(),
+      ]);
     res.json({
       gallery: gallery.filter((g) => g.active !== false),
       faqs: faqs.filter((f) => f.active !== false),
+      avatarPresets: avatarPresets.filter((p) => p.active !== false),
       websiteContent,
       verification,
       system,
@@ -1236,13 +1244,6 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       return;
     }
 
-    const avatarsDir = path.resolve(getAvatarsDir());
-    const targetPath = path.resolve(avatarsDir, fileName);
-    if (!targetPath.startsWith(avatarsDir + path.sep) || !fs.existsSync(targetPath)) {
-      res.status(404).json({ error: 'Avatar image not found.' });
-      return;
-    }
-
     const ext = path.extname(fileName).toLowerCase();
     const mimeMap: Record<string, string> = {
       '.png': 'image/png',
@@ -1256,11 +1257,28 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       res.status(400).json({ error: 'Unsupported avatar file type.' });
       return;
     }
+
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Disposition', 'inline');
     res.setHeader('Content-Type', contentType);
     res.setHeader('Cache-Control', 'public, max-age=86400');
-    res.sendFile(targetPath);
+
+    const avatarsDir = path.resolve(getAvatarsDir());
+    const targetPath = path.resolve(avatarsDir, fileName);
+    if (targetPath.startsWith(avatarsDir + path.sep) && fs.existsSync(targetPath)) {
+      res.sendFile(targetPath);
+      return;
+    }
+
+    if (isSupabaseConfigured()) {
+      const downloaded = await downloadAvatarFromSupabaseStorage(fileName);
+      if (downloaded) {
+        res.send(downloaded.buffer);
+        return;
+      }
+    }
+
+    res.status(404).json({ error: 'Avatar image not found.' });
   });
 
   // --------------------------------------------------
@@ -2068,6 +2086,16 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       avatarUrl,
     } = parsed.data;
 
+    const prevSnapshot = {
+      fullName: req.userRecord.fullName,
+      username: req.userRecord.username,
+      favoriteUid: req.userRecord.favoriteUid,
+      preferredLanguage: req.userRecord.preferredLanguage,
+      preferredTheme: req.userRecord.preferredTheme,
+      avatarUrl: req.userRecord.avatarUrl,
+      previousAvatarUrl: req.userRecord.previousAvatarUrl,
+    };
+
     if (typeof fullName === 'string' && fullName.length > 0) {
       req.userRecord.fullName = fullName;
       req.userRecord.username = fullName;
@@ -2093,20 +2121,27 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       req.userRecord.avatarUrl = nextAvatar;
     }
 
-    saveDb();
-
     if (isSupabaseConfigured()) {
       const upd = await updateUserInSupabase(req.userRecord.id, {
         fullName: req.userRecord.fullName,
         username: req.userRecord.username,
         favoriteUid: req.userRecord.favoriteUid,
         avatarUrl: req.userRecord.avatarUrl,
+        previousAvatarUrl: req.userRecord.previousAvatarUrl,
         preferredLanguage: req.userRecord.preferredLanguage || undefined,
         preferredTheme: req.userRecord.preferredTheme || undefined,
       });
       if (!upd.ok) {
-        console.warn('[Supabase] profile update warning:', upd.error);
+        Object.assign(req.userRecord, prevSnapshot);
+        res.status(503).json({
+          error:
+            upd.error ||
+            'تعذّر حفظ بيانات الملف الشخصي في قاعدة البيانات. يرجى المحاولة مجدداً.',
+        });
+        return;
       }
+    } else {
+      saveDb();
     }
 
     const publicUser = await buildPublicUserWithAccess(req.userRecord);
@@ -2185,29 +2220,59 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     };
     const ext = extMap[mime] || 'png';
     const fileName = `avatar_${crypto.randomBytes(8).toString('hex')}_${Date.now()}.${ext}`;
-
-    const avatarsDir = path.resolve(getAvatarsDir());
-    const targetPath = path.resolve(avatarsDir, fileName);
-    if (!targetPath.startsWith(avatarsDir + path.sep)) {
-      res.status(400).json({ error: 'Invalid upload destination.' });
-      return;
-    }
-    fs.writeFileSync(targetPath, buffer);
-
     const avatarUrl = `/api/avatars/${fileName}`;
+
+    if (isSupabaseConfigured()) {
+      const uploaded = await uploadAvatarToSupabaseStorage(
+        fileName,
+        buffer,
+        mime === 'image/jpg' ? 'image/jpeg' : mime
+      );
+      if (!uploaded) {
+        res.status(500).json({
+          error: 'تعذّر حفظ الصورة في التخزين السحابي. يرجى المحاولة لاحقاً.',
+        });
+        return;
+      }
+      if (!isProductionRuntime()) {
+        const avatarsDir = path.resolve(getAvatarsDir());
+        const targetPath = path.resolve(avatarsDir, fileName);
+        if (targetPath.startsWith(avatarsDir + path.sep)) {
+          fs.writeFileSync(targetPath, buffer);
+        }
+      }
+    } else {
+      const avatarsDir = path.resolve(getAvatarsDir());
+      const targetPath = path.resolve(avatarsDir, fileName);
+      if (!targetPath.startsWith(avatarsDir + path.sep)) {
+        res.status(400).json({ error: 'Invalid upload destination.' });
+        return;
+      }
+      fs.writeFileSync(targetPath, buffer);
+    }
+
+    const prevAvatar = req.userRecord.avatarUrl ?? null;
+    const prevPreviousAvatar = req.userRecord.previousAvatarUrl ?? null;
     if (req.userRecord.avatarUrl && req.userRecord.avatarUrl !== avatarUrl) {
       req.userRecord.previousAvatarUrl = req.userRecord.avatarUrl;
     }
     req.userRecord.avatarUrl = avatarUrl;
-    saveDb();
 
     if (isSupabaseConfigured()) {
       const upd = await updateUserInSupabase(req.userRecord.id, {
         avatarUrl,
+        previousAvatarUrl: req.userRecord.previousAvatarUrl,
       });
       if (!upd.ok) {
-        console.warn('[Supabase] avatar update warning:', upd.error);
+        req.userRecord.avatarUrl = prevAvatar;
+        req.userRecord.previousAvatarUrl = prevPreviousAvatar;
+        res.status(503).json({
+          error: upd.error || 'تعذّر ربط الصورة الشخصية بحسابك في قاعدة البيانات.',
+        });
+        return;
       }
+    } else {
+      saveDb();
     }
 
     const publicUser = await buildPublicUserWithAccess(req.userRecord);
@@ -2250,20 +2315,28 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       const currentUrl = req.userRecord.avatarUrl;
       if (currentUrl.startsWith('/api/avatars/')) {
         const fileName = path.basename(currentUrl);
+        const ext = path.extname(fileName).toLowerCase();
+        sourceMime =
+          ext === '.png'
+            ? 'image/png'
+            : ext === '.webp'
+            ? 'image/webp'
+            : 'image/jpeg';
         const avatarsDir = path.resolve(getAvatarsDir());
         const filePath = path.resolve(avatarsDir, fileName);
         if (filePath.startsWith(avatarsDir + path.sep) && fs.existsSync(filePath)) {
           sourceBuffer = fs.readFileSync(filePath);
-          const ext = path.extname(fileName).toLowerCase();
-          sourceMime =
-            ext === '.png'
-              ? 'image/png'
-              : ext === '.webp'
-              ? 'image/webp'
-              : 'image/jpeg';
+        } else if (isSupabaseConfigured()) {
+          const downloaded = await downloadAvatarFromSupabaseStorage(fileName);
+          if (downloaded) {
+            sourceBuffer = downloaded.buffer;
+          }
         }
       }
     }
+
+    const prevAvatar = req.userRecord.avatarUrl ?? null;
+    const prevPreviousAvatar = req.userRecord.previousAvatarUrl ?? null;
 
     // Preserve previous avatar before transformation
     if (req.userRecord.avatarUrl) {
@@ -2289,11 +2362,29 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
           if (validateImageMagicBytes(outBuf, outMime) && !containsDangerousActiveContent(outBuf)) {
             const outExt = outMime.includes('png') ? 'png' : 'jpg';
             const fileName = `avatar_stylized_${crypto.randomBytes(8).toString('hex')}_${Date.now()}.${outExt}`;
-            const avatarsDir = path.resolve(getAvatarsDir());
-            const targetPath = path.resolve(avatarsDir, fileName);
-            if (targetPath.startsWith(avatarsDir + path.sep)) {
-              fs.writeFileSync(targetPath, outBuf);
-              finalAvatarUrl = `/api/avatars/${fileName}`;
+            if (isSupabaseConfigured()) {
+              const uploaded = await uploadAvatarToSupabaseStorage(
+                fileName,
+                outBuf,
+                outMime === 'image/jpg' ? 'image/jpeg' : outMime
+              );
+              if (uploaded) {
+                finalAvatarUrl = uploaded;
+              }
+              if (!isProductionRuntime()) {
+                const avatarsDir = path.resolve(getAvatarsDir());
+                const targetPath = path.resolve(avatarsDir, fileName);
+                if (targetPath.startsWith(avatarsDir + path.sep)) {
+                  fs.writeFileSync(targetPath, outBuf);
+                }
+              }
+            } else {
+              const avatarsDir = path.resolve(getAvatarsDir());
+              const targetPath = path.resolve(avatarsDir, fileName);
+              if (targetPath.startsWith(avatarsDir + path.sep)) {
+                fs.writeFileSync(targetPath, outBuf);
+                finalAvatarUrl = `/api/avatars/${fileName}`;
+              }
             }
           }
         }
@@ -2311,12 +2402,22 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     }
 
     req.userRecord.avatarUrl = finalAvatarUrl;
-    saveDb();
 
     if (isSupabaseConfigured()) {
-      void updateUserInSupabase(req.userRecord.id, {
+      const upd = await updateUserInSupabase(req.userRecord.id, {
         avatarUrl: finalAvatarUrl,
+        previousAvatarUrl: req.userRecord.previousAvatarUrl,
       });
+      if (!upd.ok) {
+        req.userRecord.avatarUrl = prevAvatar;
+        req.userRecord.previousAvatarUrl = prevPreviousAvatar;
+        res.status(503).json({
+          error: upd.error || 'تعذّر حفظ الصورة المحوّلة في قاعدة البيانات.',
+        });
+        return;
+      }
+    } else {
+      saveDb();
     }
 
     const publicUser = await buildPublicUserWithAccess(req.userRecord);
@@ -2340,15 +2441,26 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       return;
     }
 
-    const currentAvatar = req.userRecord.avatarUrl;
-    req.userRecord.avatarUrl = req.userRecord.previousAvatarUrl;
-    req.userRecord.previousAvatarUrl = currentAvatar || null;
-    saveDb();
+    const currentAvatar = req.userRecord.avatarUrl ?? null;
+    const prevPreviousAvatar = req.userRecord.previousAvatarUrl;
+    req.userRecord.avatarUrl = prevPreviousAvatar;
+    req.userRecord.previousAvatarUrl = currentAvatar;
 
     if (isSupabaseConfigured()) {
-      void updateUserInSupabase(req.userRecord.id, {
+      const upd = await updateUserInSupabase(req.userRecord.id, {
         avatarUrl: req.userRecord.avatarUrl,
+        previousAvatarUrl: req.userRecord.previousAvatarUrl,
       });
+      if (!upd.ok) {
+        req.userRecord.avatarUrl = currentAvatar;
+        req.userRecord.previousAvatarUrl = prevPreviousAvatar;
+        res.status(503).json({
+          error: upd.error || 'تعذّر استعادة الصورة السابقة في قاعدة البيانات.',
+        });
+        return;
+      }
+    } else {
+      saveDb();
     }
 
     const publicUser = await buildPublicUserWithAccess(req.userRecord);
@@ -4715,6 +4827,61 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     res.json({ gallery: saved });
   });
 
+  app.get('/api/admin/cms/avatars', requirePermission('gallery'), async (_req, res) => {
+    res.json({ avatars: await getAvatarPresets() });
+  });
+  app.put('/api/admin/cms/avatars', requirePermission('gallery'), async (req, res) => {
+    const rawItems = Array.isArray(req.body?.avatars) ? req.body.avatars : [];
+    const schema = z.object({
+      id: z.string().trim().min(1).max(64),
+      name: z.string().trim().min(1).max(80),
+      category: z.enum(['3d_cartoon', 'anime', 'gaming']).default('3d_cartoon'),
+      badge: z.string().trim().min(1).max(30).default('Avatar'),
+      url: z
+        .string()
+        .trim()
+        .min(1)
+        .max(512)
+        .refine(
+          (v) =>
+            v.startsWith('/assets/') ||
+            v.startsWith('/api/avatars/') ||
+            v.startsWith('https://'),
+          { message: 'رابط الصورة الرمزية غير آمن.' }
+        ),
+      active: z.boolean().default(true),
+    });
+    const sanitized: AvatarPresetItem[] = [];
+    for (const item of rawItems) {
+      const parsed = schema.safeParse(item);
+      if (parsed.success) {
+        sanitized.push({
+          id: parsed.data.id,
+          name: parsed.data.name,
+          category: parsed.data.category,
+          badge: parsed.data.badge,
+          url: parsed.data.url,
+          active: parsed.data.active,
+        });
+      }
+    }
+    if (sanitized.length === 0) {
+      res.status(400).json({ error: 'يجب توفر صورة رمزية صالحة واحدة على الأقل.' });
+      return;
+    }
+    const saved = await saveAvatarPresets(sanitized);
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'admin',
+      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      action: 'CMS_AVATAR_PRESETS_UPDATED',
+      targetType: 'cms',
+      details: { total: saved.length, active: saved.filter((a) => a.active).length },
+      ipAddress: getClientIp(req),
+    });
+    res.json({ avatars: saved });
+  });
+
   app.get('/api/admin/cms/faqs', requirePermission('faqs'), async (_req, res) => {
     res.json({ faqs: await getCmsFaqs() });
   });
@@ -5025,7 +5192,7 @@ export class ErrorOverlay extends HTMLElement {}
       const vitePkg = 'vite';
       const { createServer: createViteServer } = await import(vitePkg);
       const vite = await createViteServer({
-        server: { middlewareMode: true, hmr: false },
+        server: { middlewareMode: true, hmr: false, allowedHosts: true },
         appType: 'spa',
       });
       app.use(vite.middlewares);

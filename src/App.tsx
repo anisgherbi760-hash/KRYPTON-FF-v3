@@ -538,7 +538,7 @@ function KryptonApp() {
   if (isAdminRoute) {
     if (!authChecked) {
       return (
-        <div className="min-h-screen bg-[#090D12] text-[#F8FAFC] flex items-center justify-center gap-3 text-sm">
+        <div className="min-h-dvh bg-[#090D12] text-[#F8FAFC] flex items-center justify-center gap-3 text-sm px-4">
           <Loader2 className="h-5 w-5 animate-spin text-[#18B982]" />
           <span>Verifying session...</span>
         </div>
@@ -566,11 +566,11 @@ function KryptonApp() {
     packages.find((p) => p.id === selectedPkgId) || packages[0];
 
   return (
-    <div className={`relative min-h-screen transition-colors duration-200 ${theme === 'light' ? 'bg-[#F8FAFC]/50 text-[#0F172A]' : 'bg-[#090D12] text-[#F8FAFC]'}`}>
+    <div className={`relative min-h-dvh w-full overflow-x-clip transition-colors duration-200 ${theme === 'light' ? 'bg-[#F8FAFC]/50 text-[#0F172A]' : 'bg-[#090D12] text-[#F8FAFC]'}`}>
       {/* 3D Animated Background: Stays 100% active and unpaused in both Dark and Light themes */}
       <DnaBackground3D />
 
-      <div className="relative z-10 flex min-h-screen flex-col">
+      <div className="relative z-10 flex min-h-dvh w-full flex-col">
         <PwaInstallBanner />
         <Navbar
           activeView={activeView}
@@ -602,7 +602,7 @@ function KryptonApp() {
 
               <section className="relative z-10 py-6">
                 <div className="mx-auto max-w-7xl px-4 sm:px-6">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+                  <div className="grid grid-cols-1 min-[420px]:grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
                     {SERVICE_CARDS.map((card) => {
                       const Icon = card.icon;
                       return (
@@ -610,7 +610,7 @@ function KryptonApp() {
                           key={card.view}
                           type="button"
                           onClick={() => navigateView(card.view)}
-                          className="text-right rounded-2xl krypton-surface p-5 hover:border-[#18B982]/60 transition-colors flex flex-col justify-between gap-4 cursor-pointer"
+                          className="min-w-0 text-right rounded-2xl krypton-surface p-4 sm:p-5 hover:border-[#18B982]/60 transition-colors flex flex-col justify-between gap-4 cursor-pointer"
                         >
                           <div className="flex items-center justify-between gap-2">
                             <Icon className={`h-5 w-5 ${card.accent}`} />
@@ -747,6 +747,7 @@ function KryptonApp() {
             <AccountSettingsPage
               currentUser={currentUser}
               authToken={authToken}
+              avatarPresets={publicContent?.avatarPresets}
               onBackToHome={() => navigateView('home')}
               onOpenAuth={(mode) => handleOpenAuth(mode)}
               onLogout={() => void handleLogout()}

@@ -49,7 +49,7 @@ export function DiamondTopUpSection({
             </p>
           </div>
 
-          <div className="inline-flex items-center gap-1 rounded-xl bg-[#111820] p-1 border border-white/10 self-start">
+          <div className="flex flex-wrap sm:inline-flex items-center gap-1 rounded-xl bg-[#111820] p-1 border border-white/10 w-full sm:w-auto self-start">
             {(
               [
                 { id: 'all', label: 'All Packs' },
@@ -61,7 +61,7 @@ export function DiamondTopUpSection({
                 key={tab.id}
                 type="button"
                 onClick={() => setFilter(tab.id)}
-                className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`flex-1 sm:flex-none justify-center rounded-lg px-3 sm:px-3.5 py-2 min-h-[40px] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   filter === tab.id
                     ? 'bg-[#18B982] text-[#06090D]'
                     : 'text-[#94A3B8] hover:text-[#F8FAFC]'
@@ -183,10 +183,10 @@ export function DiamondTopUpSection({
             <button
               type="button"
               onClick={() => onProceedToPayment(activePackage)}
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#18B982] px-6 py-3.5 text-sm font-bold text-[#06090D] hover:bg-[#1fd195] transition-colors whitespace-nowrap shrink-0 min-h-[46px] cursor-pointer"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl bg-[#18B982] px-5 sm:px-6 py-3.5 text-sm font-bold text-[#06090D] hover:bg-[#1fd195] transition-colors sm:whitespace-nowrap text-center shrink-0 min-h-[46px] cursor-pointer"
             >
               <span>Continue to Flexy Ooredoo Payment</span>
-              <ArrowRight className="h-4 w-4" />
+              <ArrowRight className="h-4 w-4 shrink-0" />
             </button>
           </div>
         )}

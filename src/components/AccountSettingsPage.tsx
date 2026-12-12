@@ -8,7 +8,6 @@ import {
   Globe,
   LogOut,
   Moon,
-  Palette,
   RefreshCw,
   RotateCcw,
   Save,
@@ -25,11 +24,13 @@ import {
   type SupportedLanguage,
   type SupportedTheme,
 } from '../lib/i18n.ts';
-import type { AuthUser } from '../types/krypton.ts';
+import type { AuthUser, AvatarPresetItem } from '../types/krypton.ts';
+import { resolveAvatarSrc, UserAvatar } from './UserAvatar.tsx';
 
 interface AccountSettingsPageProps {
   currentUser: AuthUser | null;
   authToken: string | null;
+  avatarPresets?: AvatarPresetItem[];
   onBackToHome: () => void;
   onOpenAuth: (mode: 'login' | 'register') => void;
   onLogout: () => void;
@@ -120,6 +121,7 @@ const PRESET_AVATARS: PresetAvatar[] = [
 export function AccountSettingsPage({
   currentUser,
   authToken,
+  avatarPresets,
   onBackToHome,
   onOpenAuth,
   onLogout,
@@ -127,6 +129,22 @@ export function AccountSettingsPage({
   onQuickCheckUid,
 }: AccountSettingsPageProps) {
   const { lang, setLang, theme, setTheme, dir, t } = useI18n();
+
+  const activePresetAvatars: PresetAvatar[] = React.useMemo(() => {
+    if (avatarPresets && avatarPresets.length > 0) {
+      const enabled = avatarPresets.filter((p) => p.active !== false);
+      if (enabled.length > 0) {
+        return enabled.map((p) => ({
+          id: p.id,
+          name: p.name,
+          category: p.category,
+          badge: p.badge,
+          url: p.url,
+        }));
+      }
+    }
+    return PRESET_AVATARS;
+  }, [avatarPresets]);
 
   // Form states
   const [fullName, setFullName] = useState<string>(
@@ -142,6 +160,9 @@ export function AccountSettingsPage({
   // Status feedback
   const [saving, setSaving] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [savingAvatarUrl, setSavingAvatarUrl] = useState<string | null>(null);
+  const [presetLoadedMap, setPresetLoadedMap] = useState<Record<string, boolean>>({});
+  const [presetErrorMap, setPresetErrorMap] = useState<Record<string, boolean>>({});
   const [selectedCategory, setSelectedCategory] =
     useState<AvatarStyleCategory>('all');
   const [stylizeOptionsOpen, setStylizeOptionsOpen] = useState<boolean>(false);
@@ -268,34 +289,66 @@ export function AccountSettingsPage({
   };
 
   const handleSelectPresetAvatar = async (presetUrl: string) => {
-    setAvatarUrl(presetUrl);
-    if (currentUser) {
-      try {
-        const res = await fetch(apiUrl('/api/user/profile'), {
-          method: 'PUT',
-          credentials: 'include',
-          headers: {
-            'Content-Type': 'application/json',
-            ...getAuthHeaders(authToken),
-          },
-          body: JSON.stringify({ avatarUrl: presetUrl }),
-        });
-        const parsed = await readJsonSafe<{ user?: AuthUser }>(res);
-        if (parsed.ok && parsed.data?.user) {
-          onUserUpdated(parsed.data.user);
-        }
-      } catch {
-        // ignore background sync error
-      }
+    if (savingAvatarUrl || uploadingAvatar || stylizing || reverting) return;
+    if (!currentUser) {
+      setAvatarUrl(presetUrl);
+      return;
     }
-    setSuccessMessage(
-      lang === 'ar'
-        ? 'تم اختيار وتعيين الصورة الرمزية في حسابك بنجاح!'
-        : lang === 'fr'
-        ? 'Avatar sélectionné et enregistré avec succès !'
-        : 'Avatar selected and saved to your profile!'
-    );
-    setTimeout(() => setSuccessMessage(null), 3500);
+
+    const previousLocalAvatar = avatarUrl;
+    setSavingAvatarUrl(presetUrl);
+    setErrorMessage(null);
+    setSuccessMessage(null);
+
+    try {
+      const res = await fetch(apiUrl('/api/user/profile'), {
+        method: 'PUT',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...getAuthHeaders(authToken),
+        },
+        body: JSON.stringify({ avatarUrl: presetUrl }),
+      });
+
+      const parsed = await readJsonSafe<{ user?: AuthUser; error?: string }>(
+        res
+      );
+
+      if (!parsed.ok || !parsed.data?.user) {
+        throw new Error(
+          parsed.error ||
+            parsed.data?.error ||
+            (lang === 'ar'
+              ? 'تعذّر حفظ الصورة الرمزية في قاعدة البيانات.'
+              : 'Failed to save avatar to database.')
+        );
+      }
+
+      const persistedUser = parsed.data.user;
+      setAvatarUrl(persistedUser.avatarUrl || presetUrl);
+      onUserUpdated(persistedUser);
+
+      setSuccessMessage(
+        lang === 'ar'
+          ? 'تم اختيار وحفظ الصورة الرمزية في حسابك بنجاح!'
+          : lang === 'fr'
+          ? 'Avatar sélectionné et enregistré avec succès !'
+          : 'Avatar selected and saved to your profile!'
+      );
+      setTimeout(() => setSuccessMessage(null), 3500);
+    } catch (err: unknown) {
+      setAvatarUrl(previousLocalAvatar);
+      setErrorMessage(
+        err instanceof Error
+          ? err.message
+          : lang === 'ar'
+          ? 'تعذّر حفظ الصورة الرمزية.'
+          : 'Failed to save selected avatar.'
+      );
+    } finally {
+      setSavingAvatarUrl(null);
+    }
   };
 
   const handleStylizeAvatar = async (style: '3d_cartoon' | 'anime' | 'gaming') => {
@@ -451,6 +504,7 @@ export function AccountSettingsPage({
       }
 
       if (parsed.data.user) {
+        setAvatarUrl(parsed.data.user.avatarUrl || '');
         onUserUpdated(parsed.data.user);
       }
 
@@ -499,7 +553,7 @@ export function AccountSettingsPage({
   const BackArrow = dir === 'rtl' ? ArrowRight : ArrowLeft;
 
   return (
-    <div className="relative z-10 py-8 px-4 sm:px-6 lg:px-8 max-w-5xl mx-auto w-full">
+    <div className="relative z-10 py-6 sm:py-8 px-3 sm:px-6 lg:px-8 max-w-5xl mx-auto w-full">
       {/* Top Header Navigation */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-8">
         <div>
@@ -578,11 +632,11 @@ export function AccountSettingsPage({
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 sm:gap-8">
         {/* Left Column: Profile Card & Avatar */}
-        <div className="lg:col-span-2 space-y-8">
+        <div className="lg:col-span-2 min-w-0 space-y-6 sm:space-y-8">
           {/* Profile Section */}
-          <section className="rounded-2xl krypton-surface p-6 sm:p-8 space-y-6">
+          <section className="rounded-2xl krypton-surface p-4 sm:p-6 lg:p-8 space-y-6">
             <div className="flex items-center justify-between border-b border-white/10 pb-4">
               <div className="flex items-center gap-3">
                 <div className="h-10 w-10 rounded-xl bg-[#18B982]/15 border border-[#18B982]/30 flex items-center justify-center text-[#18B982]">
@@ -600,21 +654,20 @@ export function AccountSettingsPage({
             </div>
 
             {/* Avatar Upload Area */}
-            <div className="flex flex-col sm:flex-row items-center sm:items-start gap-6 pt-2">
+            <div className="flex flex-col sm:flex-row items-center sm:items-start gap-5 sm:gap-6 pt-2">
               <div className="relative group shrink-0">
-                <div className="h-28 w-28 rounded-2xl overflow-hidden border-2 border-[#18B982]/40 bg-[#111820] shadow-lg shadow-[#18B982]/10 flex items-center justify-center">
-                  {avatarUrl ? (
-                    <img
-                      src={avatarUrl}
-                      alt={fullName || 'Avatar'}
-                      className="h-full w-full object-cover"
-                    />
-                  ) : (
-                    <div className="h-full w-full flex flex-col items-center justify-center bg-gradient-to-br from-[#111820] to-[#1a232f] text-[#18B982]">
-                      <UserIcon className="h-12 w-12" />
-                      <span className="text-[10px] font-mono-tabular mt-1 text-[#94A3B8]">
-                        KRYPTON
-                      </span>
+                <div className="relative">
+                  <UserAvatar
+                    src={avatarUrl}
+                    fallbackSrc={currentUser?.previousAvatarUrl || undefined}
+                    name={fullName || currentUser?.username || 'Player'}
+                    size="xl"
+                    shape="rounded"
+                    className="border-2 border-[#18B982]/40 bg-[#111820] shadow-lg shadow-[#18B982]/10"
+                  />
+                  {(uploadingAvatar || Boolean(savingAvatarUrl) || stylizing || reverting) && (
+                    <div className="absolute inset-0 z-20 rounded-2xl bg-black/60 backdrop-blur-[1px] flex items-center justify-center">
+                      <RefreshCw className="h-6 w-6 animate-spin text-[#18B982]" />
                     </div>
                   )}
                 </div>
@@ -624,9 +677,10 @@ export function AccountSettingsPage({
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    disabled={uploadingAvatar}
-                    className="absolute -bottom-2 -right-2 h-9 w-9 rounded-xl bg-[#18B982] text-[#06090D] flex items-center justify-center shadow-md hover:bg-[#1fd195] transition-transform hover:scale-105 cursor-pointer disabled:opacity-50"
+                    disabled={uploadingAvatar || Boolean(savingAvatarUrl)}
+                    className="absolute -bottom-2 -end-2 z-30 h-10 w-10 rounded-xl bg-[#18B982] text-[#06090D] flex items-center justify-center shadow-md hover:bg-[#1fd195] transition-transform hover:scale-105 cursor-pointer disabled:opacity-50"
                     title={t.settings.changeAvatar}
+                    aria-label={t.settings.changeAvatar}
                   >
                     {uploadingAvatar ? (
                       <RefreshCw className="h-4 w-4 animate-spin" />
@@ -673,13 +727,13 @@ export function AccountSettingsPage({
                 </p>
 
                 {currentUser && (
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 pt-1">
                     {/* Upload button */}
                     <button
                       type="button"
                       onClick={() => fileInputRef.current?.click()}
-                      disabled={uploadingAvatar}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-white/20 bg-white/5 px-3 py-1.5 text-xs font-semibold hover:bg-white/10 transition-colors cursor-pointer"
+                      disabled={uploadingAvatar || Boolean(savingAvatarUrl)}
+                      className="min-h-[40px] inline-flex items-center gap-1.5 rounded-lg border border-white/20 bg-white/5 px-3 py-2 text-xs font-semibold hover:bg-white/10 transition-colors cursor-pointer disabled:opacity-50"
                     >
                       <Camera className="h-3.5 w-3.5 text-[#18B982]" />
                       <span>{t.settings.changeAvatar}</span>
@@ -689,7 +743,7 @@ export function AccountSettingsPage({
                     <button
                       type="button"
                       onClick={() => setStylizeOptionsOpen((prev) => !prev)}
-                      className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                      className={`min-h-[40px] inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
                         stylizeOptionsOpen
                           ? 'border-[#22D3EE] bg-[#22D3EE]/20 text-[#22D3EE]'
                           : 'border-[#22D3EE]/30 bg-[#22D3EE]/10 text-[#22D3EE] hover:bg-[#22D3EE]/15'
@@ -710,8 +764,8 @@ export function AccountSettingsPage({
                       <button
                         type="button"
                         onClick={handleRevertAvatar}
-                        disabled={reverting}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-300 hover:bg-amber-500/20 transition-colors cursor-pointer disabled:opacity-50"
+                        disabled={reverting || Boolean(savingAvatarUrl)}
+                        className="min-h-[40px] inline-flex items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-300 hover:bg-amber-500/20 transition-colors cursor-pointer disabled:opacity-50"
                         title={
                           lang === 'ar'
                             ? 'استعادة صورتك الشخصية السابقة'
@@ -893,38 +947,73 @@ export function AccountSettingsPage({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-3 sm:grid-cols-6 gap-3">
-                  {PRESET_AVATARS.filter(
+                <div className="grid grid-cols-2 min-[380px]:grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2.5 sm:gap-3">
+                  {activePresetAvatars.filter(
                     (p) => selectedCategory === 'all' || p.category === selectedCategory
                   ).map((preset) => {
-                    const isSelected = avatarUrl === preset.url;
+                    const resolvedPresetSrc = resolveAvatarSrc(preset.url);
+                    const isSelected =
+                      avatarUrl === preset.url ||
+                      (Boolean(avatarUrl) && resolveAvatarSrc(avatarUrl) === resolvedPresetSrc);
+                    const isSavingThis = savingAvatarUrl === preset.url;
+                    const isLoaded = Boolean(presetLoadedMap[preset.id]);
+                    const isBroken = Boolean(presetErrorMap[preset.id]);
+
                     return (
                       <button
                         key={preset.id}
                         type="button"
-                        onClick={() => handleSelectPresetAvatar(preset.url)}
-                        className={`relative rounded-xl overflow-hidden aspect-square border-2 transition-all cursor-pointer group flex flex-col justify-end ${
+                        disabled={Boolean(savingAvatarUrl) || uploadingAvatar}
+                        onClick={() => void handleSelectPresetAvatar(preset.url)}
+                        className={`relative rounded-xl overflow-hidden aspect-square border-2 transition-all cursor-pointer group flex flex-col justify-end bg-[#0B1117] disabled:opacity-70 ${
                           isSelected
-                            ? 'border-[#18B982] ring-2 ring-[#18B982]/40 scale-105'
+                            ? 'border-[#18B982] ring-2 ring-[#18B982]/40 scale-[1.03]'
                             : 'border-white/15 hover:border-[#18B982]/60'
                         }`}
                         title={preset.name}
                       >
-                        <img
-                          src={preset.url}
-                          alt={preset.name}
-                          className="h-full w-full object-cover group-hover:scale-110 transition-transform duration-300 absolute inset-0"
-                        />
+                        {!isLoaded && !isBroken && resolvedPresetSrc && (
+                          <div className="absolute inset-0 z-10 flex items-center justify-center bg-[#0B1117]">
+                            <RefreshCw className="h-4 w-4 animate-spin text-[#18B982]/80" />
+                          </div>
+                        )}
+                        {resolvedPresetSrc && !isBroken ? (
+                          <img
+                            src={resolvedPresetSrc}
+                            alt={preset.name}
+                            onLoad={() =>
+                              setPresetLoadedMap((prev) => ({
+                                ...prev,
+                                [preset.id]: true,
+                              }))
+                            }
+                            onError={() =>
+                              setPresetErrorMap((prev) => ({
+                                ...prev,
+                                [preset.id]: true,
+                              }))
+                            }
+                            className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-300 absolute inset-0"
+                          />
+                        ) : (
+                          <div className="absolute inset-0 flex items-center justify-center bg-gradient-to-br from-[#111820] to-[#1a232f] text-[#18B982] font-bold text-lg">
+                            {preset.name.charAt(0).toUpperCase()}
+                          </div>
+                        )}
                         <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/50 to-transparent p-1 z-10">
                           <span className="block text-[9px] font-bold text-white truncate text-center">
                             {preset.name}
                           </span>
                         </div>
-                        {isSelected && (
+                        {isSavingThis ? (
+                          <div className="absolute inset-0 bg-black/60 flex items-center justify-center z-20">
+                            <RefreshCw className="h-5 w-5 animate-spin text-[#18B982]" />
+                          </div>
+                        ) : isSelected ? (
                           <div className="absolute inset-0 bg-[#18B982]/30 flex items-center justify-center z-20">
                             <Check className="h-5 w-5 text-white font-bold" />
                           </div>
-                        )}
+                        ) : null}
                       </button>
                     );
                   })}
@@ -974,7 +1063,7 @@ export function AccountSettingsPage({
                   <label className="block text-xs font-semibold text-[#94A3B8] mb-1.5">
                     {t.settings.favoriteUid}
                   </label>
-                  <div className="flex gap-2">
+                  <div className="flex flex-col sm:flex-row gap-2">
                     <input
                       type="text"
                       value={favoriteUid}
@@ -982,13 +1071,13 @@ export function AccountSettingsPage({
                         setFavoriteUid(e.target.value.replace(/\D/g, '').slice(0, 12))
                       }
                       placeholder={t.settings.favoriteUidPlaceholder}
-                      className="flex-1 rounded-xl border border-white/15 bg-[#111820]/90 px-4 py-2.5 text-sm font-mono-tabular focus:border-[#18B982] focus:outline-none transition-colors"
+                      className="flex-1 min-w-0 min-h-[44px] rounded-xl border border-white/15 bg-[#111820]/90 px-4 py-2.5 text-sm font-mono-tabular focus:border-[#18B982] focus:outline-none transition-colors"
                     />
                     {favoriteUid && onQuickCheckUid && (
                       <button
                         type="button"
                         onClick={() => onQuickCheckUid(favoriteUid)}
-                        className="rounded-xl border border-[#22D3EE]/40 bg-[#22D3EE]/10 px-3 py-2 text-xs font-semibold text-[#22D3EE] hover:bg-[#22D3EE]/20 transition-colors cursor-pointer"
+                        className="min-h-[44px] rounded-xl border border-[#22D3EE]/40 bg-[#22D3EE]/10 px-4 py-2 text-xs font-semibold text-[#22D3EE] hover:bg-[#22D3EE]/20 transition-colors cursor-pointer whitespace-nowrap"
                         title="Test UID in Checker"
                       >
                         {lang === 'ar' ? 'فحص الآن' : 'Test UID'}
@@ -1001,7 +1090,7 @@ export function AccountSettingsPage({
                   <button
                     type="submit"
                     disabled={saving}
-                    className="inline-flex items-center gap-2 rounded-xl bg-[#18B982] px-6 py-3 text-sm font-bold text-[#06090D] hover:bg-[#1fd195] transition-all hover:scale-[1.02] shadow-lg shadow-[#18B982]/20 cursor-pointer disabled:opacity-50"
+                    className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#18B982] px-6 py-3 text-sm font-bold text-[#06090D] hover:bg-[#1fd195] transition-all hover:scale-[1.02] shadow-lg shadow-[#18B982]/20 cursor-pointer disabled:opacity-50"
                   >
                     {saving ? (
                       <>
@@ -1028,7 +1117,7 @@ export function AccountSettingsPage({
 
           {/* Account Details & Badges */}
           {currentUser && (
-            <section className="rounded-2xl krypton-surface p-6 sm:p-8 space-y-4">
+            <section className="rounded-2xl krypton-surface p-4 sm:p-6 lg:p-8 space-y-4">
               <h3 className="font-display font-bold text-sm tracking-wide uppercase text-[#94A3B8]">
                 {lang === 'ar' ? 'بيانات الحساب والنظام' : 'Account System Info'}
               </h3>
@@ -1275,7 +1364,7 @@ export function AccountSettingsPage({
               <button
                 type="button"
                 onClick={() => setShowSignOutModal(false)}
-                className="flex-1 rounded-xl border border-white/15 py-2.5 text-xs font-semibold hover:bg-white/5 transition-colors cursor-pointer"
+                className="flex-1 min-h-[44px] rounded-xl border border-white/15 py-2.5 text-xs font-semibold hover:bg-white/5 transition-colors cursor-pointer"
               >
                 {t.common.cancel}
               </button>
@@ -1285,7 +1374,7 @@ export function AccountSettingsPage({
                   setShowSignOutModal(false);
                   onLogout();
                 }}
-                className="flex-1 rounded-xl bg-red-500 py-2.5 text-xs font-bold text-white hover:bg-red-600 transition-colors cursor-pointer"
+                className="flex-1 min-h-[44px] rounded-xl bg-red-500 py-2.5 text-xs font-bold text-white hover:bg-red-600 transition-colors cursor-pointer"
               >
                 {t.nav.signOut}
               </button>

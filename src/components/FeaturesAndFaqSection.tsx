@@ -140,11 +140,11 @@ export function FeaturesAndFaqSection({
                     <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-transparent via-transparent to-[#090D12]/90 hidden lg:block" />
                   </div>
 
-                  <div className="lg:col-span-5 p-6 sm:p-10 flex flex-col justify-center gap-4 bg-[#090D12]/95">
+                  <div className="lg:col-span-5 min-w-0 p-5 sm:p-10 flex flex-col justify-center gap-4 bg-[#090D12]/95">
                     <p className="text-xs font-semibold tracking-wider text-[#9333EA]">
                       WHY CHOOSE KRYPTON FF
                     </p>
-                    <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#F8FAFC] text-balance">
+                    <h2 className="font-display text-xl sm:text-3xl font-bold text-[#F8FAFC] text-balance break-words">
                       Built for Algerian Free Fire Players
                     </h2>
                     <p className="text-sm leading-relaxed text-[#94A3B8]">
@@ -156,14 +156,14 @@ export function FeaturesAndFaqSection({
                       <button
                         type="button"
                         onClick={() => onSelectView('checker')}
-                        className="rounded-xl border border-white/15 bg-[#111820] px-4 py-2.5 text-xs font-semibold text-[#F8FAFC] hover:border-[#18B982] cursor-pointer"
+                        className="min-h-[42px] rounded-xl border border-white/15 bg-[#111820] px-4 py-2.5 text-xs font-semibold text-[#F8FAFC] hover:border-[#18B982] cursor-pointer"
                       >
                         Open Account Checker
                       </button>
                       <button
                         type="button"
                         onClick={() => onSelectView('topup')}
-                        className="rounded-xl bg-[#18B982] px-4 py-2.5 text-xs font-bold text-[#06090D] hover:bg-[#1fd195] cursor-pointer"
+                        className="min-h-[42px] rounded-xl bg-[#18B982] px-4 py-2.5 text-xs font-bold text-[#06090D] hover:bg-[#1fd195] cursor-pointer"
                       >
                         View DZD Packs
                       </button>
@@ -173,7 +173,7 @@ export function FeaturesAndFaqSection({
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                <div className="lg:col-span-7 rounded-2xl krypton-surface p-6 sm:p-8 space-y-6">
+                <div className="lg:col-span-7 min-w-0 rounded-2xl krypton-surface p-5 sm:p-8 space-y-6">
                   <div>
                     <p className="text-xs font-semibold tracking-wider text-[#18B982]">
                       INDEPENDENT PLATFORM SECTIONS
@@ -227,14 +227,14 @@ export function FeaturesAndFaqSection({
 
                 <div
                   dir={faqLang === 'ar' ? 'rtl' : 'ltr'}
-                  className="lg:col-span-5 rounded-2xl krypton-surface-elevated p-6 sm:p-8 space-y-5"
+                  className="lg:col-span-5 min-w-0 rounded-2xl krypton-surface-elevated p-4 sm:p-8 space-y-5"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
+                    <div className="min-w-0">
                       <p className="text-xs font-semibold tracking-wider text-[#22D3EE]">
                         {faqCopy.eyebrow}
                       </p>
-                      <h3 className="mt-1 font-display text-2xl font-bold text-[#F8FAFC]">
+                      <h3 className="mt-1 font-display text-xl sm:text-2xl font-bold text-[#F8FAFC] break-words">
                         {faqCopy.heading}
                       </h3>
                     </div>
@@ -280,7 +280,7 @@ export function FeaturesAndFaqSection({
                             onClick={() =>
                               setOpenFaqIdx((prev) => (prev === idx ? null : idx))
                             }
-                            className={`w-full px-4 py-3 flex items-center justify-between gap-3 text-xs font-semibold text-[#F8FAFC] hover:text-[#18B982] cursor-pointer ${
+                            className={`w-full min-h-[44px] px-4 py-3 flex items-center justify-between gap-3 text-xs font-semibold text-[#F8FAFC] hover:text-[#18B982] cursor-pointer ${
                               faqLang === 'ar' ? 'text-right' : 'text-left'
                             }`}
                           >
@@ -322,7 +322,7 @@ export function FeaturesAndFaqSection({
                     <button
                       type="button"
                       onClick={() => onSelectView('complaints')}
-                      className="inline-flex items-center gap-2 rounded-xl bg-[#18B982] px-4 py-2 text-xs font-bold text-[#06090D] hover:bg-[#1fd195] cursor-pointer"
+                      className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#18B982] px-4 py-2 text-xs font-bold text-[#06090D] hover:bg-[#1fd195] cursor-pointer"
                     >
                       <MessageSquare className="h-3.5 w-3.5" />
                       <span>{faqCopy.ctaLabel}</span>
@@ -336,7 +336,7 @@ export function FeaturesAndFaqSection({
         </>
       )}
 
-      <footer className="relative z-10 border-t border-white/10 bg-[#06090D]/95 py-10 mt-auto">
+      <footer className="relative z-10 border-t border-white/10 bg-[#06090D]/95 pt-10 pb-[max(6rem,calc(4.5rem+env(safe-area-inset-bottom)))] sm:pb-10 mt-auto">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
           <div className="space-y-2">
             <BrandLogo size="sm" showWordmark />
@@ -350,46 +350,46 @@ export function FeaturesAndFaqSection({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-5 text-xs text-[#94A3B8]">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 sm:gap-5 text-xs text-[#94A3B8]">
             <button
               type="button"
               onClick={() => onSelectView('home')}
-              className="hover:text-[#F8FAFC] cursor-pointer"
+              className="py-1.5 hover:text-[#F8FAFC] cursor-pointer"
             >
               Home
             </button>
             <button
               type="button"
               onClick={() => onSelectView('checker')}
-              className="hover:text-[#F8FAFC] cursor-pointer"
+              className="py-1.5 hover:text-[#F8FAFC] cursor-pointer"
             >
               Account Checker
             </button>
             <button
               type="button"
               onClick={() => onSelectView('topup')}
-              className="hover:text-[#F8FAFC] cursor-pointer"
+              className="py-1.5 hover:text-[#F8FAFC] cursor-pointer"
             >
               Diamond Top-Up
             </button>
             <button
               type="button"
               onClick={() => onSelectView('payment')}
-              className="hover:text-[#F8FAFC] cursor-pointer"
+              className="py-1.5 hover:text-[#F8FAFC] cursor-pointer"
             >
               Flexy Payment
             </button>
             <button
               type="button"
               onClick={() => onSelectView('gallery')}
-              className="hover:text-[#F8FAFC] cursor-pointer"
+              className="py-1.5 hover:text-[#F8FAFC] cursor-pointer"
             >
               Gallery
             </button>
             <button
               type="button"
               onClick={() => onSelectView('complaints')}
-              className="hover:text-[#F8FAFC] cursor-pointer"
+              className="py-1.5 hover:text-[#F8FAFC] cursor-pointer"
             >
               Complaints
             </button>

@@ -41,6 +41,7 @@ import type {
 } from '../types/krypton.ts';
 import { BrandLogo } from './BrandLogo.tsx';
 import { TurnstileWidget, type CaptchaPayload } from './TurnstileWidget.tsx';
+import { UserAvatar } from './UserAvatar.tsx';
 
 export type PublicAuthTab = 'login' | 'register' | 'verify' | 'forgot' | 'account';
 type AuthUiLang = 'ar' | 'en' | 'fr';
@@ -1151,14 +1152,14 @@ export function AuthModal({
       dir={isRtl ? 'rtl' : 'ltr'}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-5 overflow-y-auto"
     >
-      <div className="relative w-full max-w-lg rounded-2xl border border-white/15 bg-[#090D12] shadow-2xl overflow-hidden my-auto max-h-[92vh] flex flex-col">
+      <div className="relative w-full max-w-lg rounded-2xl border border-white/15 bg-[#090D12] shadow-2xl overflow-hidden my-auto max-h-[92dvh] flex flex-col">
         {/* Top Modal Bar */}
-        <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-white/10 bg-[#06090D]">
-          <div className="flex items-center gap-3">
+        <div className="flex items-center justify-between gap-2 px-3.5 sm:px-5 py-3 sm:py-4 border-b border-white/10 bg-[#06090D]">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <BrandLogo size="sm" showWordmark />
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <div
               role="group"
               aria-label="Auth language"
@@ -1169,7 +1170,7 @@ export function AuthModal({
                   key={code}
                   type="button"
                   onClick={() => setLang(code)}
-                  className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase cursor-pointer ${
+                  className={`rounded px-2 py-1 text-[10px] font-bold uppercase cursor-pointer ${
                     lang === code
                       ? 'bg-[#18B982] text-[#06090D]'
                       : 'text-[#94A3B8] hover:text-[#F8FAFC]'
@@ -1183,7 +1184,7 @@ export function AuthModal({
               type="button"
               aria-label={c.close}
               onClick={onClose}
-              className="rounded-lg p-2 text-[#94A3B8] hover:text-[#F8FAFC] hover:bg-white/5 cursor-pointer"
+              className="rounded-lg p-2 min-h-[40px] min-w-[40px] flex items-center justify-center text-[#94A3B8] hover:text-[#F8FAFC] hover:bg-white/5 cursor-pointer"
             >
               <X className="h-4 w-4" />
             </button>
@@ -1191,7 +1192,7 @@ export function AuthModal({
         </div>
 
         {/* Public Navigation Tabs (ONLY Sign In / Create Account or My Account) */}
-        <div className="flex flex-wrap gap-2 px-5 py-3 border-b border-white/10 bg-[#0B1016]">
+        <div className="flex flex-wrap gap-2 px-3.5 sm:px-5 py-3 border-b border-white/10 bg-[#0B1016]">
           {!currentUser ? (
             <>
               <button
@@ -1200,7 +1201,7 @@ export function AuthModal({
                   setTab('login');
                   setError(null);
                 }}
-                className={`flex-1 rounded-lg px-4 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                className={`flex-1 min-h-[42px] rounded-lg px-4 py-2 text-xs font-semibold transition-colors cursor-pointer ${
                   tab === 'login'
                     ? 'bg-[#18B982] text-[#06090D]'
                     : 'bg-[#111820] text-[#94A3B8] hover:text-[#F8FAFC]'
@@ -1214,7 +1215,7 @@ export function AuthModal({
                   setTab('register');
                   setError(null);
                 }}
-                className={`flex-1 rounded-lg px-4 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                className={`flex-1 min-h-[42px] rounded-lg px-4 py-2 text-xs font-semibold transition-colors cursor-pointer ${
                   tab === 'register'
                     ? 'bg-[#18B982] text-[#06090D]'
                     : 'bg-[#111820] text-[#94A3B8] hover:text-[#F8FAFC]'
@@ -1224,19 +1225,19 @@ export function AuthModal({
               </button>
             </>
           ) : (
-            <div className="flex w-full items-center justify-between text-xs">
+            <div className="flex flex-wrap w-full items-center justify-between gap-1.5 text-xs">
               <span className="inline-flex items-center gap-2 font-semibold text-[#18B982]">
                 <UserCheck className="h-4 w-4" />
                 <span>{c.myAccount}</span>
               </span>
-              <span className="text-[#94A3B8] font-mono-tabular">
+              <span className="text-[#94A3B8] font-mono-tabular truncate max-w-[200px]">
                 {currentUser.email}
               </span>
             </div>
           )}
         </div>
 
-        <div className="p-5 sm:p-6 overflow-y-auto space-y-4">
+        <div className="p-4 sm:p-6 overflow-y-auto overscroll-contain space-y-4">
           {error && (
             <div className="rounded-xl border border-red-400/35 bg-red-500/10 px-4 py-3 text-xs text-red-200 flex items-start gap-2">
               <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5" />
@@ -1297,8 +1298,8 @@ export function AuthModal({
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <label className="inline-flex items-center gap-2 text-[#94A3B8] cursor-pointer select-none">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <label className="inline-flex items-center gap-2 text-[#94A3B8] cursor-pointer select-none min-h-[36px]">
                     <input
                       type="checkbox"
                       checked={rememberMe}
@@ -1318,7 +1319,7 @@ export function AuthModal({
                       setError(null);
                       setNotice(null);
                     }}
-                    className="text-[#22D3EE] hover:underline cursor-pointer"
+                    className="text-[#22D3EE] hover:underline cursor-pointer min-h-[36px] inline-flex items-center"
                   >
                     {c.forgotPasswordLink}
                   </button>
@@ -1337,7 +1338,7 @@ export function AuthModal({
                 <button
                   type="submit"
                   disabled={loading}
-                  className="w-full rounded-xl bg-[#18B982] py-3 text-sm font-bold text-[#06090D] hover:bg-[#1fd195] disabled:opacity-60 flex items-center justify-center gap-2 cursor-pointer"
+                  className="w-full min-h-[44px] rounded-xl bg-[#18B982] py-3 text-sm font-bold text-[#06090D] hover:bg-[#1fd195] disabled:opacity-60 flex items-center justify-center gap-2 cursor-pointer"
                 >
                   {loading && <Loader2 className="h-4 w-4 animate-spin" />}
                   <span>{loading ? c.signingIn : c.signIn}</span>
@@ -1847,26 +1848,36 @@ export function AuthModal({
           {/* MY ACCOUNT TAB */}
           {tab === 'account' && currentUser && (
             <div className="space-y-4">
-              <div className="rounded-xl border border-white/10 bg-[#111820] p-4 flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-display text-base font-bold text-[#F8FAFC]">
-                      {currentUser.fullName || currentUser.username}
-                    </span>
-                    {currentUser.role === 'admin' && (
-                      <span className="rounded bg-[#18B982]/20 border border-[#18B982]/40 px-2 py-0.5 text-[10px] font-bold text-[#18B982] uppercase">
-                        {currentUser.adminRole?.replace('_', ' ') || 'ADMIN'}
+              <div className="rounded-xl border border-white/10 bg-[#111820] p-4 flex flex-col gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <UserAvatar
+                    src={currentUser.avatarUrl}
+                    fallbackSrc={currentUser.previousAvatarUrl || undefined}
+                    name={currentUser.fullName || currentUser.username}
+                    size="md"
+                    shape="rounded"
+                    className="border-[#18B982]/50"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-display text-base font-bold text-[#F8FAFC] truncate">
+                        {currentUser.fullName || currentUser.username}
                       </span>
+                      {currentUser.role === 'admin' && (
+                        <span className="rounded bg-[#18B982]/20 border border-[#18B982]/40 px-2 py-0.5 text-[10px] font-bold text-[#18B982] uppercase shrink-0">
+                          {currentUser.adminRole?.replace('_', ' ') || 'ADMIN'}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-xs text-[#94A3B8] mt-0.5 truncate">
+                      {currentUser.email}
+                    </div>
+                    {currentUser.favoriteUid && (
+                      <div className="text-xs text-[#22D3EE] mt-1 font-mono-tabular">
+                        UID: {currentUser.favoriteUid}
+                      </div>
                     )}
                   </div>
-                  <div className="text-xs text-[#94A3B8] mt-0.5">
-                    {currentUser.email}
-                  </div>
-                  {currentUser.favoriteUid && (
-                    <div className="text-xs text-[#22D3EE] mt-1 font-mono-tabular">
-                      UID: {currentUser.favoriteUid}
-                    </div>
-                  )}
                 </div>
 
                 <div className="flex flex-wrap gap-2">
@@ -1877,7 +1888,7 @@ export function AuthModal({
                         onClose();
                         onOpenSettings();
                       }}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#18B982]/40 bg-[#18B982]/10 px-3 py-1.5 text-xs font-semibold text-[#18B982] hover:bg-[#18B982]/20 cursor-pointer"
+                      className="min-h-[40px] inline-flex items-center gap-1.5 rounded-lg border border-[#18B982]/40 bg-[#18B982]/10 px-3 py-1.5 text-xs font-semibold text-[#18B982] hover:bg-[#18B982]/20 cursor-pointer"
                     >
                       <UserCheck className="h-3.5 w-3.5" />
                       <span>الملف الشخصي والإعدادات</span>
@@ -1890,7 +1901,7 @@ export function AuthModal({
                         onClose();
                         onOpenAdminDashboard();
                       }}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#18B982] px-3 py-1.5 text-xs font-bold text-[#06090D] hover:bg-[#1fd195] cursor-pointer"
+                      className="min-h-[40px] inline-flex items-center gap-1.5 rounded-lg bg-[#18B982] px-3 py-1.5 text-xs font-bold text-[#06090D] hover:bg-[#1fd195] cursor-pointer"
                     >
                       <LayoutDashboard className="h-3.5 w-3.5" />
                       <span>Admin Dashboard</span>
@@ -1903,7 +1914,7 @@ export function AuthModal({
                         onQuickCheckUid(currentUser.favoriteUid!);
                         onClose();
                       }}
-                      className="rounded-lg border border-[#18B982]/40 px-3 py-1.5 text-xs font-semibold text-[#18B982] cursor-pointer"
+                      className="min-h-[40px] rounded-lg border border-[#18B982]/40 px-3 py-1.5 text-xs font-semibold text-[#18B982] cursor-pointer"
                     >
                       فحص UID
                     </button>
@@ -1915,7 +1926,7 @@ export function AuthModal({
                         onClose();
                         onOpenComplaints();
                       }}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#22D3EE]/40 px-3 py-1.5 text-xs font-semibold text-[#22D3EE] cursor-pointer"
+                      className="min-h-[40px] inline-flex items-center gap-1.5 rounded-lg border border-[#22D3EE]/40 px-3 py-1.5 text-xs font-semibold text-[#22D3EE] cursor-pointer"
                     >
                       <MessageSquare className="h-3.5 w-3.5" />
                       <span>الشكاوى</span>
@@ -1924,7 +1935,7 @@ export function AuthModal({
                   <button
                     type="button"
                     onClick={onLogout}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 px-3 py-1.5 text-xs text-[#94A3B8] hover:text-red-300 cursor-pointer"
+                    className="min-h-[40px] inline-flex items-center gap-1.5 rounded-lg border border-white/15 px-3 py-1.5 text-xs text-[#94A3B8] hover:text-red-300 cursor-pointer"
                   >
                     <LogOut className="h-3.5 w-3.5" />
                     <span>خروج</span>

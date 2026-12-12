@@ -27,6 +27,7 @@ create table if not exists public.users (
   token_version integer not null default 1,
   password_changed_at timestamptz,
   avatar_url text,
+  previous_avatar_url text,
   preferred_language text not null default 'ar' check (preferred_language in ('ar', 'en', 'fr')),
   preferred_theme text not null default 'dark' check (preferred_theme in ('dark', 'light')),
   created_at timestamptz not null default now()
@@ -39,6 +40,7 @@ alter table public.users add column if not exists last_login_at timestamptz;
 alter table public.users add column if not exists token_version integer not null default 1;
 alter table public.users add column if not exists password_changed_at timestamptz;
 alter table public.users add column if not exists avatar_url text;
+alter table public.users add column if not exists previous_avatar_url text;
 alter table public.users add column if not exists preferred_language text not null default 'ar';
 alter table public.users add column if not exists preferred_theme text not null default 'dark';
 
@@ -420,6 +422,10 @@ $$;
 
 insert into storage.buckets (id, name, public)
 values ('payment-proofs', 'payment-proofs', false)
+on conflict (id) do nothing;
+
+insert into storage.buckets (id, name, public)
+values ('user-avatars', 'user-avatars', false)
 on conflict (id) do nothing;
 
 -- ==================================================

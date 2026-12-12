@@ -27,6 +27,7 @@ import {
   TurnstileWidget,
   type CaptchaPayload,
 } from './TurnstileWidget.tsx';
+import { UserAvatar } from './UserAvatar.tsx';
 
 interface AccountCheckerSectionProps {
   initialUid?: string;
@@ -80,7 +81,6 @@ export function AccountCheckerSection({
   const [captchaRefresh, setCaptchaRefresh] = useState(0);
   const [charImgError, setCharImgError] = useState(false);
   const [bannerImgError, setBannerImgError] = useState(false);
-  const [avatarImgError, setAvatarImgError] = useState(false);
 
   useEffect(() => {
     if (!activeRegions.includes(region) && activeRegions[0]) {
@@ -109,7 +109,6 @@ export function AccountCheckerSection({
     setProfile(null);
     setCharImgError(false);
     setBannerImgError(false);
-    setAvatarImgError(false);
     try {
       const res = await fetch(apiUrl('/api/freefire/check-account'), {
         method: 'POST',
@@ -207,7 +206,7 @@ export function AccountCheckerSection({
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-          <div className="lg:col-span-8 rounded-2xl krypton-surface p-6 sm:p-8 flex flex-col justify-between gap-6">
+          <div className="lg:col-span-8 min-w-0 rounded-2xl krypton-surface p-4 sm:p-8 flex flex-col justify-between gap-6">
             {!apiConfigured && (
               <div className="rounded-xl border border-amber-400/35 bg-amber-500/10 p-4 text-xs text-amber-100 flex items-start gap-3">
                 <AlertTriangle className="h-4 w-4 text-amber-300 shrink-0 mt-0.5" />
@@ -244,7 +243,7 @@ export function AccountCheckerSection({
                     value={uid}
                     onChange={(e) => setUid(e.target.value.replace(/[^\d]/g, ''))}
                     placeholder="Enter 6-12 digit UID"
-                    className="w-full rounded-xl border border-white/15 bg-[#06090D] px-4 py-3 text-sm font-mono-tabular text-[#F8FAFC] placeholder:text-[#94A3B8]/50 focus:border-[#18B982] focus:outline-none"
+                    className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#06090D] px-4 py-2.5 text-sm font-mono-tabular text-[#F8FAFC] placeholder:text-[#94A3B8]/50 focus:border-[#18B982] focus:outline-none"
                   />
                 </div>
 
@@ -259,7 +258,7 @@ export function AccountCheckerSection({
                     id="ff-region-select"
                     value={region}
                     onChange={(e) => setRegion(e.target.value as CheckerRegion)}
-                    className="w-full rounded-xl border border-white/15 bg-[#06090D] px-3.5 py-3 text-sm text-[#F8FAFC] focus:border-[#18B982] focus:outline-none"
+                    className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#06090D] px-3.5 py-2.5 text-sm text-[#F8FAFC] focus:border-[#18B982] focus:outline-none"
                   >
                     {activeRegions.map((code) => (
                       <option key={code} value={code}>
@@ -308,18 +307,18 @@ export function AccountCheckerSection({
                 data-testid="account-checker-result"
                 className="rounded-xl border border-white/10 bg-[#06090D]/90 overflow-hidden"
               >
-                {/* Banner + Player Identity */}
-                <div className="relative h-40 sm:h-48 w-full overflow-hidden border-b border-white/10 bg-[#0B1117]">
+                {/* Banner + Player Identity (flex layout avoids mobile absolute overlap) */}
+                <div className="relative min-h-[176px] sm:min-h-[196px] w-full overflow-hidden border-b border-white/10 bg-[#0B1117] flex flex-col justify-between gap-4 p-4 sm:p-6">
                   <img
                     src={resolvedBannerSrc}
                     alt={`${profile.nickname} banner`}
                     referrerPolicy="no-referrer"
                     onError={() => setBannerImgError(true)}
-                    className="h-full w-full object-cover"
+                    className="absolute inset-0 h-full w-full object-cover"
                   />
-                  <div className="absolute inset-0 bg-gradient-to-t from-[#06090D] via-[#06090D]/45 to-transparent" />
+                  <div className="absolute inset-0 bg-gradient-to-t from-[#06090D] via-[#06090D]/55 to-[#06090D]/25" />
 
-                  <div className="absolute top-3 right-3 flex items-center gap-2">
+                  <div className="relative z-10 flex flex-wrap items-center justify-end gap-2">
                     {profile.accountRegion && (
                       <span className="rounded-lg border border-white/15 bg-[#06090D]/80 px-2.5 py-1 text-[11px] font-mono-tabular font-semibold text-[#22D3EE] backdrop-blur-sm">
                         Region: {profile.accountRegion}
@@ -332,22 +331,20 @@ export function AccountCheckerSection({
                     )}
                   </div>
 
-                  <div className="absolute bottom-3 inset-x-4 sm:inset-x-6 flex flex-wrap items-end justify-between gap-3">
-                    <div className="flex items-center gap-3">
-                      {profile.avatarUrl && !avatarImgError && (
-                        <img
-                          src={apiUrl(profile.avatarUrl)}
-                          alt={`${profile.nickname} avatar`}
-                          referrerPolicy="no-referrer"
-                          onError={() => setAvatarImgError(true)}
-                          className="h-12 w-12 sm:h-14 sm:w-14 rounded-xl border border-white/20 bg-[#0B1117] object-cover shrink-0"
-                        />
-                      )}
-                      <div>
-                        <div className="text-[11px] font-medium uppercase tracking-wider text-[#94A3B8]">
+                  <div className="relative z-10 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <UserAvatar
+                        src={profile.avatarUrl}
+                        name={profile.nickname}
+                        size="lg"
+                        shape="rounded"
+                        className="border-white/20 bg-[#0B1117]"
+                      />
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-medium uppercase tracking-wider text-[#94A3B8] truncate">
                           الاسم / Player Name · UID {profile.uid}
                         </div>
-                        <h3 className="font-display text-xl sm:text-2xl font-bold text-[#F8FAFC] leading-tight">
+                        <h3 className="font-display text-lg sm:text-2xl font-bold text-[#F8FAFC] leading-tight break-words">
                           {profile.nickname}
                         </h3>
                       </div>
@@ -362,7 +359,7 @@ export function AccountCheckerSection({
                           profile.nickname
                         )
                       }
-                      className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#18B982]/50 bg-[#18B982]/15 px-3.5 py-2 text-xs font-semibold text-[#18B982] hover:bg-[#18B982] hover:text-[#06090D] transition-colors whitespace-nowrap shrink-0 cursor-pointer backdrop-blur-sm"
+                      className="w-full sm:w-auto min-h-[42px] inline-flex items-center justify-center gap-2 rounded-xl border border-[#18B982]/50 bg-[#18B982]/15 px-3.5 py-2 text-xs font-semibold text-[#18B982] hover:bg-[#18B982] hover:text-[#06090D] transition-colors whitespace-nowrap shrink-0 cursor-pointer backdrop-blur-sm"
                     >
                       <Gem className="h-3.5 w-3.5" />
                       <span>Top-Up This Account</span>

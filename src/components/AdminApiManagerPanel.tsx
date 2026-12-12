@@ -762,13 +762,13 @@ export function AdminApiManagerPanel({
             </div>
           </div>
           {diagResult.endpointTested && (
-            <div className="text-[11px] text-[#94A3B8]">
+            <div className="text-[11px] text-[#94A3B8] break-all">
               Endpoint Tested: {diagResult.endpointTested}
             </div>
           )}
-          <div className="text-xs">{diagResult.message}</div>
+          <div className="text-xs break-words">{diagResult.message}</div>
           {diagResult.diagnosticDetail && (
-            <div className="text-[11px] opacity-85">
+            <div className="text-[11px] opacity-85 break-words">
               Diagnostics: {diagResult.diagnosticDetail}
             </div>
           )}
@@ -930,7 +930,7 @@ export function AdminApiManagerPanel({
                       ? `Stored: ****${editorDraft.existingKeyLast4 || '••••'} (enter new key to replace)`
                       : 'Paste secret API key'
                   }
-                  className="flex-1 min-w-[200px] rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 font-mono-tabular text-[#F8FAFC] disabled:opacity-50"
+                  className="w-full sm:w-auto sm:flex-1 sm:min-w-[200px] min-w-0 rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 font-mono-tabular text-[#F8FAFC] disabled:opacity-50 min-h-[40px]"
                 />
                 {editorDraft.hasExistingKey && (
                   <label className="inline-flex items-center gap-1.5 text-[11px] text-amber-200 cursor-pointer">
@@ -1064,7 +1064,7 @@ export function AdminApiManagerPanel({
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <div className="rounded-lg border border-white/10 bg-[#06090D] p-3.5 space-y-3">
               <div className="font-bold text-[#F8FAFC]">Request Parameters</div>
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
                   <label className="block text-[#94A3B8] mb-1">UID Param Name</label>
                   <input
@@ -1259,7 +1259,7 @@ export function AdminApiManagerPanel({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono-tabular text-[11px] text-[#94A3B8]">
-                    <span className="text-[#22D3EE]">
+                    <span className="text-[#22D3EE] break-all min-w-0">
                       {prov.httpMethod} {prov.baseUrl}
                       {prov.endpoint || ''}
                     </span>
@@ -1298,7 +1298,7 @@ export function AdminApiManagerPanel({
                       </span>
                     )}
                     {prov.lastError && (
-                      <span className="text-red-300 truncate max-w-md">
+                      <span className="text-red-300 break-words max-w-full sm:max-w-md">
                         Error: {prov.lastError}
                       </span>
                     )}
@@ -1494,7 +1494,7 @@ export function AdminApiManagerPanel({
                 className="h-full w-full object-cover"
               />
               <div className="absolute inset-0 bg-gradient-to-t from-[#06090D] via-transparent to-transparent" />
-              <div className="absolute bottom-2 left-3 font-display text-sm font-bold text-[#F8FAFC]">
+              <div className="absolute bottom-2 left-3 right-3 truncate font-display text-sm font-bold text-[#F8FAFC]">
                 {accountTestProfile.nickname} · {accountTestProfile.accountRegion || accountTestProfile.region}{' '}
                 <span className="text-[11px] font-mono-tabular text-[#22D3EE]">
                   ({accountTestProfile.providerName})
@@ -1547,7 +1547,7 @@ export function AdminApiManagerPanel({
                 key={log.id}
                 className="rounded-lg border border-white/10 bg-[#06090D] px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px]"
               >
-                <div className="space-y-0.5">
+                <div className="space-y-0.5 min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <span
                       className={`font-bold ${
@@ -1563,12 +1563,12 @@ export function AdminApiManagerPanel({
                     >
                       {log.action}
                     </span>
-                    <span className="text-[#F8FAFC] font-semibold">
+                    <span className="text-[#F8FAFC] font-semibold break-words">
                       {log.providerName}
                     </span>
-                    <span className="text-[#64748B]">by {log.actorEmail}</span>
+                    <span className="text-[#64748B] break-all">by {log.actorEmail}</span>
                   </div>
-                  <div className="text-[#94A3B8]">{log.details}</div>
+                  <div className="text-[#94A3B8] break-words">{log.details}</div>
                 </div>
                 <div className="text-[10px] text-[#64748B] shrink-0">
                   {log.createdAt.slice(0, 19).replace('T', ' ')}

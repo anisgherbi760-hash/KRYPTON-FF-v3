@@ -337,7 +337,8 @@ function mapUserRow(row: Record<string, unknown>): StoredUserRecord {
     email: String(row.email).toLowerCase(),
     phone: String(row.phone),
     favoriteUid: row.favorite_uid ? String(row.favorite_uid) : undefined,
-    avatarUrl: row.avatar_url ? String(row.avatar_url) : undefined,
+    avatarUrl: row.avatar_url ? String(row.avatar_url) : null,
+    previousAvatarUrl: row.previous_avatar_url ? String(row.previous_avatar_url) : null,
     preferredLanguage:
       (row.preferred_language as 'ar' | 'en' | 'fr') || undefined,
     preferredTheme: (row.preferred_theme as 'dark' | 'light') || undefined,
@@ -594,6 +595,9 @@ export async function createUserInSupabase(
     auth_provider: user.authProvider,
     terms_accepted_at: user.termsAcceptedAt ?? null,
     last_login_at: user.lastLoginAt ?? null,
+    avatar_url: user.avatarUrl ?? null,
+    preferred_language: user.preferredLanguage ?? 'ar',
+    preferred_theme: user.preferredTheme ?? 'dark',
     created_at: user.createdAt,
   };
   try {
@@ -601,6 +605,7 @@ export async function createUserInSupabase(
       .from('users')
       .insert({
         ...baseRow,
+        previous_avatar_url: user.previousAvatarUrl ?? null,
         token_version: user.tokenVersion ?? 1,
         password_changed_at: user.passwordChangedAt ?? null,
       })
@@ -611,7 +616,8 @@ export async function createUserInSupabase(
       error &&
       !isSupabaseMissingTableError(error) &&
       (error.message?.includes('token_version') ||
-        error.message?.includes('password_changed_at'))
+        error.message?.includes('password_changed_at') ||
+        error.message?.includes('previous_avatar_url'))
     ) {
       const fallback = await client
         .from('users')
@@ -698,6 +704,7 @@ export async function updateUserInSupabase(
       | 'tokenVersion'
       | 'passwordChangedAt'
       | 'avatarUrl'
+      | 'previousAvatarUrl'
       | 'preferredLanguage'
       | 'preferredTheme'
     >
@@ -743,6 +750,8 @@ export async function updateUserInSupabase(
     rowPatch.password_changed_at = patch.passwordChangedAt ?? null;
   if (patch.avatarUrl !== undefined)
     rowPatch.avatar_url = patch.avatarUrl ?? null;
+  if (patch.previousAvatarUrl !== undefined)
+    rowPatch.previous_avatar_url = patch.previousAvatarUrl ?? null;
   if (patch.preferredLanguage !== undefined)
     rowPatch.preferred_language = patch.preferredLanguage ?? null;
   if (patch.preferredTheme !== undefined)
@@ -789,16 +798,16 @@ export async function updateUserInSupabase(
     if (
       error &&
       !isSupabaseMissingTableError(error) &&
-      (error.message?.includes('avatar_url') ||
-        error.message?.includes('preferred_language') ||
-        error.message?.includes('preferred_theme'))
+      error.message?.includes('previous_avatar_url') &&
+      'previous_avatar_url' in rowPatch
     ) {
-      delete rowPatch.avatar_url;
-      delete rowPatch.preferred_language;
-      delete rowPatch.preferred_theme;
-      if (Object.keys(rowPatch).length === 0) return { ok: true };
-      const retry = await client.from('users').update(rowPatch).eq('id', id);
-      error = retry.error;
+      delete rowPatch.previous_avatar_url;
+      if (Object.keys(rowPatch).length > 0) {
+        const retry = await client.from('users').update(rowPatch).eq('id', id);
+        error = retry.error;
+      } else {
+        error = null;
+      }
     }
     if (error) {
       const classified = buildUsersTableError('updateUserInSupabase', error);
@@ -1839,6 +1848,55 @@ export async function downloadProofFromSupabaseStorage(
   return {
     buffer: Buffer.from(arrayBuf),
     contentType: data.type || 'image/jpeg',
+  };
+}
+
+export async function uploadAvatarToSupabaseStorage(
+  fileName: string,
+  buffer: Buffer,
+  contentType: string
+): Promise<string | null> {
+  const client = getSupabaseAdmin();
+  if (!client) return null;
+  let { error } = await client.storage
+    .from('user-avatars')
+    .upload(fileName, buffer, {
+      contentType,
+      upsert: true,
+    });
+  if (
+    error &&
+    String(error.message || '').toLowerCase().includes('not found')
+  ) {
+    await client.storage.createBucket('user-avatars', { public: false }).catch(() => {});
+    const retry = await client.storage
+      .from('user-avatars')
+      .upload(fileName, buffer, {
+        contentType,
+        upsert: true,
+      });
+    error = retry.error;
+  }
+  if (error) {
+    console.error('[Supabase Storage] uploadAvatar failed:', error.message);
+    return null;
+  }
+  return `/api/avatars/${fileName}`;
+}
+
+export async function downloadAvatarFromSupabaseStorage(
+  fileName: string
+): Promise<{ buffer: Buffer; contentType: string } | null> {
+  const client = getSupabaseAdmin();
+  if (!client) return null;
+  const { data, error } = await client.storage
+    .from('user-avatars')
+    .download(fileName);
+  if (error || !data) return null;
+  const arrayBuf = await data.arrayBuffer();
+  return {
+    buffer: Buffer.from(arrayBuf),
+    contentType: data.type || 'image/png',
   };
 }
 

@@ -523,6 +523,15 @@ export interface GalleryMediaItem {
   active: boolean;
 }
 
+export interface AvatarPresetItem {
+  id: string;
+  name: string;
+  category: '3d_cartoon' | 'anime' | 'gaming';
+  badge: string;
+  url: string;
+  active: boolean;
+}
+
 export interface CmsFaqItem {
   id: string;
   active: boolean;
@@ -671,6 +680,7 @@ export interface SystemSettings {
 export interface PublicContentPayload {
   gallery: GalleryMediaItem[];
   faqs: CmsFaqItem[];
+  avatarPresets?: AvatarPresetItem[];
   websiteContent: WebsiteContentConfig;
   verification: HumanVerificationSettings;
   system: SystemSettings;

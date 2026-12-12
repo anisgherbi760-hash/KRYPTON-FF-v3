@@ -39,6 +39,7 @@ import type {
   AdminUserDetail,
   AdminUserSummary,
   AuthUser,
+  AvatarPresetItem,
   CheckerRegion,
   CmsFaqItem,
   ComplaintStatus,
@@ -66,6 +67,7 @@ import {
   TurnstileWidget,
   type CaptchaPayload,
 } from './TurnstileWidget.tsx';
+import { UserAvatar } from './UserAvatar.tsx';
 
 export type AdminSectionId = AdminPermission;
 
@@ -194,12 +196,17 @@ export function AdminDashboardPage({
   // Verification settings
   const [verifSettings, setVerifSettings] = useState<HumanVerificationSettings | null>(null);
 
-  // Gallery CMS
+  // Gallery & Avatar Presets CMS
   const [galleryItems, setGalleryItems] = useState<GalleryMediaItem[]>([]);
   const [newGalleryTitle, setNewGalleryTitle] = useState('');
   const [newGalleryCategory, setNewGalleryCategory] = useState<'banners' | 'characters'>('banners');
   const [newGallerySrc, setNewGallerySrc] = useState('');
   const [newGallerySubtitle, setNewGallerySubtitle] = useState('');
+  const [avatarPresets, setAvatarPresets] = useState<AvatarPresetItem[]>([]);
+  const [newPresetName, setNewPresetName] = useState('');
+  const [newPresetCategory, setNewPresetCategory] = useState<'3d_cartoon' | 'anime' | 'gaming'>('3d_cartoon');
+  const [newPresetBadge, setNewPresetBadge] = useState('3D');
+  const [newPresetUrl, setNewPresetUrl] = useState('');
 
   // FAQ CMS
   const [faqItems, setFaqItems] = useState<CmsFaqItem[]>([]);
@@ -306,6 +313,11 @@ export function AdminDashboardPage({
         .then((r) => readJsonSafe<{ gallery?: GalleryMediaItem[] }>(r))
         .then((p) => {
           if (p.ok && p.data?.gallery) setGalleryItems(p.data.gallery);
+        });
+      fetch(apiUrl('/api/admin/cms/avatars'), { credentials: 'include', headers: hdrs })
+        .then((r) => readJsonSafe<{ avatars?: AvatarPresetItem[] }>(r))
+        .then((p) => {
+          if (p.ok && p.data?.avatars) setAvatarPresets(p.data.avatars);
         });
     } else if (activeSection === 'faqs' && hasPerm('faqs')) {
       fetch(apiUrl('/api/admin/cms/faqs'), { credentials: 'include', headers: hdrs })
@@ -914,7 +926,7 @@ export function AdminDashboardPage({
   return (
     <div
       dir={lang === 'ar' ? 'rtl' : 'ltr'}
-      className="min-h-screen bg-[#090D12] text-[#F8FAFC] flex"
+      className="min-h-dvh w-full overflow-x-clip bg-[#090D12] text-[#F8FAFC] flex"
     >
       {/* Desktop Sidebar (260px) */}
       <aside className="hidden lg:flex lg:w-[260px] lg:flex-col lg:shrink-0 border-r border-white/10 bg-[#06090D]">
@@ -978,18 +990,19 @@ export function AdminDashboardPage({
             className="fixed inset-0 bg-black/75"
             onClick={() => setSidebarOpen(false)}
           />
-          <aside className="relative z-10 w-72 max-w-[85vw] bg-[#06090D] border-r border-white/10 flex flex-col h-full">
-            <div className="px-4 py-4 border-b border-white/10 flex items-center justify-between">
+          <aside className="relative z-10 w-72 max-w-[85vw] bg-[#06090D] border-r border-white/10 flex flex-col h-dvh pb-[env(safe-area-inset-bottom)]">
+            <div className="px-4 py-4 pt-[max(1rem,env(safe-area-inset-top))] border-b border-white/10 flex items-center justify-between">
               <BrandLogo size="sm" showWordmark />
               <button
                 type="button"
+                aria-label="Close admin menu"
                 onClick={() => setSidebarOpen(false)}
-                className="p-1.5 text-[#94A3B8]"
+                className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
-            <nav className="flex-1 overflow-y-auto p-3 space-y-1">
+            <nav className="flex-1 overflow-y-auto overscroll-contain p-3 space-y-1">
               {visibleSections.map((item) => {
                 const Icon = item.icon;
                 const active = activeSection === item.id;
@@ -1001,14 +1014,14 @@ export function AdminDashboardPage({
                       setActiveSection(item.id);
                       setSidebarOpen(false);
                     }}
-                    className={`w-full flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-xs font-medium cursor-pointer ${
+                    className={`w-full min-h-[44px] flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-xs font-medium cursor-pointer ${
                       active
                         ? 'bg-[#18B982] text-[#06090D] font-bold'
                         : 'text-[#94A3B8] hover:bg-[#111820]'
                     }`}
                   >
                     <Icon className="h-4 w-4 shrink-0" />
-                    <span>{item.label[lang]}</span>
+                    <span className="truncate">{item.label[lang]}</span>
                   </button>
                 );
               })}
@@ -1017,14 +1030,14 @@ export function AdminDashboardPage({
               <button
                 type="button"
                 onClick={onBackToSite}
-                className="flex-1 rounded-xl border border-white/15 py-2 text-xs text-[#F8FAFC]"
+                className="flex-1 min-h-[42px] rounded-xl border border-white/15 py-2 text-xs text-[#F8FAFC] cursor-pointer"
               >
                 Public Site
               </button>
               <button
                 type="button"
                 onClick={onLogout}
-                className="rounded-xl border border-red-400/30 px-3 py-2 text-xs text-red-300"
+                className="min-h-[42px] rounded-xl border border-red-400/30 px-3.5 py-2 text-xs text-red-300 cursor-pointer"
               >
                 Out
               </button>
@@ -1036,34 +1049,34 @@ export function AdminDashboardPage({
       {/* Main Content Workspace */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Top Bar */}
-        <header className="sticky top-0 z-30 border-b border-white/10 bg-[#090D12]/95 backdrop-blur-md px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+        <header className="sticky top-0 z-30 border-b border-white/10 bg-[#090D12]/95 backdrop-blur-md px-3.5 sm:px-6 py-3 pt-[max(0.75rem,env(safe-area-inset-top))] flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
             <button
               type="button"
               onClick={() => setSidebarOpen(true)}
               aria-label="Open admin menu"
-              className="lg:hidden rounded-lg border border-white/15 bg-[#111820] p-2 text-[#F8FAFC]"
+              className="lg:hidden min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg border border-white/15 bg-[#111820] p-2 text-[#F8FAFC] shrink-0 cursor-pointer"
             >
               <Menu className="h-4 w-4" />
             </button>
-            <div>
-              <div className="text-[11px] font-mono-tabular text-[#94A3B8]">
+            <div className="min-w-0">
+              <div className="text-[10px] sm:text-[11px] font-mono-tabular text-[#94A3B8] truncate">
                 KRYPTON FF ADMIN / {activeNavMeta.label[lang].toUpperCase()}
               </div>
-              <h1 className="font-display text-base sm:text-lg font-bold text-[#F8FAFC]">
+              <h1 className="font-display text-sm sm:text-lg font-bold text-[#F8FAFC] truncate">
                 {activeNavMeta.label[lang]}
               </h1>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 shrink-0">
             <div className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#06090D] p-0.5">
               {(['en', 'ar', 'fr'] as const).map((code) => (
                 <button
                   key={code}
                   type="button"
                   onClick={() => setLang(code)}
-                  className={`rounded px-2 py-1 text-[10px] font-bold uppercase cursor-pointer ${
+                  className={`min-h-[30px] rounded px-2 py-1 text-[10px] font-bold uppercase cursor-pointer ${
                     lang === code
                       ? 'bg-[#18B982] text-[#06090D]'
                       : 'text-[#94A3B8]'
@@ -1078,7 +1091,7 @@ export function AdminDashboardPage({
               type="button"
               onClick={() => void loadOverview()}
               disabled={loadingOverview}
-              className="rounded-lg border border-white/15 bg-[#111820] px-3 py-1.5 text-xs text-[#F8FAFC] hover:border-[#22D3EE] inline-flex items-center gap-1.5 cursor-pointer"
+              className="min-h-[36px] rounded-lg border border-white/15 bg-[#111820] px-2.5 sm:px-3 py-1.5 text-xs text-[#F8FAFC] hover:border-[#22D3EE] inline-flex items-center gap-1.5 cursor-pointer"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${loadingOverview ? 'animate-spin' : ''}`}
@@ -1191,17 +1204,24 @@ export function AdminDashboardPage({
                     {overview.recentUsers.slice(0, 6).map((u) => (
                       <div
                         key={u.id}
-                        className="flex items-center justify-between border-b border-white/5 pb-2"
+                        className="flex items-center justify-between gap-2 border-b border-white/5 pb-2"
                       >
-                        <div className="truncate">
-                          <div className="font-semibold text-[#F8FAFC] truncate">
-                            {u.fullName || u.username}
-                          </div>
-                          <div className="text-[11px] text-[#94A3B8] truncate">
-                            {u.email}
+                        <div className="flex items-center gap-2 min-w-0 flex-1">
+                          <UserAvatar
+                            src={u.avatarUrl}
+                            name={u.fullName || u.username}
+                            size="xs"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="font-semibold text-[#F8FAFC] truncate">
+                              {u.fullName || u.username}
+                            </div>
+                            <div className="text-[11px] text-[#94A3B8] truncate">
+                              {u.email}
+                            </div>
                           </div>
                         </div>
-                        <span className="font-mono-tabular text-[11px] text-[#18B982]">
+                        <span className="font-mono-tabular text-[11px] text-[#18B982] shrink-0">
                           {u.createdAt.slice(0, 10)}
                         </span>
                       </div>
@@ -1271,27 +1291,27 @@ export function AdminDashboardPage({
           {activeSection === 'users' && (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[240px]">
+                <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:flex-1 sm:min-w-[240px]">
                   <input
                     type="text"
                     value={userSearch}
                     onChange={(e) => setUserSearch(e.target.value)}
                     placeholder="Search by email, name, phone, or UID..."
-                    className="flex-1 min-w-[200px] max-w-md rounded-xl border border-white/15 bg-[#06090D] px-3.5 py-2 text-xs text-[#F8FAFC]"
+                    className="w-full sm:flex-1 sm:min-w-[200px] min-w-0 max-w-md rounded-xl border border-white/15 bg-[#06090D] px-3.5 py-2 text-xs text-[#F8FAFC] min-h-[40px]"
                   />
                   <select
                     value={userStatusFilter}
                     onChange={(e) =>
                       setUserStatusFilter(e.target.value as 'all' | 'active' | 'suspended')
                     }
-                    className="rounded-xl border border-white/15 bg-[#06090D] px-3 py-2 text-xs text-[#F8FAFC]"
+                    className="w-full sm:w-auto rounded-xl border border-white/15 bg-[#06090D] px-3 py-2 text-xs text-[#F8FAFC] min-h-[40px]"
                   >
                     <option value="all">All Statuses</option>
                     <option value="active">Active</option>
                     <option value="suspended">Suspended</option>
                   </select>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() =>
@@ -1360,11 +1380,20 @@ export function AdminDashboardPage({
                           .map((u) => (
                             <tr key={u.id} className="hover:bg-white/[0.02]">
                               <td className="px-4 py-3">
-                                <div className="font-semibold text-[#F8FAFC]">
-                                  {u.fullName || u.username}
-                                </div>
-                                <div className="text-[11px] text-[#94A3B8] font-mono-tabular">
-                                  {u.email} · {u.phone}
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <UserAvatar
+                                    src={u.avatarUrl}
+                                    name={u.fullName || u.username}
+                                    size="sm"
+                                  />
+                                  <div className="min-w-0">
+                                    <div className="font-semibold text-[#F8FAFC] truncate">
+                                      {u.fullName || u.username}
+                                    </div>
+                                    <div className="text-[11px] text-[#94A3B8] font-mono-tabular truncate">
+                                      {u.email} · {u.phone}
+                                    </div>
+                                  </div>
                                 </div>
                               </td>
                               <td className="px-4 py-3 font-mono-tabular text-[11px]">
@@ -1436,7 +1465,7 @@ export function AdminDashboardPage({
                 >
                   <div
                     onClick={(e) => e.stopPropagation()}
-                    className="w-full max-w-2xl max-h-[85vh] overflow-y-auto rounded-2xl border border-white/15 bg-[#090D12] p-5 space-y-4 text-xs"
+                    className="w-full max-w-2xl max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl border border-white/15 bg-[#090D12] p-4 sm:p-5 space-y-4 text-xs"
                   >
                     <div className="flex items-center justify-between border-b border-white/10 pb-3">
                       <h4 className="font-display text-sm font-bold text-[#F8FAFC]">
@@ -1444,8 +1473,9 @@ export function AdminDashboardPage({
                       </h4>
                       <button
                         type="button"
+                        aria-label="Close user detail modal"
                         onClick={() => setUserDetail(null)}
-                        className="text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
+                        className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
                       >
                         <X className="h-4 w-4" />
                       </button>
@@ -1457,10 +1487,30 @@ export function AdminDashboardPage({
                       </div>
                     ) : userDetail ? (
                       <div className="space-y-4">
-                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 rounded-xl border border-white/10 bg-[#0B1117] p-3.5 font-mono-tabular">
+                        <div className="flex items-center gap-3.5 rounded-xl border border-white/10 bg-[#0B1117] p-3.5">
+                          <UserAvatar
+                            src={userDetail.user.avatarUrl}
+                            name={userDetail.user.fullName || userDetail.user.username}
+                            size="lg"
+                            shape="rounded"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="font-display text-sm font-bold text-[#F8FAFC] truncate">
+                              {userDetail.user.fullName || userDetail.user.username}
+                            </div>
+                            <div className="text-[11px] font-mono-tabular text-[#22D3EE] truncate">
+                              {userDetail.user.email}
+                            </div>
+                            <div className="text-[10px] font-mono-tabular text-[#94A3B8] mt-0.5 truncate">
+                              ID: {userDetail.user.id}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5 rounded-xl border border-white/10 bg-[#0B1117] p-3.5 font-mono-tabular">
                           <div>
                             <div className="text-[#94A3B8]">Name</div>
-                            <div className="font-bold text-[#F8FAFC]">
+                            <div className="font-bold text-[#F8FAFC] break-words">
                               {userDetail.user.fullName || userDetail.user.username}
                             </div>
                           </div>
@@ -1701,8 +1751,16 @@ export function AdminDashboardPage({
                         className="h-full w-full object-cover"
                       />
                       <div className="absolute inset-0 bg-gradient-to-t from-[#06090D] via-transparent to-transparent" />
-                      <div className="absolute bottom-2 left-3 font-display text-base font-bold text-[#F8FAFC]">
-                        {uidCheckProfile.nickname} ({uidCheckProfile.accountRegion || uidCheckProfile.region})
+                      <div className="absolute bottom-2 left-3 right-3 flex items-center gap-2.5">
+                        <UserAvatar
+                          src={uidCheckProfile.avatarUrl}
+                          name={uidCheckProfile.nickname}
+                          size="sm"
+                          shape="rounded"
+                        />
+                        <div className="font-display text-sm sm:text-base font-bold text-[#F8FAFC] truncate">
+                          {uidCheckProfile.nickname} ({uidCheckProfile.accountRegion || uidCheckProfile.region})
+                        </div>
                       </div>
                     </div>
                     <div className="p-3.5 grid grid-cols-2 sm:grid-cols-3 gap-3 font-mono-tabular">
@@ -1929,7 +1987,7 @@ export function AdminDashboardPage({
                             }))
                           }
                           placeholder="Optional admin note..."
-                          className="flex-1 min-w-[180px] rounded-lg border border-white/15 bg-[#06090D] px-3 py-1.5 text-xs text-[#F8FAFC]"
+                          className="w-full sm:w-auto sm:flex-1 sm:min-w-[180px] min-w-0 rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 text-xs text-[#F8FAFC]"
                         />
                         {ord.status !== 'completed' && (
                           <button
@@ -1991,7 +2049,7 @@ export function AdminDashboardPage({
                       </select>
                     </div>
                     <p className="text-[#94A3B8]">{cmp.details}</p>
-                    <div className="flex gap-2">
+                    <div className="flex flex-col sm:flex-row gap-2">
                       <input
                         type="text"
                         value={complaintReplyMap[cmp.id] || ''}
@@ -2002,13 +2060,13 @@ export function AdminDashboardPage({
                           }))
                         }
                         placeholder="Write admin reply..."
-                        className="flex-1 rounded-lg border border-white/15 bg-[#06090D] px-3 py-1.5 text-xs"
+                        className="flex-1 min-w-0 rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 text-xs min-h-[40px]"
                       />
                       <button
                         type="button"
                         disabled={savingFlag}
                         onClick={() => void handleReplyComplaint(cmp.id)}
-                        className="rounded-lg bg-[#22D3EE] px-3 py-1.5 font-bold text-[#06090D] inline-flex items-center gap-1 cursor-pointer"
+                        className="min-h-[40px] rounded-lg bg-[#22D3EE] px-4 py-2 font-bold text-[#06090D] inline-flex items-center justify-center gap-1 cursor-pointer shrink-0"
                       >
                         <Send className="h-3 w-3" />
                         <span>Reply</span>
@@ -2084,7 +2142,7 @@ export function AdminDashboardPage({
                 className="rounded-xl border border-white/10 bg-[#0B1117] p-5 space-y-3 text-xs"
               >
                 <h4 className="font-bold text-[#F8FAFC]">Add New Diamond Package</h4>
-                <div className="grid grid-cols-2 sm:grid-cols-6 gap-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
                   <input
                     required
                     value={newPkgId}
@@ -2689,7 +2747,7 @@ export function AdminDashboardPage({
           {/* 9. HUMAN VERIFICATION */}
           {activeSection === 'verification' && verifSettings && (
             <div className="rounded-xl border border-white/10 bg-[#0B1117] p-5 space-y-5 text-xs">
-              <div className="flex items-center justify-between border-b border-white/10 pb-3">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
                 <div>
                   <h3 className="font-display text-sm font-bold text-[#F8FAFC]">
                     Cloudflare Turnstile (Managed Mode)
@@ -2785,112 +2843,257 @@ export function AdminDashboardPage({
             </div>
           )}
 
-          {/* 10. GALLERY MANAGEMENT */}
+          {/* 10. GALLERY & AVATAR PRESETS MANAGEMENT */}
           {activeSection === 'gallery' && (
-            <div className="space-y-4 text-xs">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {galleryItems.map((item, idx) => (
-                  <div
-                    key={item.id}
-                    className="rounded-xl border border-white/10 bg-[#0B1117] p-4 space-y-2"
+            <div className="space-y-6 text-xs">
+              <div className="space-y-4">
+                <h3 className="font-display text-sm font-bold text-[#F8FAFC]">
+                  Free Fire Gallery Media ({galleryItems.length})
+                </h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {galleryItems.map((item, idx) => (
+                    <div
+                      key={item.id}
+                      className="rounded-xl border border-white/10 bg-[#0B1117] p-4 space-y-2"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <strong className="text-[#F8FAFC] break-words">{item.title}</strong>
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setGalleryItems((prev) =>
+                                prev.map((g, i) =>
+                                  i === idx ? { ...g, active: !g.active } : g
+                                )
+                              )
+                            }
+                            className="min-h-[34px] rounded border border-white/15 px-2.5 py-1 text-[11px] cursor-pointer"
+                          >
+                            {item.active ? 'Active' : 'Hidden'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setGalleryItems((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            className="min-h-[34px] rounded border border-red-400/35 px-2.5 py-1 text-[11px] text-red-300 cursor-pointer"
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      </div>
+                      <div className="text-[#94A3B8] font-mono-tabular truncate">
+                        {item.category} · {item.src}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4 grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+                  <input
+                    value={newGalleryTitle}
+                    onChange={(e) => setNewGalleryTitle(e.target.value)}
+                    placeholder="Title"
+                    className="rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 min-h-[40px]"
+                  />
+                  <select
+                    value={newGalleryCategory}
+                    onChange={(e) =>
+                      setNewGalleryCategory(e.target.value as 'banners' | 'characters')
+                    }
+                    className="rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 min-h-[40px]"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <strong className="text-[#F8FAFC]">{item.title}</strong>
-                      <div className="flex gap-2">
+                    <option value="banners">Banners</option>
+                    <option value="characters">Characters</option>
+                  </select>
+                  <input
+                    value={newGallerySrc}
+                    onChange={(e) => setNewGallerySrc(e.target.value)}
+                    placeholder="/assets/freefire/..."
+                    className="rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 min-h-[40px]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!newGalleryTitle.trim() || !newGallerySrc.trim()) return;
+                      setGalleryItems((prev) => [
+                        ...prev,
+                        {
+                          id: `cms-${Date.now()}`,
+                          title: newGalleryTitle.trim(),
+                          category: newGalleryCategory,
+                          src: newGallerySrc.trim(),
+                          subtitle: newGallerySubtitle.trim() || 'Free Fire Artwork',
+                          alt: newGalleryTitle.trim(),
+                          active: true,
+                        },
+                      ]);
+                      setNewGalleryTitle('');
+                      setNewGallerySrc('');
+                      setNewGallerySubtitle('');
+                    }}
+                    className="min-h-[40px] rounded-lg border border-[#22D3EE]/45 text-[#22D3EE] font-semibold py-2 cursor-pointer"
+                  >
+                    + Add Item
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={savingFlag || galleryItems.length === 0}
+                  onClick={() =>
+                    void handleSaveJsonSetting(
+                      '/api/admin/cms/gallery',
+                      { gallery: galleryItems },
+                      'Gallery media saved.'
+                    )
+                  }
+                  className="min-h-[42px] rounded-xl bg-[#18B982] px-5 py-2.5 font-bold text-[#06090D] cursor-pointer"
+                >
+                  Save Gallery Changes
+                </button>
+              </div>
+
+              {/* User Profile Avatar Presets CMS */}
+              <div className="pt-6 border-t border-white/10 space-y-4">
+                <div>
+                  <h3 className="font-display text-sm font-bold text-[#F8FAFC]">
+                    User Profile Avatar Presets ({avatarPresets.length})
+                  </h3>
+                  <p className="text-[11px] text-[#94A3B8] mt-0.5">
+                    إدارة الصور الرمزية الجاهزة (3D Cartoon / Anime / Gaming) المعروضة للمستخدمين في صفحة الحساب.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {avatarPresets.map((preset, idx) => (
+                    <div
+                      key={preset.id}
+                      className="rounded-xl border border-white/10 bg-[#0B1117] p-3.5 flex items-center justify-between gap-3"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <UserAvatar
+                          src={preset.url}
+                          name={preset.name}
+                          size="md"
+                          shape="rounded"
+                        />
+                        <div className="min-w-0">
+                          <div className="font-bold text-[#F8FAFC] truncate">
+                            {preset.name}
+                          </div>
+                          <div className="text-[11px] text-[#94A3B8] font-mono-tabular truncate">
+                            {preset.category} · {preset.badge}
+                          </div>
+                          <div className="text-[10px] text-[#64748B] font-mono-tabular truncate">
+                            {preset.url}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex flex-col gap-1.5 shrink-0">
                         <button
                           type="button"
                           onClick={() =>
-                            setGalleryItems((prev) =>
-                              prev.map((g, i) =>
-                                i === idx ? { ...g, active: !g.active } : g
+                            setAvatarPresets((prev) =>
+                              prev.map((p, i) =>
+                                i === idx ? { ...p, active: !p.active } : p
                               )
                             )
                           }
-                          className="rounded border border-white/15 px-2 py-0.5 text-[11px] cursor-pointer"
+                          className={`min-h-[30px] rounded border px-2.5 py-0.5 text-[11px] cursor-pointer ${
+                            preset.active
+                              ? 'border-[#18B982]/40 text-[#18B982]'
+                              : 'border-white/15 text-[#94A3B8]'
+                          }`}
                         >
-                          {item.active ? 'Active' : 'Hidden'}
+                          {preset.active ? 'Active' : 'Hidden'}
                         </button>
                         <button
                           type="button"
                           onClick={() =>
-                            setGalleryItems((prev) => prev.filter((_, i) => i !== idx))
+                            setAvatarPresets((prev) => prev.filter((_, i) => i !== idx))
                           }
-                          className="rounded border border-red-400/35 px-2 py-0.5 text-[11px] text-red-300 cursor-pointer"
+                          className="min-h-[30px] rounded border border-red-400/35 px-2.5 py-0.5 text-[11px] text-red-300 cursor-pointer"
                         >
                           Remove
                         </button>
                       </div>
                     </div>
-                    <div className="text-[#94A3B8] font-mono-tabular truncate">
-                      {item.category} · {item.src}
-                    </div>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
 
-              <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4 grid grid-cols-1 sm:grid-cols-4 gap-2.5">
-                <input
-                  value={newGalleryTitle}
-                  onChange={(e) => setNewGalleryTitle(e.target.value)}
-                  placeholder="Title"
-                  className="rounded-lg border border-white/15 bg-[#06090D] px-3 py-2"
-                />
-                <select
-                  value={newGalleryCategory}
-                  onChange={(e) =>
-                    setNewGalleryCategory(e.target.value as 'banners' | 'characters')
-                  }
-                  className="rounded-lg border border-white/15 bg-[#06090D] px-3 py-2"
-                >
-                  <option value="banners">Banners</option>
-                  <option value="characters">Characters</option>
-                </select>
-                <input
-                  value={newGallerySrc}
-                  onChange={(e) => setNewGallerySrc(e.target.value)}
-                  placeholder="/assets/freefire/..."
-                  className="rounded-lg border border-white/15 bg-[#06090D] px-3 py-2"
-                />
+                <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+                  <input
+                    value={newPresetName}
+                    onChange={(e) => setNewPresetName(e.target.value)}
+                    placeholder="Preset Name (e.g. Cyber Hero)"
+                    className="rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 min-h-[40px]"
+                  />
+                  <select
+                    value={newPresetCategory}
+                    onChange={(e) =>
+                      setNewPresetCategory(
+                        e.target.value as '3d_cartoon' | 'anime' | 'gaming'
+                      )
+                    }
+                    className="rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 min-h-[40px]"
+                  >
+                    <option value="3d_cartoon">3D Cartoon</option>
+                    <option value="anime">Anime</option>
+                    <option value="gaming">Gaming</option>
+                  </select>
+                  <input
+                    value={newPresetBadge}
+                    onChange={(e) => setNewPresetBadge(e.target.value)}
+                    placeholder="Badge (e.g. 3D)"
+                    className="rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 min-h-[40px]"
+                  />
+                  <input
+                    value={newPresetUrl}
+                    onChange={(e) => setNewPresetUrl(e.target.value)}
+                    placeholder="/assets/cartoon/..."
+                    className="rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 min-h-[40px]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!newPresetName.trim() || !newPresetUrl.trim()) return;
+                      setAvatarPresets((prev) => [
+                        ...prev,
+                        {
+                          id: `preset-${Date.now()}`,
+                          name: newPresetName.trim(),
+                          category: newPresetCategory,
+                          badge: newPresetBadge.trim() || 'Avatar',
+                          url: newPresetUrl.trim(),
+                          active: true,
+                        },
+                      ]);
+                      setNewPresetName('');
+                      setNewPresetUrl('');
+                    }}
+                    className="min-h-[40px] rounded-lg border border-[#22D3EE]/45 text-[#22D3EE] font-semibold py-2 cursor-pointer"
+                  >
+                    + Add Avatar Preset
+                  </button>
+                </div>
+
                 <button
                   type="button"
-                  onClick={() => {
-                    if (!newGalleryTitle.trim() || !newGallerySrc.trim()) return;
-                    setGalleryItems((prev) => [
-                      ...prev,
-                      {
-                        id: `cms-${Date.now()}`,
-                        title: newGalleryTitle.trim(),
-                        category: newGalleryCategory,
-                        src: newGallerySrc.trim(),
-                        subtitle: newGallerySubtitle.trim() || 'Free Fire Artwork',
-                        alt: newGalleryTitle.trim(),
-                        active: true,
-                      },
-                    ]);
-                    setNewGalleryTitle('');
-                    setNewGallerySrc('');
-                    setNewGallerySubtitle('');
-                  }}
-                  className="rounded-lg border border-[#22D3EE]/45 text-[#22D3EE] font-semibold py-2 cursor-pointer"
+                  disabled={savingFlag || avatarPresets.length === 0}
+                  onClick={() =>
+                    void handleSaveJsonSetting(
+                      '/api/admin/cms/avatars',
+                      { avatars: avatarPresets },
+                      'Avatar presets saved.'
+                    )
+                  }
+                  className="min-h-[42px] rounded-xl bg-[#22D3EE] px-5 py-2.5 font-bold text-[#06090D] cursor-pointer"
                 >
-                  + Add Item
+                  Save Avatar Presets
                 </button>
               </div>
-
-              <button
-                type="button"
-                disabled={savingFlag || galleryItems.length === 0}
-                onClick={() =>
-                  void handleSaveJsonSetting(
-                    '/api/admin/cms/gallery',
-                    { gallery: galleryItems },
-                    'Gallery media saved.'
-                  )
-                }
-                className="rounded-xl bg-[#18B982] px-5 py-2.5 font-bold text-[#06090D] cursor-pointer"
-              >
-                Save Gallery Changes
-              </button>
             </div>
           )}
 
@@ -3508,18 +3711,18 @@ export function AdminDashboardPage({
                     <p className="text-[11px] text-[#94A3B8]">
                       Immediately invalidate all active JWT cookies and tokens for a user account on suspicion of compromise.
                     </p>
-                    <div className="flex gap-2">
+                    <div className="flex flex-col sm:flex-row gap-2">
                       <input
                         value={revokeTargetInput}
                         onChange={(e) => setRevokeTargetInput(e.target.value)}
                         placeholder="User email or UUID..."
-                        className="flex-1 rounded-lg border border-white/15 bg-[#06090D] px-3 py-2"
+                        className="flex-1 min-w-0 rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 min-h-[40px]"
                       />
                       <button
                         type="button"
                         disabled={savingFlag || !revokeTargetInput.trim()}
                         onClick={() => void handleRevokeUserSessions()}
-                        className="rounded-lg bg-amber-400 px-4 py-2 font-bold text-[#06090D] cursor-pointer disabled:opacity-50"
+                        className="min-h-[40px] rounded-lg bg-amber-400 px-4 py-2 font-bold text-[#06090D] cursor-pointer disabled:opacity-50 shrink-0"
                       >
                         Revoke Sessions
                       </button>
@@ -3678,12 +3881,12 @@ export function AdminDashboardPage({
 
                   <div className="space-y-2 pt-3 border-t border-white/10">
                     <div className="font-semibold text-[#F8FAFC]">Blocked IPs</div>
-                    <div className="flex gap-2 max-w-md">
+                    <div className="flex flex-col sm:flex-row gap-2 max-w-md">
                       <input
                         value={newBlockedIp}
                         onChange={(e) => setNewBlockedIp(e.target.value)}
                         placeholder="Add IP address..."
-                        className="flex-1 rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 font-mono-tabular"
+                        className="flex-1 min-w-0 rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 font-mono-tabular min-h-[40px]"
                       />
                       <button
                         type="button"
@@ -3693,7 +3896,7 @@ export function AdminDashboardPage({
                           setNewBlockedIp('');
                           void handleBlockOrUnblockIp(ip, true);
                         }}
-                        className="rounded-lg border border-white/15 px-3 py-2 cursor-pointer"
+                        className="min-h-[40px] rounded-lg border border-white/15 px-3 py-2 cursor-pointer shrink-0"
                       >
                         Block IP
                       </button>
@@ -3994,14 +4197,15 @@ export function AdminDashboardPage({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="relative max-w-2xl w-full rounded-2xl border border-white/15 bg-[#090D12] p-4"
+            className="relative max-w-2xl w-full max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl border border-white/15 bg-[#090D12] p-4"
           >
             <div className="flex justify-between items-center pb-2 mb-2 border-b border-white/10">
               <span className="text-xs font-bold">Flexy Payment Proof</span>
               <button
                 type="button"
+                aria-label="Close payment proof"
                 onClick={() => setPreviewProofSrc(null)}
-                className="text-[#94A3B8] hover:text-[#F8FAFC]"
+                className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -4009,7 +4213,7 @@ export function AdminDashboardPage({
             <img
               src={previewProofSrc}
               alt="Payment Proof"
-              className="max-h-[75vh] w-auto mx-auto rounded-lg object-contain"
+              className="max-h-[70dvh] w-auto mx-auto rounded-lg object-contain"
             />
           </div>
         </div>

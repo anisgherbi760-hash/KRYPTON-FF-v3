@@ -17,6 +17,7 @@ import type {
   ApiRegionCode,
   ApiRequestParamsConfig,
   ApiResponseMapping,
+  AvatarPresetItem,
   CheckerRegion,
   CmsFaqItem,
   Complaint,
@@ -122,6 +123,7 @@ export interface KryptonDatabase {
   apiProvidersRegistry: StoredApiProvidersRegistry;
   humanChallenges: StoredHumanChallengeRecord[];
   siteGallery: GalleryMediaItem[];
+  avatarPresets: AvatarPresetItem[];
   siteFaqs: CmsFaqItem[];
   websiteContent: WebsiteContentConfig;
   verificationSettings: HumanVerificationSettings;
@@ -444,6 +446,81 @@ export const DEFAULT_GALLERY_ITEMS: GalleryMediaItem[] = [
     src: '/assets/freefire/ff_char_4.png',
     subtitle: 'Official Character Render',
     alt: 'Official Free Fire Operative IV character portrait render',
+    active: true,
+  },
+];
+
+export const DEFAULT_AVATAR_PRESETS: AvatarPresetItem[] = [
+  {
+    id: 'phoenix',
+    name: 'Phoenix Neon',
+    category: '3d_cartoon',
+    badge: '3D Cartoon',
+    url: '/assets/cartoon/cartoon_phoenix_avatar.jpg',
+    active: true,
+  },
+  {
+    id: 'cyberblade',
+    name: 'Cyber Blade',
+    category: '3d_cartoon',
+    badge: '3D Cartoon',
+    url: '/assets/cartoon/cartoon_cyberblade_avatar.jpg',
+    active: true,
+  },
+  {
+    id: 'ghost',
+    name: 'Elite Ghost',
+    category: '3d_cartoon',
+    badge: '3D Cartoon',
+    url: '/assets/cartoon/cartoon_ghost_avatar.jpg',
+    active: true,
+  },
+  {
+    id: 'viper',
+    name: 'Viper SpecOps',
+    category: '3d_cartoon',
+    badge: '3D Cartoon',
+    url: '/assets/cartoon/cartoon_viper_avatar.jpg',
+    active: true,
+  },
+  {
+    id: 'valkyrie',
+    name: 'Valkyrie Striker',
+    category: '3d_cartoon',
+    badge: '3D Cartoon',
+    url: '/assets/cartoon/cartoon_valkyrie_avatar.jpg',
+    active: true,
+  },
+  {
+    id: 'booyah',
+    name: 'Booyah Champion',
+    category: '3d_cartoon',
+    badge: '3D Cartoon',
+    url: '/assets/cartoon/cartoon_booyah_avatar.jpg',
+    active: true,
+  },
+  {
+    id: 'anime_ninja',
+    name: 'Shinobi Flame',
+    category: 'anime',
+    badge: 'Anime',
+    url: '/assets/cartoon/anime_ninja_avatar.jpg',
+    active: true,
+  },
+  {
+    id: 'anime_cyber',
+    name: 'Cyber Valkyrie',
+    category: 'anime',
+    badge: 'Anime',
+    url: '/assets/cartoon/anime_cyber_avatar.jpg',
+    active: true,
+  },
+  {
+    id: 'gaming_mecha',
+    name: 'Mecha Cyborg',
+    category: 'gaming',
+    badge: 'Gaming',
+    url: '/assets/cartoon/gaming_mecha_avatar.jpg',
     active: true,
   },
 ];
@@ -1118,6 +1195,7 @@ function createInitialDb(): KryptonDatabase {
     apiProvidersRegistry: createDefaultProvidersRegistry(),
     humanChallenges: [],
     siteGallery: DEFAULT_GALLERY_ITEMS,
+    avatarPresets: DEFAULT_AVATAR_PRESETS,
     siteFaqs: DEFAULT_FAQS,
     websiteContent: DEFAULT_WEBSITE_CONTENT,
     verificationSettings: DEFAULT_VERIFICATION_SETTINGS,
@@ -1262,6 +1340,10 @@ export function getDb(): KryptonDatabase {
           Array.isArray(parsed.siteGallery) && parsed.siteGallery.length > 0
             ? parsed.siteGallery
             : DEFAULT_GALLERY_ITEMS,
+        avatarPresets:
+          Array.isArray(parsed.avatarPresets) && parsed.avatarPresets.length > 0
+            ? parsed.avatarPresets
+            : DEFAULT_AVATAR_PRESETS,
         siteFaqs:
           Array.isArray(parsed.siteFaqs) && parsed.siteFaqs.length > 0
             ? parsed.siteFaqs

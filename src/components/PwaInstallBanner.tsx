@@ -102,18 +102,18 @@ export function PwaInstallBanner() {
     <div
       role="region"
       aria-label="PWA Installation"
-      className="relative z-40 border-b border-[#18B982]/30 bg-gradient-to-r from-[#06090D] via-[#0B1016] to-[#06090D] px-4 py-2.5 text-xs text-[#F8FAFC] shadow-lg"
+      className="relative z-40 border-b border-[#18B982]/30 bg-gradient-to-r from-[#06090D] via-[#0B1016] to-[#06090D] px-3 sm:px-4 py-2.5 text-xs text-[#F8FAFC] shadow-lg"
     >
-      <div className="mx-auto max-w-7xl flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <div className="rounded-lg bg-[#18B982]/20 border border-[#18B982]/40 p-1.5 text-[#18B982]">
+      <div className="mx-auto max-w-7xl flex flex-wrap items-center justify-between gap-2 sm:gap-3">
+        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+          <div className="rounded-lg bg-[#18B982]/20 border border-[#18B982]/40 p-1.5 text-[#18B982] shrink-0">
             <Sparkles className="h-4 w-4" />
           </div>
-          <div>
+          <div className="min-w-0">
             <span className="font-display font-bold text-[#18B982]">
               KRYPTON FF App
             </span>
-            <span className="text-[#94A3B8] ms-2">
+            <span className="text-[#94A3B8] ms-2 break-words">
               {isIOS
                 ? 'Install on iOS: Tap Share (📤) then "Add to Home Screen".'
                 : 'Install KRYPTON FF for instant access & offline checker.'}
@@ -121,13 +121,13 @@ export function PwaInstallBanner() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           {!isIOS && deferredPrompt && (
             <button
               type="button"
               disabled={installing}
               onClick={() => void handleInstallClick()}
-              className="rounded-lg bg-[#18B982] px-3.5 py-1.5 font-bold text-[#06090D] hover:bg-[#1fd195] disabled:opacity-60 flex items-center gap-1.5 cursor-pointer shadow-sm"
+              className="min-h-[38px] rounded-lg bg-[#18B982] px-3.5 py-1.5 font-bold text-[#06090D] hover:bg-[#1fd195] disabled:opacity-60 flex items-center gap-1.5 cursor-pointer shadow-sm"
             >
               <Download className="h-3.5 w-3.5" />
               <span>{installing ? 'Installing...' : 'Install App'}</span>
@@ -138,7 +138,7 @@ export function PwaInstallBanner() {
             type="button"
             aria-label="Dismiss"
             onClick={handleDismiss}
-            className="rounded-lg p-1 text-[#94A3B8] hover:text-[#F8FAFC] hover:bg-white/5 cursor-pointer"
+            className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg p-1 text-[#94A3B8] hover:text-[#F8FAFC] hover:bg-white/5 cursor-pointer shrink-0"
           >
             <X className="h-4 w-4" />
           </button>

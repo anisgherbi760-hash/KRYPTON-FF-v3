@@ -228,10 +228,10 @@ export function PwaManager() {
           dir="rtl"
           role="status"
           aria-live="polite"
-          className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-5 sm:max-w-sm z-50 rounded-2xl border border-[#18B982]/50 bg-[#0F141B]/95 backdrop-blur-md p-4 shadow-2xl shadow-black/60"
+          className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-3 right-3 sm:left-auto sm:right-5 sm:max-w-sm z-50 rounded-2xl border border-[#18B982]/50 bg-[#0F141B]/95 backdrop-blur-md p-4 shadow-2xl shadow-black/60"
         >
           <div className="flex items-start justify-between gap-3">
-            <div className="space-y-1 text-right">
+            <div className="space-y-1 text-right min-w-0">
               <div className="flex items-center gap-2 text-xs font-bold text-[#18B982]">
                 <RefreshCw className="h-3.5 w-3.5 shrink-0" />
                 <span>تحديث جديد متاح — KRYPTON FF</span>
@@ -244,7 +244,7 @@ export function PwaManager() {
               type="button"
               onClick={() => setNeedRefresh(false)}
               aria-label="إغلاق إشعار التحديث"
-              className="rounded-lg p-1 text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
+              className="rounded-lg p-1.5 min-h-[36px] min-w-[36px] flex items-center justify-center shrink-0 text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
             >
               <X className="h-4 w-4" />
             </button>
@@ -269,7 +269,7 @@ export function PwaManager() {
         <div
           dir="rtl"
           role="status"
-          className="fixed bottom-4 left-4 z-40 inline-flex items-center gap-2 rounded-xl border border-amber-400/45 bg-[#111820]/95 px-3 py-2 text-xs font-medium text-amber-200 shadow-lg backdrop-blur-md"
+          className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-3 right-3 sm:right-auto max-w-[calc(100vw-1.5rem)] z-40 inline-flex items-center gap-2 rounded-xl border border-amber-400/45 bg-[#111820]/95 px-3 py-2 text-xs font-medium text-amber-200 shadow-lg backdrop-blur-md"
         >
           <WifiOff className="h-3.5 w-3.5 text-amber-400 shrink-0" />
           <span>أنت غير متصل حالياً — يتم عرض البيانات المخزنة مؤقتاً</span>
