@@ -68,6 +68,29 @@
    Only alters UI cards, texts, and input colors.
    The 3D animated canvas (DnaBackground3D.tsx) stays 100% active, animated, and unchanged.
 */
+html.theme-light,
+html.theme-light body {
+  background-color: #F8FAFC;
+  color: #0F172A;
+}
+
+.theme-light h1,
+.theme-light h2,
+.theme-light h3,
+.theme-light h4 {
+  color: #0F172A;
+}
+
+.theme-light footer {
+  background-color: rgba(255, 255, 255, 0.95) !important;
+  border-color: rgba(203, 213, 225, 0.8) !important;
+  color: #475569 !important;
+}
+
+.theme-light footer .text-\[\#F8FAFC\] {
+  color: #0F172A !important;
+}
+
 .theme-light {
   color: #0F172A;
 }

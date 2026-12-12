@@ -38,7 +38,7 @@ import {
   setStoredAuthToken,
 } from './lib/api.ts';
 import { auth } from './lib/firebase.ts';
-import { I18nProvider, useI18n } from './lib/i18n.ts';
+import { I18nProvider, useI18n, getExplicitStoredTheme } from './lib/i18n.ts';
 import type {
   AuthUser,
   DiamondPackage,
@@ -388,11 +388,30 @@ function KryptonApp() {
           const user = meParsed.data.user;
           setCurrentUser(user);
 
-          // Sync preferred user language and theme if present
+          // Sync preferred user language if present
           if (user.preferredLanguage && ['ar', 'en', 'fr'].includes(user.preferredLanguage)) {
             setLang(user.preferredLanguage);
           }
-          if (user.preferredTheme && ['dark', 'light'].includes(user.preferredTheme)) {
+
+          // User's active choice is the single source of truth for theme
+          const explicitLocalTheme = getExplicitStoredTheme();
+          if (explicitLocalTheme) {
+            // Keep the user's explicit local choice (e.g. Light mode)
+            setTheme(explicitLocalTheme);
+            // If the server record does not match the active choice, update server in background
+            if (user.preferredTheme !== explicitLocalTheme) {
+              void fetch(apiUrl('/api/user/profile'), {
+                method: 'PUT',
+                credentials: 'include',
+                headers: {
+                  'Content-Type': 'application/json',
+                  ...headers,
+                },
+                body: JSON.stringify({ preferredTheme: explicitLocalTheme }),
+              }).catch(() => {});
+            }
+          } else if (user.preferredTheme && ['dark', 'light'].includes(user.preferredTheme)) {
+            // No explicit local choice on this device yet, adopt the user's account preference
             setTheme(user.preferredTheme);
           }
 
@@ -547,7 +566,7 @@ function KryptonApp() {
     packages.find((p) => p.id === selectedPkgId) || packages[0];
 
   return (
-    <div className="relative min-h-screen bg-[#090D12] text-[#F8FAFC]">
+    <div className={`relative min-h-screen transition-colors duration-200 ${theme === 'light' ? 'bg-[#F8FAFC]/50 text-[#0F172A]' : 'bg-[#090D12] text-[#F8FAFC]'}`}>
       {/* 3D Animated Background: Stays 100% active and unpaused in both Dark and Light themes */}
       <DnaBackground3D />
 

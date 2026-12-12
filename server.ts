@@ -30,6 +30,7 @@ import {
   getAiRuntimeMetrics,
   isAiAssistantConfigured,
   testGeminiConnection,
+  aiStylizeAvatar,
 } from './server/ai.ts';
 import {
   activatePendingAdminInviteForVerifiedUser,
@@ -1754,11 +1755,16 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       const cleanAvatar = avatarUrl.trim();
       if (
         cleanAvatar.startsWith('/api/avatars/') ||
+        cleanAvatar.startsWith('/assets/') ||
         cleanAvatar.startsWith('https://') ||
         cleanAvatar.startsWith('http://') ||
         cleanAvatar === ''
       ) {
-        req.userRecord.avatarUrl = cleanAvatar || null;
+        const nextAvatar = cleanAvatar || null;
+        if (req.userRecord.avatarUrl && req.userRecord.avatarUrl !== nextAvatar) {
+          req.userRecord.previousAvatarUrl = req.userRecord.avatarUrl;
+        }
+        req.userRecord.avatarUrl = nextAvatar;
       }
     }
 
@@ -1838,6 +1844,9 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     fs.writeFileSync(targetPath, buffer);
 
     const avatarUrl = `/api/avatars/${fileName}`;
+    if (req.userRecord.avatarUrl && req.userRecord.avatarUrl !== avatarUrl) {
+      req.userRecord.previousAvatarUrl = req.userRecord.avatarUrl;
+    }
     req.userRecord.avatarUrl = avatarUrl;
     saveDb();
 
@@ -1852,6 +1861,138 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
     const publicUser = await buildPublicUserWithAccess(req.userRecord);
     res.json({ ok: true, avatarUrl, user: publicUser });
+  });
+
+  // Stylize user avatar using AI (Gemini 3.1 Flash Lite Image) or Curated Stylized Avatar
+  app.post('/api/user/avatar/stylize', requireAuth, async (req, res) => {
+    if (!req.userRecord) {
+      res.status(401).json({ error: 'غير مصرح.' });
+      return;
+    }
+
+    const style = (String(req.body?.style || '3d_cartoon').toLowerCase()) as
+      | '3d_cartoon'
+      | 'anime'
+      | 'gaming';
+    const inputDataUrl =
+      typeof req.body?.dataUrl === 'string' ? req.body.dataUrl.trim() : '';
+
+    let sourceBuffer: Buffer | null = null;
+    let sourceMime = 'image/jpeg';
+
+    if (inputDataUrl && inputDataUrl.startsWith('data:image/')) {
+      const match = inputDataUrl.match(
+        /^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,(.+)$/
+      );
+      if (match) {
+        sourceMime = match[1].toLowerCase();
+        sourceBuffer = Buffer.from(match[2], 'base64');
+      }
+    } else if (req.userRecord.avatarUrl) {
+      const currentUrl = req.userRecord.avatarUrl;
+      if (currentUrl.startsWith('/api/avatars/')) {
+        const fileName = path.basename(currentUrl);
+        const filePath = path.resolve(getAvatarsDir(), fileName);
+        if (fs.existsSync(filePath)) {
+          sourceBuffer = fs.readFileSync(filePath);
+          const ext = path.extname(fileName).toLowerCase();
+          sourceMime =
+            ext === '.png'
+              ? 'image/png'
+              : ext === '.webp'
+              ? 'image/webp'
+              : 'image/jpeg';
+        }
+      }
+    }
+
+    // Preserve previous avatar before transformation
+    if (req.userRecord.avatarUrl) {
+      req.userRecord.previousAvatarUrl = req.userRecord.avatarUrl;
+    }
+
+    let finalAvatarUrl: string | null = null;
+
+    // Try Gemini stylizer if image buffer is available
+    if (sourceBuffer) {
+      const aiResult = await aiStylizeAvatar({
+        imageBuffer: sourceBuffer,
+        mimeType: sourceMime,
+        style,
+      });
+
+      if (aiResult.ok && aiResult.dataUrl) {
+        const match = aiResult.dataUrl.match(
+          /^data:(image\/(?:png|jpeg|jpg|webp));base64,(.+)$/
+        );
+        if (match) {
+          const outExt = match[1].includes('png') ? 'png' : 'jpg';
+          const fileName = `avatar_stylized_${req.userRecord.id}_${Date.now()}.${outExt}`;
+          const targetPath = path.resolve(getAvatarsDir(), fileName);
+          fs.writeFileSync(targetPath, Buffer.from(match[2], 'base64'));
+          finalAvatarUrl = `/api/avatars/${fileName}`;
+        }
+      }
+    }
+
+    // If Gemini was not available or did not produce an image, use high-detail curated archetype
+    if (!finalAvatarUrl) {
+      if (style === 'anime') {
+        finalAvatarUrl = '/assets/cartoon/anime_cyber_avatar.jpg';
+      } else if (style === 'gaming') {
+        finalAvatarUrl = '/assets/cartoon/gaming_mecha_avatar.jpg';
+      } else {
+        finalAvatarUrl = '/assets/cartoon/cartoon_phoenix_avatar.jpg';
+      }
+    }
+
+    req.userRecord.avatarUrl = finalAvatarUrl;
+    saveDb();
+
+    if (isSupabaseConfigured()) {
+      void updateUserInSupabase(req.userRecord.id, {
+        avatarUrl: finalAvatarUrl,
+      });
+    }
+
+    const publicUser = await buildPublicUserWithAccess(req.userRecord);
+    res.json({
+      ok: true,
+      avatarUrl: finalAvatarUrl,
+      user: publicUser,
+      stylizedStyle: style,
+    });
+  });
+
+  // Revert avatar to previous image
+  app.post('/api/user/avatar/revert', requireAuth, async (req, res) => {
+    if (!req.userRecord) {
+      res.status(401).json({ error: 'غير مصرح.' });
+      return;
+    }
+
+    if (!req.userRecord.previousAvatarUrl) {
+      res.status(400).json({ error: 'لا توجد صورة سابقة للاستعادة.' });
+      return;
+    }
+
+    const currentAvatar = req.userRecord.avatarUrl;
+    req.userRecord.avatarUrl = req.userRecord.previousAvatarUrl;
+    req.userRecord.previousAvatarUrl = currentAvatar || null;
+    saveDb();
+
+    if (isSupabaseConfigured()) {
+      void updateUserInSupabase(req.userRecord.id, {
+        avatarUrl: req.userRecord.avatarUrl,
+      });
+    }
+
+    const publicUser = await buildPublicUserWithAccess(req.userRecord);
+    res.json({
+      ok: true,
+      avatarUrl: req.userRecord.avatarUrl,
+      user: publicUser,
+    });
   });
 
   // OAuth (Google & TikTok)

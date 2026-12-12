@@ -301,6 +301,7 @@ export interface AuthUser {
   phone: string;
   favoriteUid?: string;
   avatarUrl?: string | null;
+  previousAvatarUrl?: string | null;
   preferredLanguage?: 'ar' | 'en' | 'fr';
   preferredTheme?: 'dark' | 'light';
   emailVerified: boolean;

@@ -40,6 +40,7 @@ export interface StoredUserRecord {
   phone: string;
   favoriteUid?: string;
   avatarUrl?: string | null;
+  previousAvatarUrl?: string | null;
   preferredLanguage?: 'ar' | 'en' | 'fr' | null;
   preferredTheme?: 'dark' | 'light' | null;
   role: 'user' | 'admin';

@@ -357,6 +357,17 @@ export function getStoredTheme(): SupportedTheme {
   return 'dark';
 }
 
+export function getExplicitStoredTheme(): SupportedTheme | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === 'dark' || saved === 'light') return saved;
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
 export function setStoredTheme(theme: SupportedTheme) {
   if (typeof window === 'undefined') return;
   try {
@@ -374,8 +385,10 @@ export function applyHtmlAttributes(lang: SupportedLanguage, theme: SupportedThe
 
   if (theme === 'light') {
     root.classList.add('theme-light');
+    root.classList.remove('dark');
     root.classList.remove('theme-dark');
   } else {
+    root.classList.add('dark');
     root.classList.add('theme-dark');
     root.classList.remove('theme-light');
   }

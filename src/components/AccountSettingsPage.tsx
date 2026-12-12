@@ -8,12 +8,15 @@ import {
   Globe,
   LogOut,
   Moon,
+  Palette,
   RefreshCw,
+  RotateCcw,
   Save,
   Shield,
   Sparkles,
   Sun,
   User as UserIcon,
+  Wand2,
 } from 'lucide-react';
 import React, { useRef, useState } from 'react';
 import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
@@ -34,37 +37,83 @@ interface AccountSettingsPageProps {
   onQuickCheckUid?: (uid: string) => void;
 }
 
-// Preset gamer avatars with cyberpunk styles
-const PRESET_AVATARS: { id: string; name: string; url: string }[] = [
+export type AvatarStyleCategory = 'all' | '3d_cartoon' | 'anime' | 'gaming';
+
+export interface PresetAvatar {
+  id: string;
+  name: string;
+  category: '3d_cartoon' | 'anime' | 'gaming';
+  badge: string;
+  url: string;
+}
+
+// Preset gamer avatars categorized by style
+const PRESET_AVATARS: PresetAvatar[] = [
+  // 3D Cartoon (Pixar / Overwatch 3D animation style)
   {
     id: 'phoenix',
     name: 'Phoenix Neon',
-    url: 'https://images.unsplash.com/photo-1566492031773-4f4e44671857?w=160&auto=format&fit=crop&q=80',
+    category: '3d_cartoon',
+    badge: '3D Cartoon',
+    url: '/assets/cartoon/cartoon_phoenix_avatar.jpg',
   },
   {
-    id: 'cyberpunk',
+    id: 'cyberblade',
     name: 'Cyber Blade',
-    url: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=160&auto=format&fit=crop&q=80',
+    category: '3d_cartoon',
+    badge: '3D Cartoon',
+    url: '/assets/cartoon/cartoon_cyberblade_avatar.jpg',
   },
   {
-    id: 'tactical',
+    id: 'ghost',
     name: 'Elite Ghost',
-    url: 'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?w=160&auto=format&fit=crop&q=80',
+    category: '3d_cartoon',
+    badge: '3D Cartoon',
+    url: '/assets/cartoon/cartoon_ghost_avatar.jpg',
   },
   {
-    id: 'sniper',
+    id: 'viper',
     name: 'Viper SpecOps',
-    url: 'https://images.unsplash.com/photo-1580489944761-15a19d654956?w=160&auto=format&fit=crop&q=80',
+    category: '3d_cartoon',
+    badge: '3D Cartoon',
+    url: '/assets/cartoon/cartoon_viper_avatar.jpg',
   },
   {
-    id: 'ninja',
-    name: 'Shadow Striker',
-    url: 'https://images.unsplash.com/photo-1628157582853-a796fa650a6a?w=160&auto=format&fit=crop&q=80',
+    id: 'valkyrie',
+    name: 'Valkyrie Striker',
+    category: '3d_cartoon',
+    badge: '3D Cartoon',
+    url: '/assets/cartoon/cartoon_valkyrie_avatar.jpg',
   },
   {
     id: 'booyah',
     name: 'Booyah Champion',
-    url: 'https://images.unsplash.com/photo-1624561172888-ac93c696e10c?w=160&auto=format&fit=crop&q=80',
+    category: '3d_cartoon',
+    badge: '3D Cartoon',
+    url: '/assets/cartoon/cartoon_booyah_avatar.jpg',
+  },
+  // Anime Style (Japanese cel-shaded battle royale anime art)
+  {
+    id: 'anime_ninja',
+    name: 'Shinobi Flame',
+    category: 'anime',
+    badge: 'Anime',
+    url: '/assets/cartoon/anime_ninja_avatar.jpg',
+  },
+  {
+    id: 'anime_cyber',
+    name: 'Cyber Valkyrie',
+    category: 'anime',
+    badge: 'Anime',
+    url: '/assets/cartoon/anime_cyber_avatar.jpg',
+  },
+  // Gaming Avatar (Cyberpunk esports neon operative)
+  {
+    id: 'gaming_mecha',
+    name: 'Mecha Cyborg',
+    category: 'gaming',
+    badge: 'Gaming',
+    url: '/assets/cartoon/gaming_mecha_avatar.jpg',
   },
 ];
 
@@ -93,6 +142,14 @@ export function AccountSettingsPage({
   // Status feedback
   const [saving, setSaving] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [selectedCategory, setSelectedCategory] =
+    useState<AvatarStyleCategory>('all');
+  const [stylizeOptionsOpen, setStylizeOptionsOpen] = useState<boolean>(false);
+  const [selectedStyle, setSelectedStyle] = useState<
+    '3d_cartoon' | 'anime' | 'gaming'
+  >('3d_cartoon');
+  const [stylizing, setStylizing] = useState<boolean>(false);
+  const [reverting, setReverting] = useState<boolean>(false);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [showSignOutModal, setShowSignOutModal] = useState(false);
@@ -144,43 +201,43 @@ export function AccountSettingsPage({
     setErrorMessage(null);
 
     try {
-    const reader = new FileReader();
-    reader.onload = async () => {
-      const dataUrl = reader.result as string;
-      try {
-        const res = await fetch(apiUrl('/api/user/avatar'), {
-          method: 'POST',
-          credentials: 'include',
-          headers: {
-            'Content-Type': 'application/json',
-            ...getAuthHeaders(authToken),
-          },
-          body: JSON.stringify({ dataUrl }),
-        });
+      const reader = new FileReader();
+      reader.onload = async () => {
+        const dataUrl = reader.result as string;
+        try {
+          const res = await fetch(apiUrl('/api/user/avatar'), {
+            method: 'POST',
+            credentials: 'include',
+            headers: {
+              'Content-Type': 'application/json',
+              ...getAuthHeaders(authToken),
+            },
+            body: JSON.stringify({ dataUrl }),
+          });
 
-        const parsed = await readJsonSafe<{
-          avatarUrl?: string;
-          user?: AuthUser;
-          error?: string;
-        }>(res);
+          const parsed = await readJsonSafe<{
+            avatarUrl?: string;
+            user?: AuthUser;
+            error?: string;
+          }>(res);
 
-        if (!parsed.ok || !parsed.data) {
-          throw new Error(parsed.error || 'Failed to upload avatar');
-        }
+          if (!parsed.ok || !parsed.data) {
+            throw new Error(parsed.error || 'Failed to upload avatar');
+          }
 
-        if (parsed.data.avatarUrl) {
-          setAvatarUrl(parsed.data.avatarUrl);
-        }
-        if (parsed.data.user) {
-          onUserUpdated(parsed.data.user);
-        }
+          if (parsed.data.avatarUrl) {
+            setAvatarUrl(parsed.data.avatarUrl);
+          }
+          if (parsed.data.user) {
+            onUserUpdated(parsed.data.user);
+          }
 
           setSuccessMessage(
             lang === 'ar'
-              ? 'تم تحديث الصورة الشخصية بنجاح!'
+              ? 'تم رفع وحفظ صورتك الشخصية بنجاح!'
               : lang === 'fr'
-              ? 'Photo de profil mise à jour avec succès !'
-              : 'Profile picture updated successfully!'
+              ? 'Photo de profil téléversée avec succès !'
+              : 'Profile picture uploaded successfully!'
           );
           setTimeout(() => setSuccessMessage(null), 4000);
         } catch (err: unknown) {
@@ -210,15 +267,143 @@ export function AccountSettingsPage({
     }
   };
 
-  const handleSelectPresetAvatar = (presetUrl: string) => {
+  const handleSelectPresetAvatar = async (presetUrl: string) => {
     setAvatarUrl(presetUrl);
+    if (currentUser) {
+      try {
+        const res = await fetch(apiUrl('/api/user/profile'), {
+          method: 'PUT',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            ...getAuthHeaders(authToken),
+          },
+          body: JSON.stringify({ avatarUrl: presetUrl }),
+        });
+        const parsed = await readJsonSafe<{ user?: AuthUser }>(res);
+        if (parsed.ok && parsed.data?.user) {
+          onUserUpdated(parsed.data.user);
+        }
+      } catch {
+        // ignore background sync error
+      }
+    }
     setSuccessMessage(
       lang === 'ar'
-        ? 'تم تحديد الصورة الرمزية، اضغط "حفظ التغييرات" لتأكيدها بحسابك.'
+        ? 'تم اختيار وتعيين الصورة الرمزية في حسابك بنجاح!'
         : lang === 'fr'
-        ? 'Avatar sélectionné, cliquez sur "Enregistrer" pour confirmer.'
-        : 'Avatar selected, click "Save Changes" to confirm.'
+        ? 'Avatar sélectionné et enregistré avec succès !'
+        : 'Avatar selected and saved to your profile!'
     );
+    setTimeout(() => setSuccessMessage(null), 3500);
+  };
+
+  const handleStylizeAvatar = async (style: '3d_cartoon' | 'anime' | 'gaming') => {
+    if (!currentUser) return;
+    setStylizing(true);
+    setErrorMessage(null);
+    setSuccessMessage(null);
+
+    try {
+      const res = await fetch(apiUrl('/api/user/avatar/stylize'), {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...getAuthHeaders(authToken),
+        },
+        body: JSON.stringify({ style }),
+      });
+
+      const parsed = await readJsonSafe<{
+        avatarUrl?: string;
+        user?: AuthUser;
+        error?: string;
+      }>(res);
+
+      if (!parsed.ok || !parsed.data) {
+        throw new Error(parsed.error || 'Failed to stylize avatar');
+      }
+
+      if (parsed.data.avatarUrl) {
+        setAvatarUrl(parsed.data.avatarUrl);
+      }
+      if (parsed.data.user) {
+        onUserUpdated(parsed.data.user);
+      }
+
+      const styleNames: Record<string, string> = {
+        '3d_cartoon': lang === 'ar' ? '3D كرتوني' : '3D Cartoon',
+        'anime': lang === 'ar' ? 'أنمي ياباني' : 'Anime',
+        'gaming': lang === 'ar' ? 'أفاتار سيبراني' : 'Gaming Avatar',
+      };
+
+      setSuccessMessage(
+        lang === 'ar'
+          ? `تم تحويل الصورة بنجاح إلى نمط ${styleNames[style]}!`
+          : lang === 'fr'
+          ? 'Photo transformée avec succès !'
+          : `Avatar transformed to ${styleNames[style]} successfully!`
+      );
+      setStylizeOptionsOpen(false);
+      setTimeout(() => setSuccessMessage(null), 5000);
+    } catch (err: unknown) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Error converting avatar.'
+      );
+    } finally {
+      setStylizing(false);
+    }
+  };
+
+  const handleRevertAvatar = async () => {
+    if (!currentUser || !currentUser.previousAvatarUrl) return;
+    setReverting(true);
+    setErrorMessage(null);
+    setSuccessMessage(null);
+
+    try {
+      const res = await fetch(apiUrl('/api/user/avatar/revert'), {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...getAuthHeaders(authToken),
+        },
+      });
+
+      const parsed = await readJsonSafe<{
+        avatarUrl?: string;
+        user?: AuthUser;
+        error?: string;
+      }>(res);
+
+      if (!parsed.ok || !parsed.data) {
+        throw new Error(parsed.error || 'Failed to revert avatar');
+      }
+
+      if (parsed.data.avatarUrl) {
+        setAvatarUrl(parsed.data.avatarUrl);
+      }
+      if (parsed.data.user) {
+        onUserUpdated(parsed.data.user);
+      }
+
+      setSuccessMessage(
+        lang === 'ar'
+          ? 'تمت استعادة الصورة السابقة بنجاح!'
+          : lang === 'fr'
+          ? 'Photo précédente restaurée avec succès !'
+          : 'Previous avatar restored successfully!'
+      );
+      setTimeout(() => setSuccessMessage(null), 4000);
+    } catch (err: unknown) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Error reverting avatar.'
+      );
+    } finally {
+      setReverting(false);
+    }
   };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
@@ -488,46 +673,255 @@ export function AccountSettingsPage({
                 </p>
 
                 {currentUser && (
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    disabled={uploadingAvatar}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/20 bg-white/5 px-3 py-1.5 text-xs font-semibold hover:bg-white/10 transition-colors cursor-pointer mt-1"
-                  >
-                    <Camera className="h-3.5 w-3.5 text-[#18B982]" />
-                    <span>{t.settings.changeAvatar}</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    {/* Upload button */}
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={uploadingAvatar}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-white/20 bg-white/5 px-3 py-1.5 text-xs font-semibold hover:bg-white/10 transition-colors cursor-pointer"
+                    >
+                      <Camera className="h-3.5 w-3.5 text-[#18B982]" />
+                      <span>{t.settings.changeAvatar}</span>
+                    </button>
+
+                    {/* AI Cartoon Stylizer trigger */}
+                    <button
+                      type="button"
+                      onClick={() => setStylizeOptionsOpen((prev) => !prev)}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                        stylizeOptionsOpen
+                          ? 'border-[#22D3EE] bg-[#22D3EE]/20 text-[#22D3EE]'
+                          : 'border-[#22D3EE]/30 bg-[#22D3EE]/10 text-[#22D3EE] hover:bg-[#22D3EE]/15'
+                      }`}
+                    >
+                      <Wand2 className="h-3.5 w-3.5 text-[#22D3EE]" />
+                      <span>
+                        {lang === 'ar'
+                          ? 'تحويل لكرتون (AI)'
+                          : lang === 'fr'
+                          ? 'Cartooniser (IA)'
+                          : 'Cartoonize (AI)'}
+                      </span>
+                    </button>
+
+                    {/* Revert to previous photo button */}
+                    {currentUser.previousAvatarUrl && (
+                      <button
+                        type="button"
+                        onClick={handleRevertAvatar}
+                        disabled={reverting}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-300 hover:bg-amber-500/20 transition-colors cursor-pointer disabled:opacity-50"
+                        title={
+                          lang === 'ar'
+                            ? 'استعادة صورتك الشخصية السابقة'
+                            : 'Revert to previous avatar'
+                        }
+                      >
+                        {reverting ? (
+                          <RefreshCw className="h-3.5 w-3.5 animate-spin text-amber-400" />
+                        ) : (
+                          <RotateCcw className="h-3.5 w-3.5 text-amber-400" />
+                        )}
+                        <span>
+                          {lang === 'ar'
+                            ? 'إعادة الصورة السابقة'
+                            : lang === 'fr'
+                            ? 'Restaurer précédente'
+                            : 'Restore Previous'}
+                        </span>
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
             </div>
 
-            {/* Quick Preset Avatars Picker */}
+            {/* AI Cartoon Stylizer Expandable Panel */}
+            {currentUser && stylizeOptionsOpen && (
+              <div className="rounded-xl border border-[#22D3EE]/30 bg-[#22D3EE]/5 p-4 space-y-3 animate-in fade-in duration-200">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2 text-xs font-bold text-[#22D3EE]">
+                    <Sparkles className="h-4 w-4" />
+                    <span>
+                      {lang === 'ar'
+                        ? 'تحويل صورتك الشخصية إلى نمط كرتوني احترافي'
+                        : 'Transform Your Photo into a Cartoon Gamer Avatar'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setStylizeOptionsOpen(false)}
+                    className="text-xs text-[#94A3B8] hover:text-white cursor-pointer"
+                  >
+                    ✕
+                  </button>
+                </div>
+                <p className="text-[11px] text-[#94A3B8]">
+                  {lang === 'ar'
+                    ? 'اختر النمط المطلوب لتحويل صورتك الشخصية الحالية باستخدام الذكاء الاصطناعي مع حفظ ملامحك وهويتك:'
+                    : 'Choose your desired aesthetic to transform your portrait into a stylized gamer avatar:'}
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+                  {/* 3D Cartoon */}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedStyle('3d_cartoon')}
+                    className={`p-3 rounded-xl border text-start transition-all cursor-pointer ${
+                      selectedStyle === '3d_cartoon'
+                        ? 'border-[#18B982] bg-[#18B982]/15 text-[#18B982] ring-1 ring-[#18B982]'
+                        : 'border-white/10 bg-white/5 hover:bg-white/10 text-[#F8FAFC]'
+                    }`}
+                  >
+                    <div className="font-bold text-xs flex items-center justify-between mb-1">
+                      <span>🎨 3D Cartoon</span>
+                      {selectedStyle === '3d_cartoon' && <Check className="h-3.5 w-3.5" />}
+                    </div>
+                    <p className="text-[10px] text-[#94A3B8] leading-tight">
+                      {lang === 'ar'
+                        ? 'أسلوب ثلاثي الأبعاد مجسم مثل ألعاب Overwatch و Pixar'
+                        : 'Pixar / Overwatch 3D animation video game style'}
+                    </p>
+                  </button>
+
+                  {/* Anime */}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedStyle('anime')}
+                    className={`p-3 rounded-xl border text-start transition-all cursor-pointer ${
+                      selectedStyle === 'anime'
+                        ? 'border-[#22D3EE] bg-[#22D3EE]/15 text-[#22D3EE] ring-1 ring-[#22D3EE]'
+                        : 'border-white/10 bg-white/5 hover:bg-white/10 text-[#F8FAFC]'
+                    }`}
+                  >
+                    <div className="font-bold text-xs flex items-center justify-between mb-1">
+                      <span>⚡ Anime</span>
+                      {selectedStyle === 'anime' && <Check className="h-3.5 w-3.5" />}
+                    </div>
+                    <p className="text-[10px] text-[#94A3B8] leading-tight">
+                      {lang === 'ar'
+                        ? 'رسوم أنمي يابانية حادة ومظللة بألوان حيوية'
+                        : 'Japanese cel-shaded anime battle royale art style'}
+                    </p>
+                  </button>
+
+                  {/* Gaming */}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedStyle('gaming')}
+                    className={`p-3 rounded-xl border text-start transition-all cursor-pointer ${
+                      selectedStyle === 'gaming'
+                        ? 'border-[#9333EA] bg-[#9333EA]/15 text-[#9333EA] ring-1 ring-[#9333EA]'
+                        : 'border-white/10 bg-white/5 hover:bg-white/10 text-[#F8FAFC]'
+                    }`}
+                  >
+                    <div className="font-bold text-xs flex items-center justify-between mb-1">
+                      <span>🎮 Gaming Avatar</span>
+                      {selectedStyle === 'gaming' && <Check className="h-3.5 w-3.5" />}
+                    </div>
+                    <p className="text-[10px] text-[#94A3B8] leading-tight">
+                      {lang === 'ar'
+                        ? 'أفاتار سيبراني متطور مع خوّذة وعتاد إلكتروني'
+                        : 'Futuristic cyberpunk tactical esports gamer avatar'}
+                    </p>
+                  </button>
+                </div>
+
+                <div className="pt-2 flex justify-end">
+                  <button
+                    type="button"
+                    disabled={stylizing}
+                    onClick={() => handleStylizeAvatar(selectedStyle)}
+                    className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#18B982] to-[#22D3EE] px-4 py-2 text-xs font-bold text-[#06090D] hover:opacity-95 transition-opacity cursor-pointer disabled:opacity-50"
+                  >
+                    {stylizing ? (
+                      <>
+                        <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                        <span>
+                          {lang === 'ar' ? 'جاري التحويل الكرتوني...' : 'Processing cartoon conversion...'}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <Wand2 className="h-3.5 w-3.5" />
+                        <span>
+                          {lang === 'ar' ? 'تطبيق التحويل وحفظ الصورة' : 'Apply Cartoon Transformation'}
+                        </span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Quick Preset Avatars Picker with Category Filtering */}
             {currentUser && (
               <div className="pt-2 border-t border-white/10 space-y-3">
-                <label className="text-xs font-semibold text-[#94A3B8] block">
-                  {t.settings.defaultAvatars}
-                </label>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <label className="text-xs font-semibold text-[#94A3B8] block">
+                      {lang === 'ar' ? 'الصور الرمزية الكرتونية الجاهزة للاختيار:' : t.settings.defaultAvatars}
+                    </label>
+                    <span className="text-[11px] text-[#94A3B8]/70">
+                      {lang === 'ar'
+                        ? 'اختر صورة جاهزة فوراً لحسابك، محفوظة بشكل مستقل'
+                        : 'Pick a ready-made avatar, saved independently to your account'}
+                    </span>
+                  </div>
+
+                  {/* Style Category Filter Pills */}
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {[
+                      { id: 'all', label: lang === 'ar' ? 'الكل' : 'All' },
+                      { id: '3d_cartoon', label: '3D Cartoon' },
+                      { id: 'anime', label: 'Anime' },
+                      { id: 'gaming', label: 'Gaming' },
+                    ].map((cat) => (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => setSelectedCategory(cat.id as AvatarStyleCategory)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
+                          selectedCategory === cat.id
+                            ? 'bg-[#18B982] text-[#06090D]'
+                            : 'bg-white/5 text-[#94A3B8] hover:bg-white/10 hover:text-white'
+                        }`}
+                      >
+                        {cat.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
                 <div className="grid grid-cols-3 sm:grid-cols-6 gap-3">
-                  {PRESET_AVATARS.map((preset) => {
+                  {PRESET_AVATARS.filter(
+                    (p) => selectedCategory === 'all' || p.category === selectedCategory
+                  ).map((preset) => {
                     const isSelected = avatarUrl === preset.url;
                     return (
                       <button
                         key={preset.id}
                         type="button"
                         onClick={() => handleSelectPresetAvatar(preset.url)}
-                        className={`relative rounded-xl overflow-hidden aspect-square border-2 transition-all cursor-pointer group ${
+                        className={`relative rounded-xl overflow-hidden aspect-square border-2 transition-all cursor-pointer group flex flex-col justify-end ${
                           isSelected
                             ? 'border-[#18B982] ring-2 ring-[#18B982]/40 scale-105'
                             : 'border-white/15 hover:border-[#18B982]/60'
                         }`}
+                        title={preset.name}
                       >
                         <img
                           src={preset.url}
                           alt={preset.name}
-                          className="h-full w-full object-cover group-hover:scale-110 transition-transform duration-300"
+                          className="h-full w-full object-cover group-hover:scale-110 transition-transform duration-300 absolute inset-0"
                         />
+                        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/50 to-transparent p-1 z-10">
+                          <span className="block text-[9px] font-bold text-white truncate text-center">
+                            {preset.name}
+                          </span>
+                        </div>
                         {isSelected && (
-                          <div className="absolute inset-0 bg-[#18B982]/30 flex items-center justify-center">
+                          <div className="absolute inset-0 bg-[#18B982]/30 flex items-center justify-center z-20">
                             <Check className="h-5 w-5 text-white font-bold" />
                           </div>
                         )}

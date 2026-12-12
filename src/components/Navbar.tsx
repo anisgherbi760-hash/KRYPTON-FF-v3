@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import { useState } from 'react';
+import { apiUrl, getAuthHeaders, getStoredAuthToken } from '../lib/api.ts';
 import { useI18n } from '../lib/i18n.ts';
 import type { AuthUser } from '../types/krypton.ts';
 import { BrandLogo } from './BrandLogo.tsx';
@@ -51,6 +52,23 @@ export function Navbar({
   const isAdmin = currentUser?.role === 'admin';
   const displayName =
     currentUser?.fullName || currentUser?.username || 'Player';
+
+  const handleToggleTheme = () => {
+    const nextTheme = theme === 'dark' ? 'light' : 'dark';
+    setTheme(nextTheme);
+    if (currentUser) {
+      const token = getStoredAuthToken();
+      void fetch(apiUrl('/api/user/profile'), {
+        method: 'PUT',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...getAuthHeaders(token),
+        },
+        body: JSON.stringify({ preferredTheme: nextTheme }),
+      }).catch(() => {});
+    }
+  };
 
   const navItems: { id: ActiveAppView; label: string }[] = [
     { id: 'home', label: t.nav.home },
@@ -107,7 +125,7 @@ export function Navbar({
           {/* Theme Quick Toggle */}
           <button
             type="button"
-            onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+            onClick={handleToggleTheme}
             className="inline-flex items-center justify-center rounded-lg border border-white/10 bg-[#111820] p-2 text-[#94A3B8] hover:text-[#F8FAFC] hover:border-white/20 transition-colors cursor-pointer min-h-[38px] min-w-[38px]"
             title={theme === 'dark' ? t.settings.lightMode : t.settings.darkMode}
           >
