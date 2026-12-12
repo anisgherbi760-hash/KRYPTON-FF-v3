@@ -1375,22 +1375,29 @@ export async function persistAiConversationToSupabase(
 ): Promise<void> {
   const client = getSupabaseAdmin();
   if (!client) return;
-  const { error } = await client.from('ai_conversations').upsert(
-    {
-      id: convo.id,
-      session_id: convo.sessionId,
-      user_id: convo.userId,
-      user_email: convo.userEmail,
-      turns: convo.turns,
-      escalated_to_admin: convo.escalatedToAdmin,
-      updated_at: convo.updatedAt,
-    },
-    { onConflict: 'id' }
-  );
-  if (error) {
+  try {
+    const { error } = await client.from('ai_conversations').upsert(
+      {
+        id: convo.id,
+        session_id: convo.sessionId,
+        user_id: convo.userId,
+        user_email: convo.userEmail,
+        turns: convo.turns,
+        escalated_to_admin: convo.escalatedToAdmin,
+        updated_at: convo.updatedAt,
+      },
+      { onConflict: 'id' }
+    );
+    if (error) {
+      console.error(
+        '[Supabase] persistAiConversationToSupabase failed:',
+        error.message
+      );
+    }
+  } catch (err) {
     console.error(
-      '[Supabase] persistAiConversationToSupabase failed:',
-      error.message
+      '[Supabase] persistAiConversationToSupabase exception:',
+      err instanceof Error ? err.message : err
     );
   }
 }
