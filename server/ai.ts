@@ -7,6 +7,7 @@ import type {
   OpenAiCompatibleProviderConfig,
   TopUpOrder,
 } from '../src/types/krypton.ts';
+import { assertSafeExternalHttpsUrl } from './security.ts';
 import { KRYPTON_KNOWLEDGE_BASE } from './knowledgeBase.ts';
 
 export type SupportedAiLanguage = 'ar' | 'fr' | 'en';
@@ -1243,9 +1244,22 @@ export async function testKryptonAiConnection(
       providerConfig.apiKey?.trim() &&
       providerConfig.baseUrl?.trim()
     ) {
-      const endpoint = `${providerConfig.baseUrl.replace(/\/+$/, '')}/chat/completions`;
+      const safeUrl = await assertSafeExternalHttpsUrl(providerConfig.baseUrl);
+      if (!safeUrl.valid) {
+        const latencyMs = Math.max(1, Date.now() - startedAt);
+        recordAiOutcome({ ok: false, latencyMs, error: safeUrl.error, isHealthTest: true });
+        return {
+          ok: true,
+          status: 400,
+          model: 'Krypton AI Engine (Blocked Unsafe External URL)',
+          latencyMs,
+          message: safeUrl.error,
+        };
+      }
+      const endpoint = `${safeUrl.normalizedBase}/chat/completions`;
       const res = await fetch(endpoint, {
         method: 'POST',
+        redirect: 'manual',
         signal: AbortSignal.timeout(10000),
         headers: {
           'Content-Type': 'application/json',
@@ -1419,7 +1433,11 @@ STRICT RULES:
 4. Never invent links, prices, order statuses, or unsupported capabilities (you cannot analyze images in chat).
 5. If you do not know the answer with certainty, say so clearly instead of guessing.`;
 
-      const endpoint = `${params.providerConfig.baseUrl.replace(/\/+$/, '')}/chat/completions`;
+      const safeUrl = await assertSafeExternalHttpsUrl(params.providerConfig.baseUrl);
+      if (!safeUrl.valid) {
+        throw new Error(safeUrl.error);
+      }
+      const endpoint = `${safeUrl.normalizedBase}/chat/completions`;
       const messages = [
         { role: 'system', content: systemInstruction },
         ...params.history.slice(-8).map((t) => ({
@@ -1431,6 +1449,7 @@ STRICT RULES:
 
       const res = await fetch(endpoint, {
         method: 'POST',
+        redirect: 'manual',
         signal: AbortSignal.timeout(12000),
         headers: {
           'Content-Type': 'application/json',

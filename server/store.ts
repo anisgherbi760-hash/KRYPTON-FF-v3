@@ -18,6 +18,10 @@ import type {
   GalleryMediaItem,
   HumanVerificationSettings,
   KryptonChallengeType,
+  LoginAttemptRecord,
+  SecurityAlertRecord,
+  SecurityEventRecord,
+  SecuritySelfScanResult,
   SecuritySettings,
   ServerRegion,
   SystemSettings,
@@ -108,6 +112,10 @@ export interface KryptonDatabase {
   verificationSettings: HumanVerificationSettings;
   securitySettings: SecuritySettings;
   systemSettings: SystemSettings;
+  securityEvents: SecurityEventRecord[];
+  loginAttempts: LoginAttemptRecord[];
+  securityAlerts: SecurityAlertRecord[];
+  lastSecurityScan: SecuritySelfScanResult | null;
 }
 
 export const ALL_ADMIN_PERMISSIONS: AdminPermission[] = [
@@ -512,6 +520,10 @@ export const DEFAULT_VERIFICATION_SETTINGS: HumanVerificationSettings = {
 
 export const DEFAULT_SECURITY_SETTINGS: SecuritySettings = {
   maxLoginAttemptsPerMinute: 20,
+  apiRateLimitPerMinute: 120,
+  registerRateLimitPerMinute: 10,
+  bruteForceMaxFailures: 6,
+  bruteForceLockoutMinutes: 15,
   requireVerifiedEmailForOrders: false,
   sessionDefaultHours: 24,
   rememberMeDays: 30,
@@ -676,6 +688,10 @@ function createInitialDb(): KryptonDatabase {
     verificationSettings: DEFAULT_VERIFICATION_SETTINGS,
     securitySettings: DEFAULT_SECURITY_SETTINGS,
     systemSettings: DEFAULT_SYSTEM_SETTINGS,
+    securityEvents: [],
+    loginAttempts: [],
+    securityAlerts: [],
+    lastSecurityScan: null,
   };
 }
 
@@ -879,6 +895,16 @@ export function getDb(): KryptonDatabase {
           ...DEFAULT_SYSTEM_SETTINGS,
           ...(parsed.systemSettings || {}),
         },
+        securityEvents: Array.isArray(parsed.securityEvents)
+          ? parsed.securityEvents.slice(0, 500)
+          : [],
+        loginAttempts: Array.isArray(parsed.loginAttempts)
+          ? parsed.loginAttempts.slice(0, 500)
+          : [],
+        securityAlerts: Array.isArray(parsed.securityAlerts)
+          ? parsed.securityAlerts.slice(0, 200)
+          : [],
+        lastSecurityScan: parsed.lastSecurityScan ?? null,
       };
       return dbCache;
     } catch {

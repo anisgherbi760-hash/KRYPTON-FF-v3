@@ -26,6 +26,9 @@ create table if not exists public.users (
   last_login_at timestamptz,
   token_version integer not null default 1,
   password_changed_at timestamptz,
+  avatar_url text,
+  preferred_language text not null default 'ar' check (preferred_language in ('ar', 'en', 'fr')),
+  preferred_theme text not null default 'dark' check (preferred_theme in ('dark', 'light')),
   created_at timestamptz not null default now()
 );
 
@@ -35,6 +38,9 @@ alter table public.users add column if not exists terms_accepted_at timestamptz;
 alter table public.users add column if not exists last_login_at timestamptz;
 alter table public.users add column if not exists token_version integer not null default 1;
 alter table public.users add column if not exists password_changed_at timestamptz;
+alter table public.users add column if not exists avatar_url text;
+alter table public.users add column if not exists preferred_language text not null default 'ar';
+alter table public.users add column if not exists preferred_theme text not null default 'dark';
 
 do $$
 begin
@@ -338,6 +344,39 @@ create table if not exists public.admin_audit_logs (
 
 create index if not exists idx_admin_audit_logs_created_at on public.admin_audit_logs(created_at desc);
 
+-- 13. Security Events & Login Audit History (service_role only via RLS)
+create table if not exists public.security_events (
+  id uuid primary key default gen_random_uuid(),
+  category text not null,
+  severity text not null check (severity in ('low', 'medium', 'high', 'critical')),
+  message text not null,
+  ip_masked text not null,
+  raw_ip_hash text,
+  method text,
+  path text,
+  actor_email text,
+  user_id uuid references public.users (id) on delete set null,
+  details jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_security_events_created_at on public.security_events(created_at desc);
+create index if not exists idx_security_events_category on public.security_events(category);
+
+create table if not exists public.login_attempts (
+  id uuid primary key default gen_random_uuid(),
+  email text not null,
+  ip_address text not null,
+  success boolean not null default false,
+  method text not null check (method in ('password', 'firebase', 'oauth')),
+  reason text,
+  user_agent text,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_login_attempts_created_at on public.login_attempts(created_at desc);
+create index if not exists idx_login_attempts_email on public.login_attempts(email);
+
 create or replace function public.check_rate_limit(
   p_key text,
   p_max_requests integer,
@@ -401,6 +440,8 @@ alter table public.human_challenges enable row level security;
 alter table public.rate_limits enable row level security;
 alter table public.admin_allowlist enable row level security;
 alter table public.admin_audit_logs enable row level security;
+alter table public.security_events enable row level security;
+alter table public.login_attempts enable row level security;
 
 -- Policies (idempotent: safe to re-run)
 drop policy if exists "Public read active packages" on public.diamond_packages;

@@ -1389,15 +1389,23 @@ export async function persistAiConversationToSupabase(
       { onConflict: 'id' }
     );
     if (error) {
+      if (isSupabaseMissingTableError(error)) {
+        return;
+      }
       console.error(
         '[Supabase] persistAiConversationToSupabase failed:',
         error.message
       );
     }
   } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes('fetch failed') || msg.includes('ENOTFOUND') || msg.includes('ECONNREFUSED')) {
+      console.warn('[Supabase] Network unreachable for ai_conversations (using local store fallback):', msg);
+      return;
+    }
     console.error(
       '[Supabase] persistAiConversationToSupabase exception:',
-      err instanceof Error ? err.message : err
+      msg
     );
   }
 }

@@ -1,4 +1,5 @@
 import type { NextFunction, Request, Response } from 'express';
+import { recordSecurityEvent } from './security.ts';
 import { getSupabaseAdmin, isSupabaseConfigured } from './supabase.ts';
 
 interface Bucket {
@@ -27,15 +28,37 @@ if (typeof cleanupTimer.unref === 'function') {
   cleanupTimer.unref();
 }
 
+export function resetRateLimiterForTests(): void {
+  buckets.clear();
+}
+
 export function createRateLimiter(options: {
   windowMs: number;
   maxRequests: number;
   keyPrefix: string;
+  keyByUser?: boolean;
+  getMaxRequests?: () => number | Promise<number>;
 }) {
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     const ip = req.ip || req.socket.remoteAddress || 'unknown';
-    const key = `${options.keyPrefix}:${ip}`;
+    const userId = (req as Request & { userRecord?: { id?: string; email?: string } })
+      .userRecord?.id;
+    const identitySegment =
+      options.keyByUser && userId ? `u:${userId}` : `ip:${ip}`;
+    const key = `${options.keyPrefix}:${identitySegment}`;
     const now = Date.now();
+
+    let effectiveMax = options.maxRequests;
+    if (options.getMaxRequests) {
+      try {
+        const dynamicVal = await options.getMaxRequests();
+        if (Number.isFinite(dynamicVal) && dynamicVal >= 1) {
+          effectiveMax = Math.round(dynamicVal);
+        }
+      } catch {
+        // fallback to default maxRequests
+      }
+    }
 
     // 1. Try Supabase shared rate limiter if configured
     if (isSupabaseConfigured()) {
@@ -45,7 +68,7 @@ export function createRateLimiter(options: {
           const windowSec = Math.ceil(options.windowMs / 1000);
           const { data, error } = await admin.rpc('check_rate_limit', {
             p_key: key,
-            p_max_requests: options.maxRequests,
+            p_max_requests: effectiveMax,
             p_window_seconds: windowSec,
           });
           if (!error && data && typeof data === 'object') {
@@ -59,11 +82,22 @@ export function createRateLimiter(options: {
 
             if (!allowed) {
               res.setHeader('Retry-After', String(Math.max(1, resetInSec)));
+              res.setHeader('X-RateLimit-Limit', String(effectiveMax));
+              res.setHeader('X-RateLimit-Remaining', '0');
+              void recordSecurityEvent({
+                category: 'rate_limit',
+                severity: 'medium',
+                message: `Rate limit exceeded on ${options.keyPrefix} (${req.method} ${req.originalUrl})`,
+                ip,
+                method: req.method,
+                path: req.originalUrl,
+              });
               res.status(429).json({
                 error: 'تم تجاوز الحد المسموح من الطلبات. يرجى الانتظار قليلاً ثم المحاولة مرة أخرى.',
               });
               return;
             }
+            res.setHeader('X-RateLimit-Limit', String(effectiveMax));
             res.setHeader('X-RateLimit-Remaining', String(remaining));
             next();
             return;
@@ -82,13 +116,25 @@ export function createRateLimiter(options: {
     const current = buckets.get(key);
     if (!current || current.resetAt <= now) {
       buckets.set(key, { count: 1, resetAt: now + options.windowMs });
+      res.setHeader('X-RateLimit-Limit', String(effectiveMax));
+      res.setHeader('X-RateLimit-Remaining', String(Math.max(0, effectiveMax - 1)));
       next();
       return;
     }
 
-    if (current.count >= options.maxRequests) {
-      const retryAfterSec = Math.ceil((current.resetAt - now) / 1000);
+    if (current.count >= effectiveMax) {
+      const retryAfterSec = Math.max(1, Math.ceil((current.resetAt - now) / 1000));
       res.setHeader('Retry-After', String(retryAfterSec));
+      res.setHeader('X-RateLimit-Limit', String(effectiveMax));
+      res.setHeader('X-RateLimit-Remaining', '0');
+      void recordSecurityEvent({
+        category: 'rate_limit',
+        severity: 'medium',
+        message: `Rate limit exceeded on ${options.keyPrefix} (${req.method} ${req.originalUrl})`,
+        ip,
+        method: req.method,
+        path: req.originalUrl,
+      });
       res.status(429).json({
         error: `طلبات كثيرة جداً. يرجى الانتظار ${retryAfterSec} ثانية قبل المحاولة مجدداً.`,
       });
@@ -96,6 +142,8 @@ export function createRateLimiter(options: {
     }
 
     current.count += 1;
+    res.setHeader('X-RateLimit-Limit', String(effectiveMax));
+    res.setHeader('X-RateLimit-Remaining', String(Math.max(0, effectiveMax - current.count)));
     next();
   };
 }

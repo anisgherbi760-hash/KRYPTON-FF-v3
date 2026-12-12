@@ -38,10 +38,12 @@ import {
   clearSessionCookie,
   consumeLoginPrecheckToken,
   createLoginPrecheckToken,
+  extractUserToken,
   findAllowlistByEmail,
   getTrustedOrigins,
   hashPassword,
   isProductionRuntime,
+  isSessionSecretConfigured,
   optionalAuth,
   parseCookieHeader,
   requireAdmin,
@@ -50,9 +52,12 @@ import {
   requireSuperAdmin,
   setSessionCookie,
   signAuthToken,
+  signOAuthStateToken,
   USER_SESSION_COOKIE,
   verifyAuthToken,
+  verifyOAuthStateToken,
   verifyPassword,
+  verifySameOriginForCookieMutation,
 } from './server/auth.ts';
 import {
   getFirebaseProjectId,
@@ -75,6 +80,19 @@ import {
   sendEmailWithResend,
 } from './server/mailer.ts';
 import { createRateLimiter } from './server/rateLimit.ts';
+import {
+  acknowledgeSecurityAlertById,
+  assertSafeExternalHttpsUrl,
+  checkLoginBruteForceGuard,
+  containsDangerousActiveContent,
+  getSecurityCenterOverview,
+  normalizeIp,
+  recordLoginAttempt,
+  recordSecurityEvent,
+  revokeTokenJti,
+  runSecuritySelfScan,
+  validateImageMagicBytes,
+} from './server/security.ts';
 import {
   ALL_ADMIN_PERMISSIONS,
   DEFAULT_PACKAGES,
@@ -156,11 +174,29 @@ import type {
 const PORT = Number(process.env.PORT) || 3000;
 const OAUTH_STATE_COOKIE = 'krypton_oauth_state';
 
-const authLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 20, keyPrefix: 'auth' });
-const orderLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 15, keyPrefix: 'order' });
-const aiLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 25, keyPrefix: 'ai' });
-const checkerLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 30, keyPrefix: 'checker' });
+const authLimiter = createRateLimiter({
+  windowMs: 60_000,
+  maxRequests: 20,
+  keyPrefix: 'auth',
+  getMaxRequests: async () => (await getSecuritySettings()).maxLoginAttemptsPerMinute,
+});
+const registerLimiter = createRateLimiter({
+  windowMs: 60_000,
+  maxRequests: 10,
+  keyPrefix: 'register',
+  getMaxRequests: async () => (await getSecuritySettings()).registerRateLimitPerMinute ?? 10,
+});
+const orderLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 15, keyPrefix: 'order', keyByUser: true });
+const aiLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 25, keyPrefix: 'ai', keyByUser: true });
+const checkerLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 30, keyPrefix: 'checker', keyByUser: true });
 const trackLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 30, keyPrefix: 'track' });
+const apiGeneralLimiter = createRateLimiter({
+  windowMs: 60_000,
+  maxRequests: 120,
+  keyPrefix: 'api_general',
+  keyByUser: true,
+  getMaxRequests: async () => (await getSecuritySettings()).apiRateLimitPerMinute ?? 120,
+});
 
 // ==================================================
 // ZOD REQUEST VALIDATION SCHEMAS
@@ -202,6 +238,17 @@ function rejectClientRoleOverride(req: Request, res: Response): boolean {
     'isAdmin' in body ||
     'permissions' in body
   ) {
+    void recordSecurityEvent({
+      category: 'privilege_escalation',
+      severity: 'high',
+      message: `Blocked browser privilege escalation payload on ${req.method} ${req.originalUrl}`,
+      ip: getClientIp(req),
+      method: req.method,
+      path: req.originalUrl,
+      actorEmail: req.userRecord?.email ?? null,
+      userId: req.userRecord?.id ?? null,
+      details: { keys: Object.keys(body).filter((k) => ['role', 'adminRole', 'adminPermissions', 'isAdmin', 'permissions'].includes(k)) },
+    });
     res.status(403).json({
       error: 'لا يُسمح بتحديد أو تعديل صلاحيات الحساب من المتصفح.',
     });
@@ -430,27 +477,6 @@ function renderOAuthPopupResultHtml(params: {
 </html>`;
 }
 
-function validateMagicBytes(buffer: Buffer, mimeType: string): boolean {
-  if (mimeType === 'image/png') {
-    return (
-      buffer.length >= 8 &&
-      buffer[0] === 137 && buffer[1] === 80 && buffer[2] === 78 && buffer[3] === 71 &&
-      buffer[4] === 13 && buffer[5] === 10 && buffer[6] === 26 && buffer[7] === 10
-    );
-  }
-  if (mimeType === 'image/jpeg') {
-    return buffer.length >= 3 && buffer[0] === 255 && buffer[1] === 216 && buffer[2] === 255;
-  }
-  if (mimeType === 'image/webp') {
-    return (
-      buffer.length >= 12 &&
-      buffer[0] === 82 && buffer[1] === 73 && buffer[2] === 70 && buffer[3] === 70 &&
-      buffer[8] === 87 && buffer[9] === 69 && buffer[10] === 66 && buffer[11] === 80
-    );
-  }
-  return false;
-}
-
 function parseAndValidateProofImage(
   orderCode: string,
   dataUrl: string
@@ -461,7 +487,7 @@ function parseAndValidateProofImage(
   const ext = mimeType === 'image/png' ? 'png' : mimeType === 'image/webp' ? 'webp' : 'jpg';
   const buffer = Buffer.from(match[2], 'base64');
   if (buffer.byteLength > 2 * 1024 * 1024) return null;
-  if (!validateMagicBytes(buffer, mimeType)) return null;
+  if (!validateImageMagicBytes(buffer, mimeType) || containsDangerousActiveContent(buffer)) return null;
   const safeName = `${orderCode}-${crypto.randomBytes(6).toString('hex')}.${ext}`;
   return { fileName: safeName, buffer, mimeType };
 }
@@ -588,13 +614,71 @@ function patchAsyncRoutes(app: express.Express): void {
 
 export async function createApp(options: { enableFrontend?: boolean } = {}) {
   const app = express();
+  app.disable('x-powered-by');
   app.set('trust proxy', 1);
   patchAsyncRoutes(app);
 
-  app.use((_req, res, next) => {
+  // Production HTTPS redirect behind reverse proxy (Vercel / Netlify)
+  app.use((req, res, next) => {
+    const forwardedProto = String(req.headers['x-forwarded-proto'] || '')
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    const host = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    const isLocalHost =
+      !host ||
+      host.startsWith('localhost') ||
+      host.startsWith('127.0.0.1') ||
+      host.startsWith('[::1]');
+    if (
+      (process.env.FORCE_HTTPS === 'true' || isProductionRuntime()) &&
+      !isLocalHost &&
+      forwardedProto === 'http' &&
+      (req.method === 'GET' || req.method === 'HEAD')
+    ) {
+      res.redirect(308, `https://${host}${req.originalUrl}`);
+      return;
+    }
+    next();
+  });
+
+  // Security Headers & CSP
+  app.use((req, res, next) => {
+    const forwardedProto = String(req.headers['x-forwarded-proto'] || '')
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    const isHttps = req.secure || forwardedProto === 'https';
+
+    if (isHttps || isProductionRuntime()) {
+      res.setHeader(
+        'Strict-Transport-Security',
+        'max-age=31536000; includeSubDomains; preload'
+      );
+    }
+    res.setHeader(
+      'Content-Security-Policy',
+      [
+        "default-src 'self'",
+        "base-uri 'self'",
+        "object-src 'none'",
+        "frame-ancestors 'self' https://aistudio.google.com https://*.google.com",
+        "img-src 'self' data: blob: https:",
+        "font-src 'self' data: https://fonts.gstatic.com",
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+        "script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com https://apis.google.com https://*.gstatic.com",
+        "frame-src 'self' https://challenges.cloudflare.com https://*.firebaseapp.com https://accounts.google.com",
+        "connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.supabase.co https://challenges.cloudflare.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com",
+      ].join('; ')
+    );
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
     next();
   });
 
@@ -637,10 +721,18 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   // IP Blocklist Enforcement for API routes
   app.use('/api', async (req, res, next) => {
     try {
-      const ip = getClientIp(req);
-      if (ip) {
+      const ip = normalizeIp(getClientIp(req));
+      if (ip && ip !== 'unknown') {
         const sec = await getSecuritySettings();
         if (Array.isArray(sec.blockedIps) && sec.blockedIps.includes(ip)) {
+          void recordSecurityEvent({
+            category: 'ip_blocked',
+            severity: 'medium',
+            message: `Blocked request from banned IP on ${req.method} ${req.originalUrl}`,
+            ip,
+            method: req.method,
+            path: req.originalUrl,
+          });
           res.status(403).json({
             error: 'تم حظر الوصول من عنوان الشبكة هذا من قبل الإدارة.',
           });
@@ -660,6 +752,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, service: 'krypton-ff', timestamp: new Date().toISOString() });
   });
+
+  app.use('/api', apiGeneralLimiter);
 
   app.get('/api/config/public', async (_req, res) => {
     const [ffConfigured, verif, sys] = await Promise.all([
@@ -707,13 +801,17 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   app.get('/api/packages', async (_req, res) => {
     try {
       const result = await resolveActivePackagesList();
-      res.json(result);
+      res.json({
+        packages: result.packages,
+        source: result.source,
+        fallbackUsed: result.fallbackUsed,
+      });
     } catch (err) {
+      console.error('[GET /api/packages] fallback triggered:', err instanceof Error ? err.message : err);
       res.json({
         packages: DEFAULT_PACKAGES.filter((p) => p.active),
         source: 'fallback',
         fallbackUsed: true,
-        dbError: err instanceof Error ? err.message : 'Package query fallback.',
       });
     }
   });
@@ -724,6 +822,13 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
   app.post('/api/freefire/check-account', checkerLimiter, optionalAuth, async (req, res) => {
     const sys = await getSystemSettings();
+    if (sys.maintenanceMode && !req.adminAccess) {
+      res.status(503).json({
+        error: sys.maintenanceMessage || 'المنصة في وضع الصيانة المجدولة حالياً.',
+        maintenanceMode: true,
+      });
+      return;
+    }
     if (!sys.checkerEnabled) {
       res.status(503).json({
         error: 'خدمة فحص حسابات Free Fire متوقفة مؤقتاً من قبل الإدارة.',
@@ -828,6 +933,13 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
   app.post('/api/orders', orderLimiter, optionalAuth, async (req, res) => {
     const sys = await getSystemSettings();
+    if (sys.maintenanceMode && !req.adminAccess) {
+      res.status(503).json({
+        error: sys.maintenanceMessage || 'المنصة في وضع الصيانة المجدولة حالياً.',
+        maintenanceMode: true,
+      });
+      return;
+    }
     if (!sys.topupEnabled) {
       res.status(503).json({ error: 'خدمة طلبات الشحن متوقفة مؤقتاً للصيانة.' });
       return;
@@ -1013,10 +1125,14 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
   app.get('/api/proofs/:fileName', requirePermission('orders'), async (req, res) => {
     const fileName = String(req.params.fileName || '').trim();
-    if (!/^[a-zA-Z0-9._-]+$/.test(fileName)) {
+    if (!/^[a-zA-Z0-9._-]+$/.test(fileName) || fileName.includes('..')) {
       res.status(400).json({ error: 'Invalid proof filename.' });
       return;
     }
+
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Disposition', 'inline');
+    res.setHeader('Cache-Control', 'private, no-store');
 
     if (isSupabaseConfigured()) {
       const downloaded = await downloadProofFromSupabaseStorage(fileName);
@@ -1060,7 +1176,14 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       '.webp': 'image/webp',
       '.gif': 'image/gif',
     };
-    res.setHeader('Content-Type', mimeMap[ext] || 'image/png');
+    const contentType = mimeMap[ext];
+    if (!contentType) {
+      res.status(400).json({ error: 'Unsupported avatar file type.' });
+      return;
+    }
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Disposition', 'inline');
+    res.setHeader('Content-Type', contentType);
     res.setHeader('Cache-Control', 'public, max-age=86400');
     res.sendFile(targetPath);
   });
@@ -1082,7 +1205,15 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     const { action, email, acceptTerms, turnstileToken, challengeProof, lang } = parsed.data;
 
     if (action === 'register') {
+      await new Promise<void>((resolve, reject) => {
+        void registerLimiter(req, res, (err) => (err ? reject(err) : resolve()));
+      });
+      if (res.headersSent) return;
       const sys = await getSystemSettings();
+      if (sys.maintenanceMode) {
+        res.status(503).json({ error: sys.maintenanceMessage || 'التسجيل متوقف مؤقتاً للصيانة.' });
+        return;
+      }
       if (!sys.registrationEnabled) {
         res.status(403).json({ error: 'التسجيل مغلق مؤقتاً من قبل الإدارة.' });
         return;
@@ -1366,6 +1497,16 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
       setSessionCookie(req, res, USER_SESSION_COOKIE, token, maxAgeSec);
 
+      await recordLoginAttempt({
+        email: userRecord.email,
+        ip: getClientIp(req),
+        success: true,
+        method: 'firebase',
+        userAgent: String(req.headers['user-agent'] || ''),
+        userId: userRecord.id,
+        settings: sec,
+      }).catch(() => {});
+
       if (publicUser.role === 'admin') {
         await recordAuditLog({
           actorUserId: userRecord.id,
@@ -1425,6 +1566,19 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     }
 
     const emailNorm = parsed.data.email.trim().toLowerCase();
+    const clientIp = getClientIp(req);
+    const sec = await getSecuritySettings();
+    const bruteCheck = checkLoginBruteForceGuard({
+      ip: clientIp,
+      email: emailNorm,
+      settings: sec,
+    });
+    if (!bruteCheck.allowed) {
+      res.setHeader('Retry-After', String(bruteCheck.retryAfterSec));
+      res.status(429).json({ error: bruteCheck.error });
+      return;
+    }
+
     const verif = await getVerificationSettings();
     if (verif.enabled && verif.requireOnLogin) {
       const hasValidPrecheck = consumeLoginPrecheckToken(
@@ -1436,7 +1590,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
           req,
           turnstileToken: parsed.data.turnstileToken,
           challengeProof: parsed.data.challengeProof,
-          remoteIp: getClientIp(req),
+          remoteIp: clientIp,
           expectedAction: 'login',
           lang: parsed.data.lang,
         });
@@ -1464,11 +1618,29 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     }
 
     if (!userRecord || !verifyPassword(parsed.data.password, userRecord.passwordHash)) {
+      await recordLoginAttempt({
+        email: emailNorm,
+        ip: clientIp,
+        success: false,
+        method: 'password',
+        reason: userRecord ? 'wrong_password' : 'account_not_found',
+        userAgent: String(req.headers['user-agent'] || ''),
+        settings: sec,
+      }).catch(() => {});
       res.status(401).json({ error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.' });
       return;
     }
 
     if (userRecord.status === 'suspended') {
+      await recordLoginAttempt({
+        email: emailNorm,
+        ip: clientIp,
+        success: false,
+        method: 'password',
+        reason: 'account_suspended',
+        userAgent: String(req.headers['user-agent'] || ''),
+        settings: sec,
+      }).catch(() => {});
       res.status(403).json({ error: 'تم تعليق هذا الحساب مؤقتاً من قبل الإدارة.' });
       return;
     }
@@ -1503,7 +1675,6 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     }
 
     const publicUser = await buildPublicUserWithAccess(userRecord);
-    const sec = await getSecuritySettings();
     const maxAgeSec = parsed.data.rememberMe
       ? (sec.rememberMeDays || 30) * 86_400
       : (sec.sessionDefaultHours || 24) * 3600;
@@ -1520,6 +1691,16 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
     setSessionCookie(req, res, USER_SESSION_COOKIE, token, maxAgeSec);
 
+    await recordLoginAttempt({
+      email: userRecord.email,
+      ip: clientIp,
+      success: true,
+      method: 'password',
+      userAgent: String(req.headers['user-agent'] || ''),
+      userId: userRecord.id,
+      settings: sec,
+    }).catch(() => {});
+
     if (publicUser.role === 'admin') {
       await recordAuditLog({
         actorUserId: userRecord.id,
@@ -1527,7 +1708,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         actorRole: publicUser.adminRole || 'admin',
         action: 'ADMIN_LOGIN',
         targetType: 'session',
-        ipAddress: getClientIp(req),
+        ipAddress: clientIp,
       }).catch(() => {});
     }
 
@@ -1692,7 +1873,56 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   });
 
   app.post('/api/auth/logout', (req, res) => {
+    const usesBearer = Boolean(req.headers.authorization?.startsWith('Bearer '));
+    const hasCookie = Boolean(parseCookieHeader(req.headers.cookie, USER_SESSION_COOKIE));
+    if (hasCookie && !usesBearer && !verifySameOriginForCookieMutation(req)) {
+      void recordSecurityEvent({
+        category: 'csrf_failure',
+        severity: 'medium',
+        message: 'Blocked cross-origin logout CSRF attempt',
+        ip: getClientIp(req),
+        method: req.method,
+        path: req.originalUrl,
+      });
+      res.status(403).json({ error: 'فشل التحقق من مصدر الطلب (CSRF).' });
+      return;
+    }
+    const token = extractUserToken(req);
+    if (token) {
+      const verified = verifyAuthToken(token);
+      if (verified?.jti) {
+        revokeTokenJti(verified.jti, verified.exp);
+      }
+    }
     clearSessionCookie(req, res, USER_SESSION_COOKIE);
+    res.json({ ok: true });
+  });
+
+  app.post('/api/auth/logout-all', requireAuth, async (req, res) => {
+    if (!req.userRecord) {
+      res.status(401).json({ error: 'غير مصرح.' });
+      return;
+    }
+    req.userRecord.tokenVersion = (req.userRecord.tokenVersion ?? 1) + 1;
+    if (req.auth?.jti) {
+      revokeTokenJti(req.auth.jti, req.auth.exp);
+    }
+    if (isSupabaseConfigured()) {
+      await updateUserInSupabase(req.userRecord.id, {
+        tokenVersion: req.userRecord.tokenVersion,
+      });
+    } else {
+      saveDb();
+    }
+    clearSessionCookie(req, res, USER_SESSION_COOKIE);
+    await recordSecurityEvent({
+      category: 'session_revoked',
+      severity: 'low',
+      message: `User ${req.userRecord.email} revoked all active sessions`,
+      ip: getClientIp(req),
+      actorEmail: req.userRecord.email,
+      userId: req.userRecord.id,
+    });
     res.json({ ok: true });
   });
 
@@ -1714,9 +1944,44 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     res.json({ user });
   });
 
+  const UpdateProfileSchema = z.object({
+    fullName: z.string().trim().min(1).max(60).optional(),
+    favoriteUid: z
+      .string()
+      .trim()
+      .refine((v) => v === '' || /^\d{6,12}$/.test(v), {
+        message: 'معرّف اللاعب (UID) غير صالح.',
+      })
+      .optional(),
+    preferredLanguage: z.enum(['ar', 'en', 'fr']).optional(),
+    preferredTheme: z.enum(['dark', 'light']).optional(),
+    avatarUrl: z
+      .string()
+      .trim()
+      .max(512)
+      .refine(
+        (v) =>
+          v === '' ||
+          v.startsWith('/api/avatars/') ||
+          v.startsWith('/assets/') ||
+          v.startsWith('https://'),
+        { message: 'رابط الصورة غير آمن أو غير مدعوم.' }
+      )
+      .optional(),
+  });
+
   app.put('/api/user/profile', requireAuth, async (req, res) => {
+    if (rejectClientRoleOverride(req, res)) return;
     if (!req.userRecord) {
       res.status(401).json({ error: 'غير مصرح.' });
+      return;
+    }
+
+    const parsed = UpdateProfileSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message || 'بيانات الملف الشخصي غير صالحة.',
+      });
       return;
     }
 
@@ -1726,46 +1991,31 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       preferredLanguage,
       preferredTheme,
       avatarUrl,
-    } = req.body || {};
+    } = parsed.data;
 
-    if (typeof fullName === 'string') {
-      const cleanName = fullName.trim().slice(0, 60);
-      if (cleanName.length > 0) {
-        req.userRecord.fullName = cleanName;
-        req.userRecord.username = cleanName;
-      }
+    if (typeof fullName === 'string' && fullName.length > 0) {
+      req.userRecord.fullName = fullName;
+      req.userRecord.username = fullName;
     }
 
     if (favoriteUid !== undefined) {
-      const cleanUid = String(favoriteUid || '').trim();
-      if (cleanUid === '' || /^\d{6,12}$/.test(cleanUid)) {
-        req.userRecord.favoriteUid = cleanUid || undefined;
-      }
+      req.userRecord.favoriteUid = favoriteUid || undefined;
     }
 
-    if (preferredLanguage && ['ar', 'en', 'fr'].includes(preferredLanguage)) {
-      req.userRecord.preferredLanguage = preferredLanguage as 'ar' | 'en' | 'fr';
+    if (preferredLanguage) {
+      req.userRecord.preferredLanguage = preferredLanguage;
     }
 
-    if (preferredTheme && ['dark', 'light'].includes(preferredTheme)) {
-      req.userRecord.preferredTheme = preferredTheme as 'dark' | 'light';
+    if (preferredTheme) {
+      req.userRecord.preferredTheme = preferredTheme;
     }
 
     if (typeof avatarUrl === 'string') {
-      const cleanAvatar = avatarUrl.trim();
-      if (
-        cleanAvatar.startsWith('/api/avatars/') ||
-        cleanAvatar.startsWith('/assets/') ||
-        cleanAvatar.startsWith('https://') ||
-        cleanAvatar.startsWith('http://') ||
-        cleanAvatar === ''
-      ) {
-        const nextAvatar = cleanAvatar || null;
-        if (req.userRecord.avatarUrl && req.userRecord.avatarUrl !== nextAvatar) {
-          req.userRecord.previousAvatarUrl = req.userRecord.avatarUrl;
-        }
-        req.userRecord.avatarUrl = nextAvatar;
+      const nextAvatar = avatarUrl || null;
+      if (req.userRecord.avatarUrl && req.userRecord.avatarUrl !== nextAvatar) {
+        req.userRecord.previousAvatarUrl = req.userRecord.avatarUrl;
       }
+      req.userRecord.avatarUrl = nextAvatar;
     }
 
     saveDb();
@@ -1802,9 +2052,17 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     }
 
     const match = dataUrl.match(
-      /^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,(.+)$/
+      /^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,([A-Za-z0-9+/=]+)$/
     );
     if (!match) {
+      void recordSecurityEvent({
+        category: 'blocked_upload',
+        severity: 'medium',
+        message: `Blocked invalid avatar format from ${req.userRecord.email}`,
+        ip: getClientIp(req),
+        actorEmail: req.userRecord.email,
+        userId: req.userRecord.id,
+      });
       res.status(400).json({
         error: 'صيغة الصورة غير مدعومة. الصيغ المسموحة: PNG, JPG, WEBP, GIF.',
       });
@@ -1824,8 +2082,22 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       return;
     }
 
-    if (buffer.byteLength < 50) {
-      res.status(400).json({ error: 'ملف الصورة تالف أو غير صالح.' });
+    if (
+      buffer.byteLength < 12 ||
+      !validateImageMagicBytes(buffer, mime) ||
+      containsDangerousActiveContent(buffer)
+    ) {
+      void recordSecurityEvent({
+        category: 'blocked_upload',
+        severity: 'high',
+        message: `Blocked forged or dangerous avatar payload (${mime}) from ${req.userRecord.email}`,
+        ip: getClientIp(req),
+        actorEmail: req.userRecord.email,
+        userId: req.userRecord.id,
+      });
+      res.status(400).json({
+        error: 'ملف الصورة غير صالح أو محتواه لا يطابق صيغة صورة حقيقية.',
+      });
       return;
     }
 
@@ -1837,10 +2109,14 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       'image/gif': 'gif',
     };
     const ext = extMap[mime] || 'png';
-    const fileName = `avatar_${req.userRecord.id}_${Date.now()}.${ext}`;
+    const fileName = `avatar_${crypto.randomBytes(8).toString('hex')}_${Date.now()}.${ext}`;
 
     const avatarsDir = path.resolve(getAvatarsDir());
     const targetPath = path.resolve(avatarsDir, fileName);
+    if (!targetPath.startsWith(avatarsDir + path.sep)) {
+      res.status(400).json({ error: 'Invalid upload destination.' });
+      return;
+    }
     fs.writeFileSync(targetPath, buffer);
 
     const avatarUrl = `/api/avatars/${fileName}`;
@@ -1870,10 +2146,9 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       return;
     }
 
-    const style = (String(req.body?.style || '3d_cartoon').toLowerCase()) as
-      | '3d_cartoon'
-      | 'anime'
-      | 'gaming';
+    const rawStyle = String(req.body?.style || '3d_cartoon').toLowerCase();
+    const style: '3d_cartoon' | 'anime' | 'gaming' =
+      rawStyle === 'anime' || rawStyle === 'gaming' ? rawStyle : '3d_cartoon';
     const inputDataUrl =
       typeof req.body?.dataUrl === 'string' ? req.body.dataUrl.trim() : '';
 
@@ -1882,18 +2157,27 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
     if (inputDataUrl && inputDataUrl.startsWith('data:image/')) {
       const match = inputDataUrl.match(
-        /^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,(.+)$/
+        /^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,([A-Za-z0-9+/=]+)$/
       );
       if (match) {
-        sourceMime = match[1].toLowerCase();
-        sourceBuffer = Buffer.from(match[2], 'base64');
+        const candidateMime = match[1].toLowerCase();
+        const candidateBuf = Buffer.from(match[2], 'base64');
+        if (
+          candidateBuf.byteLength <= 3 * 1024 * 1024 &&
+          validateImageMagicBytes(candidateBuf, candidateMime) &&
+          !containsDangerousActiveContent(candidateBuf)
+        ) {
+          sourceMime = candidateMime;
+          sourceBuffer = candidateBuf;
+        }
       }
     } else if (req.userRecord.avatarUrl) {
       const currentUrl = req.userRecord.avatarUrl;
       if (currentUrl.startsWith('/api/avatars/')) {
         const fileName = path.basename(currentUrl);
-        const filePath = path.resolve(getAvatarsDir(), fileName);
-        if (fs.existsSync(filePath)) {
+        const avatarsDir = path.resolve(getAvatarsDir());
+        const filePath = path.resolve(avatarsDir, fileName);
+        if (filePath.startsWith(avatarsDir + path.sep) && fs.existsSync(filePath)) {
           sourceBuffer = fs.readFileSync(filePath);
           const ext = path.extname(fileName).toLowerCase();
           sourceMime =
@@ -1913,7 +2197,6 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
     let finalAvatarUrl: string | null = null;
 
-    // Try Gemini stylizer if image buffer is available
     if (sourceBuffer) {
       const aiResult = await aiStylizeAvatar({
         imageBuffer: sourceBuffer,
@@ -1923,19 +2206,25 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
       if (aiResult.ok && aiResult.dataUrl) {
         const match = aiResult.dataUrl.match(
-          /^data:(image\/(?:png|jpeg|jpg|webp));base64,(.+)$/
+          /^data:(image\/(?:png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=]+)$/
         );
         if (match) {
-          const outExt = match[1].includes('png') ? 'png' : 'jpg';
-          const fileName = `avatar_stylized_${req.userRecord.id}_${Date.now()}.${outExt}`;
-          const targetPath = path.resolve(getAvatarsDir(), fileName);
-          fs.writeFileSync(targetPath, Buffer.from(match[2], 'base64'));
-          finalAvatarUrl = `/api/avatars/${fileName}`;
+          const outMime = match[1].toLowerCase();
+          const outBuf = Buffer.from(match[2], 'base64');
+          if (validateImageMagicBytes(outBuf, outMime) && !containsDangerousActiveContent(outBuf)) {
+            const outExt = outMime.includes('png') ? 'png' : 'jpg';
+            const fileName = `avatar_stylized_${crypto.randomBytes(8).toString('hex')}_${Date.now()}.${outExt}`;
+            const avatarsDir = path.resolve(getAvatarsDir());
+            const targetPath = path.resolve(avatarsDir, fileName);
+            if (targetPath.startsWith(avatarsDir + path.sep)) {
+              fs.writeFileSync(targetPath, outBuf);
+              finalAvatarUrl = `/api/avatars/${fileName}`;
+            }
+          }
         }
       }
     }
 
-    // If Gemini was not available or did not produce an image, use high-detail curated archetype
     if (!finalAvatarUrl) {
       if (style === 'anime') {
         finalAvatarUrl = '/assets/cartoon/anime_cyber_avatar.jpg';
@@ -1999,10 +2288,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   app.get('/api/auth/oauth/:provider/url', (req, res) => {
     const provider = String(req.params.provider || '').toLowerCase();
     const state = crypto.randomBytes(20).toString('hex');
-    const signedState = signAuthToken(
-      { sub: state, role: 'user', email: `${provider}@oauth.state` },
-      600
-    );
+    const signedState = signOAuthStateToken(provider, state, 600);
     setSessionCookie(req, res, OAUTH_STATE_COOKIE, signedState, 600);
     const redirectUri = `${getAppBaseUrl(req)}/api/auth/oauth/${provider}/callback`;
 
@@ -2049,8 +2335,10 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     const stateCookie = parseCookieHeader(req.headers.cookie, OAUTH_STATE_COOKIE);
     clearSessionCookie(req, res, OAUTH_STATE_COOKIE);
 
-    const verifiedState = stateCookie ? verifyAuthToken(stateCookie) : null;
-    if (!code || !state || !verifiedState || verifiedState.sub !== state) {
+    const stateValid = Boolean(
+      code && state && stateCookie && verifyOAuthStateToken(stateCookie, provider, state)
+    );
+    if (!stateValid) {
       res
         .status(400)
         .setHeader('Content-Type', 'text/html; charset=utf-8')
@@ -2236,6 +2524,15 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       return;
     }
 
+    const sys = await getSystemSettings();
+    if (sys.maintenanceMode && !req.adminAccess) {
+      res.status(503).json({
+        error: sys.maintenanceMessage || 'المنصة في وضع الصيانة المجدولة حالياً.',
+        maintenanceMode: true,
+      });
+      return;
+    }
+
     const parsed = CreateComplaintSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({
@@ -2327,7 +2624,21 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       ? await findComplaintByIdInSupabase(complaintId)
       : db.complaints.find((c) => c.id === complaintId) ?? null;
 
-    if (!complaint || complaint.userId !== req.userRecord.id) {
+    if (!complaint) {
+      res.status(404).json({ error: 'الشكوى غير موجودة.' });
+      return;
+    }
+    if (complaint.userId !== req.userRecord.id) {
+      await recordSecurityEvent({
+        category: 'idor_attempt',
+        severity: 'high',
+        message: `Blocked unauthorized complaint reply access attempt (complaintId=${complaintId})`,
+        ip: getClientIp(req),
+        method: req.method,
+        path: req.originalUrl,
+        actorEmail: req.userRecord.email,
+        userId: req.userRecord.id,
+      });
       res.status(404).json({ error: 'الشكوى غير موجودة.' });
       return;
     }
@@ -2398,6 +2709,15 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   // --------------------------------------------------
 
   app.post('/api/ai/chat', aiLimiter, optionalAuth, async (req, res) => {
+    const sys = await getSystemSettings();
+    if (sys.maintenanceMode && !req.adminAccess) {
+      res.status(503).json({
+        error: sys.maintenanceMessage || 'المنصة في وضع الصيانة المجدولة حالياً.',
+        maintenanceMode: true,
+      });
+      return;
+    }
+
     const aiSettings = isSupabaseConfigured()
       ? await getAiSettingsFromSupabase()
       : getDb().aiSettings;
@@ -2683,8 +3003,16 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   });
 
   app.patch('/api/admin/users/:id/status', requirePermission('users'), async (req, res) => {
-    const userId = String(req.params.id || '');
-    const nextStatus = req.body?.status === 'suspended' ? 'suspended' : 'active';
+    const userId = String(req.params.id || '').trim();
+    const statusSchema = z.object({
+      status: z.enum(['active', 'suspended']),
+    });
+    const parsedStatus = statusSchema.safeParse(req.body);
+    if (!userId || !parsedStatus.success) {
+      res.status(400).json({ error: 'حالة الحساب المطلوبة غير صالحة.' });
+      return;
+    }
+    const nextStatus = parsedStatus.data.status;
     const db = getDb();
     let user: StoredUserRecord | null = null;
     if (isSupabaseConfigured()) {
@@ -3055,12 +3383,17 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
   // Admin: Orders
   app.patch('/api/admin/orders/:id', requirePermission('orders'), async (req, res) => {
-    const orderId = String(req.params.id || '');
-    const status = req.body?.status;
-    if (!['awaiting_verification', 'completed', 'rejected'].includes(status)) {
-      res.status(400).json({ error: 'حالة الطلب غير صالحة.' });
+    const orderId = String(req.params.id || '').trim();
+    const orderUpdateSchema = z.object({
+      status: z.enum(['awaiting_verification', 'completed', 'rejected']),
+      adminNote: z.string().trim().max(500).optional(),
+    });
+    const parsedOrder = orderUpdateSchema.safeParse(req.body);
+    if (!orderId || !parsedOrder.success) {
+      res.status(400).json({ error: 'حالة الطلب أو الملاحظة الإدارية غير صالحة.' });
       return;
     }
+    const status = parsedOrder.data.status;
 
     const db = getDb();
     const order = isSupabaseConfigured()
@@ -3074,8 +3407,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
     const statusChanged = order.status !== status;
     order.status = status;
-    if (typeof req.body?.adminNote === 'string') {
-      order.adminNote = req.body.adminNote.trim() || undefined;
+    if (parsedOrder.data.adminNote !== undefined) {
+      order.adminNote = parsedOrder.data.adminNote || undefined;
     }
     if (status === 'completed' || status === 'rejected') {
       order.verifiedByAdminAt = new Date().toISOString();
@@ -3155,6 +3488,17 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       saveDb();
     }
 
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'admin',
+      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      action: 'PACKAGE_CREATED',
+      targetType: 'package',
+      targetId: newPkg.id,
+      details: { name: newPkg.name, priceDzd: newPkg.priceDzd },
+      ipAddress: getClientIp(req),
+    });
+
     res.status(201).json({ package: newPkg });
   });
 
@@ -3186,6 +3530,17 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       if (idx >= 0) db.packages[idx] = updated;
       saveDb();
     }
+
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'admin',
+      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      action: 'PACKAGE_UPDATED',
+      targetType: 'package',
+      targetId: updated.id,
+      details: { name: updated.name, priceDzd: updated.priceDzd, active: updated.active },
+      ipAddress: getClientIp(req),
+    });
 
     res.json({ package: updated });
   });
@@ -3295,11 +3650,33 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     const db = getDb();
     const current = isSupabaseConfigured() ? await getAiSettingsFromSupabase() : db.aiSettings;
 
+    let validatedBaseUrl = current.providerConfig?.baseUrl ?? 'https://api.openai.com/v1';
+    if (typeof req.body?.providerConfig?.baseUrl === 'string' && req.body.providerConfig.baseUrl.trim()) {
+      const candidateUrl = req.body.providerConfig.baseUrl.trim();
+      const urlCheck = await assertSafeExternalHttpsUrl(candidateUrl);
+      if (!urlCheck.valid) {
+        await recordSecurityEvent({
+          category: 'ssrf_attempt',
+          severity: 'high',
+          message: `Blocked unsafe AI provider URL update: ${urlCheck.error}`,
+          ip: getClientIp(req),
+          method: req.method,
+          path: req.originalUrl,
+          actorEmail: req.userRecord?.email ?? null,
+          userId: req.userRecord?.id ?? null,
+          details: { candidateUrl },
+        });
+        res.status(400).json({ error: urlCheck.error });
+        return;
+      }
+      validatedBaseUrl = urlCheck.normalizedBase;
+    }
+
     const nextProviderConfig = req.body?.providerConfig ? {
       enabled: typeof req.body.providerConfig.enabled === 'boolean' ? req.body.providerConfig.enabled : (current.providerConfig?.enabled ?? false),
-      baseUrl: typeof req.body.providerConfig.baseUrl === 'string' ? req.body.providerConfig.baseUrl.trim() : (current.providerConfig?.baseUrl ?? 'https://api.openai.com/v1'),
+      baseUrl: validatedBaseUrl,
       apiKey: typeof req.body.providerConfig.apiKey === 'string' && req.body.providerConfig.apiKey.trim() && !req.body.providerConfig.apiKey.includes('****') ? req.body.providerConfig.apiKey.trim() : (current.providerConfig?.apiKey ?? ''),
-      model: typeof req.body.providerConfig.model === 'string' && req.body.providerConfig.model.trim() ? req.body.providerConfig.model.trim() : (current.providerConfig?.model ?? 'gpt-4o-mini'),
+      model: typeof req.body.providerConfig.model === 'string' && req.body.providerConfig.model.trim() ? req.body.providerConfig.model.trim().slice(0, 100) : (current.providerConfig?.model ?? 'gpt-4o-mini'),
     } : current.providerConfig;
 
     const next = {
@@ -3311,7 +3688,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
           : current.autoReplyEnabled,
       autoReplyTemplate:
         typeof req.body?.autoReplyTemplate === 'string' && req.body.autoReplyTemplate.trim()
-          ? req.body.autoReplyTemplate.trim()
+          ? req.body.autoReplyTemplate.trim().slice(0, 1000)
           : current.autoReplyTemplate,
       rateLimitPerMinute:
         typeof req.body?.rateLimitPerMinute === 'number' && req.body.rateLimitPerMinute >= 1
@@ -3327,6 +3704,20 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       db.aiSettings = next;
       saveDb();
     }
+
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'admin',
+      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      action: 'AI_SETTINGS_UPDATED',
+      targetType: 'ai_settings',
+      details: {
+        aiEnabled: next.aiEnabled,
+        providerEnabled: Boolean(next.providerConfig?.enabled),
+        providerBaseUrl: next.providerConfig?.baseUrl,
+      },
+      ipAddress: getClientIp(req),
+    });
 
     res.json({
       aiSettings: {
@@ -3664,6 +4055,14 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   });
   app.put('/api/admin/settings/verification', requirePermission('verification'), async (req, res) => {
     const next = await saveVerificationSettings(req.body?.verification || {});
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'admin',
+      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      action: 'VERIFICATION_SETTINGS_UPDATED',
+      targetType: 'settings',
+      ipAddress: getClientIp(req),
+    });
     res.json({ verification: next });
   });
 
@@ -3672,7 +4071,235 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   });
   app.put('/api/admin/settings/security', requirePermission('security'), async (req, res) => {
     const next = await saveSecuritySettings(req.body?.security || {});
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'admin',
+      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      action: 'SECURITY_POLICY_UPDATED',
+      targetType: 'security_settings',
+      details: {
+        apiRateLimitPerMinute: next.apiRateLimitPerMinute,
+        maxLoginAttemptsPerMinute: next.maxLoginAttemptsPerMinute,
+        bruteForceMaxFailures: next.bruteForceMaxFailures,
+        blockedIpsCount: next.blockedIps.length,
+      },
+      ipAddress: getClientIp(req),
+    });
     res.json({ security: next });
+  });
+
+  // Admin: Security Center Telemetry, Scan, Alerts, Session Revocation & IP Actions
+  app.get('/api/admin/security/overview', requirePermission('security'), async (_req, res) => {
+    const [securitySettings, systemSettings] = await Promise.all([
+      getSecuritySettings(),
+      getSystemSettings(),
+    ]);
+    const overviewData = await getSecurityCenterOverview({
+      securitySettings,
+      maintenanceMode: Boolean(systemSettings.maintenanceMode),
+      sessionSecretConfigured: isSessionSecretConfigured(),
+      turnstileConfigured: isTurnstileConfigured(),
+      turnstileTestKey: hasTurnstileTestKeyConfigured(),
+      firebaseConfigured: isFirebaseAuthConfigured(),
+      supabaseConfigured: isSupabaseConfigured(),
+    });
+    res.json({ overview: overviewData, security: securitySettings });
+  });
+
+  app.post('/api/admin/security/scan', requirePermission('security'), async (req, res) => {
+    const [securitySettings, systemSettings] = await Promise.all([
+      getSecuritySettings(),
+      getSystemSettings(),
+    ]);
+    const scan = await runSecuritySelfScan({
+      sessionSecretConfigured: isSessionSecretConfigured(),
+      turnstileConfigured: isTurnstileConfigured(),
+      turnstileTestKey: hasTurnstileTestKeyConfigured(),
+      firebaseConfigured: isFirebaseAuthConfigured(),
+      supabaseConfigured: isSupabaseConfigured(),
+      securitySettings,
+      maintenanceMode: Boolean(systemSettings.maintenanceMode),
+    });
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'admin',
+      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      action: 'SECURITY_SELF_SCAN_EXECUTED',
+      targetType: 'security',
+      details: { score: scan.score, status: scan.status },
+      ipAddress: getClientIp(req),
+    });
+    res.json({ scan });
+  });
+
+  app.post('/api/admin/security/alerts/:id/acknowledge', requirePermission('security'), async (req, res) => {
+    const alertId = String(req.params.id || '').trim();
+    const ok = await acknowledgeSecurityAlertById(alertId);
+    if (!ok) {
+      res.status(404).json({ error: 'التنبيه الأمني غير موجود.' });
+      return;
+    }
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'admin',
+      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      action: 'SECURITY_ALERT_ACKNOWLEDGED',
+      targetType: 'security_alert',
+      targetId: alertId,
+      ipAddress: getClientIp(req),
+    });
+    res.json({ ok: true });
+  });
+
+  app.post('/api/admin/security/revoke-user-sessions', requirePermission('security'), async (req, res) => {
+    const schema = z.object({
+      emailOrUserId: z.string().trim().min(3).max(120),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'أدخل البريد الإلكتروني أو معرف المستخدم المراد إنهاء جلساته.' });
+      return;
+    }
+    const needle = parsed.data.emailOrUserId.toLowerCase();
+    let targetUser: StoredUserRecord | null = null;
+    if (isSupabaseConfigured()) {
+      const byEmail = needle.includes('@')
+        ? await lookupUserByEmailInSupabase(needle)
+        : await lookupUserByIdInSupabase(parsed.data.emailOrUserId);
+      if (byEmail.ok) targetUser = byEmail.user;
+    } else {
+      const db = getDb();
+      targetUser =
+        db.users.find(
+          (u) => u.email.toLowerCase() === needle || u.id === parsed.data.emailOrUserId
+        ) ?? null;
+    }
+
+    if (!targetUser) {
+      res.status(404).json({ error: 'لم يتم العثور على الحساب المطلوب.' });
+      return;
+    }
+
+    targetUser.tokenVersion = (targetUser.tokenVersion ?? 1) + 1;
+    if (isSupabaseConfigured()) {
+      await updateUserInSupabase(targetUser.id, { tokenVersion: targetUser.tokenVersion });
+    } else {
+      saveDb();
+    }
+
+    await recordSecurityEvent({
+      category: 'session_revoked',
+      severity: 'medium',
+      message: `Admin revoked all active sessions for ${targetUser.email}`,
+      ip: getClientIp(req),
+      method: req.method,
+      path: req.originalUrl,
+      actorEmail: req.userRecord?.email ?? 'admin',
+      userId: targetUser.id,
+    });
+
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'admin',
+      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      action: 'USER_SESSIONS_REVOKED',
+      targetType: 'user',
+      targetId: targetUser.id,
+      targetEmail: targetUser.email,
+      ipAddress: getClientIp(req),
+    });
+
+    res.json({ ok: true, email: targetUser.email, tokenVersion: targetUser.tokenVersion });
+  });
+
+  app.post('/api/admin/security/ip-block', requirePermission('security'), async (req, res) => {
+    const schema = z.object({
+      ip: z.string().trim().min(3).max(64),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'عنوان IP غير صالح.' });
+      return;
+    }
+    const cleanIp = normalizeIp(parsed.data.ip);
+    const currentIp = normalizeIp(getClientIp(req));
+    if (cleanIp === currentIp) {
+      res.status(400).json({ error: 'لا يمكنك حظر عنوان IP الخاص بجلستك الإدارية الحالية.' });
+      return;
+    }
+    const current = await getSecuritySettings();
+    const nextBlocked = Array.from(new Set([...current.blockedIps, cleanIp]));
+    const saved = await saveSecuritySettings({ ...current, blockedIps: nextBlocked });
+
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'admin',
+      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      action: 'SECURITY_IP_BLOCKED',
+      targetType: 'ip',
+      targetId: cleanIp,
+      ipAddress: getClientIp(req),
+    });
+    res.json({ security: saved });
+  });
+
+  app.delete('/api/admin/security/ip-block/:ip', requirePermission('security'), async (req, res) => {
+    const targetIp = normalizeIp(decodeURIComponent(String(req.params.ip || '')));
+    const current = await getSecuritySettings();
+    const saved = await saveSecuritySettings({
+      ...current,
+      blockedIps: current.blockedIps.filter((ip) => ip !== targetIp),
+    });
+
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'admin',
+      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      action: 'SECURITY_IP_UNBLOCKED',
+      targetType: 'ip',
+      targetId: targetIp,
+      ipAddress: getClientIp(req),
+    });
+    res.json({ security: saved });
+  });
+
+  app.post('/api/admin/security/maintenance', requirePermission('security'), async (req, res) => {
+    const schema = z.object({
+      enabled: z.boolean(),
+      message: z.string().trim().max(300).optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'معاملات وضع الصيانة غير صالحة.' });
+      return;
+    }
+    const current = await getSystemSettings();
+    const next = await saveSystemSettings({
+      ...current,
+      maintenanceMode: parsed.data.enabled,
+      ...(parsed.data.message ? { maintenanceMessage: parsed.data.message } : {}),
+    });
+
+    await recordSecurityEvent({
+      category: 'maintenance_toggle',
+      severity: 'medium',
+      message: `Emergency maintenance mode ${parsed.data.enabled ? 'ENABLED' : 'DISABLED'} by admin`,
+      ip: getClientIp(req),
+      method: req.method,
+      path: req.originalUrl,
+      actorEmail: req.userRecord?.email ?? 'admin',
+      userId: req.userRecord?.id ?? null,
+    });
+
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'admin',
+      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      action: parsed.data.enabled ? 'MAINTENANCE_MODE_ENABLED' : 'MAINTENANCE_MODE_DISABLED',
+      targetType: 'system_settings',
+      ipAddress: getClientIp(req),
+    });
+    res.json({ system: next });
   });
 
   app.get('/api/admin/settings/system', requirePermission('settings'), async (_req, res) => {
@@ -3680,6 +4307,15 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   });
   app.put('/api/admin/settings/system', requirePermission('settings'), async (req, res) => {
     const next = await saveSystemSettings(req.body?.system || {});
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'admin',
+      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      action: 'SYSTEM_SETTINGS_UPDATED',
+      targetType: 'system_settings',
+      details: { maintenanceMode: next.maintenanceMode },
+      ipAddress: getClientIp(req),
+    });
     res.json({ system: next });
   });
 
@@ -3898,7 +4534,9 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         ? 'تنسيق بيانات الطلب (JSON) غير صالح.'
         : status >= 500
         ? 'حدث خطأ داخلي في الخادم. يرجى المحاولة مرة أخرى.'
-        : err instanceof Error && err.message
+        : status === 413
+        ? 'حجم البيانات المرسلة يتجاوز الحد المسموح به.'
+        : err instanceof Error && err.message && !isProductionRuntime()
         ? err.message
         : 'تعذّر تنفيذ الطلب.',
     });
@@ -3907,6 +4545,16 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   // Server-side guard for direct /admin route navigation
   app.use('/admin', optionalAuth, (req, res, next) => {
     if (!req.userRecord || !req.userRecord.emailVerified || !req.adminAccess) {
+      void recordSecurityEvent({
+        category: 'unauthorized_admin',
+        severity: 'high',
+        message: `Blocked direct /admin route navigation without verified admin access`,
+        ip: getClientIp(req),
+        method: req.method,
+        path: req.originalUrl,
+        actorEmail: req.userRecord?.email ?? null,
+        userId: req.userRecord?.id ?? null,
+      });
       res.status(403).json({
         error: 'غير مصرح لك بالوصول إلى لوحة تحكم الإدارة.',
       });

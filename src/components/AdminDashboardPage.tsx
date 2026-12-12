@@ -52,6 +52,8 @@ import {
   type OrderStatus,
   type ProviderDiagnosticsResult,
   type PublicAppConfig,
+  type SecurityCenterOverview,
+  type SecuritySelfScanResult,
   type SecuritySettings,
   type SupabaseDiagnosticStatus,
   type SystemSettings,
@@ -246,6 +248,10 @@ export function AdminDashboardPage({
 
   // Security Center
   const [securitySettings, setSecuritySettings] = useState<SecuritySettings | null>(null);
+  const [securityOverview, setSecurityOverview] = useState<SecurityCenterOverview | null>(null);
+  const [loadingSecurity, setLoadingSecurity] = useState(false);
+  const [scanningSecurity, setScanningSecurity] = useState(false);
+  const [revokeTargetInput, setRevokeTargetInput] = useState('');
   const [newBlockedIp, setNewBlockedIp] = useState('');
 
   // System Settings
@@ -354,11 +360,18 @@ export function AdminDashboardPage({
           if (p.ok && p.data?.logs) setAuditLogs(p.data.logs);
         });
     } else if (activeSection === 'security' && hasPerm('security')) {
-      fetch(apiUrl('/api/admin/settings/security'), { credentials: 'include', headers: hdrs })
-        .then((r) => readJsonSafe<{ security?: SecuritySettings }>(r))
+      setLoadingSecurity(true);
+      fetch(apiUrl('/api/admin/security/overview'), { credentials: 'include', headers: hdrs })
+        .then((r) =>
+          readJsonSafe<{ overview?: SecurityCenterOverview; security?: SecuritySettings }>(r)
+        )
         .then((p) => {
-          if (p.ok && p.data?.security) setSecuritySettings(p.data.security);
-        });
+          if (p.ok && p.data) {
+            if (p.data.overview) setSecurityOverview(p.data.overview);
+            if (p.data.security) setSecuritySettings(p.data.security);
+          }
+        })
+        .finally(() => setLoadingSecurity(false));
     } else if (activeSection === 'settings' && hasPerm('settings')) {
       fetch(apiUrl('/api/admin/settings/system'), { credentials: 'include', headers: hdrs })
         .then((r) => readJsonSafe<{ system?: SystemSettings }>(r))
@@ -936,6 +949,148 @@ export function AdminDashboardPage({
           ? `${parsed.data.status}: ${parsed.data.error || 'Unreachable'}`
           : 'Not configured (Local JSON store active)'
       );
+    }
+  };
+
+  const refreshSecurityCenter = async () => {
+    setLoadingSecurity(true);
+    try {
+      const res = await fetch(apiUrl('/api/admin/security/overview'), {
+        credentials: 'include',
+        headers: getAuthHeaders(authToken),
+      });
+      const parsed = await readJsonSafe<{
+        overview?: SecurityCenterOverview;
+        security?: SecuritySettings;
+      }>(res);
+      if (parsed.ok && parsed.data) {
+        if (parsed.data.overview) setSecurityOverview(parsed.data.overview);
+        if (parsed.data.security) setSecuritySettings(parsed.data.security);
+      }
+    } finally {
+      setLoadingSecurity(false);
+    }
+  };
+
+  const handleRunSecurityScan = async () => {
+    setScanningSecurity(true);
+    setError(null);
+    try {
+      const res = await fetch(apiUrl('/api/admin/security/scan'), {
+        method: 'POST',
+        credentials: 'include',
+        headers: getAuthHeaders(authToken),
+      });
+      const parsed = await readJsonSafe<{ scan?: SecuritySelfScanResult; error?: string }>(res);
+      if (!parsed.ok || !parsed.data?.scan) {
+        setError(parsed.error || 'تعذّر تنفيذ الفحص الأمني.');
+        return;
+      }
+      await refreshSecurityCenter();
+      showNotice(`Security scan completed (Score: ${parsed.data.scan.score}/100).`);
+    } finally {
+      setScanningSecurity(false);
+    }
+  };
+
+  const handleAcknowledgeAlert = async (alertId: string) => {
+    setSavingFlag(true);
+    setError(null);
+    try {
+      const res = await fetch(
+        apiUrl(`/api/admin/security/alerts/${encodeURIComponent(alertId)}/acknowledge`),
+        {
+          method: 'POST',
+          credentials: 'include',
+          headers: getAuthHeaders(authToken),
+        }
+      );
+      const parsed = await readJsonSafe<{ error?: string }>(res);
+      if (!parsed.ok) {
+        setError(parsed.error || 'تعذّر إغلاق التنبيه.');
+        return;
+      }
+      await refreshSecurityCenter();
+      showNotice('Security alert acknowledged.');
+    } finally {
+      setSavingFlag(false);
+    }
+  };
+
+  const handleBlockOrUnblockIp = async (ip: string, block: boolean) => {
+    setSavingFlag(true);
+    setError(null);
+    try {
+      const res = block
+        ? await fetch(apiUrl('/api/admin/security/ip-block'), {
+            method: 'POST',
+            credentials: 'include',
+            headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ ip }),
+          })
+        : await fetch(apiUrl(`/api/admin/security/ip-block/${encodeURIComponent(ip)}`), {
+            method: 'DELETE',
+            credentials: 'include',
+            headers: getAuthHeaders(authToken),
+          });
+      const parsed = await readJsonSafe<{ security?: SecuritySettings; error?: string }>(res);
+      if (!parsed.ok) {
+        setError(parsed.error || 'تعذّر تحديث قائمة حظر IP.');
+        return;
+      }
+      if (parsed.data?.security) setSecuritySettings(parsed.data.security);
+      await refreshSecurityCenter();
+      showNotice(block ? `IP ${ip} blocked.` : `IP ${ip} unblocked.`);
+    } finally {
+      setSavingFlag(false);
+    }
+  };
+
+  const handleRevokeUserSessions = async () => {
+    const target = revokeTargetInput.trim();
+    if (!target) return;
+    setSavingFlag(true);
+    setError(null);
+    try {
+      const res = await fetch(apiUrl('/api/admin/security/revoke-user-sessions'), {
+        method: 'POST',
+        credentials: 'include',
+        headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ emailOrUserId: target }),
+      });
+      const parsed = await readJsonSafe<{ email?: string; error?: string }>(res);
+      if (!parsed.ok) {
+        setError(parsed.error || 'تعذّر إنهاء الجلسات.');
+        return;
+      }
+      setRevokeTargetInput('');
+      await refreshSecurityCenter();
+      showNotice(`All sessions revoked for ${parsed.data?.email || target}.`);
+    } finally {
+      setSavingFlag(false);
+    }
+  };
+
+  const handleToggleMaintenanceEmergency = async (enabled: boolean) => {
+    setSavingFlag(true);
+    setError(null);
+    try {
+      const res = await fetch(apiUrl('/api/admin/security/maintenance'), {
+        method: 'POST',
+        credentials: 'include',
+        headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ enabled }),
+      });
+      const parsed = await readJsonSafe<{ system?: SystemSettings; error?: string }>(res);
+      if (!parsed.ok) {
+        setError(parsed.error || 'تعذّر تبديل وضع الصيانة.');
+        return;
+      }
+      if (parsed.data?.system) setSystemSettings(parsed.data.system);
+      await refreshSecurityCenter();
+      showNotice(enabled ? 'Emergency Maintenance Mode ACTIVATED.' : 'Maintenance Mode deactivated.');
+    } finally {
+      setSavingFlag(false);
     }
   };
 
@@ -3750,138 +3905,584 @@ export function AdminDashboardPage({
           )}
 
           {/* 16. SECURITY CENTER */}
-          {activeSection === 'security' && securitySettings && (
-            <div className="rounded-xl border border-white/10 bg-[#0B1117] p-5 space-y-4 text-xs max-w-2xl">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-[#94A3B8] mb-1">
-                    Default Session (Hours)
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={168}
-                    value={securitySettings.sessionDefaultHours}
-                    onChange={(e) =>
-                      setSecuritySettings({
-                        ...securitySettings,
-                        sessionDefaultHours: Number(e.target.value) || 24,
-                      })
-                    }
-                    className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 font-mono-tabular"
-                  />
+          {activeSection === 'security' && (
+            <div className="space-y-6 text-xs">
+              {/* Top Status & Self-Scan Bar */}
+              <div className="rounded-xl border border-white/10 bg-[#0B1117] p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+                <div className="flex items-center gap-4">
+                  <div
+                    className={`h-14 w-14 rounded-2xl border flex flex-col items-center justify-center font-mono-tabular ${
+                      securityOverview?.overallStatus === 'under_attack'
+                        ? 'border-red-400/50 bg-red-500/15 text-red-200'
+                        : securityOverview?.overallStatus === 'elevated'
+                        ? 'border-amber-400/50 bg-amber-500/15 text-amber-200'
+                        : 'border-[#18B982]/50 bg-[#18B982]/15 text-[#18B982]'
+                    }`}
+                  >
+                    <span className="text-lg font-bold leading-none">
+                      {securityOverview?.securityScore ?? '--'}
+                    </span>
+                    <span className="text-[9px] opacity-80">/100</span>
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h3 className="font-display text-sm font-bold text-[#F8FAFC]">
+                        Security Center Posture:
+                      </h3>
+                      <span
+                        className={`rounded-md px-2 py-0.5 font-mono-tabular text-[10px] font-bold uppercase ${
+                          securityOverview?.overallStatus === 'under_attack'
+                            ? 'bg-red-500/20 text-red-300 border border-red-400/40'
+                            : securityOverview?.overallStatus === 'elevated'
+                            ? 'bg-amber-500/20 text-amber-300 border border-amber-400/40'
+                            : 'bg-[#18B982]/20 text-[#18B982] border border-[#18B982]/40'
+                        }`}
+                      >
+                        {securityOverview?.overallStatus === 'under_attack'
+                          ? 'UNDER ATTACK'
+                          : securityOverview?.overallStatus === 'elevated'
+                          ? 'ELEVATED'
+                          : 'SECURE'}
+                      </span>
+                    </div>
+                    <p className="text-[#94A3B8] mt-1">
+                      {securityOverview?.lastScan
+                        ? `Last self-scan: ${securityOverview.lastScan.scannedAt.slice(0, 19).replace('T', ' ')} UTC`
+                        : 'Loading security posture telemetry...'}
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-[#94A3B8] mb-1">
-                    Remember Me (Days)
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={90}
-                    value={securitySettings.rememberMeDays}
-                    onChange={(e) =>
-                      setSecuritySettings({
-                        ...securitySettings,
-                        rememberMeDays: Number(e.target.value) || 30,
-                      })
-                    }
-                    className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 font-mono-tabular"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[#94A3B8] mb-1">
-                    Max Logins / Min
-                  </label>
-                  <input
-                    type="number"
-                    min={3}
-                    max={120}
-                    value={securitySettings.maxLoginAttemptsPerMinute}
-                    onChange={(e) =>
-                      setSecuritySettings({
-                        ...securitySettings,
-                        maxLoginAttemptsPerMinute: Number(e.target.value) || 20,
-                      })
-                    }
-                    className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 font-mono-tabular"
-                  />
-                </div>
-              </div>
 
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={securitySettings.requireVerifiedEmailForOrders}
-                  onChange={(e) =>
-                    setSecuritySettings({
-                      ...securitySettings,
-                      requireVerifiedEmailForOrders: e.target.checked,
-                    })
-                  }
-                  className="accent-[#18B982]"
-                />
-                <span>Require Verified Email Account to Place Top-Up Orders</span>
-              </label>
-
-              <div className="space-y-2 pt-2 border-t border-white/10">
-                <div className="font-semibold text-[#F8FAFC]">Blocked IPs</div>
-                <div className="flex gap-2">
-                  <input
-                    value={newBlockedIp}
-                    onChange={(e) => setNewBlockedIp(e.target.value)}
-                    placeholder="Add IP address..."
-                    className="flex-1 rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 font-mono-tabular"
-                  />
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => {
-                      const ip = newBlockedIp.trim();
-                      if (!ip || securitySettings.blockedIps.includes(ip)) return;
-                      setSecuritySettings({
-                        ...securitySettings,
-                        blockedIps: [...securitySettings.blockedIps, ip],
-                      });
-                      setNewBlockedIp('');
-                    }}
-                    className="rounded-lg border border-white/15 px-3 py-2 cursor-pointer"
+                    disabled={loadingSecurity}
+                    onClick={() => void refreshSecurityCenter()}
+                    className="rounded-xl border border-white/15 bg-[#06090D] px-3.5 py-2 font-medium text-[#F8FAFC] hover:border-[#22D3EE] flex items-center gap-1.5 cursor-pointer"
                   >
-                    Block IP
+                    <RefreshCw className={`h-3.5 w-3.5 ${loadingSecurity ? 'animate-spin' : ''}`} />
+                    Refresh
                   </button>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {securitySettings.blockedIps.map((ip) => (
-                    <button
-                      key={ip}
-                      type="button"
-                      onClick={() =>
-                        setSecuritySettings({
-                          ...securitySettings,
-                          blockedIps: securitySettings.blockedIps.filter((x) => x !== ip),
-                        })
-                      }
-                      className="rounded-lg border border-red-400/35 bg-red-500/10 px-2.5 py-1 font-mono-tabular text-red-200 cursor-pointer"
-                    >
-                      {ip} ×
-                    </button>
-                  ))}
+                  <button
+                    type="button"
+                    disabled={scanningSecurity}
+                    onClick={() => void handleRunSecurityScan()}
+                    className="rounded-xl bg-[#22D3EE] px-4 py-2 font-bold text-[#06090D] flex items-center gap-1.5 cursor-pointer"
+                  >
+                    {scanningSecurity ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <ShieldCheck className="h-3.5 w-3.5" />
+                    )}
+                    Run Security Scan
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingFlag}
+                    onClick={() =>
+                      void handleToggleMaintenanceEmergency(!securityOverview?.maintenanceMode)
+                    }
+                    className={`rounded-xl px-4 py-2 font-bold border cursor-pointer ${
+                      securityOverview?.maintenanceMode
+                        ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200'
+                        : 'border-red-400/40 bg-red-500/15 text-red-200'
+                    }`}
+                  >
+                    {securityOverview?.maintenanceMode
+                      ? 'Disable Emergency Maintenance'
+                      : 'Enable Emergency Maintenance'}
+                  </button>
                 </div>
               </div>
 
-              <button
-                type="button"
-                disabled={savingFlag}
-                onClick={() =>
-                  void handleSaveJsonSetting(
-                    '/api/admin/settings/security',
-                    { security: securitySettings },
-                    'Security settings updated.'
-                  )
-                }
-                className="rounded-xl bg-[#18B982] px-5 py-2 font-bold text-[#06090D] cursor-pointer"
-              >
-                Save Security Policy
-              </button>
+              {/* 24h Metrics Strip */}
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                {[
+                  {
+                    label: 'Failed Logins (24h)',
+                    value: securityOverview?.failedLogins24h ?? 0,
+                    color: 'text-amber-300',
+                  },
+                  {
+                    label: 'Successful Logins (24h)',
+                    value: securityOverview?.successfulLogins24h ?? 0,
+                    color: 'text-[#18B982]',
+                  },
+                  {
+                    label: 'Blocked Requests (24h)',
+                    value: securityOverview?.blockedRequests24h ?? 0,
+                    color: 'text-red-300',
+                  },
+                  {
+                    label: 'Active Alerts',
+                    value: securityOverview?.activeAlertsCount ?? 0,
+                    color: 'text-orange-300',
+                  },
+                  {
+                    label: 'Blocked IPs',
+                    value: securityOverview?.blockedIpsCount ?? 0,
+                    color: 'text-red-200',
+                  },
+                  {
+                    label: 'Revoked Sessions',
+                    value: securityOverview?.revokedSessionsCount ?? 0,
+                    color: 'text-[#22D3EE]',
+                  },
+                ].map((m) => (
+                  <div
+                    key={m.label}
+                    className="rounded-xl border border-white/10 bg-[#0B1117] p-3.5"
+                  >
+                    <div className="text-[11px] text-[#94A3B8]">{m.label}</div>
+                    <div className={`mt-1 text-xl font-bold font-mono-tabular ${m.color}`}>
+                      {m.value}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Self-Scan Checks & Active Alerts */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                {/* Automated Security Checks */}
+                <div className="rounded-xl border border-white/10 bg-[#0B1117] p-5 space-y-3">
+                  <h4 className="font-display text-sm font-bold text-[#F8FAFC]">
+                    Automated Security Controls Verification
+                  </h4>
+                  <div className="space-y-2">
+                    {(securityOverview?.lastScan?.checks || []).map((chk) => (
+                      <div
+                        key={chk.id}
+                        className="rounded-lg border border-white/10 bg-[#06090D] p-3 flex items-start justify-between gap-3"
+                      >
+                        <div>
+                          <div className="font-semibold text-[#F8FAFC]">{chk.label}</div>
+                          <div className="text-[11px] text-[#94A3B8] mt-0.5">{chk.detail}</div>
+                        </div>
+                        <span
+                          className={`shrink-0 rounded px-2 py-0.5 text-[10px] font-bold uppercase ${
+                            chk.status === 'pass'
+                              ? 'bg-[#18B982]/20 text-[#18B982]'
+                              : chk.status === 'warn'
+                              ? 'bg-amber-500/20 text-amber-300'
+                              : 'bg-red-500/20 text-red-300'
+                          }`}
+                        >
+                          {chk.status}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Anomaly Alerts & Session Revocation */}
+                <div className="space-y-5">
+                  <div className="rounded-xl border border-white/10 bg-[#0B1117] p-5 space-y-3">
+                    <h4 className="font-display text-sm font-bold text-[#F8FAFC]">
+                      Security Anomaly Alerts
+                    </h4>
+                    {(!securityOverview?.alerts || securityOverview.alerts.length === 0) && (
+                      <p className="text-[#94A3B8]">No suspicious alerts recorded.</p>
+                    )}
+                    <div className="space-y-2 max-h-60 overflow-y-auto">
+                      {(securityOverview?.alerts || []).map((al) => (
+                        <div
+                          key={al.id}
+                          className={`rounded-lg border p-3 flex items-start justify-between gap-3 ${
+                            al.acknowledged
+                              ? 'border-white/10 bg-[#06090D]/60 opacity-60'
+                              : 'border-red-400/35 bg-red-500/10'
+                          }`}
+                        >
+                          <div>
+                            <div className="font-semibold text-[#F8FAFC]">
+                              [{al.severity.toUpperCase()}] {al.title} (×{al.count})
+                            </div>
+                            <div className="text-[11px] text-[#CBD5E1] mt-0.5">
+                              {al.description}
+                            </div>
+                          </div>
+                          {!al.acknowledged && (
+                            <button
+                              type="button"
+                              disabled={savingFlag}
+                              onClick={() => void handleAcknowledgeAlert(al.id)}
+                              className="shrink-0 rounded-lg border border-white/20 bg-[#06090D] px-2.5 py-1 text-[11px] text-[#F8FAFC] hover:border-[#18B982] cursor-pointer"
+                            >
+                              Acknowledge
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Force Session Revocation */}
+                  <div className="rounded-xl border border-white/10 bg-[#0B1117] p-5 space-y-3">
+                    <h4 className="font-display text-sm font-bold text-[#F8FAFC]">
+                      Force User Session Revocation
+                    </h4>
+                    <p className="text-[11px] text-[#94A3B8]">
+                      Immediately invalidate all active JWT cookies and tokens for a user account on suspicion of compromise.
+                    </p>
+                    <div className="flex gap-2">
+                      <input
+                        value={revokeTargetInput}
+                        onChange={(e) => setRevokeTargetInput(e.target.value)}
+                        placeholder="User email or UUID..."
+                        className="flex-1 rounded-lg border border-white/15 bg-[#06090D] px-3 py-2"
+                      />
+                      <button
+                        type="button"
+                        disabled={savingFlag || !revokeTargetInput.trim()}
+                        onClick={() => void handleRevokeUserSessions()}
+                        className="rounded-lg bg-amber-400 px-4 py-2 font-bold text-[#06090D] cursor-pointer disabled:opacity-50"
+                      >
+                        Revoke Sessions
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Rate Limits, Brute-Force & IP Blocking Policy */}
+              {securitySettings && (
+                <div className="rounded-xl border border-white/10 bg-[#0B1117] p-5 space-y-4">
+                  <h4 className="font-display text-sm font-bold text-[#F8FAFC]">
+                    Rate Limits, Brute-Force Protection & IP Blocklist
+                  </h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    <div>
+                      <label className="block text-[#94A3B8] mb-1">
+                        General API Limit (/min)
+                      </label>
+                      <input
+                        type="number"
+                        min={20}
+                        max={600}
+                        value={securitySettings.apiRateLimitPerMinute ?? 120}
+                        onChange={(e) =>
+                          setSecuritySettings({
+                            ...securitySettings,
+                            apiRateLimitPerMinute: Number(e.target.value) || 120,
+                          })
+                        }
+                        className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 font-mono-tabular"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[#94A3B8] mb-1">
+                        Max Logins / Min
+                      </label>
+                      <input
+                        type="number"
+                        min={3}
+                        max={120}
+                        value={securitySettings.maxLoginAttemptsPerMinute}
+                        onChange={(e) =>
+                          setSecuritySettings({
+                            ...securitySettings,
+                            maxLoginAttemptsPerMinute: Number(e.target.value) || 20,
+                          })
+                        }
+                        className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 font-mono-tabular"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[#94A3B8] mb-1">
+                        Register Limit (/15min)
+                      </label>
+                      <input
+                        type="number"
+                        min={2}
+                        max={60}
+                        value={securitySettings.registerRateLimitPerMinute ?? 10}
+                        onChange={(e) =>
+                          setSecuritySettings({
+                            ...securitySettings,
+                            registerRateLimitPerMinute: Number(e.target.value) || 10,
+                          })
+                        }
+                        className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 font-mono-tabular"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[#94A3B8] mb-1">
+                        Brute-Force Lockout (Failures / Mins)
+                      </label>
+                      <div className="flex gap-2">
+                        <input
+                          type="number"
+                          min={3}
+                          max={30}
+                          value={securitySettings.bruteForceMaxFailures ?? 6}
+                          onChange={(e) =>
+                            setSecuritySettings({
+                              ...securitySettings,
+                              bruteForceMaxFailures: Number(e.target.value) || 6,
+                            })
+                          }
+                          className="w-1/2 rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 font-mono-tabular"
+                        />
+                        <input
+                          type="number"
+                          min={1}
+                          max={120}
+                          value={securitySettings.bruteForceLockoutMinutes ?? 15}
+                          onChange={(e) =>
+                            setSecuritySettings({
+                              ...securitySettings,
+                              bruteForceLockoutMinutes: Number(e.target.value) || 15,
+                            })
+                          }
+                          className="w-1/2 rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 font-mono-tabular"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-[#94A3B8] mb-1">
+                        Default Session (Hours)
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={168}
+                        value={securitySettings.sessionDefaultHours}
+                        onChange={(e) =>
+                          setSecuritySettings({
+                            ...securitySettings,
+                            sessionDefaultHours: Number(e.target.value) || 24,
+                          })
+                        }
+                        className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 font-mono-tabular"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[#94A3B8] mb-1">
+                        Remember Me (Days)
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={90}
+                        value={securitySettings.rememberMeDays}
+                        onChange={(e) =>
+                          setSecuritySettings({
+                            ...securitySettings,
+                            rememberMeDays: Number(e.target.value) || 30,
+                          })
+                        }
+                        className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 font-mono-tabular"
+                      />
+                    </div>
+                    <div className="sm:col-span-2 flex items-end pb-2">
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={securitySettings.requireVerifiedEmailForOrders}
+                          onChange={(e) =>
+                            setSecuritySettings({
+                              ...securitySettings,
+                              requireVerifiedEmailForOrders: e.target.checked,
+                            })
+                          }
+                          className="accent-[#18B982]"
+                        />
+                        <span>Require Verified Email Account to Place Top-Up Orders</span>
+                      </label>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2 pt-3 border-t border-white/10">
+                    <div className="font-semibold text-[#F8FAFC]">Blocked IPs</div>
+                    <div className="flex gap-2 max-w-md">
+                      <input
+                        value={newBlockedIp}
+                        onChange={(e) => setNewBlockedIp(e.target.value)}
+                        placeholder="Add IP address..."
+                        className="flex-1 rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 font-mono-tabular"
+                      />
+                      <button
+                        type="button"
+                        disabled={savingFlag || !newBlockedIp.trim()}
+                        onClick={() => {
+                          const ip = newBlockedIp.trim();
+                          setNewBlockedIp('');
+                          void handleBlockOrUnblockIp(ip, true);
+                        }}
+                        className="rounded-lg border border-white/15 px-3 py-2 cursor-pointer"
+                      >
+                        Block IP
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {securitySettings.blockedIps.map((ip) => (
+                        <button
+                          key={ip}
+                          type="button"
+                          onClick={() => void handleBlockOrUnblockIp(ip, false)}
+                          className="rounded-lg border border-red-400/35 bg-red-500/10 px-2.5 py-1 font-mono-tabular text-red-200 cursor-pointer"
+                        >
+                          {ip} ×
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={savingFlag}
+                    onClick={() =>
+                      void handleSaveJsonSetting(
+                        '/api/admin/settings/security',
+                        { security: securitySettings },
+                        'Security policy saved.'
+                      )
+                    }
+                    className="rounded-xl bg-[#18B982] px-5 py-2 font-bold text-[#06090D] cursor-pointer"
+                  >
+                    Save Security Policy
+                  </button>
+                </div>
+              )}
+
+              {/* Top Offending IPs */}
+              {(securityOverview?.topOffendingIps?.length || 0) > 0 && (
+                <div className="rounded-xl border border-white/10 bg-[#0B1117] overflow-hidden">
+                  <div className="px-4 py-3 border-b border-white/10 font-display text-sm font-bold text-[#F8FAFC]">
+                    Top Suspicious / Offending IPs
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left">
+                      <thead className="bg-[#06090D] text-[#94A3B8] border-b border-white/10">
+                        <tr>
+                          <th className="px-4 py-2.5">IP</th>
+                          <th className="px-4 py-2.5">Suspicious Events</th>
+                          <th className="px-4 py-2.5">Failed Logins</th>
+                          <th className="px-4 py-2.5">Last Category</th>
+                          <th className="px-4 py-2.5">Action</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-white/5">
+                        {securityOverview!.topOffendingIps.map((row) => (
+                          <tr key={row.ip}>
+                            <td className="px-4 py-2.5 font-mono-tabular text-[#F8FAFC]">
+                              {row.ip}
+                            </td>
+                            <td className="px-4 py-2.5 font-mono-tabular text-amber-300">
+                              {row.suspiciousCount}
+                            </td>
+                            <td className="px-4 py-2.5 font-mono-tabular text-red-300">
+                              {row.failedLogins}
+                            </td>
+                            <td className="px-4 py-2.5 text-[#94A3B8]">{row.lastCategory}</td>
+                            <td className="px-4 py-2.5">
+                              <button
+                                type="button"
+                                disabled={savingFlag}
+                                onClick={() => void handleBlockOrUnblockIp(row.ip, !row.blocked)}
+                                className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                                  row.blocked
+                                    ? 'border border-emerald-400/40 bg-emerald-500/15 text-emerald-200'
+                                    : 'border border-red-400/40 bg-red-500/15 text-red-200'
+                                }`}
+                              >
+                                {row.blocked ? 'Unblock' : 'Block IP'}
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {/* Recent Login Attempts & Security Event Log */}
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+                <div className="rounded-xl border border-white/10 bg-[#0B1117] overflow-hidden">
+                  <div className="px-4 py-3 border-b border-white/10 font-display text-sm font-bold text-[#F8FAFC]">
+                    Login Audit History
+                  </div>
+                  <div className="overflow-x-auto max-h-80 overflow-y-auto">
+                    <table className="w-full text-left">
+                      <thead className="bg-[#06090D] text-[#94A3B8] border-b border-white/10">
+                        <tr>
+                          <th className="px-3 py-2">Time</th>
+                          <th className="px-3 py-2">Email</th>
+                          <th className="px-3 py-2">Result</th>
+                          <th className="px-3 py-2">Method</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-white/5">
+                        {(securityOverview?.recentLogins || []).map((l) => (
+                          <tr key={l.id}>
+                            <td className="px-3 py-2 text-[#94A3B8] font-mono-tabular">
+                              {l.createdAt.slice(11, 19)}
+                            </td>
+                            <td className="px-3 py-2 text-[#F8FAFC]">{l.email}</td>
+                            <td className="px-3 py-2">
+                              <span
+                                className={
+                                  l.success ? 'text-[#18B982]' : 'text-red-300'
+                                }
+                              >
+                                {l.success ? 'SUCCESS' : `FAIL (${l.reason || 'denied'})`}
+                              </span>
+                            </td>
+                            <td className="px-3 py-2 text-[#94A3B8]">{l.method}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-white/10 bg-[#0B1117] overflow-hidden">
+                  <div className="px-4 py-3 border-b border-white/10 font-display text-sm font-bold text-[#F8FAFC]">
+                    Masked Security Event Log (Admin Only)
+                  </div>
+                  <div className="overflow-x-auto max-h-80 overflow-y-auto">
+                    <table className="w-full text-left">
+                      <thead className="bg-[#06090D] text-[#94A3B8] border-b border-white/10">
+                        <tr>
+                          <th className="px-3 py-2">Time</th>
+                          <th className="px-3 py-2">Severity</th>
+                          <th className="px-3 py-2">Category</th>
+                          <th className="px-3 py-2">IP</th>
+                          <th className="px-3 py-2">Detail</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-white/5">
+                        {(securityOverview?.recentEvents || []).map((ev) => (
+                          <tr key={ev.id}>
+                            <td className="px-3 py-2 text-[#94A3B8] font-mono-tabular">
+                              {ev.createdAt.slice(11, 19)}
+                            </td>
+                            <td className="px-3 py-2">
+                              <span
+                                className={
+                                  ev.severity === 'high' || ev.severity === 'critical'
+                                    ? 'text-red-300 font-bold'
+                                    : ev.severity === 'medium'
+                                    ? 'text-amber-300'
+                                    : 'text-[#94A3B8]'
+                                }
+                              >
+                                {ev.severity.toUpperCase()}
+                              </span>
+                            </td>
+                            <td className="px-3 py-2 text-[#22D3EE]">{ev.category}</td>
+                            <td className="px-3 py-2 font-mono-tabular text-[#94A3B8]">
+                              {ev.ipMasked}
+                            </td>
+                            <td className="px-3 py-2 text-[#F8FAFC]">{ev.message}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
             </div>
           )}
 

@@ -1,0 +1,571 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import type http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { after, before, test } from 'node:test';
+
+// Force isolated local store and deterministic ephemeral runtime before importing server modules
+const tempDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'krypton-sec-test-'));
+process.env.DATA_DIR = tempDataDir;
+process.env.SUPABASE_URL = '';
+process.env.SUPABASE_SERVICE_ROLE_KEY = '';
+process.env.SUPABASE_ANON_KEY = '';
+process.env.SESSION_SECRET = 'test_session_secret_with_more_than_32_characters_for_ci_12345';
+process.env.ADMIN_EMAIL = 'owner@krypton-ff.test';
+
+const { createApp } = await import('../server.ts');
+const { getDb, saveDb } = await import('./store.ts');
+const { hashPassword, signAuthToken, signOAuthStateToken, verifyAuthToken } = await import('./auth.ts');
+const {
+  assertSafeExternalHttpsUrl,
+  recordSecurityEvent,
+  resetSecurityTelemetryForTests,
+} = await import('./security.ts');
+const { resetRateLimiterForTests } = await import('./rateLimit.ts');
+
+let server: http.Server;
+let baseUrl = '';
+
+const regularUserId = '11111111-1111-4111-8111-111111111111';
+const secondUserId = '22222222-2222-4222-8222-222222222222';
+const adminUserId = '33333333-3333-4333-8333-333333333333';
+
+function seedUsers() {
+  const db = getDb();
+  const now = new Date().toISOString();
+  db.users = [
+    {
+      id: regularUserId,
+      username: 'player_one',
+      fullName: 'Player One',
+      email: 'user1@krypton-ff.test',
+      phone: '0550112233',
+      role: 'user',
+      status: 'active',
+      passwordHash: hashPassword('StrongPass#1234'),
+      emailVerified: true,
+      verificationToken: null,
+      verificationExpiresAt: null,
+      resetToken: null,
+      resetExpiresAt: null,
+      authProvider: 'local',
+      termsAcceptedAt: now,
+      lastLoginAt: now,
+      tokenVersion: 1,
+      createdAt: now,
+    },
+    {
+      id: secondUserId,
+      username: 'player_two',
+      fullName: 'Player Two',
+      email: 'user2@krypton-ff.test',
+      phone: '0550998877',
+      role: 'user',
+      status: 'active',
+      passwordHash: hashPassword('StrongPass#5678'),
+      emailVerified: true,
+      verificationToken: null,
+      verificationExpiresAt: null,
+      resetToken: null,
+      resetExpiresAt: null,
+      authProvider: 'local',
+      termsAcceptedAt: now,
+      lastLoginAt: now,
+      tokenVersion: 1,
+      createdAt: now,
+    },
+    {
+      id: adminUserId,
+      username: 'owner_admin',
+      fullName: 'Owner Admin',
+      email: 'owner@krypton-ff.test',
+      phone: '0550000001',
+      role: 'admin',
+      status: 'active',
+      passwordHash: hashPassword('AdminPass#9999'),
+      emailVerified: true,
+      verificationToken: null,
+      verificationExpiresAt: null,
+      resetToken: null,
+      resetExpiresAt: null,
+      authProvider: 'local',
+      termsAcceptedAt: now,
+      lastLoginAt: now,
+      tokenVersion: 1,
+      createdAt: now,
+    },
+  ];
+  db.adminAllowlist = [
+    {
+      id: 'allow-owner-1',
+      email: 'owner@krypton-ff.test',
+      adminRole: 'super_admin',
+      permissions: [
+        'overview',
+        'users',
+        'admins',
+        'uid_checker',
+        'orders',
+        'payments',
+        'ai',
+        'providers',
+        'verification',
+        'gallery',
+        'faqs',
+        'content',
+        'notifications',
+        'analytics',
+        'logs',
+        'security',
+        'settings',
+      ],
+      inviteStatus: 'active',
+      accountStatus: 'active',
+      invitedByEmail: 'system',
+      addedAt: now,
+      acceptedAt: now,
+      lastLoginAt: now,
+      inviteTokenHash: null,
+      inviteExpiresAt: null,
+    },
+  ];
+  db.complaints = [
+    {
+      id: 'cmp-user2-private',
+      complaintCode: 'CMP-PRIV01',
+      userId: secondUserId,
+      userEmail: 'user2@krypton-ff.test',
+      userName: 'Player Two',
+      category: 'other',
+      title: 'Private Support Ticket',
+      details: 'Only user 2 owns this complaint record.',
+      status: 'new',
+      aiAutoReplied: false,
+      escalatedToAdmin: true,
+      unreadByUser: false,
+      messages: [],
+      createdAt: now,
+      updatedAt: now,
+    },
+  ];
+  db.securitySettings = {
+    maxLoginAttemptsPerMinute: 20,
+    apiRateLimitPerMinute: 120,
+    registerRateLimitPerMinute: 10,
+    bruteForceMaxFailures: 4,
+    bruteForceLockoutMinutes: 5,
+    requireVerifiedEmailForOrders: true,
+    sessionDefaultHours: 24,
+    rememberMeDays: 30,
+    blockedIps: [],
+  };
+  saveDb();
+}
+
+before(async () => {
+  seedUsers();
+  const app = await createApp({ enableFrontend: false });
+  await new Promise<void>((resolve) => {
+    server = app.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      if (addr && typeof addr === 'object') {
+        baseUrl = `http://127.0.0.1:${addr.port}`;
+      }
+      resolve();
+    });
+  });
+});
+
+after(async () => {
+  if (server) {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+  fs.rmSync(tempDataDir, { recursive: true, force: true });
+});
+
+function makeUserToken(userId = regularUserId, role: 'user' | 'admin' = 'user', tokenVersion = 1) {
+  const email =
+    userId === adminUserId
+      ? 'owner@krypton-ff.test'
+      : userId === secondUserId
+      ? 'user2@krypton-ff.test'
+      : 'user1@krypton-ff.test';
+  return signAuthToken({ sub: userId, role, email, tokenVersion }, 3600);
+}
+
+// ==================================================
+// TEST 1: UNAUTHORIZED & REGULAR USER ADMIN ACCESS
+// ==================================================
+
+test('1. Unauthorized access to /admin and /api/admin/* is blocked (401/403)', async () => {
+  const adminPageRes = await fetch(`${baseUrl}/admin`);
+  assert.equal(adminPageRes.status, 403);
+
+  const apiOverviewRes = await fetch(`${baseUrl}/api/admin/overview`);
+  assert.ok(apiOverviewRes.status === 401 || apiOverviewRes.status === 403);
+
+  const secOverviewRes = await fetch(`${baseUrl}/api/admin/security/overview`);
+  assert.ok(secOverviewRes.status === 401 || secOverviewRes.status === 403);
+});
+
+test('2. Regular user calling admin API or escalating role via payload is blocked (403)', async () => {
+  const userToken = makeUserToken(regularUserId, 'user');
+
+  const adminRes = await fetch(`${baseUrl}/api/admin/overview`, {
+    headers: { Authorization: `Bearer ${userToken}` },
+  });
+  assert.equal(adminRes.status, 403);
+
+  const secRes = await fetch(`${baseUrl}/api/admin/security/overview`, {
+    headers: { Authorization: `Bearer ${userToken}` },
+  });
+  assert.equal(secRes.status, 403);
+
+  const tamperRes = await fetch(`${baseUrl}/api/user/profile`, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${userToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ fullName: 'Hacker', role: 'admin', adminRole: 'super_admin' }),
+  });
+  assert.equal(tamperRes.status, 403);
+});
+
+// ==================================================
+// TEST 3: IDOR PROTECTION
+// ==================================================
+
+test('3. IDOR protection blocks User 1 from accessing/replying to User 2 complaint', async () => {
+  const user1Token = makeUserToken(regularUserId, 'user');
+
+  const replyAttempt = await fetch(`${baseUrl}/api/complaints/cmp-user2-private/messages`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${user1Token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ body: 'Trying to access another user ticket' }),
+  });
+  assert.equal(replyAttempt.status, 404);
+
+  const myComplaints = await fetch(`${baseUrl}/api/complaints/my`, {
+    headers: { Authorization: `Bearer ${user1Token}` },
+  });
+  assert.equal(myComplaints.status, 200);
+  const body = (await myComplaints.json()) as { complaints: { id: string }[] };
+  assert.equal(body.complaints.some((c) => c.id === 'cmp-user2-private'), false);
+
+  const hasIdorEvent = getDb().securityEvents.some((e) => e.category === 'idor_attempt');
+  assert.equal(hasIdorEvent, true);
+});
+
+// ==================================================
+// TEST 4: RATE LIMITING & BRUTE-FORCE LOCKOUT
+// ==================================================
+
+test('4. Rate limiter and brute-force guard trigger 429 with rate headers', async () => {
+  resetRateLimiterForTests();
+  const db = getDb();
+  db.securitySettings.maxLoginAttemptsPerMinute = 3;
+  db.securitySettings.bruteForceMaxFailures = 3;
+  saveDb();
+
+  let lastStatus = 200;
+  let retryAfter: string | null = null;
+  for (let i = 0; i < 5; i++) {
+    const res = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'user1@krypton-ff.test',
+        password: 'WrongPassword123',
+      }),
+    });
+    lastStatus = res.status;
+    if (res.status === 429) {
+      retryAfter = res.headers.get('retry-after');
+      assert.ok(res.headers.get('x-ratelimit-limit'));
+      break;
+    }
+  }
+  assert.equal(lastStatus, 429);
+  assert.ok(retryAfter, 'Expected Retry-After header on 429 response');
+
+  // Restore generous limit for subsequent tests
+  db.securitySettings.maxLoginAttemptsPerMinute = 100;
+  saveDb();
+  resetRateLimiterForTests();
+});
+
+// ==================================================
+// TEST 5: MALICIOUS INPUTS, PATH TRAVERSAL & SSRF
+// ==================================================
+
+test('5. Rejects SQLi-like inputs, XSS URLs, path traversal, and SSRF URLs', async () => {
+  const user1Token = makeUserToken(regularUserId, 'user');
+  const adminToken = makeUserToken(adminUserId, 'admin');
+
+  // SQLi-like UID rejected by Zod regex
+  const sqliRes = await fetch(`${baseUrl}/api/freefire/check-account`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ uid: "123456' OR 1=1--", region: 'AUTO' }),
+  });
+  assert.equal(sqliRes.status, 400);
+
+  // XSS / javascript: URI in profile avatarUrl rejected
+  const xssRes = await fetch(`${baseUrl}/api/user/profile`, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${user1Token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ avatarUrl: 'javascript:alert(document.cookie)' }),
+  });
+  assert.equal(xssRes.status, 400);
+
+  // Path traversal blocked
+  const trav1 = await fetch(`${baseUrl}/api/avatars/..%2f..%2fpackage.json`);
+  assert.ok(trav1.status === 400 || trav1.status === 404);
+
+  const trav2 = await fetch(`${baseUrl}/api/proofs/..%2fserver.ts`, {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.ok(trav2.status === 400 || trav2.status === 404);
+
+  // SSRF in Admin AI provider update rejected
+  for (const dangerousUrl of [
+    'http://127.0.0.1:8080/v1',
+    'https://169.254.169.254/latest/meta-data',
+    'https://localhost:3000/api',
+    'https://10.0.0.5/v1',
+  ]) {
+    const ssrfRes = await fetch(`${baseUrl}/api/admin/ai-settings`, {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        providerConfig: { enabled: true, baseUrl: dangerousUrl, model: 'gpt-4o-mini' },
+      }),
+    });
+    assert.equal(ssrfRes.status, 400, `Expected 400 for SSRF URL ${dangerousUrl}`);
+  }
+
+  // Unit tests for SSRF DNS/IP validator
+  const privateCheck = await assertSafeExternalHttpsUrl('https://100.64.0.1/v1');
+  assert.equal(privateCheck.valid, false);
+  const internalHostCheck = await assertSafeExternalHttpsUrl('https://metadata.google.internal/computeMetadata');
+  assert.equal(internalHostCheck.valid, false);
+});
+
+// ==================================================
+// TEST 6: FORBIDDEN FILE UPLOADS (FAKE PNG / HTML / SVG)
+// ==================================================
+
+test('6. Rejects HTML/SVG/spoofed PNG uploads and allows genuine PNG with nosniff', async () => {
+  const user1Token = makeUserToken(regularUserId, 'user');
+
+  // Fake PNG containing HTML/script bytes
+  const fakePngB64 = Buffer.from('<script>alert(1)</script>').toString('base64');
+  const fakeRes = await fetch(`${baseUrl}/api/user/avatar`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${user1Token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ dataUrl: `data:image/png;base64,${fakePngB64}` }),
+  });
+  assert.equal(fakeRes.status, 400);
+
+  // SVG upload rejected
+  const svgB64 = Buffer.from('<svg onload="alert(1)"></svg>').toString('base64');
+  const svgRes = await fetch(`${baseUrl}/api/user/avatar`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${user1Token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ dataUrl: `data:image/svg+xml;base64,${svgB64}` }),
+  });
+  assert.equal(svgRes.status, 400);
+
+  // PNG magic header + trailing <script> payload rejected
+  const hybridBuf = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    Buffer.from('<html><script>alert(1)</script></html>'),
+  ]);
+  const hybridRes = await fetch(`${baseUrl}/api/user/avatar`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${user1Token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ dataUrl: `data:image/png;base64,${hybridBuf.toString('base64')}` }),
+  });
+  assert.equal(hybridRes.status, 400);
+
+  // Genuine 1x1 PNG upload accepted and served with nosniff
+  const validPngB64 =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+  const okRes = await fetch(`${baseUrl}/api/user/avatar`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${user1Token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ dataUrl: `data:image/png;base64,${validPngB64}` }),
+  });
+  assert.equal(okRes.status, 200);
+  const okJson = (await okRes.json()) as { avatarUrl: string };
+  assert.match(okJson.avatarUrl, /^\/api\/avatars\/avatar_[a-f0-9]+_\d+\.png$/);
+
+  const imgRes = await fetch(`${baseUrl}${okJson.avatarUrl}`);
+  assert.equal(imgRes.status, 200);
+  assert.equal(imgRes.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(imgRes.headers.get('content-disposition'), 'inline');
+});
+
+// ==================================================
+// TEST 7: CSRF & SESSION REVOCATION
+// ==================================================
+
+test('7. CSRF cross-origin cookie mutation blocked and logged-out/revoked tokens rejected', async () => {
+  const user1Token = makeUserToken(regularUserId, 'user');
+  const adminToken = makeUserToken(adminUserId, 'admin');
+
+  // Cross-origin CSRF attack on cookie-authenticated mutation
+  const csrfRes = await fetch(`${baseUrl}/api/user/profile`, {
+    method: 'PUT',
+    headers: {
+      Cookie: `krypton_session=${user1Token}`,
+      Origin: 'https://evil-attacker.example',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ fullName: 'CSRF Victim' }),
+  });
+  assert.equal(csrfRes.status, 403);
+
+  // OAuth state token cannot pass as session token
+  const oauthStateTok = signOAuthStateToken('google', 'nonce123', 300);
+  assert.equal(verifyAuthToken(oauthStateTok), null);
+
+  // Logout revokes token JTI immediately
+  const logoutRes = await fetch(`${baseUrl}/api/auth/logout`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${user1Token}` },
+  });
+  assert.equal(logoutRes.status, 200);
+
+  const replayAfterLogout = await fetch(`${baseUrl}/api/user/profile`, {
+    headers: { Authorization: `Bearer ${user1Token}` },
+  });
+  assert.equal(replayAfterLogout.status, 401);
+
+  // Admin revokes all sessions for User 2
+  const user2Token = makeUserToken(secondUserId, 'user', 1);
+  const revokeRes = await fetch(`${baseUrl}/api/admin/security/revoke-user-sessions`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${adminToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ emailOrUserId: 'user2@krypton-ff.test' }),
+  });
+  assert.equal(revokeRes.status, 200);
+
+  const replayAfterVersionBump = await fetch(`${baseUrl}/api/orders/my`, {
+    headers: { Authorization: `Bearer ${user2Token}` },
+  });
+  assert.equal(replayAfterVersionBump.status, 401);
+});
+
+// ==================================================
+// TEST 8: HEADERS, CORS, REDACTION & SECURITY CENTER
+// ==================================================
+
+test('8. Security headers, strict CORS, log redaction, and Admin Security Center work properly', async () => {
+  const adminToken = makeUserToken(adminUserId, 'admin');
+
+  const healthRes = await fetch(`${baseUrl}/api/health`, {
+    headers: { Origin: 'https://untrusted-origin.example' },
+  });
+  assert.equal(healthRes.status, 200);
+  assert.equal(healthRes.headers.get('access-control-allow-origin'), null);
+  assert.equal(healthRes.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(healthRes.headers.get('x-powered-by'), null);
+  assert.match(healthRes.headers.get('content-security-policy') || '', /frame-ancestors/);
+  assert.equal(healthRes.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
+
+  const logged = await recordSecurityEvent({
+    category: 'auth_failure',
+    severity: 'medium',
+    message: 'Test redaction check',
+    ip: '198.51.100.42',
+    details: {
+      password: 'MyRealPassword!',
+      token: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.abc.def',
+      safeField: 'visible',
+    },
+  });
+  assert.equal(logged.ipMasked, '198.51.100.x');
+  assert.equal(logged.details?.password, '[REDACTED]');
+  assert.equal(logged.details?.token, '[REDACTED]');
+  assert.equal(logged.details?.safeField, 'visible');
+
+  const secOverviewRes = await fetch(`${baseUrl}/api/admin/security/overview`, {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(secOverviewRes.status, 200);
+  const secOverviewJson = (await secOverviewRes.json()) as {
+    overview: { securityScore: number; recentEvents: { ipMasked: string }[] };
+  };
+  assert.ok(typeof secOverviewJson.overview.securityScore === 'number');
+
+  const scanRes = await fetch(`${baseUrl}/api/admin/security/scan`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(scanRes.status, 200);
+
+  resetSecurityTelemetryForTests();
+});
+
+// ==================================================
+// TEST 9: STATIC CLIENT-SIDE SECRET SCAN
+// ==================================================
+
+test('9. No private server secrets or env references appear in client src/ files', () => {
+  const forbiddenRegexes = [
+    /(?:process|import\.meta)\.env\.(?:SUPABASE_SERVICE_ROLE_KEY|RESEND_API_KEY|FIREBASE_PRIVATE_KEY|TURNSTILE_SECRET_KEY|NFTOKEN_API_KEY|SESSION_SECRET)/,
+    /VITE_(?:SUPABASE_SERVICE_ROLE_KEY|RESEND_API_KEY|FIREBASE_PRIVATE_KEY|TURNSTILE_SECRET_KEY|SESSION_SECRET)/,
+    /-----BEGIN (?:RSA |EC )?PRIVATE KEY-----/,
+    /sb_secret_[A-Za-z0-9_-]{12,}/,
+    /re_[A-Za-z0-9]{20,}/,
+  ];
+
+  function walkDir(dir: string): string[] {
+    const out: string[] = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) out.push(...walkDir(full));
+      else if (/\.(ts|tsx|js|jsx|html)$/.test(entry.name)) out.push(full);
+    }
+    return out;
+  }
+
+  const clientFiles = walkDir(path.resolve(process.cwd(), 'src'));
+  for (const file of clientFiles) {
+    const content = fs.readFileSync(file, 'utf8');
+    for (const pattern of forbiddenRegexes) {
+      assert.equal(
+        pattern.test(content),
+        false,
+        `Forbidden secret pattern ${pattern} matched in client file ${file}`
+      );
+    }
+  }
+});

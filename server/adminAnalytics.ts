@@ -209,28 +209,55 @@ export async function saveVerificationSettings(
   return normalized;
 }
 
+function normalizeSecuritySettings(
+  raw: Partial<SecuritySettings>
+): SecuritySettings {
+  const merged = { ...DEFAULT_SECURITY_SETTINGS, ...raw };
+  const blockedIps = Array.isArray(merged.blockedIps)
+    ? Array.from(
+        new Set(
+          merged.blockedIps
+            .map((ip) => String(ip || '').trim())
+            .filter((ip) => ip.length >= 3 && ip.length <= 64)
+        )
+      )
+    : [];
+  return {
+    maxLoginAttemptsPerMinute: Math.min(120, Math.max(3, Math.round(Number(merged.maxLoginAttemptsPerMinute) || 20))),
+    apiRateLimitPerMinute: Math.min(600, Math.max(20, Math.round(Number(merged.apiRateLimitPerMinute) || 120))),
+    registerRateLimitPerMinute: Math.min(60, Math.max(2, Math.round(Number(merged.registerRateLimitPerMinute) || 10))),
+    bruteForceMaxFailures: Math.min(30, Math.max(3, Math.round(Number(merged.bruteForceMaxFailures) || 6))),
+    bruteForceLockoutMinutes: Math.min(120, Math.max(1, Math.round(Number(merged.bruteForceLockoutMinutes) || 15))),
+    requireVerifiedEmailForOrders: Boolean(merged.requireVerifiedEmailForOrders),
+    sessionDefaultHours: Math.min(168, Math.max(1, Math.round(Number(merged.sessionDefaultHours) || 24))),
+    rememberMeDays: Math.min(90, Math.max(1, Math.round(Number(merged.rememberMeDays) || 30))),
+    blockedIps,
+  };
+}
+
 export async function getSecuritySettings(): Promise<SecuritySettings> {
   if (isSupabaseConfigured()) {
     const val = await getAppSettingFromSupabase<Partial<SecuritySettings>>(
       'security_settings',
       DEFAULT_SECURITY_SETTINGS
     );
-    return { ...DEFAULT_SECURITY_SETTINGS, ...val };
+    return normalizeSecuritySettings(val);
   }
-  return { ...DEFAULT_SECURITY_SETTINGS, ...getDb().securitySettings };
+  return normalizeSecuritySettings(getDb().securitySettings);
 }
 
 export async function saveSecuritySettings(
   settings: SecuritySettings
 ): Promise<SecuritySettings> {
+  const normalized = normalizeSecuritySettings(settings);
   if (isSupabaseConfigured()) {
-    await persistAppSettingToSupabase('security_settings', settings);
-    return settings;
+    await persistAppSettingToSupabase('security_settings', normalized);
+    return normalized;
   }
   const db = getDb();
-  db.securitySettings = settings;
+  db.securitySettings = normalized;
   saveDb();
-  return settings;
+  return normalized;
 }
 
 export async function getSystemSettings(): Promise<SystemSettings> {

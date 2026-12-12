@@ -466,10 +466,113 @@ export interface HumanVerificationSettings {
 
 export interface SecuritySettings {
   maxLoginAttemptsPerMinute: number;
+  apiRateLimitPerMinute?: number;
+  registerRateLimitPerMinute?: number;
+  bruteForceMaxFailures?: number;
+  bruteForceLockoutMinutes?: number;
   requireVerifiedEmailForOrders: boolean;
   sessionDefaultHours: number;
   rememberMeDays: number;
   blockedIps: string[];
+}
+
+export type SecurityEventSeverity = 'low' | 'medium' | 'high' | 'critical';
+
+export type SecurityEventCategory =
+  | 'auth_failure'
+  | 'auth_success'
+  | 'brute_force_block'
+  | 'rate_limit'
+  | 'csrf_failure'
+  | 'unauthorized_admin'
+  | 'privilege_escalation'
+  | 'idor_attempt'
+  | 'blocked_upload'
+  | 'ssrf_attempt'
+  | 'invalid_input'
+  | 'session_revoked'
+  | 'ip_blocked'
+  | 'maintenance_toggle';
+
+export interface SecurityEventRecord {
+  id: string;
+  category: SecurityEventCategory;
+  severity: SecurityEventSeverity;
+  message: string;
+  ipMasked: string;
+  rawIpHash?: string;
+  method?: string;
+  path?: string;
+  actorEmail?: string | null;
+  userId?: string | null;
+  details?: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface LoginAttemptRecord {
+  id: string;
+  email: string;
+  ipAddress: string;
+  success: boolean;
+  method: 'password' | 'firebase' | 'oauth';
+  reason?: string;
+  userAgent?: string;
+  createdAt: string;
+}
+
+export interface SecurityAlertRecord {
+  id: string;
+  title: string;
+  description: string;
+  severity: SecurityEventSeverity;
+  category: SecurityEventCategory;
+  ipAddress?: string;
+  count: number;
+  acknowledged: boolean;
+  acknowledgedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SecurityScanCheck {
+  id: string;
+  label: string;
+  status: 'pass' | 'warn' | 'fail';
+  detail: string;
+}
+
+export interface SecuritySelfScanResult {
+  score: number;
+  status: 'secure' | 'attention' | 'critical';
+  scannedAt: string;
+  checks: SecurityScanCheck[];
+}
+
+export interface OffendingIpSummary {
+  ip: string;
+  blocked: boolean;
+  suspiciousCount: number;
+  failedLogins: number;
+  lastSeenAt: string;
+  lastCategory: SecurityEventCategory;
+}
+
+export interface SecurityCenterOverview {
+  overallStatus: 'secure' | 'elevated' | 'under_attack';
+  securityScore: number;
+  maintenanceMode: boolean;
+  failedLogins24h: number;
+  successfulLogins24h: number;
+  blockedRequests24h: number;
+  suspiciousEvents24h: number;
+  activeAlertsCount: number;
+  blockedIpsCount: number;
+  revokedSessionsCount: number;
+  topOffendingIps: OffendingIpSummary[];
+  alerts: SecurityAlertRecord[];
+  recentEvents: SecurityEventRecord[];
+  recentLogins: LoginAttemptRecord[];
+  lastScan: SecuritySelfScanResult;
 }
 
 export interface SystemSettings {

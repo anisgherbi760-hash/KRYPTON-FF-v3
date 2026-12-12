@@ -22,6 +22,10 @@ import {
   upsertAdminAllowlistInSupabase,
   type SupabaseLookupErrorCode,
 } from './supabase.ts';
+import {
+  isTokenJtiRevoked,
+  recordSecurityEvent,
+} from './security.ts';
 
 export const USER_SESSION_COOKIE = 'krypton_session';
 
@@ -39,6 +43,7 @@ export function isSessionSecretConfigured(): boolean {
 }
 
 let warnedWeakSessionSecret = false;
+const ephemeralProcessSecret = crypto.randomBytes(32).toString('hex');
 
 export function getSessionSecret(): string {
   const configured = process.env.SESSION_SECRET?.trim();
@@ -48,12 +53,16 @@ export function getSessionSecret(): string {
   if (isProductionRuntime() && !warnedWeakSessionSecret) {
     warnedWeakSessionSecret = true;
     console.warn(
-      '[auth] SESSION_SECRET is missing or shorter than 32 characters in production. Set a strong SESSION_SECRET environment variable.'
+      '[auth] SESSION_SECRET is missing or shorter than 32 characters in production. Using an ephemeral process key — set SESSION_SECRET in environment variables.'
     );
   }
-  return configured && configured.length > 0
-    ? configured.padEnd(32, '0')
-    : 'krypton-ff-production-secure-session-secret-fallback-32chars!';
+  if (configured && configured.length > 0) {
+    return crypto
+      .createHash('sha256')
+      .update(`krypton-derived:${configured}`)
+      .digest('hex');
+  }
+  return ephemeralProcessSecret;
 }
 
 export function hashPassword(password: string): string {
@@ -83,15 +92,19 @@ export interface TokenPayload {
   role: 'user' | 'admin';
   email: string;
   tokenVersion?: number;
+  jti?: string;
+  typ?: 'session';
   exp: number;
 }
 
 export function signAuthToken(
-  payload: Omit<TokenPayload, 'exp'>,
+  payload: Omit<TokenPayload, 'exp' | 'jti' | 'typ'>,
   expiresInSeconds = 60 * 60 * 24
 ): string {
   const fullPayload: TokenPayload = {
     ...payload,
+    jti: crypto.randomUUID(),
+    typ: 'session',
     exp: Date.now() + 1000 * expiresInSeconds,
   };
   const encoded = Buffer.from(JSON.stringify(fullPayload)).toString('base64url');
@@ -125,13 +138,75 @@ export function verifyAuthToken(token: string): TokenPayload | null {
   try {
     const parsed = JSON.parse(
       Buffer.from(encoded, 'base64url').toString('utf8')
-    ) as TokenPayload;
+    ) as TokenPayload & { purpose?: string };
+    if (parsed.purpose || (parsed.typ && parsed.typ !== 'session')) {
+      return null;
+    }
     if (!parsed.exp || parsed.exp < Date.now()) {
+      return null;
+    }
+    if (parsed.jti && isTokenJtiRevoked(parsed.jti)) {
       return null;
     }
     return parsed;
   } catch {
     return null;
+  }
+}
+
+export function signOAuthStateToken(
+  provider: string,
+  state: string,
+  expiresInSeconds = 600
+): string {
+  const payload = {
+    purpose: 'oauth_state' as const,
+    provider: provider.toLowerCase(),
+    state,
+    jti: crypto.randomUUID(),
+    exp: Date.now() + 1000 * expiresInSeconds,
+  };
+  const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', getSessionSecret())
+    .update(encoded)
+    .digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+export function verifyOAuthStateToken(
+  token: string,
+  expectedProvider: string,
+  expectedState: string
+): boolean {
+  const segments = token.split('.');
+  if (segments.length !== 2) return false;
+  const [encoded, sig] = segments;
+  if (!encoded || !sig) return false;
+  try {
+    const expectedSig = crypto
+      .createHmac('sha256', getSessionSecret())
+      .update(encoded)
+      .digest('base64url');
+    const sigBuf = Buffer.from(sig);
+    const expectedBuf = Buffer.from(expectedSig);
+    if (sigBuf.length !== expectedBuf.length) return false;
+    if (!crypto.timingSafeEqual(sigBuf, expectedBuf)) return false;
+
+    const parsed = JSON.parse(
+      Buffer.from(encoded, 'base64url').toString('utf8')
+    ) as { purpose?: string; provider?: string; state?: string; exp?: number };
+
+    return Boolean(
+      parsed.purpose === 'oauth_state' &&
+        parsed.provider === expectedProvider.toLowerCase() &&
+        parsed.state &&
+        parsed.state === expectedState &&
+        parsed.exp &&
+        parsed.exp >= Date.now()
+    );
+  } catch {
+    return false;
   }
 }
 
@@ -301,7 +376,7 @@ export function getTrustedOrigins(req?: Request): Set<string> {
   return trusted;
 }
 
-function verifySameOriginForCookieMutation(req: Request): boolean {
+export function verifySameOriginForCookieMutation(req: Request): boolean {
   if (
     req.method === 'GET' ||
     req.method === 'HEAD' ||
@@ -309,9 +384,12 @@ function verifySameOriginForCookieMutation(req: Request): boolean {
   ) {
     return true;
   }
-  const secFetchSite = req.headers['sec-fetch-site'];
-  if (secFetchSite === 'same-origin' || secFetchSite === 'same-site') {
+  const secFetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+  if (secFetchSite === 'same-origin') {
     return true;
+  }
+  if (secFetchSite === 'cross-site') {
+    return false;
   }
   const origin = req.headers.origin;
   if (!origin) return false;
@@ -346,7 +424,7 @@ declare global {
 
 export type AuthenticatedRequest = Request;
 
-function extractUserToken(req: Request): string | null {
+export function extractUserToken(req: Request): string | null {
   const header = req.headers.authorization;
   if (header && header.startsWith('Bearer ')) {
     return header.slice(7).trim();
@@ -555,11 +633,29 @@ async function authenticateRequest(
 ): Promise<void> {
   const usesBearer = Boolean(req.headers.authorization?.startsWith('Bearer '));
   if (!usesBearer && !verifySameOriginForCookieMutation(req)) {
+    void recordSecurityEvent({
+      category: 'csrf_failure',
+      severity: 'high',
+      message: `Blocked cookie mutation with invalid or missing Origin (${req.method} ${req.originalUrl})`,
+      ip: req.ip || req.socket.remoteAddress,
+      method: req.method,
+      path: req.originalUrl,
+    });
     res.status(403).json({ error: 'فشل التحقق من مصدر الطلب (CSRF).' });
     return;
   }
   const token = extractUserToken(req);
   if (!token) {
+    if (unauthorizedStatus === 403) {
+      void recordSecurityEvent({
+        category: 'unauthorized_admin',
+        severity: 'medium',
+        message: `Unauthenticated request to protected admin resource (${req.method} ${req.originalUrl})`,
+        ip: req.ip || req.socket.remoteAddress,
+        method: req.method,
+        path: req.originalUrl,
+      });
+    }
     res.status(unauthorizedStatus).json({
       error:
         unauthorizedStatus === 403
@@ -570,6 +666,14 @@ async function authenticateRequest(
   }
   const verified = verifyAuthToken(token);
   if (!verified || !verified.sub) {
+    void recordSecurityEvent({
+      category: 'session_revoked',
+      severity: 'low',
+      message: `Rejected invalid, expired, or revoked session token on ${req.originalUrl}`,
+      ip: req.ip || req.socket.remoteAddress,
+      method: req.method,
+      path: req.originalUrl,
+    });
     res.status(unauthorizedStatus).json({
       error:
         unauthorizedStatus === 403
@@ -600,6 +704,16 @@ async function authenticateRequest(
     return;
   }
   if ((verified.tokenVersion ?? 1) !== (userRecord.tokenVersion ?? 1)) {
+    void recordSecurityEvent({
+      category: 'session_revoked',
+      severity: 'medium',
+      message: `Blocked stale session tokenVersion for ${userRecord.email}`,
+      ip: req.ip || req.socket.remoteAddress,
+      method: req.method,
+      path: req.originalUrl,
+      actorEmail: userRecord.email,
+      userId: userRecord.id,
+    });
     res.status(unauthorizedStatus).json({
       error: 'انتهت صلاحية هذه الجلسة بعد تحديث بيانات الأمان. يرجى تسجيل الدخول مجدداً.',
     });
@@ -653,6 +767,16 @@ export async function requireAdmin(
       const adminAccess =
         req.adminAccess ?? (await resolveLiveAdminAccess(req.userRecord));
       if (!adminAccess) {
+        void recordSecurityEvent({
+          category: 'unauthorized_admin',
+          severity: 'high',
+          message: `Non-admin user ${req.userRecord.email} attempted to access admin endpoint ${req.originalUrl}`,
+          ip: req.ip || req.socket.remoteAddress,
+          method: req.method,
+          path: req.originalUrl,
+          actorEmail: req.userRecord.email,
+          userId: req.userRecord.id,
+        });
         res.status(403).json({
           error: 'صلاحيات الإدارة غير متوفرة أو تم سحبها لهذا الحساب.',
         });
