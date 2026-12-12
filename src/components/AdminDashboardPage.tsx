@@ -32,35 +32,34 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
-import {
-  NFTOKEN_SUPPORTED_REGIONS,
-  type AdminAuditLog,
-  type AdminOverviewData,
-  type AdminPermission,
-  type AdminUserDetail,
-  type AdminUserSummary,
-  type ApiProviderPublicConfig,
-  type AuthUser,
-  type CheckerRegion,
-  type CmsFaqItem,
-  type ComplaintStatus,
-  type FreeFireAccountProfile,
-  type GalleryMediaItem,
-  type HumanVerificationSettings,
-  type KnowledgeBaseItem,
-  type OpenAiCompatibleProviderConfig,
-  type OrderStatus,
-  type ProviderDiagnosticsResult,
-  type PublicAppConfig,
-  type SecurityCenterOverview,
-  type SecuritySelfScanResult,
-  type SecuritySettings,
-  type SupabaseDiagnosticStatus,
-  type SystemSettings,
-  type TopUpOrder,
-  type WebsiteContentConfig,
+import type {
+  AdminAuditLog,
+  AdminOverviewData,
+  AdminPermission,
+  AdminUserDetail,
+  AdminUserSummary,
+  AuthUser,
+  CheckerRegion,
+  CmsFaqItem,
+  ComplaintStatus,
+  FreeFireAccountProfile,
+  GalleryMediaItem,
+  HumanVerificationSettings,
+  KnowledgeBaseItem,
+  OpenAiCompatibleProviderConfig,
+  OrderStatus,
+  PublicAppConfig,
+  SecurityCenterOverview,
+  SecuritySelfScanResult,
+  SecuritySettings,
+  SupabaseDiagnosticStatus,
+  SystemSettings,
+  TopUpOrder,
+  WebsiteContentConfig,
 } from '../types/krypton.ts';
+import { NFTOKEN_SUPPORTED_REGIONS } from '../types/krypton.ts';
 import { AdminAdminsManager } from './AdminAdminsManager.tsx';
+import { AdminApiManagerPanel } from './AdminApiManagerPanel.tsx';
 import { AdminCharts } from './AdminCharts.tsx';
 import { BrandLogo } from './BrandLogo.tsx';
 import {
@@ -91,7 +90,7 @@ const SIDEBAR_ITEMS: {
   { id: 'orders', label: { ar: 'الطلبات والشكاوى', en: 'Orders & Support', fr: 'Commandes & Support' }, icon: ShoppingBag },
   { id: 'payments', label: { ar: 'المدفوعات والباقات', en: 'Payments & Packs', fr: 'Paiements & Packs' }, icon: CreditCard },
   { id: 'ai', label: { ar: 'الذكاء الاصطناعي', en: 'AI Management', fr: 'Gestion IA' }, icon: Bot },
-  { id: 'providers', label: { ar: 'إعدادات مزود API', en: 'Provider API Settings', fr: 'Paramètres API' }, icon: Server },
+  { id: 'providers', label: { ar: 'إدارة مزودي API', en: 'API Manager', fr: 'Gestionnaire API' }, icon: Server },
   { id: 'verification', label: { ar: 'التحقق البشري', en: 'Human Verification', fr: 'Vérif. Humaine' }, icon: ShieldAlert },
   { id: 'gallery', label: { ar: 'إدارة المعرض', en: 'Gallery Management', fr: 'Galerie' }, icon: ImageIcon },
   { id: 'faqs', label: { ar: 'الأسئلة الشائعة', en: 'FAQ Management', fr: 'FAQ' }, icon: HelpCircle },
@@ -118,7 +117,9 @@ export function AdminDashboardPage({
     [isSuperAdmin, allowedPerms]
   );
 
-  const visibleSections = SIDEBAR_ITEMS.filter((item) => hasPerm(item.id));
+  const visibleSections = SIDEBAR_ITEMS.filter((item) =>
+    item.id === 'providers' ? isSuperAdmin : hasPerm(item.id)
+  );
   const [activeSection, setActiveSection] = useState<AdminSectionId>(
     visibleSections[0]?.id || 'overview'
   );
@@ -188,30 +189,6 @@ export function AdminDashboardPage({
     model: 'gpt-4o-mini',
   });
 
-  // Provider state (Single Provider: NFTOKEN API)
-  const [providerInfo, setProviderInfo] = useState<ApiProviderPublicConfig | null>(null);
-  const [providerEnabledDraft, setProviderEnabledDraft] = useState(true);
-  const [providerTimeoutDraft, setProviderTimeoutDraft] = useState(8000);
-  const [providerRateLimitDraft, setProviderRateLimitDraft] = useState(30);
-  const [providerCacheTtlDraft, setProviderCacheTtlDraft] = useState(300);
-  const [testingProvider, setTestingProvider] = useState(false);
-  const [providerTestMsg, setProviderTestMsg] = useState<string | null>(null);
-  const [providerDiagResult, setProviderDiagResult] = useState<ProviderDiagnosticsResult | null>(null);
-  const [confirmResetProvider, setConfirmResetProvider] = useState(false);
-  const [resettingProvider, setResettingProvider] = useState(false);
-
-  // Provider Test Account state
-  const [providerTestUid, setProviderTestUid] = useState('');
-  const [providerTestRegion, setProviderTestRegion] = useState<CheckerRegion>('AUTO');
-  const [providerTestAccountLoading, setProviderTestAccountLoading] = useState(false);
-  const [providerTestAccountResult, setProviderTestAccountResult] = useState<FreeFireAccountProfile | null>(null);
-  const [providerTestAccountError, setProviderTestAccountError] = useState<string | null>(null);
-  const [providerTestAccountMeta, setProviderTestAccountMeta] = useState<{
-    httpStatus: number;
-    contentType: string;
-    latencyMs: number;
-  } | null>(null);
-  const [providerTestBannerErr, setProviderTestBannerErr] = useState(false);
   const [uidCheckBannerErr, setUidCheckBannerErr] = useState(false);
 
   // Verification settings
@@ -269,16 +246,6 @@ export function AdminDashboardPage({
     };
   }, []);
 
-  const syncProviderDrafts = (prov: ApiProviderPublicConfig) => {
-    setProviderInfo(prov);
-    setProviderEnabledDraft(prov.enabled);
-    setProviderTimeoutDraft(prov.timeoutMs || 8000);
-    setProviderRateLimitDraft(prov.rateLimitPerMinute || 30);
-    setProviderCacheTtlDraft(
-      typeof prov.cacheTtlSeconds === 'number' ? prov.cacheTtlSeconds : 300
-    );
-  };
-
   const loadOverview = useCallback(async () => {
     setLoadingOverview(true);
     setError(null);
@@ -303,7 +270,6 @@ export function AdminDashboardPage({
       if (parsed.data.aiSettings.providerConfig) {
         setAiProviderConfig(parsed.data.aiSettings.providerConfig);
       }
-      if (parsed.data.apiProvider) syncProviderDrafts(parsed.data.apiProvider);
       const drafts: Record<string, string> = {};
       for (const p of parsed.data.packages) drafts[p.id] = String(p.priceDzd);
       setPkgPriceDrafts(drafts);
@@ -720,159 +686,6 @@ export function AdminDashboardPage({
       await loadOverview();
     } finally {
       setTestingAi(false);
-    }
-  };
-
-  const handleSaveProvider = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    setSavingFlag(true);
-    setError(null);
-    try {
-      const payload = {
-        enabled: providerEnabledDraft,
-        timeoutMs: providerTimeoutDraft,
-        rateLimitPerMinute: providerRateLimitDraft,
-        cacheTtlSeconds: providerCacheTtlDraft,
-      };
-      const res = await fetch(apiUrl('/api/admin/provider'), {
-        method: 'PUT',
-        headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
-        credentials: 'include',
-        body: JSON.stringify(payload),
-      });
-      const parsed = await readJsonSafe<{
-        provider?: ApiProviderPublicConfig;
-        error?: string;
-      }>(res);
-      if (!parsed.ok || !parsed.data?.provider) {
-        setError(parsed.error || 'تعذّر تحديث إعدادات مزود NFTOKEN API.');
-        return;
-      }
-      syncProviderDrafts(parsed.data.provider);
-      setProviderDiagResult(null);
-      setProviderTestMsg(null);
-      onCatalogUpdated();
-      showNotice('تم حفظ إعدادات مزود NFTOKEN API بنجاح.');
-    } finally {
-      setSavingFlag(false);
-    }
-  };
-
-  const handleTestProvider = async () => {
-    setTestingProvider(true);
-    setProviderTestMsg(null);
-    setError(null);
-    try {
-      const res = await fetch(apiUrl('/api/admin/provider/test'), {
-        method: 'POST',
-        headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
-        credentials: 'include',
-        body: JSON.stringify({
-          enabled: providerEnabledDraft,
-          timeoutMs: providerTimeoutDraft,
-        }),
-      });
-      const parsed = await readJsonSafe<{
-        provider?: ApiProviderPublicConfig;
-        test?: ProviderDiagnosticsResult;
-        error?: string;
-      }>(res);
-      if (parsed.data?.provider) {
-        syncProviderDrafts(parsed.data.provider);
-      }
-      if (parsed.data?.test) {
-        setProviderDiagResult(parsed.data.test);
-        setProviderTestMsg(
-          `${parsed.data.test.statusLabel} · HTTP ${parsed.data.test.httpStatus} · ${parsed.data.test.contentType} · ${parsed.data.test.latencyMs}ms`
-        );
-        await loadOverview();
-      } else if (!parsed.ok) {
-        setError(parsed.error || 'فشل اختبار الاتصال بمزود NFTOKEN API.');
-      }
-    } finally {
-      setTestingProvider(false);
-    }
-  };
-
-  const handleResetProvider = async () => {
-    setResettingProvider(true);
-    setConfirmResetProvider(false);
-    setError(null);
-    try {
-      const res = await fetch(apiUrl('/api/admin/provider/reset'), {
-        method: 'POST',
-        headers: getAuthHeaders(authToken),
-        credentials: 'include',
-      });
-      const parsed = await readJsonSafe<{
-        provider?: ApiProviderPublicConfig;
-        error?: string;
-      }>(res);
-      if (!parsed.ok || !parsed.data?.provider) {
-        setError(parsed.error || 'تعذّر إعادة تعيين إعدادات مزود NFTOKEN API.');
-        return;
-      }
-      syncProviderDrafts(parsed.data.provider);
-      setProviderDiagResult(null);
-      setProviderTestMsg(null);
-      setProviderTestAccountResult(null);
-      setProviderTestAccountError(null);
-      setProviderTestAccountMeta(null);
-      onCatalogUpdated();
-      await loadOverview();
-      showNotice('تمت إعادة تعيين إعدادات NFTOKEN API إلى القيم الافتراضية.');
-    } finally {
-      setResettingProvider(false);
-    }
-  };
-
-  const handleProviderTestAccount = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanUid = providerTestUid.trim();
-    if (!/^\d{6,12}$/.test(cleanUid)) {
-      setProviderTestAccountError('أدخل معرف Free Fire UID صحيح (6 إلى 12 رقماً).');
-      return;
-    }
-    setProviderTestAccountLoading(true);
-    setProviderTestAccountResult(null);
-    setProviderTestAccountError(null);
-    setProviderTestAccountMeta(null);
-    setProviderTestBannerErr(false);
-    try {
-      const res = await fetch(apiUrl('/api/admin/provider/test-account'), {
-        method: 'POST',
-        headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
-        credentials: 'include',
-        body: JSON.stringify({
-          uid: cleanUid,
-          region: providerTestRegion,
-          timeoutMs: providerTimeoutDraft,
-        }),
-      });
-      const parsed = await readJsonSafe<{
-        ok?: boolean;
-        profile?: FreeFireAccountProfile;
-        httpStatus?: number;
-        contentType?: string;
-        latencyMs?: number;
-        error?: string;
-      }>(res);
-      setProviderTestAccountMeta({
-        httpStatus: parsed.data?.httpStatus ?? res.status,
-        contentType: parsed.data?.contentType ?? 'unknown',
-        latencyMs: parsed.data?.latencyMs ?? 0,
-      });
-      if (!parsed.ok || !parsed.data?.profile) {
-        setProviderTestAccountError(
-          parsed.data?.error || parsed.error || 'فشل فحص الحساب التجريبي عبر NFTOKEN API.'
-        );
-        await loadOverview();
-        return;
-      }
-      setProviderTestAccountResult(parsed.data.profile);
-      await loadOverview();
-    } finally {
-      setProviderTestAccountLoading(false);
     }
   };
 
@@ -2860,446 +2673,17 @@ export function AdminDashboardPage({
             </div>
           )}
 
-          {/* 8. PROVIDER API SETTINGS (NFTOKEN API ONLY) */}
-          {activeSection === 'providers' && (
-            <div className="space-y-5 text-xs">
-              {/* Overview Metrics: Provider Name, Live Online Status, Last Successful Test, Latency, Success/Failed Counts */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 font-mono-tabular">
-                <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4">
-                  <div className="text-[#94A3B8]">Provider Name</div>
-                  <div className="mt-1 font-bold text-[#F8FAFC]">
-                    {providerInfo?.name || 'NFTOKEN API'}
-                  </div>
-                  <div className="mt-1 text-[10px] text-[#22D3EE] truncate">
-                    {providerInfo?.baseUrl || 'https://api2.nftoken.info'} · Keyless
-                  </div>
-                </div>
-
-                <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4">
-                  <div className="text-[#94A3B8]">Connection Status</div>
-                  <div
-                    className={`mt-1 font-bold uppercase ${
-                      providerInfo?.lastStatus === 'ok'
-                        ? 'text-[#18B982]'
-                        : providerInfo?.lastStatus === 'error'
-                        ? 'text-red-400'
-                        : 'text-amber-300'
-                    }`}
-                  >
-                    {providerInfo?.lastStatus === 'ok'
-                      ? 'Online'
-                      : providerInfo?.lastStatus === 'error'
-                      ? 'Offline (Error)'
-                      : 'Not Tested'}
-                  </div>
-                  <div className="mt-1 text-[10px] text-[#94A3B8]">
-                    {providerInfo?.enabled ? 'Service Enabled' : 'Service Paused'}
-                  </div>
-                </div>
-
-                <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4">
-                  <div className="text-[#94A3B8]">Last Successful Test</div>
-                  <div className="mt-1 font-bold text-[#F8FAFC]">
-                    {providerInfo?.lastSuccessAt
-                      ? providerInfo.lastSuccessAt.slice(0, 19).replace('T', ' ')
-                      : 'لم يُختبر بنجاح بعد'}
-                  </div>
-                  {providerInfo?.lastTestedAt && (
-                    <div className="mt-1 text-[10px] text-[#94A3B8]">
-                      Last Attempt: {providerInfo.lastTestedAt.slice(0, 19).replace('T', ' ')}
-                    </div>
-                  )}
-                </div>
-
-                <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4">
-                  <div className="text-[#94A3B8]">Response Latency</div>
-                  <div className="mt-1 font-bold text-[#22D3EE]">
-                    {providerInfo?.lastLatencyMs ?? '-'}ms{' '}
-                    <span className="text-[11px] font-normal text-[#94A3B8]">
-                      (Avg {providerInfo?.avgLatencyMs ?? 0}ms)
-                    </span>
-                  </div>
-                  <div className="mt-1 text-[10px] text-[#94A3B8]">
-                    Cache: {providerInfo?.cacheTtlSeconds ?? 300}s (5m)
-                  </div>
-                </div>
-
-                <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4">
-                  <div className="text-[#94A3B8]">Checks (Success / Failed)</div>
-                  <div className="mt-1 font-bold text-[#F8FAFC]">
-                    <span className="text-[#18B982]">
-                      {providerInfo?.successCount ?? overview?.stats.successfulAccountChecks ?? 0} OK
-                    </span>
-                    {' / '}
-                    <span className="text-red-400">
-                      {providerInfo?.failedCount ?? overview?.stats.failedAccountChecks ?? 0} Failed
-                    </span>
-                  </div>
-                  <div className="mt-1 text-[10px] text-[#94A3B8]">
-                    Total Requests: {providerInfo?.requestsTotal ?? 0}
-                  </div>
-                </div>
-              </div>
-
-              {/* Last Error Card */}
-              <div className="rounded-xl border border-white/10 bg-[#0B1117] px-4 py-3 flex flex-wrap items-center justify-between gap-2 font-mono-tabular">
-                <span className="text-[#94A3B8]">Last Provider Error:</span>
-                <span
-                  className={
-                    providerInfo?.lastError ? 'text-red-300 font-medium' : 'text-[#18B982]'
-                  }
-                >
-                  {providerInfo?.lastError || 'لا يوجد أخطاء مسجلة · No errors'}
-                </span>
-              </div>
-
-              {/* NFTOKEN Provider Settings Form */}
-              <form
-                onSubmit={(e) => void handleSaveProvider(e)}
-                className="rounded-xl border border-white/10 bg-[#0B1117] p-5 space-y-4"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h3 className="font-display text-sm font-bold text-[#F8FAFC]">
-                      NFTOKEN API Configuration (المزود الوحيد المعتمد)
-                    </h3>
-                    <p className="mt-0.5 text-[11px] text-[#94A3B8]">
-                      يعمل الخادم مباشرة مع NFTOKEN API عبر HTTPS دون الحاجة إلى مفتاح API ودون أي حدود شهرية مصطنعة. حالة Online لا تظهر إلا بعد نجاح اختبار اتصال فعلي.
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={testingProvider}
-                      onClick={() => void handleTestProvider()}
-                      className="rounded-xl bg-[#22D3EE] px-4 py-2 font-bold text-[#06090D] hover:bg-[#38bdf8] disabled:opacity-60 cursor-pointer"
-                    >
-                      {testingProvider ? 'Testing Live...' : 'Test Connection'}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={resettingProvider}
-                      onClick={() => setConfirmResetProvider(true)}
-                      className="rounded-xl border border-amber-400/35 bg-amber-500/10 px-3.5 py-2 font-semibold text-amber-200 hover:bg-amber-500/20 cursor-pointer"
-                    >
-                      {resettingProvider ? 'Resetting...' : 'Reset Settings'}
-                    </button>
-                  </div>
-                </div>
-
-                {confirmResetProvider && (
-                  <div className="rounded-xl border border-amber-400/40 bg-amber-500/10 p-3.5 flex flex-wrap items-center justify-between gap-3 text-amber-100">
-                    <span>
-                      هل تريد إعادة تعيين إعدادات NFTOKEN API والعدادات إلى القيم الافتراضية؟
-                    </span>
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() => void handleResetProvider()}
-                        className="rounded-lg bg-amber-400 px-3 py-1.5 font-bold text-[#06090D] cursor-pointer"
-                      >
-                        تأكيد إعادة التعيين
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmResetProvider(false)}
-                        className="rounded-lg border border-white/15 px-3 py-1.5 text-[#F8FAFC] cursor-pointer"
-                      >
-                        إلغاء
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {/* Provider Diagnostics Card */}
-                {(providerDiagResult || providerTestMsg) && (
-                  <div
-                    className={`rounded-xl border p-4 space-y-2 font-mono-tabular ${
-                      providerDiagResult
-                        ? providerDiagResult.ok
-                          ? 'border-[#18B982]/40 bg-[#06090D] text-[#18B982]'
-                          : 'border-red-400/40 bg-red-500/10 text-red-200'
-                        : 'border-white/15 bg-[#06090D] text-[#F8FAFC]'
-                    }`}
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-bold">
-                        Live Connection Result: {providerDiagResult?.statusLabel || 'Tested'}
-                      </span>
-                      <div className="flex flex-wrap gap-3 text-[11px]">
-                        <span>
-                          HTTP: {providerDiagResult?.httpStatus ?? providerInfo?.lastHttpStatus ?? '-'}
-                        </span>
-                        <span>
-                          Content-Type:{' '}
-                          {providerDiagResult?.contentType ?? providerInfo?.lastContentType ?? '-'}
-                        </span>
-                        <span>
-                          Latency:{' '}
-                          {providerDiagResult?.latencyMs ?? providerInfo?.lastLatencyMs ?? '-'}ms
-                        </span>
-                      </div>
-                    </div>
-                    {providerDiagResult?.endpointTested && (
-                      <div className="text-[11px] text-[#94A3B8]">
-                        Tested Endpoint: {providerDiagResult.endpointTested}
-                      </div>
-                    )}
-                    <div className="text-xs">
-                      {providerDiagResult?.message || providerTestMsg}
-                    </div>
-                    {providerDiagResult?.diagnosticDetail && (
-                      <div className="text-[11px] opacity-85">
-                        Detail: {providerDiagResult.diagnosticDetail}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-[#94A3B8] mb-1">Provider Name (Fixed)</label>
-                    <input
-                      readOnly
-                      value="NFTOKEN API"
-                      className="w-full rounded-lg border border-white/10 bg-[#06090D]/60 px-3 py-2 text-[#94A3B8]"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[#94A3B8] mb-1">
-                      Base URL (Fixed · SSRF Protected)
-                    </label>
-                    <input
-                      readOnly
-                      value="https://api2.nftoken.info"
-                      className="w-full rounded-lg border border-white/10 bg-[#06090D]/60 px-3 py-2 font-mono-tabular text-[#22D3EE]"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[#94A3B8] mb-1">Authentication</label>
-                    <input
-                      readOnly
-                      value="Keyless (No API Key Required)"
-                      className="w-full rounded-lg border border-white/10 bg-[#06090D]/60 px-3 py-2 text-[#18B982]"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[#94A3B8] mb-1">Confirmed Regions</label>
-                    <input
-                      readOnly
-                      value="AUTO (All Active), IND, BD"
-                      className="w-full rounded-lg border border-white/10 bg-[#06090D]/60 px-3 py-2 font-mono-tabular text-[#F8FAFC]"
-                    />
-                  </div>
-
-                  <div className="sm:col-span-2 grid grid-cols-3 gap-2">
-                    <div>
-                      <label className="block text-[#94A3B8] mb-1">Timeout (ms)</label>
-                      <input
-                        type="number"
-                        min={1500}
-                        max={30000}
-                        value={providerTimeoutDraft}
-                        onChange={(e) =>
-                          setProviderTimeoutDraft(Number(e.target.value) || 8000)
-                        }
-                        className="w-full rounded-lg border border-white/15 bg-[#06090D] px-2.5 py-2 font-mono-tabular text-[#F8FAFC]"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[#94A3B8] mb-1">Rate Limit / Min</label>
-                      <input
-                        type="number"
-                        min={1}
-                        max={300}
-                        value={providerRateLimitDraft}
-                        onChange={(e) =>
-                          setProviderRateLimitDraft(Number(e.target.value) || 30)
-                        }
-                        className="w-full rounded-lg border border-white/15 bg-[#06090D] px-2.5 py-2 font-mono-tabular text-[#F8FAFC]"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[#94A3B8] mb-1">Cache TTL (Sec, 300=5m)</label>
-                      <input
-                        type="number"
-                        min={0}
-                        max={3600}
-                        value={providerCacheTtlDraft}
-                        onChange={(e) =>
-                          setProviderCacheTtlDraft(Number(e.target.value) || 300)
-                        }
-                        className="w-full rounded-lg border border-white/15 bg-[#06090D] px-2.5 py-2 font-mono-tabular text-[#F8FAFC]"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                <label className="flex items-center gap-2.5 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={providerEnabledDraft}
-                    onChange={(e) => setProviderEnabledDraft(e.target.checked)}
-                    className="h-4 w-4 accent-[#18B982]"
-                  />
-                  <span>Enable NFTOKEN API Free Fire UID Checker</span>
-                </label>
-
-                <button
-                  type="submit"
-                  disabled={savingFlag}
-                  className="rounded-xl bg-[#18B982] px-5 py-2.5 font-bold text-[#06090D] hover:bg-[#1fd195] cursor-pointer"
-                >
-                  {savingFlag ? 'Saving...' : 'Save Changes'}
-                </button>
-              </form>
-
-              {/* Inline Test Account Tool inside NFTOKEN Provider Settings */}
-              <form
-                onSubmit={(e) => void handleProviderTestAccount(e)}
-                className="rounded-xl border border-white/10 bg-[#0B1117] p-5 space-y-4"
-              >
-                <div>
-                  <h3 className="font-display text-sm font-bold text-[#F8FAFC]">
-                    Test Account (تجربة فحص حساب مباشر عبر NFTOKEN API)
-                  </h3>
-                  <p className="mt-0.5 text-[11px] text-[#94A3B8]">
-                    يختبر الاتصال الفعلي بـ https://api2.nftoken.info ويعرض البيانات الحقيقية الكاملة المرجعة فقط.
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <input
-                    type="text"
-                    required
-                    value={providerTestUid}
-                    onChange={(e) =>
-                      setProviderTestUid(e.target.value.replace(/\D/g, '').slice(0, 12))
-                    }
-                    placeholder="Player UID (e.g. 338277714)"
-                    className="rounded-xl border border-white/15 bg-[#06090D] px-3.5 py-2.5 text-sm font-mono-tabular text-[#F8FAFC]"
-                  />
-                  <select
-                    value={providerTestRegion}
-                    onChange={(e) =>
-                      setProviderTestRegion(e.target.value as CheckerRegion)
-                    }
-                    className="rounded-xl border border-white/15 bg-[#06090D] px-3.5 py-2.5 text-sm text-[#F8FAFC]"
-                  >
-                    {NFTOKEN_SUPPORTED_REGIONS.map((r) => (
-                      <option key={r.code} value={r.code}>
-                        {r.label}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="submit"
-                    disabled={providerTestAccountLoading}
-                    className="rounded-xl bg-[#18B982] py-2.5 px-4 text-sm font-bold text-[#06090D] hover:bg-[#1fd195] disabled:opacity-60 cursor-pointer"
-                  >
-                    {providerTestAccountLoading ? 'Testing...' : 'Test Account'}
-                  </button>
-                </div>
-
-                {providerTestAccountMeta && (
-                  <div className="text-[11px] font-mono-tabular text-[#94A3B8] flex flex-wrap gap-4">
-                    <span>HTTP Status: {providerTestAccountMeta.httpStatus}</span>
-                    <span>Content-Type: {providerTestAccountMeta.contentType}</span>
-                    <span>Latency: {providerTestAccountMeta.latencyMs}ms</span>
-                  </div>
-                )}
-
-                {providerTestAccountError && (
-                  <div className="rounded-lg border border-red-400/35 bg-red-500/10 px-3.5 py-2.5 text-red-200">
-                    {providerTestAccountError}
-                  </div>
-                )}
-
-                {providerTestAccountResult && (
-                  <div className="rounded-xl border border-[#18B982]/35 bg-[#06090D] overflow-hidden">
-                    <div className="relative h-28 w-full overflow-hidden border-b border-white/10 bg-[#0B1117]">
-                      <img
-                        src={
-                          providerTestAccountResult.bannerUrl && !providerTestBannerErr
-                            ? apiUrl(providerTestAccountResult.bannerUrl)
-                            : '/assets/freefire/ff_hero_bg.jpg'
-                        }
-                        alt={`${providerTestAccountResult.nickname} banner`}
-                        referrerPolicy="no-referrer"
-                        onError={() => setProviderTestBannerErr(true)}
-                        className="h-full w-full object-cover"
-                      />
-                      <div className="absolute inset-0 bg-gradient-to-t from-[#06090D] via-transparent to-transparent" />
-                      <div className="absolute bottom-2 left-3 font-display text-base font-bold text-[#F8FAFC]">
-                        {providerTestAccountResult.nickname} ({providerTestAccountResult.accountRegion || providerTestAccountResult.region})
-                      </div>
-                    </div>
-                    <div className="p-3.5 grid grid-cols-2 sm:grid-cols-3 gap-3 font-mono-tabular">
-                      <div>
-                        <span className="text-[#94A3B8] block">Level:</span>
-                        <strong className="text-[#18B982]">
-                          {typeof providerTestAccountResult.level === 'number' &&
-                          providerTestAccountResult.level > 0
-                            ? `Lv. ${providerTestAccountResult.level}`
-                            : 'غير متاح'}
-                        </strong>
-                      </div>
-                      <div>
-                        <span className="text-[#94A3B8] block">Likes:</span>
-                        <strong className="text-[#22D3EE]">
-                          {typeof providerTestAccountResult.likes === 'number' &&
-                          providerTestAccountResult.likes >= 0
-                            ? providerTestAccountResult.likes.toLocaleString()
-                            : 'غير متاح'}
-                        </strong>
-                      </div>
-                      <div>
-                        <span className="text-[#94A3B8] block">Rank (BR / CS):</span>
-                        <strong className="text-[#F8FAFC]">
-                          {providerTestAccountResult.brRank
-                            ? `BR #${providerTestAccountResult.brRank}`
-                            : 'N/A'}{' '}
-                          /{' '}
-                          {providerTestAccountResult.csRank
-                            ? `CS #${providerTestAccountResult.csRank}`
-                            : 'N/A'}
-                        </strong>
-                      </div>
-                      <div>
-                        <span className="text-[#94A3B8] block">Guild:</span>
-                        <strong className="text-[#F8FAFC]">
-                          {providerTestAccountResult.guildName || 'غير متاح'}
-                        </strong>
-                      </div>
-                      <div>
-                        <span className="text-[#94A3B8] block">Created:</span>
-                        <strong className="text-[#F8FAFC]">
-                          {providerTestAccountResult.accountCreatedAt
-                            ? providerTestAccountResult.accountCreatedAt.slice(0, 10)
-                            : 'غير متاح'}
-                        </strong>
-                      </div>
-                      <div>
-                        <span className="text-[#94A3B8] block">Ban Status:</span>
-                        <strong
-                          className={
-                            providerTestAccountResult.banStatus === 'Banned'
-                              ? 'text-red-400'
-                              : providerTestAccountResult.banStatus === 'Clean'
-                              ? 'text-[#18B982]'
-                              : 'text-amber-300'
-                          }
-                        >
-                          {providerTestAccountResult.banStatus === 'Unknown'
-                            ? 'غير متاح من المزوّد'
-                            : providerTestAccountResult.banStatus}
-                        </strong>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </form>
-            </div>
+          {/* 8. ADVANCED API MANAGER (SUPER ADMIN ONLY) */}
+          {activeSection === 'providers' && isSuperAdmin && (
+            <AdminApiManagerPanel
+              authToken={authToken}
+              onProviderChanged={() => {
+                onCatalogUpdated();
+                void loadOverview();
+              }}
+              onNotice={showNotice}
+              onError={setError}
+            />
           )}
 
           {/* 9. HUMAN VERIFICATION */}

@@ -65,3 +65,35 @@ export function extractApiKeyLast4(key: string | null | undefined): string | nul
   if (clean.length <= 4) return '••••';
   return clean.slice(-4);
 }
+
+export function getProviderEncryptionStatus(): {
+  encryptionConfigured: boolean;
+  encryptionSource: 'provider_env' | 'session_fallback';
+} {
+  const hasDedicated = Boolean(process.env.PROVIDER_ENCRYPTION_SECRET?.trim());
+  return {
+    encryptionConfigured: hasDedicated,
+    encryptionSource: hasDedicated ? 'provider_env' : 'session_fallback',
+  };
+}
+
+const RESERVED_SECRET_HEADER_PATTERN =
+  /^(authorization|x-api-key|api-key|apikey|x-auth-token|cookie|set-cookie)$/i;
+
+export function sanitizeProviderHeaders(
+  raw: Record<string, unknown> | null | undefined
+): Record<string, string> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const cleaned: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    const key = String(k || '').trim();
+    const val = String(v ?? '').trim();
+    if (!key || !val) continue;
+    if (/[\r\n\0]/.test(key) || /[\r\n\0]/.test(val)) continue;
+    if (RESERVED_SECRET_HEADER_PATTERN.test(key)) continue;
+    if (key.length > 80 || val.length > 500) continue;
+    cleaned[key] = val;
+    if (Object.keys(cleaned).length >= 20) break;
+  }
+  return cleaned;
+}

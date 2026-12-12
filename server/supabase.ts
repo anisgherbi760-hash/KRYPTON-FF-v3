@@ -16,12 +16,17 @@ import type {
 } from '../src/types/krypton.ts';
 import {
   ALL_ADMIN_PERMISSIONS,
+  createDefaultProvidersRegistry,
   createSeedAllowlistFromEnv,
   DEFAULT_AI_SETTINGS,
   DEFAULT_PACKAGES,
   getEnvProviderConfig,
+  normalizeStoredProviderConfig,
+  normalizeStoredProvidersRegistry,
+  sanitizeProviderForPersistence,
   type StoredAdminAllowlistRecord,
   type StoredApiProviderConfig,
+  type StoredApiProvidersRegistry,
   type StoredHumanChallengeRecord,
   type StoredUserRecord,
 } from './store.ts';
@@ -1525,73 +1530,79 @@ export async function getAiSettingsFromSupabase(): Promise<AiSystemSettings> {
   };
 }
 
-export async function getProviderConfigFromSupabase(): Promise<StoredApiProviderConfig> {
-  const envCfg = getEnvProviderConfig();
+export async function getApiProvidersRegistryFromSupabase(): Promise<StoredApiProvidersRegistry> {
   const client = getSupabaseAdmin();
-  if (!client) return envCfg;
+  if (!client) return createDefaultProvidersRegistry();
+
   const { data, error } = await client
     .from('app_settings')
-    .select('value')
-    .eq('key', 'api_provider')
-    .maybeSingle();
-  if (error || !data?.value || typeof data.value !== 'object') {
-    return envCfg;
+    .select('key, value')
+    .in('key', ['api_providers_registry', 'api_provider']);
+
+  if (error || !Array.isArray(data) || data.length === 0) {
+    return createDefaultProvidersRegistry();
   }
-  const saved = data.value as Partial<StoredApiProviderConfig>;
-  const isAlreadyNftoken =
-    saved.providerType === 'nftoken' &&
-    saved.baseUrl === envCfg.baseUrl;
-  if (!isAlreadyNftoken) {
-    return envCfg;
+
+  const regRow = data.find((r) => r.key === 'api_providers_registry');
+  const legacyRow = data.find((r) => r.key === 'api_provider');
+  const legacyCfg =
+    legacyRow?.value && typeof legacyRow.value === 'object'
+      ? (legacyRow.value as Partial<StoredApiProviderConfig>)
+      : undefined;
+
+  if (regRow?.value && typeof regRow.value === 'object') {
+    return normalizeStoredProvidersRegistry(
+      regRow.value as Partial<StoredApiProvidersRegistry>,
+      legacyCfg
+    );
   }
-  return {
-    ...envCfg,
-    enabled: typeof saved.enabled === 'boolean' ? saved.enabled : envCfg.enabled,
-    timeoutMs:
-      typeof saved.timeoutMs === 'number' && saved.timeoutMs >= 1500
-        ? Math.min(30_000, saved.timeoutMs)
-        : envCfg.timeoutMs,
-    cacheTtlSeconds:
-      typeof saved.cacheTtlSeconds === 'number' && saved.cacheTtlSeconds >= 0
-        ? saved.cacheTtlSeconds
-        : envCfg.cacheTtlSeconds,
-    rateLimitPerMinute:
-      typeof saved.rateLimitPerMinute === 'number' && saved.rateLimitPerMinute >= 1
-        ? saved.rateLimitPerMinute
-        : envCfg.rateLimitPerMinute,
-    lastStatus: saved.lastStatus ?? 'untested',
-    lastError: saved.lastError ?? null,
-    lastTestedAt: saved.lastTestedAt ?? null,
-    lastSuccessAt: saved.lastSuccessAt ?? null,
-    lastHttpStatus: saved.lastHttpStatus ?? null,
-    lastContentType: saved.lastContentType ?? null,
-    lastDiagnosticDetail: saved.lastDiagnosticDetail ?? null,
-    requestsTotal: Number(saved.requestsTotal ?? 0),
-    errorsTotal: Number(saved.errorsTotal ?? 0),
-    successCount: Number(saved.successCount ?? 0),
-    failedCount: Number(saved.failedCount ?? 0),
-    lastLatencyMs: saved.lastLatencyMs ?? null,
-    avgLatencyMs: Number(saved.avgLatencyMs ?? 0),
+
+  return createDefaultProvidersRegistry(legacyCfg);
+}
+
+export async function saveApiProvidersRegistryToSupabase(
+  registry: StoredApiProvidersRegistry
+): Promise<{ ok: boolean; error?: string }> {
+  const norm = normalizeStoredProvidersRegistry(registry);
+  const sanitizedRegistry: StoredApiProvidersRegistry = {
+    activeProviderId: norm.activeProviderId,
+    fallbackProviderId: norm.fallbackProviderId,
+    providers: norm.providers.map(sanitizeProviderForPersistence),
+    changeLogs: norm.changeLogs.slice(0, 200),
   };
+  const active =
+    sanitizedRegistry.providers.find(
+      (p) => p.id === sanitizedRegistry.activeProviderId
+    ) || sanitizedRegistry.providers[0];
+
+  const [regRes] = await Promise.all([
+    persistAppSettingToSupabase('api_providers_registry', sanitizedRegistry),
+    persistAppSettingToSupabase('api_provider', active).catch(() => ({ ok: true })),
+  ]);
+  return regRes;
+}
+
+export async function getProviderConfigFromSupabase(): Promise<StoredApiProviderConfig> {
+  const registry = await getApiProvidersRegistryFromSupabase();
+  return (
+    registry.providers.find((p) => p.id === registry.activeProviderId) ||
+    registry.providers[0] ||
+    getEnvProviderConfig()
+  );
 }
 
 export async function saveProviderConfigToSupabase(
   cfg: StoredApiProviderConfig
 ): Promise<{ ok: boolean; error?: string }> {
-  const sanitizedForStorage: StoredApiProviderConfig = {
-    ...cfg,
-    providerType: 'nftoken',
-    baseUrl: 'https://api2.nftoken.info',
-    endpoint: '/player-info',
-    apiKey: null,
-    encryptedApiKey: null,
-    apiKeyLast4: null,
-    hasApiKey: false,
-    apiKeySource: 'none',
-    apiKeyDisabled: true,
-    useEnvApiKeyFallback: false,
-  };
-  return persistAppSettingToSupabase('api_provider', sanitizedForStorage);
+  const registry = await getApiProvidersRegistryFromSupabase();
+  const sanitized = sanitizeProviderForPersistence(cfg);
+  const idx = registry.providers.findIndex((p) => p.id === sanitized.id);
+  if (idx >= 0) {
+    registry.providers[idx] = sanitized;
+  } else {
+    registry.providers.push(sanitized);
+  }
+  return saveApiProvidersRegistryToSupabase(registry);
 }
 
 export async function resetProviderConfigInSupabase(): Promise<{
@@ -1603,7 +1614,7 @@ export async function resetProviderConfigInSupabase(): Promise<{
   const { error } = await client
     .from('app_settings')
     .delete()
-    .eq('key', 'api_provider');
+    .in('key', ['api_provider', 'api_providers_registry']);
   if (error) return { ok: false, error: error.message };
   return { ok: true };
 }

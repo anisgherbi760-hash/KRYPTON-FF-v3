@@ -65,14 +65,22 @@ import {
   verifyFirebaseIdToken,
 } from './server/firebaseAuth.ts';
 import {
+  activateApiProviderById,
   adminTestAccountLookup,
+  createApiProvider,
+  deleteApiProviderById,
   fetchActiveProviderImage,
+  getApiManagerOverview,
   isFreeFireApiConfiguredAsync,
   lookupFreeFireAccount,
   resetActiveProviderConfig,
   resolveActiveProviderConfig,
+  setApiProviderStatusById,
+  setFallbackProviderById,
   testActiveProviderConnection,
+  testApiProviderById,
   updateActiveProviderConfig,
+  updateApiProviderById,
 } from './server/freefire.ts';
 import {
   hashToken,
@@ -95,6 +103,7 @@ import {
 } from './server/security.ts';
 import {
   ALL_ADMIN_PERMISSIONS,
+  ALL_PROVIDER_REGIONS,
   DEFAULT_PACKAGES,
   DEFAULT_ROLE_PERMISSIONS,
   getDb,
@@ -202,15 +211,74 @@ const apiGeneralLimiter = createRateLimiter({
 // ZOD REQUEST VALIDATION SCHEMAS
 // ==================================================
 
+const ApiRegionEnum = z.enum(['AUTO', 'IND', 'BD', 'ME', 'EU', 'BR', 'SG', 'ID', 'TH']);
+
 const AccountCheckSchema = z.object({
   uid: z.string().trim().regex(/^\d{6,12}$/),
   region: z.preprocess(
     (v) => (typeof v === 'string' ? v.trim().toUpperCase() : v),
-    z.enum(['AUTO', 'IND', 'BD']).default('AUTO')
+    ApiRegionEnum.default('AUTO')
   ),
   turnstileToken: z.string().optional(),
   challengeProof: z.string().optional(),
   lang: z.enum(['ar', 'en', 'fr']).optional(),
+});
+
+const ApiProviderMutationSchema = z.object({
+  name: z.string().trim().min(2).max(80).optional(),
+  baseUrl: z.string().trim().min(8).max(400).optional(),
+  endpoint: z.string().trim().max(200).optional(),
+  apiKey: z.string().max(500).optional(),
+  clearApiKey: z.boolean().optional(),
+  httpMethod: z.enum(['GET', 'POST']).optional(),
+  authType: z.enum(['none', 'bearer', 'header', 'query']).optional(),
+  authParamName: z.string().trim().max(64).optional(),
+  headers: z.record(z.string(), z.string()).optional(),
+  requestParams: z
+    .object({
+      uidParam: z.string().trim().max(48).optional(),
+      regionParam: z.string().trim().max(48).optional(),
+      extraParams: z.record(z.string(), z.string()).optional(),
+    })
+    .optional(),
+  responseMapping: z
+    .object({
+      rootDataPath: z.string().trim().max(120).optional(),
+      nicknamePath: z.string().trim().max(120).optional(),
+      uidPath: z.string().trim().max(120).optional(),
+      levelPath: z.string().trim().max(120).optional(),
+      likesPath: z.string().trim().max(120).optional(),
+      regionPath: z.string().trim().max(120).optional(),
+      rankPath: z.string().trim().max(120).optional(),
+      maxRankPath: z.string().trim().max(120).optional(),
+      rankingPointsPath: z.string().trim().max(120).optional(),
+      csRankPath: z.string().trim().max(120).optional(),
+      csMaxRankPath: z.string().trim().max(120).optional(),
+      csPointsPath: z.string().trim().max(120).optional(),
+      guildNamePath: z.string().trim().max(120).optional(),
+      guildIdPath: z.string().trim().max(120).optional(),
+      guildLevelPath: z.string().trim().max(120).optional(),
+      guildMembersPath: z.string().trim().max(120).optional(),
+      banStatusPath: z.string().trim().max(120).optional(),
+      avatarUrlPath: z.string().trim().max(120).optional(),
+      bannerUrlPath: z.string().trim().max(120).optional(),
+      signaturePath: z.string().trim().max(120).optional(),
+      createdAtPath: z.string().trim().max(120).optional(),
+      lastLoginAtPath: z.string().trim().max(120).optional(),
+      creditScorePath: z.string().trim().max(120).optional(),
+    })
+    .optional(),
+  supportedRegions: z.array(ApiRegionEnum).min(1).max(9).optional(),
+  timeoutMs: z.number().min(1500).max(30_000).optional(),
+  cacheTtlSeconds: z.number().min(0).max(3600).optional(),
+  rateLimitPerMinute: z.number().min(1).max(300).optional(),
+  status: z.enum(['active', 'disabled']).optional(),
+  enabled: z.boolean().optional(),
+  testUid: z
+    .string()
+    .trim()
+    .regex(/^\d{6,12}$/)
+    .optional(),
 });
 
 function respondSupabaseUserError(
@@ -756,8 +824,9 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   app.use('/api', apiGeneralLimiter);
 
   app.get('/api/config/public', async (_req, res) => {
-    const [ffConfigured, verif, sys] = await Promise.all([
+    const [ffConfigured, activeProvider, verif, sys] = await Promise.all([
       isFreeFireApiConfiguredAsync(),
+      resolveActiveProviderConfig(),
       getVerificationSettings(),
       getSystemSettings(),
     ]);
@@ -771,6 +840,12 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       turnstileTestKeyDetected: hasTurnstileTestKeyConfigured(),
       supabaseEnabled: isSupabaseConfigured(),
       freeFireApiConfigured: ffConfigured,
+      activeProviderName: activeProvider.name,
+      activeCheckerRegions:
+        Array.isArray(activeProvider.supportedRegions) &&
+        activeProvider.supportedRegions.length > 0
+          ? activeProvider.supportedRegions
+          : NFTOKEN_CONFIRMED_CHECKER_REGIONS,
       googleOAuthConfigured: isGoogleOAuthConfigured(),
       tiktokOAuthConfigured: isTikTokOAuthConfigured(),
       aiAssistantConfigured: isAiAssistantConfigured(),
@@ -840,7 +915,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     if (!parsed.success) {
       res.status(400).json({
         error:
-          'أدخل معرف Free Fire UID صحيح (6 إلى 12 رقماً) واختر منطقة مدعومة من NFTOKEN API (AUTO أو IND أو BD).',
+          'أدخل معرف Free Fire UID صحيح (6 إلى 12 رقماً) واختر منطقة مدعومة.',
       });
       return;
     }
@@ -3869,8 +3944,317 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     res.json({ test, metrics: getAiRuntimeMetrics() });
   });
 
-  // Admin: Free Fire Provider (NFTOKEN API)
-  app.put('/api/admin/provider', requirePermission('providers'), async (req, res) => {
+  // Admin: Advanced API Manager (Super Admin Only for provider configuration, keys & switching)
+  app.get('/api/admin/api-manager', requireSuperAdmin, async (_req, res) => {
+    const manager = await getApiManagerOverview();
+    res.json({ manager });
+  });
+
+  app.post('/api/admin/api-manager/providers', requireSuperAdmin, async (req, res) => {
+    const parsed = ApiProviderMutationSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: 'بيانات مزود API غير صالحة. تحقق من الاسم والرابط والإعدادات.',
+        details: parsed.error.issues.slice(0, 4).map((i) => `${i.path.join('.')}: ${i.message}`),
+      });
+      return;
+    }
+    const actor = req.userRecord?.email ?? 'super_admin';
+    const created = await createApiProvider(parsed.data, actor);
+    if (!created.ok) {
+      res.status(400).json({ error: created.error });
+      return;
+    }
+
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: actor,
+      actorRole: 'super_admin',
+      action: 'API_PROVIDER_CREATED',
+      targetType: 'api_provider',
+      targetId: created.provider.id,
+      details: {
+        name: created.provider.name,
+        baseUrl: created.provider.baseUrl,
+        endpoint: created.provider.endpoint,
+        authType: created.provider.authType,
+        hasApiKey: created.provider.hasApiKey,
+      },
+      ipAddress: getClientIp(req),
+    });
+
+    res.status(201).json({
+      provider: created.provider,
+      manager: created.overview,
+    });
+  });
+
+  app.put('/api/admin/api-manager/providers/:id', requireSuperAdmin, async (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const parsed = ApiProviderMutationSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: 'بيانات تحديث مزود API غير صالحة.',
+        details: parsed.error.issues.slice(0, 4).map((i) => `${i.path.join('.')}: ${i.message}`),
+      });
+      return;
+    }
+    const actor = req.userRecord?.email ?? 'super_admin';
+    const updated = await updateApiProviderById(id, parsed.data, actor);
+    if (!updated.ok) {
+      res.status(400).json({ error: updated.error });
+      return;
+    }
+
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: actor,
+      actorRole: 'super_admin',
+      action: 'API_PROVIDER_UPDATED',
+      targetType: 'api_provider',
+      targetId: updated.provider.id,
+      details: {
+        name: updated.provider.name,
+        baseUrl: updated.provider.baseUrl,
+        endpoint: updated.provider.endpoint,
+        authType: updated.provider.authType,
+        hasApiKey: updated.provider.hasApiKey,
+        status: updated.provider.status,
+      },
+      ipAddress: getClientIp(req),
+    });
+
+    res.json({
+      provider: updated.provider,
+      manager: updated.overview,
+    });
+  });
+
+  app.delete('/api/admin/api-manager/providers/:id', requireSuperAdmin, async (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const actor = req.userRecord?.email ?? 'super_admin';
+    const deleted = await deleteApiProviderById(id, actor);
+    if (!deleted.ok) {
+      res.status(400).json({ error: deleted.error });
+      return;
+    }
+
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: actor,
+      actorRole: 'super_admin',
+      action: 'API_PROVIDER_DELETED',
+      targetType: 'api_provider',
+      targetId: id,
+      ipAddress: getClientIp(req),
+    });
+
+    res.json({ ok: true, manager: deleted.overview });
+  });
+
+  app.post('/api/admin/api-manager/providers/:id/test', requireSuperAdmin, async (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const actor = req.userRecord?.email ?? 'super_admin';
+    const hasDraft = req.body && typeof req.body.draft === 'object' && req.body.draft !== null;
+    let draftInput: z.infer<typeof ApiProviderMutationSchema> | undefined;
+
+    if (hasDraft) {
+      const draftParsed = ApiProviderMutationSchema.safeParse(req.body.draft);
+      if (!draftParsed.success) {
+        res.status(400).json({ error: 'بيانات المسودة للاختبار غير صالحة.' });
+        return;
+      }
+      draftInput = draftParsed.data;
+    }
+
+    const testUid =
+      typeof req.body?.testUid === 'string' && /^\d{6,12}$/.test(req.body.testUid.trim())
+        ? req.body.testUid.trim()
+        : undefined;
+    const regionParse = ApiRegionEnum.safeParse(
+      typeof req.body?.region === 'string' ? req.body.region.trim().toUpperCase() : undefined
+    );
+
+    const tested = await testApiProviderById(id, {
+      draft: draftInput,
+      testUid,
+      region: regionParse.success ? regionParse.data : undefined,
+      actorEmail: actor,
+    });
+
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: actor,
+      actorRole: 'super_admin',
+      action: 'API_PROVIDER_TESTED',
+      targetType: 'api_provider',
+      targetId: id,
+      details: {
+        ok: tested.test.ok,
+        httpStatus: tested.test.httpStatus,
+        latencyMs: tested.test.latencyMs,
+        statusLabel: tested.test.statusLabel,
+      },
+      ipAddress: getClientIp(req),
+    });
+
+    res.json({
+      provider: toPublicProviderConfig(tested.provider, { includeKeyMeta: true }),
+      test: tested.test,
+      manager: tested.overview,
+    });
+  });
+
+  app.post('/api/admin/api-manager/providers/:id/activate', requireSuperAdmin, async (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const actor = req.userRecord?.email ?? 'super_admin';
+    const activated = await activateApiProviderById(id, actor);
+    if (!activated.ok) {
+      res.status(400).json({ error: activated.error });
+      return;
+    }
+
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: actor,
+      actorRole: 'super_admin',
+      action: 'API_PROVIDER_ACTIVATED',
+      targetType: 'api_provider',
+      targetId: activated.activeProvider.id,
+      details: {
+        name: activated.activeProvider.name,
+        baseUrl: activated.activeProvider.baseUrl,
+      },
+      ipAddress: getClientIp(req),
+    });
+
+    res.json({
+      ok: true,
+      activeProvider: activated.activeProvider,
+      manager: activated.overview,
+    });
+  });
+
+  app.post('/api/admin/api-manager/providers/:id/status', requireSuperAdmin, async (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const status = req.body?.status === 'disabled' ? 'disabled' : req.body?.status === 'active' ? 'active' : null;
+    if (!status) {
+      res.status(400).json({ error: 'Invalid status. Expected "active" or "disabled".' });
+      return;
+    }
+    const actor = req.userRecord?.email ?? 'super_admin';
+    const updated = await setApiProviderStatusById(id, status, actor);
+    if (!updated.ok) {
+      res.status(400).json({ error: updated.error });
+      return;
+    }
+
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: actor,
+      actorRole: 'super_admin',
+      action: status === 'disabled' ? 'API_PROVIDER_DISABLED' : 'API_PROVIDER_ENABLED',
+      targetType: 'api_provider',
+      targetId: id,
+      ipAddress: getClientIp(req),
+    });
+
+    res.json({
+      ok: true,
+      provider: updated.provider,
+      manager: updated.overview,
+    });
+  });
+
+  app.put('/api/admin/api-manager/fallback', requireSuperAdmin, async (req, res) => {
+    const rawFallback = req.body?.fallbackProviderId;
+    const fallbackId =
+      typeof rawFallback === 'string' && rawFallback.trim() ? rawFallback.trim() : null;
+    const actor = req.userRecord?.email ?? 'super_admin';
+    const updated = await setFallbackProviderById(fallbackId, actor);
+    if (!updated.ok) {
+      res.status(400).json({ error: updated.error });
+      return;
+    }
+
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: actor,
+      actorRole: 'super_admin',
+      action: 'API_PROVIDER_FALLBACK_SET',
+      targetType: 'api_provider',
+      targetId: fallbackId || 'none',
+      ipAddress: getClientIp(req),
+    });
+
+    res.json({ ok: true, manager: updated.overview });
+  });
+
+  app.post(
+    '/api/admin/api-manager/providers/:id/test-account',
+    requireSuperAdmin,
+    checkerLimiter,
+    async (req, res) => {
+      const id = String(req.params.id || '').trim();
+      const schema = z.object({
+        uid: z.string().trim().regex(/^\d{6,12}$/),
+        region: z.preprocess(
+          (v) => (typeof v === 'string' ? v.trim().toUpperCase() : v),
+          ApiRegionEnum.default('AUTO')
+        ),
+      });
+      const parsed = schema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'أدخل معرف Free Fire UID صحيح (6 إلى 12 رقماً).' });
+        return;
+      }
+
+      const result = await adminTestAccountLookup({
+        providerId: id,
+        uid: parsed.data.uid,
+        region: parsed.data.region,
+      });
+
+      await recordAuditLog({
+        actorUserId: req.userRecord?.id ?? null,
+        actorEmail: req.userRecord?.email ?? 'super_admin',
+        actorRole: 'super_admin',
+        action: 'PROVIDER_TEST_ACCOUNT',
+        targetType: 'api_provider',
+        targetId: id,
+        details: {
+          uid: parsed.data.uid,
+          region: parsed.data.region,
+          ok: result.ok,
+          httpStatus: result.httpStatus ?? (result.ok ? 200 : result.status),
+        },
+        ipAddress: getClientIp(req),
+      });
+
+      if (!result.ok) {
+        res.status(result.status).json({
+          ok: false,
+          error: result.error,
+          httpStatus: result.httpStatus ?? result.status,
+          contentType: result.contentType ?? 'unknown',
+          diagnosticDetail: result.diagnosticDetail ?? result.error,
+          latencyMs: result.latencyMs ?? 0,
+        });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        profile: result.profile,
+        httpStatus: result.httpStatus ?? 200,
+        contentType: result.contentType ?? 'application/json',
+        latencyMs: result.latencyMs ?? 0,
+      });
+    }
+  );
+
+  // Legacy Admin Provider routes (synchronized with active provider, Super Admin only)
+  app.put('/api/admin/provider', requireSuperAdmin, async (req, res) => {
     const updated = await updateActiveProviderConfig({
       baseUrl: typeof req.body?.baseUrl === 'string' ? req.body.baseUrl : undefined,
       enabled: typeof req.body?.enabled === 'boolean' ? req.body.enabled : undefined,
@@ -3888,7 +4272,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
           : undefined,
       supportedRegions: Array.isArray(req.body?.supportedRegions)
         ? req.body.supportedRegions.filter((r: unknown) =>
-            NFTOKEN_CONFIRMED_CHECKER_REGIONS.includes(r as CheckerRegion)
+            ALL_PROVIDER_REGIONS.includes(r as (typeof ALL_PROVIDER_REGIONS)[number])
           )
         : undefined,
     });
@@ -3898,14 +4282,15 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       return;
     }
 
-    const pub = toPublicProviderConfig(updated.config);
+    const pub = toPublicProviderConfig(updated.config, { includeKeyMeta: true });
     await recordAuditLog({
       actorUserId: req.userRecord?.id ?? null,
-      actorEmail: req.userRecord?.email ?? 'admin',
-      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      actorEmail: req.userRecord?.email ?? 'super_admin',
+      actorRole: 'super_admin',
       action: 'PROVIDER_UPDATED',
       targetType: 'provider',
       details: {
+        id: pub.id,
         enabled: pub.enabled,
         baseUrl: pub.baseUrl,
         cacheTtlSeconds: pub.cacheTtlSeconds,
@@ -3917,7 +4302,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     res.json({ provider: pub });
   });
 
-  app.post('/api/admin/provider/reset', requirePermission('providers'), async (req, res) => {
+  app.post('/api/admin/provider/reset', requireSuperAdmin, async (req, res) => {
     const resetRes = await resetActiveProviderConfig();
     if (!resetRes.ok) {
       res.status(500).json({ error: resetRes.error || 'Failed to reset provider.' });
@@ -3926,8 +4311,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     const pub = toPublicProviderConfig(resetRes.config, { includeKeyMeta: true });
     await recordAuditLog({
       actorUserId: req.userRecord?.id ?? null,
-      actorEmail: req.userRecord?.email ?? 'admin',
-      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      actorEmail: req.userRecord?.email ?? 'super_admin',
+      actorRole: 'super_admin',
       action: 'PROVIDER_RESET',
       targetType: 'provider',
       details: { baseUrl: pub.baseUrl, endpoint: pub.endpoint || '' },
@@ -3954,7 +4339,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     res.json({ provider: pub });
   });
 
-  app.post('/api/admin/provider/test', requirePermission('providers'), async (req, res) => {
+  app.post('/api/admin/provider/test', requireSuperAdmin, async (req, res) => {
     const result = await testActiveProviderConnection({
       baseUrl: typeof req.body?.baseUrl === 'string' ? req.body.baseUrl : undefined,
       endpoint: typeof req.body?.endpoint === 'string' ? req.body.endpoint : undefined,
@@ -3974,6 +4359,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         message: result.message,
         diagnosticDetail: result.diagnosticDetail,
         capabilities: result.capabilities,
+        validatedFields: result.validatedFields,
+        sampleMappedFields: result.sampleMappedFields,
         latencyMs: result.latencyMs,
         testedAt: result.testedAt,
       },
@@ -3982,14 +4369,14 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
   app.post(
     '/api/admin/provider/test-account',
-    requirePermission('providers'),
+    requireSuperAdmin,
     checkerLimiter,
     async (req, res) => {
       const schema = z.object({
         uid: z.string().trim().regex(/^\d{6,12}$/),
         region: z.preprocess(
           (v) => (typeof v === 'string' ? v.trim().toUpperCase() : v),
-          z.enum(['AUTO', 'IND', 'BD']).default('AUTO')
+          ApiRegionEnum.default('AUTO')
         ),
         baseUrl: z.string().optional(),
         endpoint: z.string().optional(),
@@ -3999,7 +4386,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       if (!parsed.success) {
         res.status(400).json({
           error:
-            'أدخل معرف Free Fire UID صحيح (6 إلى 12 رقماً) واختر منطقة مدعومة من NFTOKEN API (AUTO أو IND أو BD).',
+            'أدخل معرف Free Fire UID صحيح (6 إلى 12 رقماً) واختر منطقة مدعومة.',
         });
         return;
       }
@@ -4014,8 +4401,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
       await recordAuditLog({
         actorUserId: req.userRecord?.id ?? null,
-        actorEmail: req.userRecord?.email ?? 'admin',
-        actorRole: req.adminAccess?.adminRole ?? 'admin',
+        actorEmail: req.userRecord?.email ?? 'super_admin',
+        actorRole: 'super_admin',
         action: 'PROVIDER_TEST_ACCOUNT',
         targetType: 'provider',
         details: {

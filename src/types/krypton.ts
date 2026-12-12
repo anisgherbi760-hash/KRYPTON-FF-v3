@@ -92,21 +92,71 @@ export interface FreeFireAccountProfile {
   checkedAt: string;
 }
 
-export type FreeFireProviderType = 'nftoken';
+export type ApiRegionCode = CheckerRegion | ServerRegion;
+
+export type FreeFireProviderType = 'nftoken' | 'custom_json';
+
+export type ApiHttpMethod = 'GET' | 'POST';
+
+export type ApiAuthType = 'none' | 'bearer' | 'header' | 'query';
+
+export type ApiProviderStatus = 'active' | 'disabled';
+
+export interface ApiRequestParamsConfig {
+  uidParam: string;
+  regionParam?: string;
+  extraParams?: Record<string, string>;
+}
+
+export interface ApiResponseMapping {
+  rootDataPath?: string;
+  nicknamePath: string;
+  uidPath?: string;
+  levelPath?: string;
+  likesPath?: string;
+  regionPath?: string;
+  rankPath?: string;
+  maxRankPath?: string;
+  rankingPointsPath?: string;
+  csRankPath?: string;
+  csMaxRankPath?: string;
+  csPointsPath?: string;
+  guildNamePath?: string;
+  guildIdPath?: string;
+  guildLevelPath?: string;
+  guildMembersPath?: string;
+  banStatusPath?: string;
+  avatarUrlPath?: string;
+  bannerUrlPath?: string;
+  signaturePath?: string;
+  createdAtPath?: string;
+  lastLoginAtPath?: string;
+  creditScorePath?: string;
+}
 
 export interface ApiProviderPublicConfig {
+  id: string;
+  isDefault?: boolean;
   providerType: FreeFireProviderType;
   name: string;
   baseUrl: string;
   endpoint?: string;
+  status: ApiProviderStatus;
   enabled: boolean;
+  httpMethod: ApiHttpMethod;
+  authType: ApiAuthType;
+  authParamName?: string;
+  headers: Record<string, string>;
+  requestParams: ApiRequestParamsConfig;
+  responseMapping: ApiResponseMapping;
+  testUid?: string;
   hasApiKey: boolean;
   apiKeyLast4?: string | null;
   apiKeyUpdatedAt?: string | null;
   apiKeyDisabled?: boolean;
   apiKeySource?: 'encrypted_db' | 'env' | 'none';
   userAgent: string;
-  supportedRegions: CheckerRegion[];
+  supportedRegions: ApiRegionCode[];
   timeoutMs: number;
   cacheTtlSeconds: number;
   rateLimitPerMinute: number;
@@ -124,6 +174,8 @@ export interface ApiProviderPublicConfig {
   lastLatencyMs?: number | null;
   avgLatencyMs?: number;
   capabilities: string[];
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface ProviderDiagnosticsResult {
@@ -137,7 +189,40 @@ export interface ProviderDiagnosticsResult {
   message: string;
   diagnosticDetail?: string | null;
   capabilities?: string[];
+  validatedFields?: string[];
+  sampleMappedFields?: Record<string, string | number | null>;
   testedAt?: string;
+}
+
+export interface ApiProviderChangeLogEntry {
+  id: string;
+  action:
+    | 'PROVIDER_CREATED'
+    | 'PROVIDER_UPDATED'
+    | 'PROVIDER_TESTED'
+    | 'PROVIDER_ACTIVATED'
+    | 'PROVIDER_FALLBACK_SET'
+    | 'PROVIDER_DISABLED'
+    | 'PROVIDER_ENABLED'
+    | 'PROVIDER_DELETED'
+    | 'PROVIDER_FAILOVER_USED';
+  providerId: string;
+  providerName: string;
+  actorEmail: string;
+  details: string;
+  httpStatus?: number | null;
+  latencyMs?: number | null;
+  ok?: boolean;
+  createdAt: string;
+}
+
+export interface ApiManagerOverview {
+  activeProviderId: string;
+  fallbackProviderId: string | null;
+  providers: ApiProviderPublicConfig[];
+  changeLogs: ApiProviderChangeLogEntry[];
+  encryptionConfigured: boolean;
+  encryptionSource: 'provider_env' | 'session_fallback';
 }
 
 export type AdminRole = 'super_admin' | 'admin' | 'moderator';
@@ -601,6 +686,8 @@ export interface PublicAppConfig {
   turnstileTestKeyDetected?: boolean;
   supabaseEnabled: boolean;
   freeFireApiConfigured: boolean;
+  activeProviderName?: string;
+  activeCheckerRegions?: ApiRegionCode[];
   googleOAuthConfigured: boolean;
   tiktokOAuthConfigured: boolean;
   aiAssistantConfigured: boolean;

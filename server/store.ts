@@ -9,7 +9,14 @@ import type {
   AdminRole,
   AiConversationRecord,
   AiSystemSettings,
+  ApiAuthType,
+  ApiHttpMethod,
+  ApiProviderChangeLogEntry,
   ApiProviderPublicConfig,
+  ApiProviderStatus,
+  ApiRegionCode,
+  ApiRequestParamsConfig,
+  ApiResponseMapping,
   CheckerRegion,
   CmsFaqItem,
   Complaint,
@@ -34,6 +41,13 @@ export interface StoredApiProviderConfig extends ApiProviderPublicConfig {
   apiKey: string | null;
   encryptedApiKey?: string | null;
   useEnvApiKeyFallback?: boolean;
+}
+
+export interface StoredApiProvidersRegistry {
+  activeProviderId: string;
+  fallbackProviderId: string | null;
+  providers: StoredApiProviderConfig[];
+  changeLogs: ApiProviderChangeLogEntry[];
 }
 
 export interface StoredUserRecord {
@@ -105,6 +119,7 @@ export interface KryptonDatabase {
   aiConversations: AiConversationRecord[];
   aiSettings: AiSystemSettings;
   apiProvider: StoredApiProviderConfig;
+  apiProvidersRegistry: StoredApiProvidersRegistry;
   humanChallenges: StoredHumanChallengeRecord[];
   siteGallery: GalleryMediaItem[];
   siteFaqs: CmsFaqItem[];
@@ -539,6 +554,7 @@ export const DEFAULT_SYSTEM_SETTINGS: SystemSettings = {
   checkerEnabled: true,
 };
 
+export const NFTOKEN_PROVIDER_ID = 'nftoken-default';
 export const NFTOKEN_PROVIDER_NAME = 'NFTOKEN API';
 export const NFTOKEN_BASE_URL = 'https://api2.nftoken.info';
 export const NFTOKEN_ENDPOINT = '/player-info';
@@ -549,27 +565,130 @@ export const NFTOKEN_CONFIRMED_CHECKER_REGIONS: CheckerRegion[] = [
   'IND',
   'BD',
 ];
+export const ALL_PROVIDER_REGIONS: ApiRegionCode[] = [
+  'AUTO',
+  'IND',
+  'BD',
+  'ME',
+  'EU',
+  'BR',
+  'SG',
+  'ID',
+  'TH',
+];
+
+export const DEFAULT_NFTOKEN_RESPONSE_MAPPING: ApiResponseMapping = {
+  rootDataPath: '',
+  nicknamePath: 'basicInfo.nickname',
+  uidPath: 'basicInfo.accountId',
+  levelPath: 'basicInfo.level',
+  likesPath: 'basicInfo.liked',
+  regionPath: 'basicInfo.region',
+  rankPath: 'basicInfo.rank',
+  maxRankPath: 'basicInfo.maxRank',
+  rankingPointsPath: 'basicInfo.rankingPoints',
+  csRankPath: 'basicInfo.csRank',
+  csMaxRankPath: 'basicInfo.csMaxRank',
+  csPointsPath: 'basicInfo.csRankingPoints',
+  guildNamePath: 'clanBasicInfo.clanName',
+  guildIdPath: 'clanBasicInfo.clanId',
+  guildLevelPath: 'clanBasicInfo.clanLevel',
+  guildMembersPath: 'clanBasicInfo.memberNum',
+  banStatusPath: 'isBanned',
+  avatarUrlPath: 'mediaInfo.avatarUrl',
+  bannerUrlPath: 'mediaInfo.bannerUrl',
+  signaturePath: 'socialInfo.signature',
+  createdAtPath: 'basicInfo.createAt',
+  lastLoginAtPath: 'basicInfo.lastLoginAt',
+  creditScorePath: 'creditScoreInfo.creditScore',
+};
+
+const RESERVED_SECRET_HEADER_RE =
+  /^(authorization|x-api-key|api-key|apikey|x-auth-token|cookie|set-cookie)$/i;
+
+export function sanitizeProviderHeadersForStore(
+  raw: Record<string, unknown> | null | undefined
+): Record<string, string> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const cleaned: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    const key = String(k || '').trim();
+    const val = String(v ?? '').trim();
+    if (!key || !val) continue;
+    if (/[\r\n\0]/.test(key) || /[\r\n\0]/.test(val)) continue;
+    if (RESERVED_SECRET_HEADER_RE.test(key)) continue;
+    if (key.length > 80 || val.length > 500) continue;
+    cleaned[key] = val;
+    if (Object.keys(cleaned).length >= 20) break;
+  }
+  return cleaned;
+}
+
+export function sanitizeStringRecordForStore(
+  raw: Record<string, unknown> | null | undefined
+): Record<string, string> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const cleaned: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    const key = String(k || '').trim();
+    const val = String(v ?? '').trim();
+    if (!key) continue;
+    if (/[\r\n\0]/.test(key) || /[\r\n\0]/.test(val)) continue;
+    if (key.length > 80 || val.length > 300) continue;
+    cleaned[key] = val;
+    if (Object.keys(cleaned).length >= 25) break;
+  }
+  return cleaned;
+}
 
 export function inferProviderTypeAndEndpoint(
-  _rawBaseUrl: string,
-  _rawEndpoint?: string | null
+  rawBaseUrl: string,
+  rawEndpoint?: string | null
 ): {
   providerType: FreeFireProviderType;
   endpoint: string;
 } {
+  let host = '';
+  try {
+    host = new URL(rawBaseUrl.trim()).hostname.toLowerCase();
+  } catch {
+    host = '';
+  }
+  const cleanEp = (rawEndpoint || '').trim();
+  if (host === 'api2.nftoken.info' && (!cleanEp || cleanEp === NFTOKEN_ENDPOINT)) {
+    return {
+      providerType: 'nftoken',
+      endpoint: NFTOKEN_ENDPOINT,
+    };
+  }
   return {
-    providerType: 'nftoken',
-    endpoint: NFTOKEN_ENDPOINT,
+    providerType: 'custom_json',
+    endpoint: cleanEp ? (cleanEp.startsWith('/') ? cleanEp : `/${cleanEp}`) : '/player-info',
   };
 }
 
 export function getEnvProviderConfig(): StoredApiProviderConfig {
+  const now = new Date().toISOString();
   return {
+    id: NFTOKEN_PROVIDER_ID,
+    isDefault: true,
     providerType: 'nftoken',
     name: NFTOKEN_PROVIDER_NAME,
     baseUrl: NFTOKEN_BASE_URL,
     endpoint: NFTOKEN_ENDPOINT,
+    status: 'active',
     enabled: true,
+    httpMethod: 'GET',
+    authType: 'none',
+    authParamName: '',
+    headers: {},
+    requestParams: {
+      uidParam: 'uid',
+      regionParam: 'region',
+      extraParams: {},
+    },
+    responseMapping: { ...DEFAULT_NFTOKEN_RESPONSE_MAPPING },
+    testUid: '338277714',
     apiKey: null,
     encryptedApiKey: null,
     useEnvApiKeyFallback: false,
@@ -597,6 +716,325 @@ export function getEnvProviderConfig(): StoredApiProviderConfig {
     lastLatencyMs: null,
     avgLatencyMs: 0,
     capabilities: ['playerInfo', 'bannerImage', 'avatarImage', 'keyless'],
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+export function normalizeStoredProviderConfig(
+  raw: Partial<StoredApiProviderConfig> | null | undefined,
+  fallbackBase?: StoredApiProviderConfig
+): StoredApiProviderConfig {
+  const envDefault = fallbackBase || getEnvProviderConfig();
+  const safeId =
+    typeof raw?.id === 'string' && raw.id.trim()
+      ? raw.id.trim().slice(0, 64)
+      : envDefault.id;
+  const isDefaultNftoken = safeId === NFTOKEN_PROVIDER_ID;
+  const rawBaseUrl =
+    typeof raw?.baseUrl === 'string' && raw.baseUrl.trim()
+      ? raw.baseUrl.trim().replace(/\/+$/, '')
+      : envDefault.baseUrl;
+  const rawEndpoint =
+    typeof raw?.endpoint === 'string' && raw.endpoint.trim()
+      ? raw.endpoint.trim()
+      : envDefault.endpoint || NFTOKEN_ENDPOINT;
+  const normalizedEndpoint = rawEndpoint.startsWith('/')
+    ? rawEndpoint
+    : `/${rawEndpoint}`;
+
+  const inferred = inferProviderTypeAndEndpoint(rawBaseUrl, normalizedEndpoint);
+  const providerType: FreeFireProviderType =
+    raw?.providerType === 'nftoken' && rawBaseUrl === NFTOKEN_BASE_URL
+      ? 'nftoken'
+      : raw?.providerType === 'custom_json'
+      ? 'custom_json'
+      : inferred.providerType;
+
+  const status: ApiProviderStatus =
+    raw?.status === 'disabled' || raw?.enabled === false ? 'disabled' : 'active';
+  const httpMethod: ApiHttpMethod = raw?.httpMethod === 'POST' ? 'POST' : 'GET';
+  const authType: ApiAuthType =
+    raw?.authType === 'bearer' ||
+    raw?.authType === 'header' ||
+    raw?.authType === 'query' ||
+    raw?.authType === 'none'
+      ? raw.authType
+      : 'none';
+
+  const regionsRaw = Array.isArray(raw?.supportedRegions)
+    ? raw.supportedRegions.filter((r): r is ApiRegionCode =>
+        ALL_PROVIDER_REGIONS.includes(r as ApiRegionCode)
+      )
+    : [];
+  const supportedRegions: ApiRegionCode[] =
+    regionsRaw.length > 0
+      ? regionsRaw
+      : isDefaultNftoken
+      ? [...NFTOKEN_CONFIRMED_CHECKER_REGIONS]
+      : ['AUTO', 'IND', 'BD'];
+
+  const encryptedApiKey =
+    typeof raw?.encryptedApiKey === 'string' && raw.encryptedApiKey.trim()
+      ? raw.encryptedApiKey.trim()
+      : null;
+  const hasApiKey = Boolean(encryptedApiKey);
+
+  const reqParamsRaw = (raw?.requestParams || {}) as Partial<ApiRequestParamsConfig>;
+  const mapRaw = (raw?.responseMapping || {}) as Partial<ApiResponseMapping>;
+
+  return {
+    id: safeId,
+    isDefault: Boolean(raw?.isDefault ?? isDefaultNftoken),
+    providerType,
+    name:
+      typeof raw?.name === 'string' && raw.name.trim()
+        ? raw.name.trim().slice(0, 80)
+        : envDefault.name,
+    baseUrl: rawBaseUrl,
+    endpoint: normalizedEndpoint,
+    status,
+    enabled: status === 'active',
+    httpMethod,
+    authType,
+    authParamName:
+      typeof raw?.authParamName === 'string' ? raw.authParamName.trim().slice(0, 64) : '',
+    headers: sanitizeProviderHeadersForStore(
+      raw?.headers as Record<string, unknown> | undefined
+    ),
+    requestParams: {
+      uidParam:
+        typeof reqParamsRaw.uidParam === 'string' && reqParamsRaw.uidParam.trim()
+          ? reqParamsRaw.uidParam.trim().slice(0, 48)
+          : 'uid',
+      regionParam:
+        typeof reqParamsRaw.regionParam === 'string'
+          ? reqParamsRaw.regionParam.trim().slice(0, 48)
+          : 'region',
+      extraParams: sanitizeStringRecordForStore(
+        reqParamsRaw.extraParams as Record<string, unknown> | undefined
+      ),
+    },
+    responseMapping: {
+      rootDataPath:
+        typeof mapRaw.rootDataPath === 'string' ? mapRaw.rootDataPath.trim() : '',
+      nicknamePath:
+        typeof mapRaw.nicknamePath === 'string' && mapRaw.nicknamePath.trim()
+          ? mapRaw.nicknamePath.trim()
+          : DEFAULT_NFTOKEN_RESPONSE_MAPPING.nicknamePath,
+      uidPath:
+        typeof mapRaw.uidPath === 'string'
+          ? mapRaw.uidPath.trim()
+          : DEFAULT_NFTOKEN_RESPONSE_MAPPING.uidPath,
+      levelPath:
+        typeof mapRaw.levelPath === 'string'
+          ? mapRaw.levelPath.trim()
+          : DEFAULT_NFTOKEN_RESPONSE_MAPPING.levelPath,
+      likesPath:
+        typeof mapRaw.likesPath === 'string'
+          ? mapRaw.likesPath.trim()
+          : DEFAULT_NFTOKEN_RESPONSE_MAPPING.likesPath,
+      regionPath:
+        typeof mapRaw.regionPath === 'string'
+          ? mapRaw.regionPath.trim()
+          : DEFAULT_NFTOKEN_RESPONSE_MAPPING.regionPath,
+      rankPath:
+        typeof mapRaw.rankPath === 'string'
+          ? mapRaw.rankPath.trim()
+          : DEFAULT_NFTOKEN_RESPONSE_MAPPING.rankPath,
+      maxRankPath:
+        typeof mapRaw.maxRankPath === 'string'
+          ? mapRaw.maxRankPath.trim()
+          : DEFAULT_NFTOKEN_RESPONSE_MAPPING.maxRankPath,
+      rankingPointsPath:
+        typeof mapRaw.rankingPointsPath === 'string'
+          ? mapRaw.rankingPointsPath.trim()
+          : DEFAULT_NFTOKEN_RESPONSE_MAPPING.rankingPointsPath,
+      csRankPath:
+        typeof mapRaw.csRankPath === 'string'
+          ? mapRaw.csRankPath.trim()
+          : DEFAULT_NFTOKEN_RESPONSE_MAPPING.csRankPath,
+      csMaxRankPath:
+        typeof mapRaw.csMaxRankPath === 'string'
+          ? mapRaw.csMaxRankPath.trim()
+          : DEFAULT_NFTOKEN_RESPONSE_MAPPING.csMaxRankPath,
+      csPointsPath:
+        typeof mapRaw.csPointsPath === 'string'
+          ? mapRaw.csPointsPath.trim()
+          : DEFAULT_NFTOKEN_RESPONSE_MAPPING.csPointsPath,
+      guildNamePath:
+        typeof mapRaw.guildNamePath === 'string'
+          ? mapRaw.guildNamePath.trim()
+          : DEFAULT_NFTOKEN_RESPONSE_MAPPING.guildNamePath,
+      guildIdPath:
+        typeof mapRaw.guildIdPath === 'string'
+          ? mapRaw.guildIdPath.trim()
+          : DEFAULT_NFTOKEN_RESPONSE_MAPPING.guildIdPath,
+      guildLevelPath:
+        typeof mapRaw.guildLevelPath === 'string'
+          ? mapRaw.guildLevelPath.trim()
+          : DEFAULT_NFTOKEN_RESPONSE_MAPPING.guildLevelPath,
+      guildMembersPath:
+        typeof mapRaw.guildMembersPath === 'string'
+          ? mapRaw.guildMembersPath.trim()
+          : DEFAULT_NFTOKEN_RESPONSE_MAPPING.guildMembersPath,
+      banStatusPath:
+        typeof mapRaw.banStatusPath === 'string'
+          ? mapRaw.banStatusPath.trim()
+          : DEFAULT_NFTOKEN_RESPONSE_MAPPING.banStatusPath,
+      avatarUrlPath:
+        typeof mapRaw.avatarUrlPath === 'string'
+          ? mapRaw.avatarUrlPath.trim()
+          : DEFAULT_NFTOKEN_RESPONSE_MAPPING.avatarUrlPath,
+      bannerUrlPath:
+        typeof mapRaw.bannerUrlPath === 'string'
+          ? mapRaw.bannerUrlPath.trim()
+          : DEFAULT_NFTOKEN_RESPONSE_MAPPING.bannerUrlPath,
+      signaturePath:
+        typeof mapRaw.signaturePath === 'string'
+          ? mapRaw.signaturePath.trim()
+          : DEFAULT_NFTOKEN_RESPONSE_MAPPING.signaturePath,
+      createdAtPath:
+        typeof mapRaw.createdAtPath === 'string'
+          ? mapRaw.createdAtPath.trim()
+          : DEFAULT_NFTOKEN_RESPONSE_MAPPING.createdAtPath,
+      lastLoginAtPath:
+        typeof mapRaw.lastLoginAtPath === 'string'
+          ? mapRaw.lastLoginAtPath.trim()
+          : DEFAULT_NFTOKEN_RESPONSE_MAPPING.lastLoginAtPath,
+      creditScorePath:
+        typeof mapRaw.creditScorePath === 'string'
+          ? mapRaw.creditScorePath.trim()
+          : DEFAULT_NFTOKEN_RESPONSE_MAPPING.creditScorePath,
+    },
+    testUid:
+      typeof raw?.testUid === 'string' && /^\d{6,12}$/.test(raw.testUid.trim())
+        ? raw.testUid.trim()
+        : '338277714',
+    apiKey: null,
+    encryptedApiKey,
+    useEnvApiKeyFallback: false,
+    hasApiKey,
+    apiKeyLast4: hasApiKey ? raw?.apiKeyLast4 ?? '••••' : null,
+    apiKeyUpdatedAt: hasApiKey ? raw?.apiKeyUpdatedAt ?? null : null,
+    apiKeyDisabled: authType === 'none' && !hasApiKey,
+    apiKeySource: hasApiKey ? 'encrypted_db' : 'none',
+    userAgent:
+      typeof raw?.userAgent === 'string' && raw.userAgent.trim()
+        ? raw.userAgent.trim().slice(0, 120)
+        : NFTOKEN_USER_AGENT,
+    supportedRegions,
+    timeoutMs:
+      typeof raw?.timeoutMs === 'number' && Number.isFinite(raw.timeoutMs)
+        ? Math.min(30_000, Math.max(1500, Math.round(raw.timeoutMs)))
+        : 8000,
+    cacheTtlSeconds:
+      typeof raw?.cacheTtlSeconds === 'number' && Number.isFinite(raw.cacheTtlSeconds)
+        ? Math.min(3600, Math.max(0, Math.round(raw.cacheTtlSeconds)))
+        : 300,
+    rateLimitPerMinute:
+      typeof raw?.rateLimitPerMinute === 'number' && Number.isFinite(raw.rateLimitPerMinute)
+        ? Math.min(300, Math.max(1, Math.round(raw.rateLimitPerMinute)))
+        : 30,
+    lastStatus:
+      raw?.lastStatus === 'ok' ||
+      raw?.lastStatus === 'degraded' ||
+      raw?.lastStatus === 'error'
+        ? raw.lastStatus
+        : 'untested',
+    lastError: raw?.lastError ?? null,
+    lastTestedAt: raw?.lastTestedAt ?? null,
+    lastSuccessAt: raw?.lastSuccessAt ?? null,
+    lastHttpStatus: raw?.lastHttpStatus ?? null,
+    lastContentType: raw?.lastContentType ?? null,
+    lastDiagnosticDetail: raw?.lastDiagnosticDetail ?? null,
+    requestsTotal: Number(raw?.requestsTotal ?? 0) || 0,
+    errorsTotal: Number(raw?.errorsTotal ?? 0) || 0,
+    successCount: Number(raw?.successCount ?? 0) || 0,
+    failedCount: Number(raw?.failedCount ?? 0) || 0,
+    lastLatencyMs:
+      typeof raw?.lastLatencyMs === 'number' ? raw.lastLatencyMs : null,
+    avgLatencyMs: Number(raw?.avgLatencyMs ?? 0) || 0,
+    capabilities: Array.isArray(raw?.capabilities)
+      ? raw.capabilities.map((c) => String(c))
+      : providerType === 'nftoken'
+      ? ['playerInfo', 'bannerImage', 'avatarImage', 'keyless']
+      : ['playerInfo', 'customJson'],
+    createdAt: raw?.createdAt ?? envDefault.createdAt,
+    updatedAt: raw?.updatedAt ?? envDefault.updatedAt,
+  };
+}
+
+export function createDefaultProvidersRegistry(
+  seedProvider?: Partial<StoredApiProviderConfig>
+): StoredApiProvidersRegistry {
+  const defaultProv = normalizeStoredProviderConfig(
+    seedProvider ? { ...seedProvider, id: NFTOKEN_PROVIDER_ID, isDefault: true } : undefined,
+    getEnvProviderConfig()
+  );
+  return {
+    activeProviderId: defaultProv.id,
+    fallbackProviderId: null,
+    providers: [defaultProv],
+    changeLogs: [],
+  };
+}
+
+export function normalizeStoredProvidersRegistry(
+  raw: Partial<StoredApiProvidersRegistry> | null | undefined,
+  legacySingleProvider?: Partial<StoredApiProviderConfig>
+): StoredApiProvidersRegistry {
+  const rawList = Array.isArray(raw?.providers) ? raw.providers : [];
+  const providers: StoredApiProviderConfig[] = [];
+  const seenIds = new Set<string>();
+
+  for (const item of rawList) {
+    if (!item || typeof item !== 'object') continue;
+    const norm = normalizeStoredProviderConfig(item);
+    if (!seenIds.has(norm.id)) {
+      seenIds.add(norm.id);
+      providers.push(norm);
+    }
+  }
+
+  if (providers.length === 0) {
+    return createDefaultProvidersRegistry(legacySingleProvider);
+  }
+
+  const activeProviderId =
+    typeof raw?.activeProviderId === 'string' &&
+    seenIds.has(raw.activeProviderId)
+      ? raw.activeProviderId
+      : providers[0].id;
+
+  const fallbackProviderId =
+    typeof raw?.fallbackProviderId === 'string' &&
+    raw.fallbackProviderId !== activeProviderId &&
+    seenIds.has(raw.fallbackProviderId)
+      ? raw.fallbackProviderId
+      : null;
+
+  const changeLogs = Array.isArray(raw?.changeLogs)
+    ? raw.changeLogs.slice(0, 200)
+    : [];
+
+  return {
+    activeProviderId,
+    fallbackProviderId,
+    providers,
+    changeLogs,
+  };
+}
+
+export function sanitizeProviderForPersistence(
+  cfg: StoredApiProviderConfig
+): StoredApiProviderConfig {
+  const norm = normalizeStoredProviderConfig(cfg);
+  return {
+    ...norm,
+    // Plaintext secret is NEVER persisted; only AES-256-GCM encryptedApiKey is stored.
+    apiKey: null,
+    useEnvApiKeyFallback: false,
   };
 }
 
@@ -604,26 +1042,22 @@ export function toPublicProviderConfig(
   cfg: StoredApiProviderConfig,
   _options: { includeKeyMeta?: boolean } = {}
 ): ApiProviderPublicConfig {
+  const norm = normalizeStoredProviderConfig(cfg);
   const {
     apiKey: _apiKey,
-    encryptedApiKey: _encryptedApiKey,
+    encryptedApiKey,
     useEnvApiKeyFallback: _useEnvApiKeyFallback,
     ...rest
-  } = cfg;
+  } = norm;
 
+  const hasApiKey = Boolean(encryptedApiKey || rest.hasApiKey);
   return {
     ...rest,
-    providerType: 'nftoken',
-    name: NFTOKEN_PROVIDER_NAME,
-    baseUrl: NFTOKEN_BASE_URL,
-    endpoint: NFTOKEN_ENDPOINT,
-    supportedRegions: [...NFTOKEN_CONFIRMED_CHECKER_REGIONS],
-    rateLimitPerMinute: Number(rest.rateLimitPerMinute) || 30,
-    hasApiKey: false,
-    apiKeyDisabled: true,
-    apiKeySource: 'none',
-    apiKeyLast4: null,
-    apiKeyUpdatedAt: null,
+    hasApiKey,
+    apiKeyDisabled: rest.authType === 'none' && !hasApiKey,
+    apiKeySource: hasApiKey ? 'encrypted_db' : 'none',
+    apiKeyLast4: hasApiKey ? rest.apiKeyLast4 ?? '••••' : null,
+    apiKeyUpdatedAt: hasApiKey ? rest.apiKeyUpdatedAt ?? null : null,
     lastSuccessAt: rest.lastSuccessAt ?? null,
     successCount: Number(rest.successCount ?? 0),
     failedCount: Number(rest.failedCount ?? 0),
@@ -681,6 +1115,7 @@ function createInitialDb(): KryptonDatabase {
     aiConversations: [],
     aiSettings: { ...DEFAULT_AI_SETTINGS },
     apiProvider: getEnvProviderConfig(),
+    apiProvidersRegistry: createDefaultProvidersRegistry(),
     humanChallenges: [],
     siteGallery: DEFAULT_GALLERY_ITEMS,
     siteFaqs: DEFAULT_FAQS,
@@ -812,49 +1247,14 @@ export function getDb(): KryptonDatabase {
           ...DEFAULT_AI_SETTINGS,
           ...(parsed.aiSettings || {}),
         },
-        apiProvider: parsed.apiProvider
-          ? (() => {
-              const savedProv = parsed.apiProvider as Partial<StoredApiProviderConfig>;
-              const envProv = getEnvProviderConfig();
-              const isAlreadyNftoken =
-                savedProv.providerType === 'nftoken' &&
-                savedProv.baseUrl === NFTOKEN_BASE_URL;
-              if (!isAlreadyNftoken) {
-                return envProv;
-              }
-              return {
-                ...envProv,
-                enabled: typeof savedProv.enabled === 'boolean' ? savedProv.enabled : true,
-                timeoutMs:
-                  typeof savedProv.timeoutMs === 'number' && savedProv.timeoutMs >= 1500
-                    ? Math.min(30_000, savedProv.timeoutMs)
-                    : envProv.timeoutMs,
-                cacheTtlSeconds:
-                  typeof savedProv.cacheTtlSeconds === 'number' &&
-                  savedProv.cacheTtlSeconds >= 0
-                    ? savedProv.cacheTtlSeconds
-                    : envProv.cacheTtlSeconds,
-                rateLimitPerMinute:
-                  typeof savedProv.rateLimitPerMinute === 'number' &&
-                  savedProv.rateLimitPerMinute >= 1
-                    ? savedProv.rateLimitPerMinute
-                    : envProv.rateLimitPerMinute,
-                lastStatus: savedProv.lastStatus ?? 'untested',
-                lastError: savedProv.lastError ?? null,
-                lastTestedAt: savedProv.lastTestedAt ?? null,
-                lastSuccessAt: savedProv.lastSuccessAt ?? null,
-                lastHttpStatus: savedProv.lastHttpStatus ?? null,
-                lastContentType: savedProv.lastContentType ?? null,
-                lastDiagnosticDetail: savedProv.lastDiagnosticDetail ?? null,
-                requestsTotal: Number(savedProv.requestsTotal ?? 0),
-                errorsTotal: Number(savedProv.errorsTotal ?? 0),
-                successCount: Number(savedProv.successCount ?? 0),
-                failedCount: Number(savedProv.failedCount ?? 0),
-                lastLatencyMs: savedProv.lastLatencyMs ?? null,
-                avgLatencyMs: Number(savedProv.avgLatencyMs ?? 0),
-              };
-            })()
-          : getEnvProviderConfig(),
+        apiProvider: normalizeStoredProviderConfig(
+          parsed.apiProvider as Partial<StoredApiProviderConfig> | undefined,
+          getEnvProviderConfig()
+        ),
+        apiProvidersRegistry: normalizeStoredProvidersRegistry(
+          parsed.apiProvidersRegistry as Partial<StoredApiProvidersRegistry> | undefined,
+          parsed.apiProvider as Partial<StoredApiProviderConfig> | undefined
+        ),
         humanChallenges: Array.isArray(parsed.humanChallenges)
           ? parsed.humanChallenges
           : [],
@@ -923,17 +1323,19 @@ export function saveDb(): void {
   if (isProductionRuntime()) return;
   ensureDataDirs();
   const tmpPath = `${DB_FILE}.tmp`;
-  const prov = dbCache.apiProvider;
+  const reg = normalizeStoredProvidersRegistry(
+    dbCache.apiProvidersRegistry,
+    dbCache.apiProvider
+  );
+  const active =
+    reg.providers.find((p) => p.id === reg.activeProviderId) || reg.providers[0];
   const persistable: KryptonDatabase = {
     ...dbCache,
-    apiProvider: {
-      ...prov,
-      apiKey: null,
-      encryptedApiKey: null,
-      apiKeyLast4: null,
-      hasApiKey: false,
-      apiKeySource: 'none',
-      apiKeyDisabled: true,
+    apiProvider: sanitizeProviderForPersistence(active),
+    apiProvidersRegistry: {
+      ...reg,
+      providers: reg.providers.map(sanitizeProviderForPersistence),
+      changeLogs: reg.changeLogs.slice(0, 200),
     },
     users: dbCache.users,
   };

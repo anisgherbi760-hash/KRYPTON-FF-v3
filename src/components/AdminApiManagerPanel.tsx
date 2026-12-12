@@ -1,0 +1,1583 @@
+import {
+  Activity,
+  AlertTriangle,
+  CheckCircle2,
+  Edit3,
+  KeyRound,
+  Loader2,
+  Plus,
+  Power,
+  RefreshCw,
+  RotateCcw,
+  Server,
+  ShieldCheck,
+  Trash2,
+  XCircle,
+  Zap,
+} from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
+import type {
+  ApiAuthType,
+  ApiHttpMethod,
+  ApiManagerOverview,
+  ApiProviderPublicConfig,
+  ApiProviderStatus,
+  ApiRegionCode,
+  ApiResponseMapping,
+  FreeFireAccountProfile,
+  ProviderDiagnosticsResult,
+} from '../types/krypton.ts';
+
+interface AdminApiManagerPanelProps {
+  authToken: string | null;
+  onProviderChanged: () => void;
+  onNotice: (msg: string) => void;
+  onError: (msg: string | null) => void;
+}
+
+const REGION_OPTIONS: { code: ApiRegionCode; label: string }[] = [
+  { code: 'AUTO', label: 'AUTO' },
+  { code: 'IND', label: 'IND' },
+  { code: 'BD', label: 'BD' },
+  { code: 'ME', label: 'ME' },
+  { code: 'EU', label: 'EU' },
+  { code: 'BR', label: 'BR' },
+  { code: 'SG', label: 'SG' },
+  { code: 'ID', label: 'ID' },
+  { code: 'TH', label: 'TH' },
+];
+
+const DEFAULT_MAPPING_DRAFT: ApiResponseMapping = {
+  rootDataPath: '',
+  nicknamePath: 'basicInfo.nickname',
+  uidPath: 'basicInfo.accountId',
+  levelPath: 'basicInfo.level',
+  likesPath: 'basicInfo.liked',
+  regionPath: 'basicInfo.region',
+  rankPath: 'basicInfo.rank',
+  csRankPath: 'basicInfo.csRank',
+  guildNamePath: 'clanBasicInfo.clanName',
+  banStatusPath: 'isBanned',
+  avatarUrlPath: 'mediaInfo.avatarUrl',
+  bannerUrlPath: 'mediaInfo.bannerUrl',
+};
+
+interface ProviderFormDraft {
+  id: string | null; // null => creating new
+  name: string;
+  baseUrl: string;
+  endpoint: string;
+  apiKey: string;
+  clearApiKey: boolean;
+  hasExistingKey: boolean;
+  existingKeyLast4: string | null;
+  httpMethod: ApiHttpMethod;
+  authType: ApiAuthType;
+  authParamName: string;
+  headersJson: string;
+  uidParam: string;
+  regionParam: string;
+  extraParamsJson: string;
+  responseMapping: ApiResponseMapping;
+  timeoutMs: number;
+  cacheTtlSeconds: number;
+  rateLimitPerMinute: number;
+  supportedRegions: ApiRegionCode[];
+  status: ApiProviderStatus;
+  testUid: string;
+}
+
+function emptyDraft(): ProviderFormDraft {
+  return {
+    id: null,
+    name: '',
+    baseUrl: 'https://',
+    endpoint: '/player-info',
+    apiKey: '',
+    clearApiKey: false,
+    hasExistingKey: false,
+    existingKeyLast4: null,
+    httpMethod: 'GET',
+    authType: 'none',
+    authParamName: 'X-API-Key',
+    headersJson: '{}',
+    uidParam: 'uid',
+    regionParam: 'region',
+    extraParamsJson: '{}',
+    responseMapping: { ...DEFAULT_MAPPING_DRAFT },
+    timeoutMs: 8000,
+    cacheTtlSeconds: 300,
+    rateLimitPerMinute: 30,
+    supportedRegions: ['AUTO', 'IND', 'BD'],
+    status: 'active',
+    testUid: '338277714',
+  };
+}
+
+function draftFromProvider(p: ApiProviderPublicConfig): ProviderFormDraft {
+  return {
+    id: p.id,
+    name: p.name,
+    baseUrl: p.baseUrl,
+    endpoint: p.endpoint || '/player-info',
+    apiKey: '',
+    clearApiKey: false,
+    hasExistingKey: p.hasApiKey,
+    existingKeyLast4: p.apiKeyLast4 || null,
+    httpMethod: p.httpMethod || 'GET',
+    authType: p.authType || 'none',
+    authParamName: p.authParamName || (p.authType === 'query' ? 'apikey' : 'X-API-Key'),
+    headersJson: JSON.stringify(p.headers || {}, null, 2),
+    uidParam: p.requestParams?.uidParam || 'uid',
+    regionParam: p.requestParams?.regionParam ?? 'region',
+    extraParamsJson: JSON.stringify(p.requestParams?.extraParams || {}, null, 2),
+    responseMapping: {
+      ...DEFAULT_MAPPING_DRAFT,
+      ...(p.responseMapping || {}),
+    },
+    timeoutMs: p.timeoutMs || 8000,
+    cacheTtlSeconds: typeof p.cacheTtlSeconds === 'number' ? p.cacheTtlSeconds : 300,
+    rateLimitPerMinute: p.rateLimitPerMinute || 30,
+    supportedRegions:
+      Array.isArray(p.supportedRegions) && p.supportedRegions.length > 0
+        ? p.supportedRegions
+        : ['AUTO', 'IND', 'BD'],
+    status: p.status || (p.enabled ? 'active' : 'disabled'),
+    testUid: p.testUid || '338277714',
+  };
+}
+
+function parseRecordJson(raw: string, fieldLabel: string): Record<string, string> {
+  const trimmed = raw.trim();
+  if (!trimmed) return {};
+  const parsed = JSON.parse(trimmed) as unknown;
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(`${fieldLabel} must be a valid JSON key-value object.`);
+  }
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+    if (k.trim() && v !== undefined && v !== null) {
+      out[k.trim()] = String(v);
+    }
+  }
+  return out;
+}
+
+export function AdminApiManagerPanel({
+  authToken,
+  onProviderChanged,
+  onNotice,
+  onError,
+}: AdminApiManagerPanelProps) {
+  const [manager, setManager] = useState<ApiManagerOverview | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+
+  const [editorDraft, setEditorDraft] = useState<ProviderFormDraft | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmResetDefault, setConfirmResetDefault] = useState(false);
+
+  const [diagProviderName, setDiagProviderName] = useState<string | null>(null);
+  const [diagResult, setDiagResult] = useState<ProviderDiagnosticsResult | null>(null);
+
+  // Live Account Test Console
+  const [selectedTestProviderId, setSelectedTestProviderId] = useState<string>('');
+  const [accountTestUid, setAccountTestUid] = useState('338277714');
+  const [accountTestRegion, setAccountTestRegion] = useState<ApiRegionCode>('AUTO');
+  const [accountTestLoading, setAccountTestLoading] = useState(false);
+  const [accountTestProfile, setAccountTestProfile] =
+    useState<FreeFireAccountProfile | null>(null);
+  const [accountTestError, setAccountTestError] = useState<string | null>(null);
+  const [accountTestMeta, setAccountTestMeta] = useState<{
+    httpStatus: number;
+    contentType: string;
+    latencyMs: number;
+  } | null>(null);
+  const [bannerImgErr, setBannerImgErr] = useState(false);
+
+  const loadManager = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await fetch(apiUrl('/api/admin/api-manager'), {
+        headers: getAuthHeaders(authToken),
+        credentials: 'include',
+      });
+      const parsed = await readJsonSafe<{ manager?: ApiManagerOverview; error?: string }>(res);
+      if (!parsed.ok || !parsed.data?.manager) {
+        onError(parsed.error || 'تعذّر تحميل إعدادات إدارة مزودي API.');
+        return;
+      }
+      setManager(parsed.data.manager);
+      setSelectedTestProviderId((prev) =>
+        prev && parsed.data!.manager!.providers.some((p) => p.id === prev)
+          ? prev
+          : parsed.data!.manager!.activeProviderId
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [authToken, onError]);
+
+  useEffect(() => {
+    void loadManager();
+  }, [loadManager]);
+
+  const activeProvider = useMemo(
+    () =>
+      manager?.providers.find((p) => p.id === manager.activeProviderId) ||
+      manager?.providers[0] ||
+      null,
+    [manager]
+  );
+
+  const fallbackProvider = useMemo(
+    () =>
+      manager?.fallbackProviderId
+        ? manager.providers.find((p) => p.id === manager.fallbackProviderId) || null
+        : null,
+    [manager]
+  );
+
+  const eligibleFallbacks = useMemo(
+    () =>
+      (manager?.providers || []).filter(
+        (p) =>
+          p.id !== manager?.activeProviderId &&
+          p.status === 'active' &&
+          p.lastStatus === 'ok'
+      ),
+    [manager]
+  );
+
+  const buildPayloadFromDraft = (draft: ProviderFormDraft) => {
+    const headers = parseRecordJson(draft.headersJson, 'Headers');
+    const extraParams = parseRecordJson(draft.extraParamsJson, 'Extra Params');
+    return {
+      name: draft.name.trim(),
+      baseUrl: draft.baseUrl.trim(),
+      endpoint: draft.endpoint.trim() || '/',
+      apiKey: draft.apiKey.trim() || undefined,
+      clearApiKey: draft.clearApiKey || undefined,
+      httpMethod: draft.httpMethod,
+      authType: draft.authType,
+      authParamName: draft.authParamName.trim() || undefined,
+      headers,
+      requestParams: {
+        uidParam: draft.uidParam.trim() || 'uid',
+        regionParam: draft.regionParam.trim(),
+        extraParams,
+      },
+      responseMapping: {
+        ...draft.responseMapping,
+        nicknamePath: draft.responseMapping.nicknamePath.trim() || 'basicInfo.nickname',
+      },
+      supportedRegions: draft.supportedRegions,
+      timeoutMs: Math.min(30_000, Math.max(1500, Number(draft.timeoutMs) || 8000)),
+      cacheTtlSeconds: Math.min(3600, Math.max(0, Number(draft.cacheTtlSeconds) || 0)),
+      rateLimitPerMinute: Math.min(300, Math.max(1, Number(draft.rateLimitPerMinute) || 30)),
+      status: draft.status,
+      enabled: draft.status === 'active',
+      testUid: /^\d{6,12}$/.test(draft.testUid.trim()) ? draft.testUid.trim() : '338277714',
+    };
+  };
+
+  const handleSaveDraft = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editorDraft) return;
+    onError(null);
+    let payload: ReturnType<typeof buildPayloadFromDraft>;
+    try {
+      payload = buildPayloadFromDraft(editorDraft);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Invalid JSON in Headers or Params.');
+      return;
+    }
+
+    setBusyAction('save-draft');
+    try {
+      const isCreate = !editorDraft.id;
+      const endpoint = isCreate
+        ? '/api/admin/api-manager/providers'
+        : `/api/admin/api-manager/providers/${encodeURIComponent(editorDraft.id!)}`;
+      const res = await fetch(apiUrl(endpoint), {
+        method: isCreate ? 'POST' : 'PUT',
+        headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
+        credentials: 'include',
+        body: JSON.stringify(payload),
+      });
+      const parsed = await readJsonSafe<{
+        manager?: ApiManagerOverview;
+        provider?: ApiProviderPublicConfig;
+        error?: string;
+      }>(res);
+      if (!parsed.ok || !parsed.data?.manager) {
+        onError(parsed.error || 'تعذّر حفظ إعدادات المزود.');
+        return;
+      }
+      setManager(parsed.data.manager);
+      setEditorDraft(null);
+      onProviderChanged();
+      onNotice(
+        isCreate
+          ? `تمت إضافة المزود (${parsed.data.provider?.name}) بنجاح. شغّل Test Connection قبل تفعيله.`
+          : `تم تحديث إعدادات (${parsed.data.provider?.name}) بنجاح.`
+      );
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleTestProvider = async (
+    providerId: string,
+    providerName: string,
+    draftOverrides?: ProviderFormDraft
+  ) => {
+    onError(null);
+    setBusyAction(`test:${providerId}`);
+    try {
+      let body: Record<string, unknown> = {};
+      if (draftOverrides) {
+        body = {
+          draft: buildPayloadFromDraft(draftOverrides),
+          testUid: draftOverrides.testUid,
+          region: draftOverrides.supportedRegions[0] || 'AUTO',
+        };
+      }
+      const res = await fetch(
+        apiUrl(`/api/admin/api-manager/providers/${encodeURIComponent(providerId)}/test`),
+        {
+          method: 'POST',
+          headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
+          credentials: 'include',
+          body: JSON.stringify(body),
+        }
+      );
+      const parsed = await readJsonSafe<{
+        test?: ProviderDiagnosticsResult;
+        manager?: ApiManagerOverview;
+        error?: string;
+      }>(res);
+
+      if (parsed.data?.manager) {
+        setManager(parsed.data.manager);
+      }
+      if (parsed.data?.test) {
+        setDiagProviderName(providerName);
+        setDiagResult(parsed.data.test);
+        if (parsed.data.test.ok) {
+          onNotice(`نجح اختبار الاتصال بمزود ${providerName} (${parsed.data.test.latencyMs}ms).`);
+        } else {
+          onError(`فشل اختبار ${providerName}: ${parsed.data.test.message}`);
+        }
+      } else {
+        onError(parsed.error || 'تعذّر إتمام اختبار الاتصال.');
+      }
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Test request error.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleActivateProvider = async (p: ApiProviderPublicConfig) => {
+    onError(null);
+    setBusyAction(`activate:${p.id}`);
+    try {
+      const res = await fetch(
+        apiUrl(`/api/admin/api-manager/providers/${encodeURIComponent(p.id)}/activate`),
+        {
+          method: 'POST',
+          headers: getAuthHeaders(authToken),
+          credentials: 'include',
+        }
+      );
+      const parsed = await readJsonSafe<{ manager?: ApiManagerOverview; error?: string }>(res);
+      if (!parsed.ok || !parsed.data?.manager) {
+        onError(parsed.error || 'تعذّر تفعيل المزود.');
+        return;
+      }
+      setManager(parsed.data.manager);
+      onProviderChanged();
+      onNotice(`تم التبديل الفوري إلى المزود الأساسي: ${p.name}.`);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleToggleStatus = async (p: ApiProviderPublicConfig) => {
+    const nextStatus: ApiProviderStatus = p.status === 'active' ? 'disabled' : 'active';
+    onError(null);
+    setBusyAction(`status:${p.id}`);
+    try {
+      const res = await fetch(
+        apiUrl(`/api/admin/api-manager/providers/${encodeURIComponent(p.id)}/status`),
+        {
+          method: 'POST',
+          headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
+          credentials: 'include',
+          body: JSON.stringify({ status: nextStatus }),
+        }
+      );
+      const parsed = await readJsonSafe<{ manager?: ApiManagerOverview; error?: string }>(res);
+      if (!parsed.ok || !parsed.data?.manager) {
+        onError(parsed.error || 'تعذّر تحديث حالة المزود.');
+        return;
+      }
+      setManager(parsed.data.manager);
+      onProviderChanged();
+      onNotice(
+        nextStatus === 'disabled'
+          ? `تم تعطيل المزود ${p.name}.`
+          : `تم تمكين المزود ${p.name}.`
+      );
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleDeleteProvider = async (id: string, name: string) => {
+    onError(null);
+    setConfirmDeleteId(null);
+    setBusyAction(`delete:${id}`);
+    try {
+      const res = await fetch(
+        apiUrl(`/api/admin/api-manager/providers/${encodeURIComponent(id)}`),
+        {
+          method: 'DELETE',
+          headers: getAuthHeaders(authToken),
+          credentials: 'include',
+        }
+      );
+      const parsed = await readJsonSafe<{ manager?: ApiManagerOverview; error?: string }>(res);
+      if (!parsed.ok || !parsed.data?.manager) {
+        onError(parsed.error || 'تعذّر حذف المزود.');
+        return;
+      }
+      setManager(parsed.data.manager);
+      onProviderChanged();
+      onNotice(`تم حذف المزود ${name}.`);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleSetFallback = async (fallbackProviderId: string | null) => {
+    onError(null);
+    setBusyAction('fallback');
+    try {
+      const res = await fetch(apiUrl('/api/admin/api-manager/fallback'), {
+        method: 'PUT',
+        headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
+        credentials: 'include',
+        body: JSON.stringify({ fallbackProviderId }),
+      });
+      const parsed = await readJsonSafe<{ manager?: ApiManagerOverview; error?: string }>(res);
+      if (!parsed.ok || !parsed.data?.manager) {
+        onError(parsed.error || 'تعذّر تعيين المزود الاحتياطي.');
+        return;
+      }
+      setManager(parsed.data.manager);
+      onNotice(
+        fallbackProviderId
+          ? 'تم تعيين المزود الاحتياطي (Fallback) التلقائي بنجاح.'
+          : 'تم إلغاء المزود الاحتياطي.'
+      );
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleResetDefault = async () => {
+    setConfirmResetDefault(false);
+    setBusyAction('reset');
+    onError(null);
+    try {
+      const res = await fetch(apiUrl('/api/admin/provider/reset'), {
+        method: 'POST',
+        headers: getAuthHeaders(authToken),
+        credentials: 'include',
+      });
+      if (!res.ok) {
+        const parsed = await readJsonSafe<{ error?: string }>(res);
+        onError(parsed.error || 'تعذّر إعادة تعيين المزودات.');
+        return;
+      }
+      await loadManager();
+      onProviderChanged();
+      onNotice('تمت إعادة تعيين نظام المزودات إلى الإعداد الافتراضي.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleRunAccountTest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetId = selectedTestProviderId || activeProvider?.id;
+    if (!targetId) return;
+    const cleanUid = accountTestUid.trim();
+    if (!/^\d{6,12}$/.test(cleanUid)) {
+      setAccountTestError('أدخل معرف Free Fire UID صحيح (6 إلى 12 رقماً).');
+      return;
+    }
+
+    setAccountTestLoading(true);
+    setAccountTestProfile(null);
+    setAccountTestError(null);
+    setAccountTestMeta(null);
+    setBannerImgErr(false);
+
+    try {
+      const res = await fetch(
+        apiUrl(`/api/admin/api-manager/providers/${encodeURIComponent(targetId)}/test-account`),
+        {
+          method: 'POST',
+          headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
+          credentials: 'include',
+          body: JSON.stringify({ uid: cleanUid, region: accountTestRegion }),
+        }
+      );
+      const parsed = await readJsonSafe<{
+        ok?: boolean;
+        profile?: FreeFireAccountProfile;
+        httpStatus?: number;
+        contentType?: string;
+        latencyMs?: number;
+        error?: string;
+      }>(res);
+
+      setAccountTestMeta({
+        httpStatus: parsed.data?.httpStatus ?? res.status,
+        contentType: parsed.data?.contentType ?? 'unknown',
+        latencyMs: parsed.data?.latencyMs ?? 0,
+      });
+
+      if (!parsed.ok || !parsed.data?.profile) {
+        setAccountTestError(parsed.data?.error || parsed.error || 'فشل اختبار فحص الحساب.');
+        return;
+      }
+
+      setAccountTestProfile(parsed.data.profile);
+      void loadManager();
+    } finally {
+      setAccountTestLoading(false);
+    }
+  };
+
+  const toggleRegionInDraft = (code: ApiRegionCode) => {
+    if (!editorDraft) return;
+    const exists = editorDraft.supportedRegions.includes(code);
+    if (exists && editorDraft.supportedRegions.length === 1) return;
+    setEditorDraft({
+      ...editorDraft,
+      supportedRegions: exists
+        ? editorDraft.supportedRegions.filter((r) => r !== code)
+        : [...editorDraft.supportedRegions, code],
+    });
+  };
+
+  return (
+    <div className="space-y-5 text-xs">
+      {/* Top Runtime Overview Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 font-mono-tabular">
+        <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4 space-y-1">
+          <div className="text-[#94A3B8] flex items-center justify-between">
+            <span>Active Primary Provider</span>
+            <Zap className="h-3.5 w-3.5 text-[#18B982]" />
+          </div>
+          <div className="font-bold text-sm text-[#F8FAFC] truncate">
+            {activeProvider?.name || 'Loading...'}
+          </div>
+          <div className="text-[11px] text-[#22D3EE] truncate">
+            {activeProvider ? `${activeProvider.httpMethod} ${activeProvider.baseUrl}${activeProvider.endpoint || ''}` : '—'}
+          </div>
+          <div className="text-[10px] text-[#94A3B8] pt-0.5">
+            {activeProvider?.lastStatus === 'ok'
+              ? `Online · HTTP ${activeProvider.lastHttpStatus ?? 200} · ${activeProvider.lastLatencyMs ?? 0}ms`
+              : activeProvider?.lastStatus === 'error'
+              ? `Error · HTTP ${activeProvider.lastHttpStatus ?? 'ERR'}`
+              : 'Untested'}
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4 space-y-1.5">
+          <div className="text-[#94A3B8] flex items-center justify-between">
+            <span>Automatic Fallback Provider</span>
+            <Activity className="h-3.5 w-3.5 text-[#22D3EE]" />
+          </div>
+          <select
+            aria-label="Fallback Provider Selector"
+            disabled={busyAction === 'fallback'}
+            value={manager?.fallbackProviderId || ''}
+            onChange={(e) => void handleSetFallback(e.target.value || null)}
+            className="w-full rounded-lg border border-white/15 bg-[#06090D] px-2.5 py-1.5 text-xs text-[#F8FAFC]"
+          >
+            <option value="">None (No automatic failover)</option>
+            {eligibleFallbacks.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name} ({p.lastLatencyMs ?? '?'}ms)
+              </option>
+            ))}
+          </select>
+          <div className="text-[10px] text-[#94A3B8]">
+            {fallbackProvider
+              ? `Ready: ${fallbackProvider.name}`
+              : eligibleFallbacks.length === 0
+              ? 'Add & test a 2nd provider to enable failover.'
+              : 'Failover triggers automatically on upstream outage.'}
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4 space-y-1">
+          <div className="text-[#94A3B8] flex items-center justify-between">
+            <span>Server-Side Key Vault</span>
+            <ShieldCheck className="h-3.5 w-3.5 text-[#18B982]" />
+          </div>
+          <div className="font-bold text-[#F8FAFC]">AES-256-GCM Encrypted</div>
+          <div className="text-[11px] text-[#18B982]">
+            {manager?.encryptionConfigured
+              ? 'PROVIDER_ENCRYPTION_SECRET Active'
+              : 'Session Key Fallback Active'}
+          </div>
+          <div className="text-[10px] text-[#94A3B8]">
+            Secrets stay strictly on server · Never exposed to browser
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4 space-y-1">
+          <div className="text-[#94A3B8] flex items-center justify-between">
+            <span>Registry & Traffic</span>
+            <Server className="h-3.5 w-3.5 text-[#94A3B8]" />
+          </div>
+          <div className="font-bold text-sm text-[#F8FAFC]">
+            {manager?.providers.length ?? 0} Providers Configured
+          </div>
+          <div className="text-[11px]">
+            <span className="text-[#18B982]">
+              {activeProvider?.successCount ?? 0} OK
+            </span>
+            {' · '}
+            <span className="text-red-400">
+              {activeProvider?.failedCount ?? 0} Failed
+            </span>
+            {' · '}
+            <span className="text-[#94A3B8]">
+              Avg {activeProvider?.avgLatencyMs ?? 0}ms
+            </span>
+          </div>
+          <div className="text-[10px] text-[#94A3B8]">
+            Hot-swap active without Vercel redeploy
+          </div>
+        </div>
+      </div>
+
+      {/* Action Toolbar */}
+      <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="font-display text-sm font-bold text-[#F8FAFC]">
+            API Manager · Multi-Provider Switching & Health Control
+          </h3>
+          <p className="mt-0.5 text-[11px] text-[#94A3B8]">
+            إدارة مزودي فحص Free Fire UID، تشفير المفاتيح في الخادم، اختبار الاتصال الحقيقي، والتبديل الفوري دون إعادة نشر.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setEditorDraft(emptyDraft())}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#18B982] px-3.5 py-2 font-bold text-[#06090D] hover:bg-[#1fd195] cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>Add API Provider</span>
+          </button>
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => void loadManager()}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-[#06090D] px-3 py-2 text-[#F8FAFC] hover:bg-white/5 cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <span>Refresh</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setConfirmResetDefault(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-500/10 px-3 py-2 text-amber-200 hover:bg-amber-500/20 cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            <span>Reset Default</span>
+          </button>
+        </div>
+      </div>
+
+      {confirmResetDefault && (
+        <div className="rounded-xl border border-amber-400/40 bg-amber-500/10 p-3.5 flex flex-wrap items-center justify-between gap-3 text-amber-100">
+          <span>
+            هل تريد إعادة تعيين سجل المزودات بالكامل إلى المزود الافتراضي (NFTOKEN API)؟ سيتم حذف المزودات المضافة.
+          </span>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              disabled={busyAction === 'reset'}
+              onClick={() => void handleResetDefault()}
+              className="rounded-lg bg-amber-400 px-3 py-1.5 font-bold text-[#06090D] cursor-pointer"
+            >
+              تأكيد إعادة التعيين
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirmResetDefault(false)}
+              className="rounded-lg border border-white/15 px-3 py-1.5 text-[#F8FAFC] cursor-pointer"
+            >
+              إلغاء
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Live Connection Diagnostics Box */}
+      {diagResult && (
+        <div
+          className={`rounded-xl border p-4 space-y-2 font-mono-tabular ${
+            diagResult.ok
+              ? 'border-[#18B982]/40 bg-[#06090D] text-[#18B982]'
+              : 'border-red-400/40 bg-red-500/10 text-red-200'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 font-bold">
+              {diagResult.ok ? (
+                <CheckCircle2 className="h-4 w-4 text-[#18B982]" />
+              ) : (
+                <XCircle className="h-4 w-4 text-red-400" />
+              )}
+              <span>
+                {diagProviderName || 'Provider'} · {diagResult.statusLabel}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-3 text-[11px]">
+              <span>HTTP: {diagResult.httpStatus}</span>
+              <span>Time: {diagResult.latencyMs}ms</span>
+              <span>Content-Type: {diagResult.contentType}</span>
+            </div>
+          </div>
+          {diagResult.endpointTested && (
+            <div className="text-[11px] text-[#94A3B8]">
+              Endpoint Tested: {diagResult.endpointTested}
+            </div>
+          )}
+          <div className="text-xs">{diagResult.message}</div>
+          {diagResult.diagnosticDetail && (
+            <div className="text-[11px] opacity-85">
+              Diagnostics: {diagResult.diagnosticDetail}
+            </div>
+          )}
+          {diagResult.sampleMappedFields && (
+            <div className="rounded-lg border border-white/10 bg-[#0B1117] p-2.5 text-[11px] text-[#F8FAFC]">
+              JSON Validation Passed · Mapped Sample:{' '}
+              {Object.entries(diagResult.sampleMappedFields)
+                .filter(([, v]) => v !== null && v !== undefined)
+                .map(([k, v]) => `${k}=${v}`)
+                .join(' · ')}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Create / Edit Provider Form */}
+      {editorDraft && (
+        <form
+          onSubmit={(e) => void handleSaveDraft(e)}
+          className="rounded-xl border border-[#22D3EE]/40 bg-[#0B1117] p-5 space-y-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
+            <div>
+              <h4 className="font-display text-sm font-bold text-[#22D3EE]">
+                {editorDraft.id
+                  ? `Edit API Provider: ${editorDraft.name}`
+                  : 'Add New API Provider'}
+              </h4>
+              <p className="text-[11px] text-[#94A3B8]">
+                يدعم طلبات HTTPS الخارجية مع حماية SSRF، تشفير AES-256-GCM للمفاتيح، وربط حقول JSON.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setEditorDraft(null)}
+              className="rounded-lg border border-white/15 px-3 py-1.5 text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
+            >
+              Close
+            </button>
+          </div>
+
+          {/* Core Connection Fields */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-[#94A3B8] mb-1">Provider Name *</label>
+              <input
+                type="text"
+                required
+                value={editorDraft.name}
+                onChange={(e) => setEditorDraft({ ...editorDraft, name: e.target.value })}
+                placeholder="e.g. Primary FF Node"
+                className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 text-[#F8FAFC]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[#94A3B8] mb-1">API Base URL (HTTPS) *</label>
+              <input
+                type="url"
+                required
+                value={editorDraft.baseUrl}
+                onChange={(e) => setEditorDraft({ ...editorDraft, baseUrl: e.target.value })}
+                placeholder="https://api.example.com"
+                className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 font-mono-tabular text-[#22D3EE]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[#94A3B8] mb-1">API Endpoint *</label>
+              <input
+                type="text"
+                required
+                value={editorDraft.endpoint}
+                onChange={(e) => setEditorDraft({ ...editorDraft, endpoint: e.target.value })}
+                placeholder="/player-info"
+                className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 font-mono-tabular text-[#F8FAFC]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[#94A3B8] mb-1">HTTP Method</label>
+              <select
+                value={editorDraft.httpMethod}
+                onChange={(e) =>
+                  setEditorDraft({
+                    ...editorDraft,
+                    httpMethod: e.target.value as ApiHttpMethod,
+                  })
+                }
+                className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 text-[#F8FAFC]"
+              >
+                <option value="GET">GET</option>
+                <option value="POST">POST (JSON Body)</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[#94A3B8] mb-1">Authentication Type</label>
+              <select
+                value={editorDraft.authType}
+                onChange={(e) => {
+                  const nextAuth = e.target.value as ApiAuthType;
+                  setEditorDraft({
+                    ...editorDraft,
+                    authType: nextAuth,
+                    authParamName:
+                      nextAuth === 'query'
+                        ? editorDraft.authParamName || 'apikey'
+                        : nextAuth === 'header'
+                        ? editorDraft.authParamName || 'X-API-Key'
+                        : editorDraft.authParamName,
+                  });
+                }}
+                className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 text-[#F8FAFC]"
+              >
+                <option value="none">None (Keyless)</option>
+                <option value="bearer">Bearer Token (Authorization Header)</option>
+                <option value="header">Custom Header (e.g. X-API-Key)</option>
+                <option value="query">Query Parameter (e.g. ?apikey=...)</option>
+              </select>
+            </div>
+
+            {(editorDraft.authType === 'header' || editorDraft.authType === 'query') && (
+              <div>
+                <label className="block text-[#94A3B8] mb-1">
+                  {editorDraft.authType === 'header'
+                    ? 'Auth Header Name'
+                    : 'Auth Query Param Name'}
+                </label>
+                <input
+                  type="text"
+                  value={editorDraft.authParamName}
+                  onChange={(e) =>
+                    setEditorDraft({ ...editorDraft, authParamName: e.target.value })
+                  }
+                  placeholder={editorDraft.authType === 'header' ? 'X-API-Key' : 'apikey'}
+                  className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 font-mono-tabular text-[#F8FAFC]"
+                />
+              </div>
+            )}
+
+            <div className="sm:col-span-2 lg:col-span-2">
+              <label className="block text-[#94A3B8] mb-1">
+                API Key (Write-Only · Encrypted Server-Side)
+              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  disabled={editorDraft.authType === 'none' || editorDraft.clearApiKey}
+                  value={editorDraft.apiKey}
+                  onChange={(e) =>
+                    setEditorDraft({ ...editorDraft, apiKey: e.target.value })
+                  }
+                  placeholder={
+                    editorDraft.authType === 'none'
+                      ? 'Authentication set to None'
+                      : editorDraft.hasExistingKey
+                      ? `Stored: ****${editorDraft.existingKeyLast4 || '••••'} (enter new key to replace)`
+                      : 'Paste secret API key'
+                  }
+                  className="flex-1 min-w-[200px] rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 font-mono-tabular text-[#F8FAFC] disabled:opacity-50"
+                />
+                {editorDraft.hasExistingKey && (
+                  <label className="inline-flex items-center gap-1.5 text-[11px] text-amber-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={editorDraft.clearApiKey}
+                      onChange={(e) =>
+                        setEditorDraft({
+                          ...editorDraft,
+                          clearApiKey: e.target.checked,
+                          apiKey: e.target.checked ? '' : editorDraft.apiKey,
+                        })
+                      }
+                      className="accent-amber-400"
+                    />
+                    <span>Clear stored key</span>
+                  </label>
+                )}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[#94A3B8] mb-1">Provider Status</label>
+              <select
+                value={editorDraft.status}
+                onChange={(e) =>
+                  setEditorDraft({
+                    ...editorDraft,
+                    status: e.target.value as ApiProviderStatus,
+                  })
+                }
+                className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 text-[#F8FAFC]"
+              >
+                <option value="active">Active (Enabled)</option>
+                <option value="disabled">Disabled</option>
+              </select>
+            </div>
+          </div>
+
+          {/* Timing & Regions */}
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+            <div>
+              <label className="block text-[#94A3B8] mb-1">Timeout (ms)</label>
+              <input
+                type="number"
+                min={1500}
+                max={30000}
+                value={editorDraft.timeoutMs}
+                onChange={(e) =>
+                  setEditorDraft({
+                    ...editorDraft,
+                    timeoutMs: Number(e.target.value) || 8000,
+                  })
+                }
+                className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 font-mono-tabular text-[#F8FAFC]"
+              />
+            </div>
+            <div>
+              <label className="block text-[#94A3B8] mb-1">Cache TTL (sec)</label>
+              <input
+                type="number"
+                min={0}
+                max={3600}
+                value={editorDraft.cacheTtlSeconds}
+                onChange={(e) =>
+                  setEditorDraft({
+                    ...editorDraft,
+                    cacheTtlSeconds: Number(e.target.value) || 0,
+                  })
+                }
+                className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 font-mono-tabular text-[#F8FAFC]"
+              />
+            </div>
+            <div>
+              <label className="block text-[#94A3B8] mb-1">Rate Limit / Min</label>
+              <input
+                type="number"
+                min={1}
+                max={300}
+                value={editorDraft.rateLimitPerMinute}
+                onChange={(e) =>
+                  setEditorDraft({
+                    ...editorDraft,
+                    rateLimitPerMinute: Number(e.target.value) || 30,
+                  })
+                }
+                className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 font-mono-tabular text-[#F8FAFC]"
+              />
+            </div>
+            <div>
+              <label className="block text-[#94A3B8] mb-1">Probe Test UID</label>
+              <input
+                type="text"
+                value={editorDraft.testUid}
+                onChange={(e) =>
+                  setEditorDraft({
+                    ...editorDraft,
+                    testUid: e.target.value.replace(/\D/g, '').slice(0, 12),
+                  })
+                }
+                placeholder="338277714"
+                className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 font-mono-tabular text-[#F8FAFC]"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-[#94A3B8] mb-1.5">Supported Regions</label>
+            <div className="flex flex-wrap gap-2">
+              {REGION_OPTIONS.map((r) => {
+                const checked = editorDraft.supportedRegions.includes(r.code);
+                return (
+                  <button
+                    key={r.code}
+                    type="button"
+                    onClick={() => toggleRegionInDraft(r.code)}
+                    className={`rounded-lg border px-2.5 py-1 font-mono-tabular text-[11px] cursor-pointer ${
+                      checked
+                        ? 'border-[#18B982]/60 bg-[#18B982]/15 text-[#18B982] font-bold'
+                        : 'border-white/10 bg-[#06090D] text-[#94A3B8]'
+                    }`}
+                  >
+                    {r.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Request Parameters & Headers */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="rounded-lg border border-white/10 bg-[#06090D] p-3.5 space-y-3">
+              <div className="font-bold text-[#F8FAFC]">Request Parameters</div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[#94A3B8] mb-1">UID Param Name</label>
+                  <input
+                    type="text"
+                    value={editorDraft.uidParam}
+                    onChange={(e) =>
+                      setEditorDraft({ ...editorDraft, uidParam: e.target.value })
+                    }
+                    placeholder="uid"
+                    className="w-full rounded-lg border border-white/15 bg-[#0B1117] px-2.5 py-1.5 font-mono-tabular text-[#F8FAFC]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[#94A3B8] mb-1">Region Param Name</label>
+                  <input
+                    type="text"
+                    value={editorDraft.regionParam}
+                    onChange={(e) =>
+                      setEditorDraft({ ...editorDraft, regionParam: e.target.value })
+                    }
+                    placeholder="region (optional)"
+                    className="w-full rounded-lg border border-white/15 bg-[#0B1117] px-2.5 py-1.5 font-mono-tabular text-[#F8FAFC]"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-[#94A3B8] mb-1">
+                  Extra Parameters (JSON Object)
+                </label>
+                <textarea
+                  rows={3}
+                  value={editorDraft.extraParamsJson}
+                  onChange={(e) =>
+                    setEditorDraft({ ...editorDraft, extraParamsJson: e.target.value })
+                  }
+                  className="w-full rounded-lg border border-white/15 bg-[#0B1117] p-2 font-mono-tabular text-[11px] text-[#F8FAFC]"
+                />
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-white/10 bg-[#06090D] p-3.5 space-y-3">
+              <div className="font-bold text-[#F8FAFC]">Custom HTTP Headers (JSON)</div>
+              <p className="text-[10px] text-[#94A3B8]">
+                لا تضع المفاتيح السرية هنا؛ استخدم حقل API Key + Authentication Type أعلاه لضمان تشفيرها.
+              </p>
+              <textarea
+                rows={5}
+                value={editorDraft.headersJson}
+                onChange={(e) =>
+                  setEditorDraft({ ...editorDraft, headersJson: e.target.value })
+                }
+                className="w-full rounded-lg border border-white/15 bg-[#0B1117] p-2 font-mono-tabular text-[11px] text-[#F8FAFC]"
+              />
+            </div>
+          </div>
+
+          {/* Response JSON Mapping */}
+          <div className="rounded-lg border border-white/10 bg-[#06090D] p-3.5 space-y-3">
+            <div>
+              <div className="font-bold text-[#F8FAFC]">Response Mapping (Dot-Paths)</div>
+              <p className="text-[10px] text-[#94A3B8]">
+                حدد مسارات JSON المرجعة من المزود (مثل basicInfo.nickname أو data.player.name). حقل Nickname إلزامي للتحقق.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              {(
+                [
+                  ['rootDataPath', 'Root Data Path (optional)'],
+                  ['nicknamePath', 'Nickname Path *'],
+                  ['uidPath', 'UID Path'],
+                  ['levelPath', 'Level Path'],
+                  ['likesPath', 'Likes Path'],
+                  ['regionPath', 'Account Region Path'],
+                  ['rankPath', 'BR Rank Path'],
+                  ['csRankPath', 'CS Rank Path'],
+                  ['guildNamePath', 'Guild Name Path'],
+                  ['banStatusPath', 'Ban Status Path'],
+                  ['avatarUrlPath', 'Avatar URL Path'],
+                  ['bannerUrlPath', 'Banner URL Path'],
+                ] as const
+              ).map(([field, label]) => (
+                <div key={field}>
+                  <label className="block text-[#94A3B8] mb-1 text-[10px]">{label}</label>
+                  <input
+                    type="text"
+                    required={field === 'nicknamePath'}
+                    value={editorDraft.responseMapping[field] || ''}
+                    onChange={(e) =>
+                      setEditorDraft({
+                        ...editorDraft,
+                        responseMapping: {
+                          ...editorDraft.responseMapping,
+                          [field]: e.target.value,
+                        },
+                      })
+                    }
+                    className="w-full rounded-lg border border-white/15 bg-[#0B1117] px-2.5 py-1.5 font-mono-tabular text-[11px] text-[#F8FAFC]"
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="submit"
+                disabled={busyAction === 'save-draft'}
+                className="rounded-xl bg-[#18B982] px-5 py-2.5 font-bold text-[#06090D] hover:bg-[#1fd195] disabled:opacity-60 cursor-pointer"
+              >
+                {busyAction === 'save-draft'
+                  ? 'Saving...'
+                  : editorDraft.id
+                  ? 'Save Provider Changes'
+                  : 'Create API Provider'}
+              </button>
+              {editorDraft.id && (
+                <button
+                  type="button"
+                  disabled={busyAction === `test:${editorDraft.id}`}
+                  onClick={() =>
+                    void handleTestProvider(
+                      editorDraft.id!,
+                      editorDraft.name || 'Draft',
+                      editorDraft
+                    )
+                  }
+                  className="rounded-xl bg-[#22D3EE] px-4 py-2.5 font-bold text-[#06090D] hover:bg-[#38bdf8] disabled:opacity-60 cursor-pointer"
+                >
+                  {busyAction === `test:${editorDraft.id}`
+                    ? 'Testing Draft...'
+                    : 'Test Draft Connection'}
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setEditorDraft(null)}
+              className="rounded-xl border border-white/15 px-4 py-2 text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Providers List */}
+      <div className="space-y-3">
+        {(manager?.providers || []).map((prov) => {
+          const isActive = prov.id === manager?.activeProviderId;
+          const isFallback = prov.id === manager?.fallbackProviderId;
+          const canActivate =
+            !isActive && prov.status === 'active' && prov.lastStatus === 'ok';
+          const canSetFallback =
+            !isActive && !isFallback && prov.status === 'active' && prov.lastStatus === 'ok';
+
+          return (
+            <div
+              key={prov.id}
+              className={`rounded-xl border p-4 space-y-3 transition-colors ${
+                isActive
+                  ? 'border-[#18B982]/45 bg-[#0B1117]'
+                  : isFallback
+                  ? 'border-[#22D3EE]/35 bg-[#0B1117]'
+                  : 'border-white/10 bg-[#0B1117]'
+              }`}
+            >
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2 font-mono-tabular">
+                    <span className="font-display text-sm font-bold text-[#F8FAFC]">
+                      {prov.name}
+                    </span>
+                    <span className="text-[10px] text-[#94A3B8]">
+                      · {prov.providerType === 'nftoken' ? 'NFTOKEN Native' : 'Custom REST'}
+                    </span>
+                    {isActive && (
+                      <span className="rounded bg-[#18B982]/15 px-2 py-0.5 text-[10px] font-bold text-[#18B982]">
+                        ACTIVE PRIMARY
+                      </span>
+                    )}
+                    {isFallback && (
+                      <span className="rounded bg-[#22D3EE]/15 px-2 py-0.5 text-[10px] font-bold text-[#22D3EE]">
+                        FALLBACK
+                      </span>
+                    )}
+                    {prov.status === 'disabled' && (
+                      <span className="rounded bg-white/10 px-2 py-0.5 text-[10px] font-bold text-[#94A3B8]">
+                        DISABLED
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono-tabular text-[11px] text-[#94A3B8]">
+                    <span className="text-[#22D3EE]">
+                      {prov.httpMethod} {prov.baseUrl}
+                      {prov.endpoint || ''}
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <KeyRound className="h-3 w-3" />
+                      {prov.authType === 'none'
+                        ? 'Keyless'
+                        : `${prov.authType.toUpperCase()} · ${
+                            prov.hasApiKey ? `****${prov.apiKeyLast4 || '••••'}` : 'Missing Key'
+                          }`}
+                    </span>
+                    <span>Regions: {prov.supportedRegions.join(', ')}</span>
+                    <span>Timeout: {prov.timeoutMs}ms</span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono-tabular text-[11px]">
+                    <span
+                      className={
+                        prov.lastStatus === 'ok'
+                          ? 'text-[#18B982] font-semibold'
+                          : prov.lastStatus === 'error'
+                          ? 'text-red-400 font-semibold'
+                          : 'text-amber-300'
+                      }
+                    >
+                      Test Status:{' '}
+                      {prov.lastStatus === 'ok'
+                        ? `Online (HTTP ${prov.lastHttpStatus ?? 200} · ${prov.lastLatencyMs ?? 0}ms)`
+                        : prov.lastStatus === 'error'
+                        ? `Failed (${prov.lastHttpStatus ?? 'ERR'})`
+                        : 'Untested — Run Test Connection'}
+                    </span>
+                    {prov.lastTestedAt && (
+                      <span className="text-[#64748B]">
+                        Tested: {prov.lastTestedAt.slice(0, 19).replace('T', ' ')}
+                      </span>
+                    )}
+                    {prov.lastError && (
+                      <span className="text-red-300 truncate max-w-md">
+                        Error: {prov.lastError}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Action Controls */}
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={busyAction === `test:${prov.id}`}
+                    onClick={() => void handleTestProvider(prov.id, prov.name)}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#22D3EE] px-3 py-1.5 font-bold text-[#06090D] hover:bg-[#38bdf8] disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    {busyAction === `test:${prov.id}` ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Activity className="h-3.5 w-3.5" />
+                    )}
+                    <span>Test Connection</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setEditorDraft(draftFromProvider(prov))}
+                    className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-[#06090D] px-2.5 py-1.5 text-[#F8FAFC] hover:bg-white/5 cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <Edit3 className="h-3 w-3" />
+                    <span>Edit</span>
+                  </button>
+
+                  {!isActive && (
+                    <button
+                      type="button"
+                      disabled={!canActivate || busyAction === `activate:${prov.id}`}
+                      title={
+                        canActivate
+                          ? 'Activate this provider immediately'
+                          : 'Run & pass Test Connection while provider is active first'
+                      }
+                      onClick={() => void handleActivateProvider(prov)}
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#18B982] px-3 py-1.5 font-bold text-[#06090D] hover:bg-[#1fd195] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <Zap className="h-3 w-3" />
+                      <span>Activate</span>
+                    </button>
+                  )}
+
+                  {!isActive && (
+                    <button
+                      type="button"
+                      disabled={!canSetFallback || busyAction === 'fallback'}
+                      title={
+                        canSetFallback
+                          ? 'Set as automatic Fallback Provider'
+                          : 'Test Connection must pass before assigning fallback'
+                      }
+                      onClick={() => void handleSetFallback(prov.id)}
+                      className="rounded-lg border border-[#22D3EE]/35 px-2.5 py-1.5 text-[#22D3EE] hover:bg-[#22D3EE]/10 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      Set Fallback
+                    </button>
+                  )}
+
+                  {!isActive && (
+                    <button
+                      type="button"
+                      disabled={busyAction === `status:${prov.id}`}
+                      onClick={() => void handleToggleStatus(prov)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-white/15 px-2.5 py-1.5 text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <Power className="h-3 w-3" />
+                      <span>{prov.status === 'active' ? 'Disable' : 'Enable'}</span>
+                    </button>
+                  )}
+
+                  {!isActive && !prov.isDefault && (
+                    confirmDeleteId === prov.id ? (
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteProvider(prov.id, prov.name)}
+                        className="rounded-lg bg-red-500 px-2.5 py-1.5 font-bold text-white cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        Confirm Delete
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(prov.id)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-red-400/35 px-2.5 py-1.5 text-red-300 hover:bg-red-500/10 cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        <span>Delete</span>
+                      </button>
+                    )
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Inline Test Account Tool for any configured provider */}
+      <form
+        onSubmit={(e) => void handleRunAccountTest(e)}
+        className="rounded-xl border border-white/10 bg-[#0B1117] p-5 space-y-4"
+      >
+        <div>
+          <h4 className="font-display text-sm font-bold text-[#F8FAFC]">
+            Test Account Lookup (تجربة فحص UID على أي مزود)
+          </h4>
+          <p className="mt-0.5 text-[11px] text-[#94A3B8]">
+            اختر أي مزود لمعاينة استجابة JSON الفعلية والحقول المحوّلة قبل التبديل.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+          <select
+            value={selectedTestProviderId}
+            onChange={(e) => setSelectedTestProviderId(e.target.value)}
+            className="rounded-xl border border-white/15 bg-[#06090D] px-3 py-2.5 text-xs text-[#F8FAFC]"
+          >
+            {(manager?.providers || []).map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name} {p.id === manager?.activeProviderId ? '(Active)' : ''}
+              </option>
+            ))}
+          </select>
+
+          <input
+            type="text"
+            required
+            value={accountTestUid}
+            onChange={(e) =>
+              setAccountTestUid(e.target.value.replace(/\D/g, '').slice(0, 12))
+            }
+            placeholder="Player UID (e.g. 338277714)"
+            className="rounded-xl border border-white/15 bg-[#06090D] px-3.5 py-2.5 text-xs font-mono-tabular text-[#F8FAFC]"
+          />
+
+          <select
+            value={accountTestRegion}
+            onChange={(e) => setAccountTestRegion(e.target.value as ApiRegionCode)}
+            className="rounded-xl border border-white/15 bg-[#06090D] px-3 py-2.5 text-xs text-[#F8FAFC]"
+          >
+            {(
+              manager?.providers.find((p) => p.id === selectedTestProviderId)
+                ?.supportedRegions || ['AUTO', 'IND', 'BD']
+            ).map((r) => (
+              <option key={r} value={r}>
+                {r}
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="submit"
+            disabled={accountTestLoading}
+            className="rounded-xl bg-[#18B982] py-2.5 px-4 text-xs font-bold text-[#06090D] hover:bg-[#1fd195] disabled:opacity-60 cursor-pointer"
+          >
+            {accountTestLoading ? 'Testing...' : 'Test Account'}
+          </button>
+        </div>
+
+        {accountTestMeta && (
+          <div className="text-[11px] font-mono-tabular text-[#94A3B8] flex flex-wrap gap-4">
+            <span>HTTP Status: {accountTestMeta.httpStatus}</span>
+            <span>Content-Type: {accountTestMeta.contentType}</span>
+            <span>Latency: {accountTestMeta.latencyMs}ms</span>
+          </div>
+        )}
+
+        {accountTestError && (
+          <div className="rounded-lg border border-red-400/35 bg-red-500/10 px-3.5 py-2.5 text-red-200 flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-red-300" />
+            <span>{accountTestError}</span>
+          </div>
+        )}
+
+        {accountTestProfile && (
+          <div className="rounded-xl border border-[#18B982]/35 bg-[#06090D] overflow-hidden">
+            <div className="relative h-24 w-full overflow-hidden border-b border-white/10 bg-[#0B1117]">
+              <img
+                src={
+                  accountTestProfile.bannerUrl && !bannerImgErr
+                    ? apiUrl(accountTestProfile.bannerUrl)
+                    : '/assets/freefire/ff_hero_bg.jpg'
+                }
+                alt={`${accountTestProfile.nickname} banner`}
+                referrerPolicy="no-referrer"
+                onError={() => setBannerImgErr(true)}
+                className="h-full w-full object-cover"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-[#06090D] via-transparent to-transparent" />
+              <div className="absolute bottom-2 left-3 font-display text-sm font-bold text-[#F8FAFC]">
+                {accountTestProfile.nickname} · {accountTestProfile.accountRegion || accountTestProfile.region}{' '}
+                <span className="text-[11px] font-mono-tabular text-[#22D3EE]">
+                  ({accountTestProfile.providerName})
+                </span>
+              </div>
+            </div>
+            <div className="p-3.5 grid grid-cols-2 sm:grid-cols-4 gap-3 font-mono-tabular">
+              <div>
+                <span className="text-[#94A3B8] block">UID:</span>
+                <strong className="text-[#F8FAFC]">{accountTestProfile.uid}</strong>
+              </div>
+              <div>
+                <span className="text-[#94A3B8] block">Level:</span>
+                <strong className="text-[#18B982]">
+                  {accountTestProfile.level ? `Lv. ${accountTestProfile.level}` : 'N/A'}
+                </strong>
+              </div>
+              <div>
+                <span className="text-[#94A3B8] block">Likes:</span>
+                <strong className="text-[#22D3EE]">
+                  {typeof accountTestProfile.likes === 'number'
+                    ? accountTestProfile.likes.toLocaleString()
+                    : 'N/A'}
+                </strong>
+              </div>
+              <div>
+                <span className="text-[#94A3B8] block">Guild / Ban:</span>
+                <strong className="text-[#F8FAFC]">
+                  {accountTestProfile.guildName || '—'} · {accountTestProfile.banStatus}
+                </strong>
+              </div>
+            </div>
+          </div>
+        )}
+      </form>
+
+      {/* Provider Change Log History */}
+      <div className="rounded-xl border border-white/10 bg-[#0B1117] p-5 space-y-3">
+        <h4 className="font-display text-sm font-bold text-[#F8FAFC]">
+          Provider Change & Failover Log ({manager?.changeLogs.length ?? 0})
+        </h4>
+        <div className="space-y-2 max-h-72 overflow-y-auto font-mono-tabular">
+          {(manager?.changeLogs || []).length === 0 ? (
+            <div className="text-[11px] text-[#94A3B8]">
+              لا توجد تغييرات مسجلة بعد.
+            </div>
+          ) : (
+            manager!.changeLogs.map((log) => (
+              <div
+                key={log.id}
+                className="rounded-lg border border-white/10 bg-[#06090D] px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px]"
+              >
+                <div className="space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`font-bold ${
+                        log.action === 'PROVIDER_ACTIVATED' ||
+                        log.action === 'PROVIDER_CREATED'
+                          ? 'text-[#18B982]'
+                          : log.action === 'PROVIDER_FAILOVER_USED'
+                          ? 'text-amber-300'
+                          : log.ok === false
+                          ? 'text-red-400'
+                          : 'text-[#22D3EE]'
+                      }`}
+                    >
+                      {log.action}
+                    </span>
+                    <span className="text-[#F8FAFC] font-semibold">
+                      {log.providerName}
+                    </span>
+                    <span className="text-[#64748B]">by {log.actorEmail}</span>
+                  </div>
+                  <div className="text-[#94A3B8]">{log.details}</div>
+                </div>
+                <div className="text-[10px] text-[#64748B] shrink-0">
+                  {log.createdAt.slice(0, 19).replace('T', ' ')}
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

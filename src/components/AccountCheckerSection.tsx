@@ -17,6 +17,7 @@ import { apiUrl, readJsonSafe } from '../lib/api.ts';
 import {
   NFTOKEN_SUPPORTED_REGIONS,
   type AccountCheckLog,
+  type ApiRegionCode,
   type CheckerRegion,
   type FreeFireAccountProfile,
   type PublicAppConfig,
@@ -33,6 +34,18 @@ interface AccountCheckerSectionProps {
   publicConfig?: PublicAppConfig | null;
   onTopUpWithAccount: (uid: string, region: ServerRegion, nickname: string) => void;
 }
+
+const REGION_LABELS: Record<ApiRegionCode, string> = {
+  AUTO: 'AUTO — All Active Regions (Auto-Detect)',
+  IND: 'IND — India',
+  BD: 'BD — Bangladesh',
+  ME: 'ME — Middle East',
+  EU: 'EU — Europe',
+  BR: 'BR — Brazil',
+  SG: 'SG — Singapore',
+  ID: 'ID — Indonesia',
+  TH: 'TH — Thailand',
+};
 
 function formatDateReadable(iso?: string): string {
   if (!iso) return 'غير متاح';
@@ -51,8 +64,14 @@ export function AccountCheckerSection({
   publicConfig,
   onTopUpWithAccount,
 }: AccountCheckerSectionProps) {
+  const activeRegions: ApiRegionCode[] =
+    publicConfig?.activeCheckerRegions && publicConfig.activeCheckerRegions.length > 0
+      ? publicConfig.activeCheckerRegions
+      : NFTOKEN_SUPPORTED_REGIONS.map((r) => r.code);
+  const activeProviderLabel = publicConfig?.activeProviderName || 'NFTOKEN API';
+
   const [uid, setUid] = useState(initialUid || '');
-  const [region, setRegion] = useState<CheckerRegion>('AUTO');
+  const [region, setRegion] = useState<ApiRegionCode>(activeRegions[0] || 'AUTO');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [profile, setProfile] = useState<FreeFireAccountProfile | null>(null);
@@ -63,7 +82,13 @@ export function AccountCheckerSection({
   const [bannerImgError, setBannerImgError] = useState(false);
   const [avatarImgError, setAvatarImgError] = useState(false);
 
-  const runCheck = async (targetUid: string, targetRegion: CheckerRegion) => {
+  useEffect(() => {
+    if (!activeRegions.includes(region) && activeRegions[0]) {
+      setRegion(activeRegions[0]);
+    }
+  }, [activeRegions, region]);
+
+  const runCheck = async (targetUid: string, targetRegion: ApiRegionCode) => {
     const cleanUid = targetUid.trim();
     if (!/^\d{6,12}$/.test(cleanUid)) {
       setError(
@@ -109,19 +134,19 @@ export function AccountCheckerSection({
           );
         } else if (res.status === 404) {
           setError(
-            'لم يتم العثور على الحساب لهذا الـ UID في NFTOKEN API (404 Not Found).'
+            `لم يتم العثور على الحساب لهذا الـ UID في ${activeProviderLabel} (404 Not Found).`
           );
         } else if (res.status === 429) {
           setError(
-            'تم تجاوز حد الطلبات المسموح به في NFTOKEN API، يرجى الانتظار قليلاً (429).'
+            `تم تجاوز حد الطلبات المسموح به في ${activeProviderLabel}، يرجى الانتظار قليلاً (429).`
           );
         } else if (res.status >= 500) {
           setError(
-            `خطأ من خادم NFTOKEN API (${res.status}) · يرجى المحاولة بعد لحظات.`
+            `خطأ من خادم ${activeProviderLabel} (${res.status}) · يرجى المحاولة بعد لحظات.`
           );
         } else {
           setError(
-            'تعذّر جلب بيانات الحساب من مزود NFTOKEN API.'
+            `تعذّر جلب بيانات الحساب من مزود ${activeProviderLabel}.`
           );
         }
       } else {
@@ -170,14 +195,14 @@ export function AccountCheckerSection({
         <div className="mb-8 flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div>
             <p className="text-xs font-semibold tracking-wider text-[#18B982]">
-              01. LIVE ACCOUNT CHECKER · NFTOKEN API
+              01. LIVE ACCOUNT CHECKER · {activeProviderLabel.toUpperCase()}
             </p>
             <h2 className="mt-1 font-display text-2xl sm:text-4xl font-bold text-[#F8FAFC] text-balance">
               Free Fire Account Information Checker
             </h2>
           </div>
           <p className="max-w-md text-sm text-[#94A3B8]">
-            Connected exclusively to <span className="text-[#F8FAFC] font-semibold">NFTOKEN API</span> via our secure backend with a 5-minute cache. No password, OTP, or API key is required, and no data is ever fabricated.
+            Connected via <span className="text-[#F8FAFC] font-semibold">{activeProviderLabel}</span> on our secure backend with intelligent caching. No password or OTP is required, and no data is ever fabricated.
           </p>
         </div>
 
@@ -188,7 +213,7 @@ export function AccountCheckerSection({
                 <AlertTriangle className="h-4 w-4 text-amber-300 shrink-0 mt-0.5" />
                 <div className="space-y-1">
                   <div className="font-bold">
-                    خدمة فحص NFTOKEN API متوقفة مؤقتاً من الإدارة
+                    خدمة فحص {activeProviderLabel} متوقفة مؤقتاً من الإدارة
                   </div>
                   <p className="text-amber-100/85">
                     لا يعرض النظام أي نتائج وهمية عند إيقاف المزوّد. يرجى المحاولة لاحقاً.
@@ -228,7 +253,7 @@ export function AccountCheckerSection({
                     htmlFor="ff-region-select"
                     className="block text-xs font-medium text-[#94A3B8] mb-1.5"
                   >
-                    NFTOKEN Confirmed Region
+                    Supported Region
                   </label>
                   <select
                     id="ff-region-select"
@@ -236,9 +261,9 @@ export function AccountCheckerSection({
                     onChange={(e) => setRegion(e.target.value as CheckerRegion)}
                     className="w-full rounded-xl border border-white/15 bg-[#06090D] px-3.5 py-3 text-sm text-[#F8FAFC] focus:border-[#18B982] focus:outline-none"
                   >
-                    {NFTOKEN_SUPPORTED_REGIONS.map((r) => (
-                      <option key={r.code} value={r.code}>
-                        {r.label}
+                    {activeRegions.map((code) => (
+                      <option key={code} value={code}>
+                        {REGION_LABELS[code] || code}
                       </option>
                     ))}
                   </select>
