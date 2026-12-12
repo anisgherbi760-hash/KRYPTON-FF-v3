@@ -39,6 +39,9 @@ export interface StoredUserRecord {
   email: string;
   phone: string;
   favoriteUid?: string;
+  avatarUrl?: string | null;
+  preferredLanguage?: 'ar' | 'en' | 'fr' | null;
+  preferredTheme?: 'dark' | 'light' | null;
   role: 'user' | 'admin';
   status: 'active' | 'suspended';
   passwordHash: string;
@@ -172,6 +175,7 @@ function resolveDataDir(): string {
 
 const DATA_DIR = resolveDataDir();
 const PROOFS_DIR = path.resolve(DATA_DIR, 'proofs');
+const AVATARS_DIR = path.resolve(DATA_DIR, 'avatars');
 const DB_FILE = path.resolve(DATA_DIR, 'krypton-db.json');
 
 export const ALL_REGIONS: ServerRegion[] = ['ME', 'EU', 'BR', 'IND', 'SG', 'ID', 'TH'];
@@ -635,11 +639,19 @@ export function ensureDataDirs(): void {
   if (!fs.existsSync(PROOFS_DIR)) {
     fs.mkdirSync(PROOFS_DIR, { recursive: true });
   }
+  if (!fs.existsSync(AVATARS_DIR)) {
+    fs.mkdirSync(AVATARS_DIR, { recursive: true });
+  }
 }
 
 export function getProofsDir(): string {
   ensureDataDirs();
   return PROOFS_DIR;
+}
+
+export function getAvatarsDir(): string {
+  ensureDataDirs();
+  return AVATARS_DIR;
 }
 
 export function getDb(): KryptonDatabase {

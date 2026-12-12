@@ -300,6 +300,9 @@ export interface AuthUser {
   email: string;
   phone: string;
   favoriteUid?: string;
+  avatarUrl?: string | null;
+  preferredLanguage?: 'ar' | 'en' | 'fr';
+  preferredTheme?: 'dark' | 'light';
   emailVerified: boolean;
   status?: 'active' | 'suspended';
   role: 'user' | 'admin';
@@ -344,6 +347,9 @@ export interface AdminUserSummary {
   email: string;
   phone: string;
   favoriteUid?: string;
+  avatarUrl?: string | null;
+  preferredLanguage?: 'ar' | 'en' | 'fr';
+  preferredTheme?: 'dark' | 'light';
   emailVerified: boolean;
   status: 'active' | 'suspended';
   authProvider: 'local' | 'supabase' | 'google' | 'tiktok' | 'firebase';

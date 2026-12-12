@@ -1,5 +1,15 @@
-import { Bell, LayoutDashboard, Menu, User, X } from 'lucide-react';
+import {
+  Bell,
+  Globe,
+  LayoutDashboard,
+  Menu,
+  Moon,
+  Sun,
+  User as UserIcon,
+  X,
+} from 'lucide-react';
 import { useState } from 'react';
+import { useI18n } from '../lib/i18n.ts';
 import type { AuthUser } from '../types/krypton.ts';
 import { BrandLogo } from './BrandLogo.tsx';
 import { PWAInstallButton } from './PwaManager.tsx';
@@ -10,7 +20,8 @@ export type ActiveAppView =
   | 'topup'
   | 'payment'
   | 'gallery'
-  | 'complaints';
+  | 'complaints'
+  | 'account';
 
 interface NavbarProps {
   activeView: ActiveAppView;
@@ -21,15 +32,6 @@ interface NavbarProps {
   onOpenAdminDashboard?: () => void;
 }
 
-const NAV_LINKS: { id: ActiveAppView; label: string }[] = [
-  { id: 'home', label: 'Home' },
-  { id: 'checker', label: 'Account Checker' },
-  { id: 'topup', label: 'Diamond Top-Up' },
-  { id: 'payment', label: 'Flexy Payment' },
-  { id: 'gallery', label: 'Gallery' },
-  { id: 'complaints', label: 'Complaints' },
-];
-
 export function Navbar({
   activeView,
   currentUser,
@@ -39,6 +41,7 @@ export function Navbar({
   onOpenAdminDashboard,
 }: NavbarProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const { lang, setLang, theme, setTheme, t } = useI18n();
 
   const handleViewClick = (view: ActiveAppView) => {
     setMobileMenuOpen(false);
@@ -46,10 +49,22 @@ export function Navbar({
   };
 
   const isAdmin = currentUser?.role === 'admin';
+  const displayName =
+    currentUser?.fullName || currentUser?.username || 'Player';
+
+  const navItems: { id: ActiveAppView; label: string }[] = [
+    { id: 'home', label: t.nav.home },
+    { id: 'checker', label: t.nav.checker },
+    { id: 'topup', label: t.nav.topup },
+    { id: 'payment', label: t.nav.payment },
+    { id: 'gallery', label: t.nav.gallery },
+    { id: 'complaints', label: t.nav.complaints },
+  ];
 
   return (
-    <header className="sticky top-0 z-40 border-b border-white/10 bg-[#090D12]/90 backdrop-blur-md">
-      <div className="mx-auto flex max-w-7xl items-center justify-between gap-6 px-4 py-3 sm:px-6">
+    <header className="sticky top-0 z-40 border-b border-white/10 bg-[#090D12]/90 backdrop-blur-md transition-colors">
+      <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
+        {/* Brand Logo */}
         <button
           type="button"
           onClick={() => handleViewClick('home')}
@@ -58,11 +73,12 @@ export function Navbar({
           <BrandLogo size="sm" showWordmark />
         </button>
 
+        {/* Primary Desktop Navigation */}
         <nav
           aria-label="Primary Navigation"
-          className="hidden lg:flex items-center gap-6 text-sm font-medium text-[#94A3B8]"
+          className="hidden lg:flex items-center gap-5 text-sm font-medium text-[#94A3B8]"
         >
-          {NAV_LINKS.map((item) => {
+          {navItems.map((item) => {
             const isActive = activeView === item.id;
             return (
               <button
@@ -86,11 +102,41 @@ export function Navbar({
           })}
         </nav>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        {/* Right Action Icons & User Button */}
+        <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+          {/* Theme Quick Toggle */}
+          <button
+            type="button"
+            onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+            className="inline-flex items-center justify-center rounded-lg border border-white/10 bg-[#111820] p-2 text-[#94A3B8] hover:text-[#F8FAFC] hover:border-white/20 transition-colors cursor-pointer min-h-[38px] min-w-[38px]"
+            title={theme === 'dark' ? t.settings.lightMode : t.settings.darkMode}
+          >
+            {theme === 'dark' ? (
+              <Sun className="h-4 w-4 text-amber-400" />
+            ) : (
+              <Moon className="h-4 w-4 text-cyan-400" />
+            )}
+          </button>
+
+          {/* Quick Language Cycle */}
+          <button
+            type="button"
+            onClick={() => {
+              const nextLang = lang === 'ar' ? 'en' : lang === 'en' ? 'fr' : 'ar';
+              setLang(nextLang);
+            }}
+            className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#111820] px-2.5 py-1.5 text-xs font-semibold text-[#94A3B8] hover:text-[#F8FAFC] hover:border-white/20 transition-colors cursor-pointer min-h-[38px]"
+            title="Switch Language (AR / EN / FR)"
+          >
+            <Globe className="h-3.5 w-3.5 text-[#18B982]" />
+            <span className="font-mono uppercase">{lang}</span>
+          </button>
+
           <div className="hidden sm:inline-flex">
             <PWAInstallButton compact />
           </div>
 
+          {/* Admin Dashboard button */}
           {isAdmin && onOpenAdminDashboard && (
             <button
               type="button"
@@ -101,10 +147,11 @@ export function Navbar({
               className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-[#22D3EE]/45 bg-[#111820] px-3 py-2 text-xs font-semibold text-[#22D3EE] hover:border-[#22D3EE] hover:bg-[#16202b] transition-colors whitespace-nowrap shrink-0 min-h-[40px] cursor-pointer"
             >
               <LayoutDashboard className="h-3.5 w-3.5 shrink-0" />
-              <span>Admin Dashboard</span>
+              <span>{t.nav.admin}</span>
             </button>
           )}
 
+          {/* Notifications bell */}
           {currentUser && unreadNotifications > 0 && (
             <button
               type="button"
@@ -119,24 +166,52 @@ export function Navbar({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={() =>
-              onOpenAuth(currentUser ? 'account' : 'login')
-            }
-            className="inline-flex items-center gap-2 rounded-lg bg-[#18B982] px-4 py-2 text-xs sm:text-sm font-semibold text-[#06090D] hover:bg-[#1fd195] transition-colors whitespace-nowrap shrink-0 min-h-[40px] cursor-pointer"
-          >
-            <User className="h-4 w-4 shrink-0" />
-            <span>
-              {currentUser ? currentUser.username : 'Sign In'}
-            </span>
-          </button>
+          {/* User Button: If logged in, displays Avatar + Name and clicking opens Account Settings */}
+          {currentUser ? (
+            <button
+              type="button"
+              onClick={() => handleViewClick('account')}
+              className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs sm:text-sm font-semibold transition-all whitespace-nowrap shrink-0 min-h-[40px] cursor-pointer group ${
+                activeView === 'account'
+                  ? 'border-[#18B982] bg-[#18B982]/20 text-[#18B982] ring-1 ring-[#18B982]/40'
+                  : 'border-white/15 bg-[#111820] text-[#F8FAFC] hover:border-[#18B982]/50 hover:bg-[#151f2b]'
+              }`}
+            >
+              {/* Profile Avatar */}
+              <div className="relative h-6 w-6 rounded-full overflow-hidden shrink-0 border border-[#18B982]/60 bg-black/40 flex items-center justify-center shadow-sm">
+                {currentUser.avatarUrl ? (
+                  <img
+                    src={currentUser.avatarUrl}
+                    alt={displayName}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <span className="font-bold text-[10px] text-[#18B982]">
+                    {displayName.charAt(0).toUpperCase()}
+                  </span>
+                )}
+              </div>
+              <span className="max-w-[100px] sm:max-w-[140px] truncate">
+                {displayName}
+              </span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onOpenAuth('login')}
+              className="inline-flex items-center gap-2 rounded-xl bg-[#18B982] px-4 py-2 text-xs sm:text-sm font-bold text-[#06090D] hover:bg-[#1fd195] transition-all hover:scale-[1.02] shadow-sm shadow-[#18B982]/20 whitespace-nowrap shrink-0 min-h-[40px] cursor-pointer"
+            >
+              <UserIcon className="h-4 w-4 shrink-0" />
+              <span>{t.nav.signIn}</span>
+            </button>
+          )}
 
+          {/* Mobile hamburger menu toggle */}
           <button
             type="button"
             aria-label={mobileMenuOpen ? 'Close menu' : 'Open menu'}
             onClick={() => setMobileMenuOpen((prev) => !prev)}
-            className="inline-flex lg:hidden items-center justify-center rounded-lg border border-white/15 bg-[#111820] p-2.5 text-[#F8FAFC] hover:border-[#18B982]/60 min-h-[44px] min-w-[44px] cursor-pointer"
+            className="inline-flex lg:hidden items-center justify-center rounded-lg border border-white/15 bg-[#111820] p-2 text-[#F8FAFC] hover:border-[#18B982]/60 min-h-[40px] min-w-[40px] cursor-pointer"
           >
             {mobileMenuOpen ? (
               <X className="h-5 w-5" />
@@ -147,14 +222,47 @@ export function Navbar({
         </div>
       </div>
 
+      {/* Mobile Drawer Menu */}
       {mobileMenuOpen && (
-        <div className="lg:hidden border-t border-white/10 bg-[#090D12] px-4 py-4 space-y-2">
-          {NAV_LINKS.map((item) => (
+        <div className="lg:hidden border-t border-white/10 bg-[#090D12] px-4 py-4 space-y-2 animate-in slide-in-from-top-2 duration-200">
+          {currentUser && (
+            <button
+              type="button"
+              onClick={() => handleViewClick('account')}
+              className={`w-full flex items-center gap-3 rounded-xl p-3 border text-start cursor-pointer transition-colors ${
+                activeView === 'account'
+                  ? 'border-[#18B982] bg-[#18B982]/15 text-[#18B982]'
+                  : 'border-white/10 bg-white/5 text-[#F8FAFC]'
+              }`}
+            >
+              <div className="h-9 w-9 rounded-full overflow-hidden border border-[#18B982] bg-black/40 flex items-center justify-center shrink-0">
+                {currentUser.avatarUrl ? (
+                  <img
+                    src={currentUser.avatarUrl}
+                    alt={displayName}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <span className="font-bold text-sm text-[#18B982]">
+                    {displayName.charAt(0).toUpperCase()}
+                  </span>
+                )}
+              </div>
+              <div className="flex-1 truncate">
+                <div className="font-bold text-sm truncate">{displayName}</div>
+                <div className="text-[11px] text-[#94A3B8] truncate">
+                  {t.nav.account}
+                </div>
+              </div>
+            </button>
+          )}
+
+          {navItems.map((item) => (
             <button
               key={item.id}
               type="button"
               onClick={() => handleViewClick(item.id)}
-              className={`w-full text-left flex items-center justify-between rounded-lg px-3 py-2.5 text-sm font-medium cursor-pointer ${
+              className={`w-full text-start flex items-center justify-between rounded-lg px-3 py-2.5 text-sm font-medium cursor-pointer ${
                 activeView === item.id
                   ? 'bg-[#18B982]/15 text-[#18B982]'
                   : 'text-[#F8FAFC] hover:bg-[#111820]'
@@ -168,7 +276,9 @@ export function Navbar({
               )}
             </button>
           ))}
+
           <PWAInstallButton />
+
           {isAdmin && onOpenAdminDashboard && (
             <button
               type="button"
@@ -176,12 +286,13 @@ export function Navbar({
                 setMobileMenuOpen(false);
                 onOpenAdminDashboard();
               }}
-              className="w-full text-left flex items-center gap-2 rounded-lg border border-[#22D3EE]/40 bg-[#111820] px-3 py-2.5 text-sm font-semibold text-[#22D3EE] cursor-pointer"
+              className="w-full text-start flex items-center gap-2 rounded-lg border border-[#22D3EE]/40 bg-[#111820] px-3 py-2.5 text-sm font-semibold text-[#22D3EE] cursor-pointer"
             >
               <LayoutDashboard className="h-4 w-4" />
-              <span>Admin Dashboard</span>
+              <span>{t.nav.admin}</span>
             </button>
           )}
+
           {!currentUser && (
             <div className="pt-2 border-t border-white/10 flex gap-3">
               <button
@@ -190,9 +301,9 @@ export function Navbar({
                   setMobileMenuOpen(false);
                   onOpenAuth('login');
                 }}
-                className="flex-1 rounded-lg border border-white/15 py-2.5 text-sm font-medium text-[#F8FAFC] cursor-pointer"
+                className="flex-1 rounded-lg border border-white/15 py-2.5 text-sm font-medium text-[#F8FAFC] cursor-pointer text-center"
               >
-                Sign In
+                {t.nav.signIn}
               </button>
               <button
                 type="button"
@@ -200,9 +311,13 @@ export function Navbar({
                   setMobileMenuOpen(false);
                   onOpenAuth('register');
                 }}
-                className="flex-1 rounded-lg bg-[#18B982] py-2.5 text-sm font-semibold text-[#06090D] cursor-pointer"
+                className="flex-1 rounded-lg bg-[#18B982] py-2.5 text-sm font-semibold text-[#06090D] cursor-pointer text-center"
               >
-                Create Account
+                {lang === 'ar'
+                  ? 'إنشاء حساب'
+                  : lang === 'fr'
+                  ? 'Créer un compte'
+                  : 'Register'}
               </button>
             </div>
           )}

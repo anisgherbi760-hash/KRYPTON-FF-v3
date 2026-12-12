@@ -148,6 +148,7 @@ interface AuthModalProps {
   onQuickCheckUid: (uid: string) => void;
   onOpenComplaints?: () => void;
   onOpenAdminDashboard?: () => void;
+  onOpenSettings?: () => void;
 }
 
 const COPY: Record<
@@ -278,6 +279,7 @@ export function AuthModal({
   onQuickCheckUid,
   onOpenComplaints,
   onOpenAdminDashboard,
+  onOpenSettings,
 }: AuthModalProps) {
   const [lang, setLang] = useState<AuthUiLang>('ar');
   const [tab, setTab] = useState<PublicAuthTab>(initialTab);
@@ -1868,6 +1870,19 @@ export function AuthModal({
                 </div>
 
                 <div className="flex flex-wrap gap-2">
+                  {onOpenSettings && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenSettings();
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#18B982]/40 bg-[#18B982]/10 px-3 py-1.5 text-xs font-semibold text-[#18B982] hover:bg-[#18B982]/20 cursor-pointer"
+                    >
+                      <UserCheck className="h-3.5 w-3.5" />
+                      <span>الملف الشخصي والإعدادات</span>
+                    </button>
+                  )}
                   {currentUser.role === 'admin' && onOpenAdminDashboard && (
                     <button
                       type="button"

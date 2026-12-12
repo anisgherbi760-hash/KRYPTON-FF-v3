@@ -10,6 +10,7 @@ import {
 import { signOut } from 'firebase/auth';
 import { useCallback, useEffect, useState } from 'react';
 import { AccountCheckerSection } from './components/AccountCheckerSection.tsx';
+import { AccountSettingsPage } from './components/AccountSettingsPage.tsx';
 import { AdminDashboardPage } from './components/AdminDashboardPage.tsx';
 import {
   AuthModal,
@@ -37,6 +38,7 @@ import {
   setStoredAuthToken,
 } from './lib/api.ts';
 import { auth } from './lib/firebase.ts';
+import { I18nProvider, useI18n } from './lib/i18n.ts';
 import type {
   AuthUser,
   DiamondPackage,
@@ -196,7 +198,9 @@ function checkIsAdminPath(): boolean {
   return window.location.pathname.toLowerCase().startsWith('/admin');
 }
 
-export default function App() {
+function KryptonApp() {
+  const { lang, setLang, theme, setTheme } = useI18n();
+
   const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() =>
     checkIsAdminPath()
   );
@@ -381,7 +385,17 @@ export default function App() {
         });
         const meParsed = await readJsonSafe<{ user?: AuthUser }>(meRes);
         if (meParsed.ok && meParsed.data?.user) {
-          setCurrentUser(meParsed.data.user);
+          const user = meParsed.data.user;
+          setCurrentUser(user);
+
+          // Sync preferred user language and theme if present
+          if (user.preferredLanguage && ['ar', 'en', 'fr'].includes(user.preferredLanguage)) {
+            setLang(user.preferredLanguage);
+          }
+          if (user.preferredTheme && ['dark', 'light'].includes(user.preferredTheme)) {
+            setTheme(user.preferredTheme);
+          }
+
           const noteRes = await fetch(apiUrl('/api/notifications/my'), {
             credentials: 'include',
             headers,
@@ -403,7 +417,7 @@ export default function App() {
         setAuthChecked(true);
       }
     },
-    [authToken]
+    [authToken, setLang, setTheme]
   );
 
   useEffect(() => {
@@ -411,7 +425,7 @@ export default function App() {
     void hydrateSession();
   }, [loadCatalogAndConfig, hydrateSession]);
 
-  // Enforce private /admin route protection: non-admin or unauthenticated visitors are redirected silently to /
+  // Enforce private /admin route protection
   useEffect(() => {
     if (!authChecked || !isAdminRoute) return;
     if (!currentUser || currentUser.role !== 'admin') {
@@ -534,6 +548,7 @@ export default function App() {
 
   return (
     <div className="relative min-h-screen bg-[#090D12] text-[#F8FAFC]">
+      {/* 3D Animated Background: Stays 100% active and unpaused in both Dark and Light themes */}
       <DnaBackground3D />
 
       <div className="relative z-10 flex min-h-screen flex-col">
@@ -707,6 +722,27 @@ export default function App() {
               />
             </>
           )}
+
+          {/* Dedicated Full Page Account & Settings */}
+          {activeView === 'account' && (
+            <AccountSettingsPage
+              currentUser={currentUser}
+              authToken={authToken}
+              onBackToHome={() => navigateView('home')}
+              onOpenAuth={(mode) => handleOpenAuth(mode)}
+              onLogout={() => void handleLogout()}
+              onUserUpdated={(updatedUser) => {
+                setCurrentUser(updatedUser);
+                if (updatedUser.preferredLanguage) {
+                  setLang(updatedUser.preferredLanguage);
+                }
+                if (updatedUser.preferredTheme) {
+                  setTheme(updatedUser.preferredTheme);
+                }
+              }}
+              onQuickCheckUid={handleQuickCheckUid}
+            />
+          )}
         </main>
       </div>
 
@@ -728,6 +764,12 @@ export default function App() {
         onClose={() => setAuthModalOpen(false)}
         onAuthSuccess={(user, token) => {
           setCurrentUser(user);
+          if (user.preferredLanguage) {
+            setLang(user.preferredLanguage);
+          }
+          if (user.preferredTheme) {
+            setTheme(user.preferredTheme);
+          }
           setAuthToken(token);
           if (token) {
             setStoredAuthToken(token);
@@ -738,7 +780,16 @@ export default function App() {
         onQuickCheckUid={handleQuickCheckUid}
         onOpenComplaints={() => navigateView('complaints')}
         onOpenAdminDashboard={openAdminDashboardRoute}
+        onOpenSettings={() => navigateView('account')}
       />
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <I18nProvider>
+      <KryptonApp />
+    </I18nProvider>
   );
 }

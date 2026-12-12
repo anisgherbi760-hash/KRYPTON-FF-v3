@@ -332,6 +332,10 @@ function mapUserRow(row: Record<string, unknown>): StoredUserRecord {
     email: String(row.email).toLowerCase(),
     phone: String(row.phone),
     favoriteUid: row.favorite_uid ? String(row.favorite_uid) : undefined,
+    avatarUrl: row.avatar_url ? String(row.avatar_url) : undefined,
+    preferredLanguage:
+      (row.preferred_language as 'ar' | 'en' | 'fr') || undefined,
+    preferredTheme: (row.preferred_theme as 'dark' | 'light') || undefined,
     role: row.role === 'admin' ? 'admin' : 'user',
     status: row.status === 'suspended' ? 'suspended' : 'active',
     passwordHash: String(row.password_hash),
@@ -688,6 +692,9 @@ export async function updateUserInSupabase(
       | 'lastLoginAt'
       | 'tokenVersion'
       | 'passwordChangedAt'
+      | 'avatarUrl'
+      | 'preferredLanguage'
+      | 'preferredTheme'
     >
   >
 ): Promise<{ ok: boolean; code?: SupabaseLookupErrorCode; error?: string }> {
@@ -729,6 +736,12 @@ export async function updateUserInSupabase(
     rowPatch.token_version = patch.tokenVersion;
   if (patch.passwordChangedAt !== undefined)
     rowPatch.password_changed_at = patch.passwordChangedAt ?? null;
+  if (patch.avatarUrl !== undefined)
+    rowPatch.avatar_url = patch.avatarUrl ?? null;
+  if (patch.preferredLanguage !== undefined)
+    rowPatch.preferred_language = patch.preferredLanguage ?? null;
+  if (patch.preferredTheme !== undefined)
+    rowPatch.preferred_theme = patch.preferredTheme ?? null;
 
   try {
     let { error } = await client.from('users').update(rowPatch).eq('id', id);
@@ -764,6 +777,20 @@ export async function updateUserInSupabase(
     ) {
       delete rowPatch.token_version;
       delete rowPatch.password_changed_at;
+      if (Object.keys(rowPatch).length === 0) return { ok: true };
+      const retry = await client.from('users').update(rowPatch).eq('id', id);
+      error = retry.error;
+    }
+    if (
+      error &&
+      !isSupabaseMissingTableError(error) &&
+      (error.message?.includes('avatar_url') ||
+        error.message?.includes('preferred_language') ||
+        error.message?.includes('preferred_theme'))
+    ) {
+      delete rowPatch.avatar_url;
+      delete rowPatch.preferred_language;
+      delete rowPatch.preferred_theme;
       if (Object.keys(rowPatch).length === 0) return { ok: true };
       const retry = await client.from('users').update(rowPatch).eq('id', id);
       error = retry.error;

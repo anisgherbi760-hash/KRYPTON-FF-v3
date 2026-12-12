@@ -81,6 +81,7 @@ import {
   getDb,
   getOwnerAdminEmailsFromEnv,
   getProofsDir,
+  getAvatarsDir,
   isDesignatedAdminEmail,
   NFTOKEN_CONFIRMED_CHECKER_REGIONS,
   saveDb,
@@ -1036,6 +1037,33 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     res.sendFile(targetPath);
   });
 
+  app.get('/api/avatars/:fileName', async (req, res) => {
+    const fileName = String(req.params.fileName || '').trim();
+    if (!/^[a-zA-Z0-9._-]+$/.test(fileName) || fileName.includes('..')) {
+      res.status(400).json({ error: 'Invalid avatar filename.' });
+      return;
+    }
+
+    const avatarsDir = path.resolve(getAvatarsDir());
+    const targetPath = path.resolve(avatarsDir, fileName);
+    if (!targetPath.startsWith(avatarsDir + path.sep) || !fs.existsSync(targetPath)) {
+      res.status(404).json({ error: 'Avatar image not found.' });
+      return;
+    }
+
+    const ext = path.extname(fileName).toLowerCase();
+    const mimeMap: Record<string, string> = {
+      '.png': 'image/png',
+      '.jpg': 'image/jpeg',
+      '.jpeg': 'image/jpeg',
+      '.webp': 'image/webp',
+      '.gif': 'image/gif',
+    };
+    res.setHeader('Content-Type', mimeMap[ext] || 'image/png');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.sendFile(targetPath);
+  });
+
   // --------------------------------------------------
   // AUTHENTICATION & OAUTH
   // --------------------------------------------------
@@ -1674,6 +1702,154 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     }
     const user = await buildPublicUserWithAccess(req.userRecord);
     res.json({ user });
+  });
+
+  app.get('/api/user/profile', requireAuth, async (req, res) => {
+    if (!req.userRecord) {
+      res.status(401).json({ error: 'غير مصرح.' });
+      return;
+    }
+    const user = await buildPublicUserWithAccess(req.userRecord);
+    res.json({ user });
+  });
+
+  app.put('/api/user/profile', requireAuth, async (req, res) => {
+    if (!req.userRecord) {
+      res.status(401).json({ error: 'غير مصرح.' });
+      return;
+    }
+
+    const {
+      fullName,
+      favoriteUid,
+      preferredLanguage,
+      preferredTheme,
+      avatarUrl,
+    } = req.body || {};
+
+    if (typeof fullName === 'string') {
+      const cleanName = fullName.trim().slice(0, 60);
+      if (cleanName.length > 0) {
+        req.userRecord.fullName = cleanName;
+        req.userRecord.username = cleanName;
+      }
+    }
+
+    if (favoriteUid !== undefined) {
+      const cleanUid = String(favoriteUid || '').trim();
+      if (cleanUid === '' || /^\d{6,12}$/.test(cleanUid)) {
+        req.userRecord.favoriteUid = cleanUid || undefined;
+      }
+    }
+
+    if (preferredLanguage && ['ar', 'en', 'fr'].includes(preferredLanguage)) {
+      req.userRecord.preferredLanguage = preferredLanguage as 'ar' | 'en' | 'fr';
+    }
+
+    if (preferredTheme && ['dark', 'light'].includes(preferredTheme)) {
+      req.userRecord.preferredTheme = preferredTheme as 'dark' | 'light';
+    }
+
+    if (typeof avatarUrl === 'string') {
+      const cleanAvatar = avatarUrl.trim();
+      if (
+        cleanAvatar.startsWith('/api/avatars/') ||
+        cleanAvatar.startsWith('https://') ||
+        cleanAvatar.startsWith('http://') ||
+        cleanAvatar === ''
+      ) {
+        req.userRecord.avatarUrl = cleanAvatar || null;
+      }
+    }
+
+    saveDb();
+
+    if (isSupabaseConfigured()) {
+      await updateUserInSupabase(req.userRecord.id, {
+        fullName: req.userRecord.fullName,
+        username: req.userRecord.username,
+        favoriteUid: req.userRecord.favoriteUid,
+        avatarUrl: req.userRecord.avatarUrl,
+        preferredLanguage: req.userRecord.preferredLanguage || undefined,
+        preferredTheme: req.userRecord.preferredTheme || undefined,
+      }).catch((err) => {
+        console.warn('[Supabase] profile update warning:', err);
+      });
+    }
+
+    const publicUser = await buildPublicUserWithAccess(req.userRecord);
+    res.json({ ok: true, user: publicUser });
+  });
+
+  app.post('/api/user/avatar', requireAuth, async (req, res) => {
+    if (!req.userRecord) {
+      res.status(401).json({ error: 'غير مصرح.' });
+      return;
+    }
+
+    const dataUrl =
+      typeof req.body?.dataUrl === 'string' ? req.body.dataUrl.trim() : '';
+    if (!dataUrl) {
+      res.status(400).json({ error: 'يرجى اختيار ملف صورة للملف الشخصي.' });
+      return;
+    }
+
+    const match = dataUrl.match(
+      /^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,(.+)$/
+    );
+    if (!match) {
+      res.status(400).json({
+        error: 'صيغة الصورة غير مدعومة. الصيغ المسموحة: PNG, JPG, WEBP, GIF.',
+      });
+      return;
+    }
+
+    const mime = match[1].toLowerCase();
+    const base64Data = match[2];
+    const buffer = Buffer.from(base64Data, 'base64');
+
+    const maxBytes = 3 * 1024 * 1024;
+    if (buffer.byteLength > maxBytes) {
+      res.status(400).json({
+        error:
+          'حجم الصورة كبير جداً. الحد الأقصى المسموح به هو 3 ميجابايت (Max file size 3MB).',
+      });
+      return;
+    }
+
+    if (buffer.byteLength < 50) {
+      res.status(400).json({ error: 'ملف الصورة تالف أو غير صالح.' });
+      return;
+    }
+
+    const extMap: Record<string, string> = {
+      'image/png': 'png',
+      'image/jpeg': 'jpg',
+      'image/jpg': 'jpg',
+      'image/webp': 'webp',
+      'image/gif': 'gif',
+    };
+    const ext = extMap[mime] || 'png';
+    const fileName = `avatar_${req.userRecord.id}_${Date.now()}.${ext}`;
+
+    const avatarsDir = path.resolve(getAvatarsDir());
+    const targetPath = path.resolve(avatarsDir, fileName);
+    fs.writeFileSync(targetPath, buffer);
+
+    const avatarUrl = `/api/avatars/${fileName}`;
+    req.userRecord.avatarUrl = avatarUrl;
+    saveDb();
+
+    if (isSupabaseConfigured()) {
+      await updateUserInSupabase(req.userRecord.id, {
+        avatarUrl,
+      }).catch((err) => {
+        console.warn('[Supabase] avatar update warning:', err);
+      });
+    }
+
+    const publicUser = await buildPublicUserWithAccess(req.userRecord);
+    res.json({ ok: true, avatarUrl, user: publicUser });
   });
 
   // OAuth (Google & TikTok)

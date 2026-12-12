@@ -1,5 +1,6 @@
 import { ArrowRight, Gem, Search, ShieldCheck } from 'lucide-react';
 import { useState } from 'react';
+import { useI18n } from '../lib/i18n.ts';
 import type { WebsiteContentConfig } from '../types/krypton.ts';
 import { BrandLogo } from './BrandLogo.tsx';
 
@@ -15,12 +16,13 @@ export function HeroSection({
   content,
 }: HeroSectionProps) {
   const [heroImgError, setHeroImgError] = useState(false);
-  const eyebrow = content?.heroEyebrow?.trim() || 'Free Fire Account & Top-Up Hub';
-  const titlePrefix = content?.heroTitlePrefix?.trim() || 'UNLOCK YOUR';
-  const titleHighlight = content?.heroTitleHighlight?.trim() || 'GAMING IDENTITY';
-  const subtitle =
-    content?.heroSubtitle?.trim() ||
-    'Your ultimate Free Fire account information and diamond top-up platform in Algeria. Inspect player stats by UID and top up diamonds in DZD with Flexy Ooredoo manual verification.';
+  const { t, dir } = useI18n();
+
+  const eyebrow = content?.heroEyebrow?.trim() || t.hero.eyebrow;
+  const titlePrefix = content?.heroTitlePrefix?.trim() || t.hero.titlePrefix;
+  const titleHighlight =
+    content?.heroTitleHighlight?.trim() || t.hero.titleHighlight;
+  const subtitle = content?.heroSubtitle?.trim() || t.hero.subtitle;
 
   return (
     <section id="home" className="relative z-10 pt-8 pb-12 sm:pt-12 sm:pb-16">
@@ -61,7 +63,7 @@ export function HeroSection({
                   className="inline-flex items-center justify-center gap-2.5 rounded-xl bg-[#18B982] px-6 py-3.5 text-sm font-bold tracking-wide text-[#06090D] hover:bg-[#1fd195] transition-colors whitespace-nowrap min-h-[48px] cursor-pointer"
                 >
                   <Search className="h-4 w-4 shrink-0" />
-                  <span>CHECK ACCOUNT</span>
+                  <span>{t.hero.checkAccountBtn}</span>
                 </button>
 
                 <button
@@ -70,8 +72,12 @@ export function HeroSection({
                   className="inline-flex items-center justify-center gap-2.5 rounded-xl border border-[#22D3EE]/40 bg-[#111820] px-6 py-3.5 text-sm font-bold tracking-wide text-[#F8FAFC] hover:border-[#22D3EE] hover:bg-[#16202b] transition-colors whitespace-nowrap min-h-[48px] cursor-pointer"
                 >
                   <Gem className="h-4 w-4 shrink-0 text-[#22D3EE]" />
-                  <span>BUY DIAMONDS</span>
-                  <ArrowRight className="h-4 w-4 shrink-0 text-[#94A3B8]" />
+                  <span>{t.hero.buyDiamondsBtn}</span>
+                  <ArrowRight
+                    className={`h-4 w-4 shrink-0 text-[#94A3B8] ${
+                      dir === 'rtl' ? 'rotate-180' : ''
+                    }`}
+                  />
                 </button>
               </div>
             </div>
@@ -79,12 +85,12 @@ export function HeroSection({
             <div className="mt-8 pt-6 border-t border-white/10 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-[#94A3B8]">
               <span className="inline-flex items-center gap-1.5 text-[#F8FAFC]">
                 <ShieldCheck className="h-4 w-4 text-[#18B982]" />
-                UID-Only · Zero Free Fire Password or OTP
+                {t.hero.safeInstant}
               </span>
               <span aria-hidden="true">·</span>
-              <span>100 Diamonds = 270 DZD</span>
+              <span>100 {t.common.diamonds} = 270 {t.common.dzd}</span>
               <span aria-hidden="true">·</span>
-              <span>Flexy Ooredoo Manual Check</span>
+              <span>{t.hero.flexyReady}</span>
             </div>
           </div>
 

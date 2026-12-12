@@ -48,14 +48,84 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Dark Mode (Default) Surface Styling */
 .krypton-surface {
-  background: rgba(17, 24, 32, 0.82);
+  background: rgba(17, 24, 32, 0.84);
   border: 1px solid rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
 }
 
 .krypton-surface-elevated {
   background: linear-gradient(160deg, rgba(17, 24, 32, 0.94) 0%, rgba(9, 13, 18, 0.96) 100%);
   border: 1px solid rgba(24, 185, 130, 0.22);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+/* Light Mode (.theme-light) Surface & Text Styling
+   CRITICAL HARD CONSTRAINT:
+   Only alters UI cards, texts, and input colors.
+   The 3D animated canvas (DnaBackground3D.tsx) stays 100% active, animated, and unchanged.
+*/
+.theme-light {
+  color: #0F172A;
+}
+
+.theme-light header {
+  background-color: rgba(255, 255, 255, 0.94) !important;
+  border-color: rgba(203, 213, 225, 0.8) !important;
+  box-shadow: 0 4px 20px -2px rgba(0, 0, 0, 0.05);
+}
+
+.theme-light header nav button {
+  color: #475569 !important;
+}
+
+.theme-light header nav button:hover {
+  color: #0F172A !important;
+}
+
+.theme-light .krypton-surface {
+  background: rgba(255, 255, 255, 0.92) !important;
+  border-color: rgba(203, 213, 225, 0.9) !important;
+  color: #0F172A !important;
+  box-shadow: 0 10px 30px -5px rgba(0, 0, 0, 0.1), 0 1px 3px rgba(0, 0, 0, 0.05);
+}
+
+.theme-light .krypton-surface-elevated {
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.96) 0%, rgba(248, 250, 252, 0.94) 100%) !important;
+  border-color: rgba(24, 185, 130, 0.4) !important;
+  color: #0F172A !important;
+  box-shadow: 0 12px 36px -4px rgba(24, 185, 130, 0.12), 0 1px 3px rgba(0, 0, 0, 0.05);
+}
+
+.theme-light .text-\[\#F8FAFC\] {
+  color: #0F172A !important;
+}
+
+.theme-light .text-\[\#94A3B8\] {
+  color: #475569 !important;
+}
+
+.theme-light input,
+.theme-light select,
+.theme-light textarea {
+  background-color: #FFFFFF !important;
+  color: #0F172A !important;
+  border-color: rgba(203, 213, 225, 0.9) !important;
+}
+
+.theme-light input:focus,
+.theme-light select:focus,
+.theme-light textarea:focus {
+  border-color: #18B982 !important;
+}
+
+.theme-light input[readonly],
+.theme-light input:disabled {
+  background-color: rgba(241, 245, 249, 0.8) !important;
+  color: #64748B !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
