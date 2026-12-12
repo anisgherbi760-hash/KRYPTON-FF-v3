@@ -8,10 +8,12 @@ import {
 } from 'firebase/auth';
 import {
   doc,
+  getDoc,
   getDocFromServer,
   getFirestore,
   serverTimestamp,
   setDoc,
+  updateDoc,
   type Firestore,
 } from 'firebase/firestore';
 import firebaseAppletConfig from '../../firebase-applet-config.json';
@@ -173,18 +175,27 @@ export async function syncVerifiedUserToFirestore(params: {
       : undefined;
 
   try {
-    await setDoc(
-      doc(db, 'users', params.uid),
-      {
+    const userRef = doc(db, 'users', params.uid);
+    const existingSnap = await getDoc(userRef);
+    const safeDisplayName = cleanName.length >= 2 ? cleanName : `${cleanName} FF`;
+
+    if (existingSnap.exists()) {
+      await updateDoc(userRef, {
+        displayName: safeDisplayName,
+        emailVerified: true,
+        ...(cleanUid ? { favoriteUid: cleanUid } : {}),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(userRef, {
         uid: params.uid,
-        displayName: cleanName.length >= 2 ? cleanName : `${cleanName} FF`,
+        displayName: safeDisplayName,
         emailVerified: true,
         ...(cleanUid ? { favoriteUid: cleanUid } : {}),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
-      },
-      { merge: true }
-    );
+      });
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, profilePath);
   }

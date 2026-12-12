@@ -631,7 +631,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     next();
   });
 
-  app.use(express.json({ limit: '4mb' }));
+  app.use(express.json({ limit: '6mb' }));
 
   // IP Blocklist Enforcement for API routes
   app.use('/api', async (req, res, next) => {
@@ -1765,16 +1765,17 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     saveDb();
 
     if (isSupabaseConfigured()) {
-      await updateUserInSupabase(req.userRecord.id, {
+      const upd = await updateUserInSupabase(req.userRecord.id, {
         fullName: req.userRecord.fullName,
         username: req.userRecord.username,
         favoriteUid: req.userRecord.favoriteUid,
         avatarUrl: req.userRecord.avatarUrl,
         preferredLanguage: req.userRecord.preferredLanguage || undefined,
         preferredTheme: req.userRecord.preferredTheme || undefined,
-      }).catch((err) => {
-        console.warn('[Supabase] profile update warning:', err);
       });
+      if (!upd.ok) {
+        console.warn('[Supabase] profile update warning:', upd.error);
+      }
     }
 
     const publicUser = await buildPublicUserWithAccess(req.userRecord);
@@ -1841,11 +1842,12 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     saveDb();
 
     if (isSupabaseConfigured()) {
-      await updateUserInSupabase(req.userRecord.id, {
+      const upd = await updateUserInSupabase(req.userRecord.id, {
         avatarUrl,
-      }).catch((err) => {
-        console.warn('[Supabase] avatar update warning:', err);
       });
+      if (!upd.ok) {
+        console.warn('[Supabase] avatar update warning:', upd.error);
+      }
     }
 
     const publicUser = await buildPublicUserWithAccess(req.userRecord);
@@ -3617,10 +3619,75 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(distDir);
 
     if (!isProd) {
+      if (process.env.ENABLE_HMR !== 'true') {
+        app.get('/@vite/client', (_req, res) => {
+          res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+          res.setHeader('Cache-Control', 'no-cache');
+          res.send(`
+const sheetsMap = new Map();
+const linkSheetsMap = new Map();
+if (typeof document !== 'undefined') {
+  document.querySelectorAll('style[data-vite-dev-id]').forEach((el) => {
+    sheetsMap.set(el.getAttribute('data-vite-dev-id'), el);
+  });
+  document.querySelectorAll('link[rel="stylesheet"][data-vite-dev-id]').forEach((el) => {
+    linkSheetsMap.set(el.getAttribute('data-vite-dev-id'), el);
+  });
+}
+export function updateStyle(id, content) {
+  if (linkSheetsMap.has(id) || typeof document === 'undefined') return;
+  let style = sheetsMap.get(id);
+  if (!style) {
+    style = document.createElement('style');
+    style.setAttribute('type', 'text/css');
+    style.setAttribute('data-vite-dev-id', id);
+    style.textContent = content;
+    document.head.appendChild(style);
+  } else if (style.textContent !== content) {
+    style.textContent = content;
+  }
+  sheetsMap.set(id, style);
+}
+export function removeStyle(id) {
+  if (typeof document === 'undefined') return;
+  if (linkSheetsMap.has(id)) {
+    document.querySelectorAll(\`link[rel="stylesheet"][data-vite-dev-id="\${CSS.escape(id)}"]\`).forEach((el) => el.remove());
+    linkSheetsMap.delete(id);
+  }
+  const style = sheetsMap.get(id);
+  if (style && style.parentNode) {
+    style.parentNode.removeChild(style);
+    sheetsMap.delete(id);
+  }
+}
+export function createHotContext() {
+  return {
+    data: {},
+    accept() {},
+    acceptExports() {},
+    dispose() {},
+    prune() {},
+    decline() {},
+    invalidate() {},
+    on() {},
+    off() {},
+    send() {},
+  };
+}
+export function injectQuery(url, queryToInject) {
+  if (!url || (url[0] !== '.' && url[0] !== '/')) return url;
+  const pathname = url.replace(/[?#].*$/, '');
+  const parsed = new URL(url, 'http://vite.dev');
+  return \`\${pathname}?\${queryToInject}\${parsed.search ? '&' + parsed.search.slice(1) : ''}\${parsed.hash || ''}\`;
+}
+export class ErrorOverlay extends HTMLElement {}
+`);
+        });
+      }
       const vitePkg = 'vite';
       const { createServer: createViteServer } = await import(vitePkg);
       const vite = await createViteServer({
-        server: { middlewareMode: true },
+        server: { middlewareMode: true, hmr: false },
         appType: 'spa',
       });
       app.use(vite.middlewares);

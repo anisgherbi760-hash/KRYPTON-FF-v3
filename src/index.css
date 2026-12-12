@@ -100,12 +100,26 @@
   box-shadow: 0 12px 36px -4px rgba(24, 185, 130, 0.12), 0 1px 3px rgba(0, 0, 0, 0.05);
 }
 
-.theme-light .text-\[\#F8FAFC\] {
+.theme-light .krypton-surface .text-\[\#F8FAFC\],
+.theme-light .krypton-surface-elevated .text-\[\#F8FAFC\] {
   color: #0F172A !important;
 }
 
-.theme-light .text-\[\#94A3B8\] {
+.theme-light .krypton-surface .text-\[\#94A3B8\],
+.theme-light .krypton-surface-elevated .text-\[\#94A3B8\] {
   color: #475569 !important;
+}
+
+.theme-light .krypton-surface .border-white\/10,
+.theme-light .krypton-surface .border-white\/15,
+.theme-light .krypton-surface-elevated .border-white\/10,
+.theme-light .krypton-surface-elevated .border-white\/15 {
+  border-color: rgba(15, 23, 42, 0.12) !important;
+}
+
+.theme-light .krypton-surface .bg-white\/5,
+.theme-light .krypton-surface-elevated .bg-white\/5 {
+  background-color: rgba(15, 23, 42, 0.04) !important;
 }
 
 .theme-light input,

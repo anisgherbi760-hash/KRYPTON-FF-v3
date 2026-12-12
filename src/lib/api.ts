@@ -24,7 +24,16 @@ export function isCapacitorNative(): boolean {
 export function apiUrl(path: string): string {
   if (/^https?:\/\//i.test(path)) return path;
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-  return rawApiBase ? `${rawApiBase}${normalizedPath}` : normalizedPath;
+  if (!rawApiBase) return normalizedPath;
+  const isApiPath =
+    normalizedPath === '/api' || normalizedPath.startsWith('/api/');
+  if (rawApiBase === '/api' && isApiPath) {
+    return normalizedPath;
+  }
+  if (rawApiBase.endsWith('/api') && isApiPath) {
+    return `${rawApiBase.slice(0, -4)}${normalizedPath}`;
+  }
+  return `${rawApiBase}${normalizedPath}`;
 }
 
 export function getApiBaseUrl(): string {

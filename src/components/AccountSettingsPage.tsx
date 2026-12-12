@@ -5,9 +5,7 @@ import {
   Camera,
   Check,
   CheckCircle2,
-  Clock,
   Globe,
-  KeyRound,
   LogOut,
   Moon,
   RefreshCw,
@@ -18,7 +16,7 @@ import {
   User as UserIcon,
 } from 'lucide-react';
 import React, { useRef, useState } from 'react';
-import { apiUrl, getAuthHeaders } from '../lib/api.ts';
+import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
 import {
   useI18n,
   type SupportedLanguage,
@@ -146,30 +144,36 @@ export function AccountSettingsPage({
     setErrorMessage(null);
 
     try {
-      const reader = new FileReader();
-      reader.onload = async () => {
-        const dataUrl = reader.result as string;
-        try {
-          const res = await fetch(apiUrl('/api/user/avatar'), {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              ...getAuthHeaders(authToken),
-            },
-            body: JSON.stringify({ dataUrl }),
-          });
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const dataUrl = reader.result as string;
+      try {
+        const res = await fetch(apiUrl('/api/user/avatar'), {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            ...getAuthHeaders(authToken),
+          },
+          body: JSON.stringify({ dataUrl }),
+        });
 
-          const data = await res.json();
-          if (!res.ok) {
-            throw new Error(data.error || 'Failed to upload avatar');
-          }
+        const parsed = await readJsonSafe<{
+          avatarUrl?: string;
+          user?: AuthUser;
+          error?: string;
+        }>(res);
 
-          if (data.avatarUrl) {
-            setAvatarUrl(data.avatarUrl);
-          }
-          if (data.user) {
-            onUserUpdated(data.user);
-          }
+        if (!parsed.ok || !parsed.data) {
+          throw new Error(parsed.error || 'Failed to upload avatar');
+        }
+
+        if (parsed.data.avatarUrl) {
+          setAvatarUrl(parsed.data.avatarUrl);
+        }
+        if (parsed.data.user) {
+          onUserUpdated(parsed.data.user);
+        }
 
           setSuccessMessage(
             lang === 'ar'
@@ -201,6 +205,8 @@ export function AccountSettingsPage({
         lang === 'ar' ? 'حدث خطأ أثناء معالجة الصورة.' : 'Error processing avatar.'
       );
       setUploadingAvatar(false);
+    } finally {
+      e.target.value = '';
     }
   };
 
@@ -238,26 +244,29 @@ export function AccountSettingsPage({
     try {
       const res = await fetch(apiUrl('/api/user/profile'), {
         method: 'PUT',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           ...getAuthHeaders(authToken),
         },
         body: JSON.stringify({
           fullName: fullName.trim() || currentUser.username,
-          favoriteUid: cleanUid || undefined,
-          avatarUrl: avatarUrl || null,
+          favoriteUid: cleanUid,
+          avatarUrl: avatarUrl || '',
           preferredLanguage: lang,
           preferredTheme: theme,
         }),
       });
 
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || t.settings.errorSaving);
+      const parsed = await readJsonSafe<{ user?: AuthUser; error?: string }>(
+        res
+      );
+      if (!parsed.ok || !parsed.data) {
+        throw new Error(parsed.error || t.settings.errorSaving);
       }
 
-      if (data.user) {
-        onUserUpdated(data.user);
+      if (parsed.data.user) {
+        onUserUpdated(parsed.data.user);
       }
 
       setSuccessMessage(t.settings.savedSuccessfully);
@@ -276,6 +285,7 @@ export function AccountSettingsPage({
       // Background sync to user profile
       fetch(apiUrl('/api/user/profile'), {
         method: 'PUT',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           ...getAuthHeaders(authToken),
@@ -291,6 +301,7 @@ export function AccountSettingsPage({
       // Background sync to user profile
       fetch(apiUrl('/api/user/profile'), {
         method: 'PUT',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           ...getAuthHeaders(authToken),
@@ -300,7 +311,6 @@ export function AccountSettingsPage({
     }
   };
 
-  const isLight = theme === 'light';
   const BackArrow = dir === 'rtl' ? ArrowRight : ArrowLeft;
 
   return (
