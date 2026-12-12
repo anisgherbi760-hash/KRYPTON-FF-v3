@@ -174,7 +174,10 @@ export function AdminDashboardPage({
   const [newKbQuestion, setNewKbQuestion] = useState('');
   const [newKbAnswer, setNewKbAnswer] = useState('');
   const [newKbCategory, setNewKbCategory] = useState('general');
+  const [newKbKeywords, setNewKbKeywords] = useState('');
   const [editingKbItem, setEditingKbItem] = useState<KnowledgeBaseItem | null>(null);
+  const [editKbKeywordsText, setEditKbKeywordsText] = useState('');
+  const [confirmDeleteKbId, setConfirmDeleteKbId] = useState<string | null>(null);
 
   const [aiProviderConfig, setAiProviderConfig] = useState<OpenAiCompatibleProviderConfig>({
     enabled: false,
@@ -2181,15 +2184,15 @@ export function AdminDashboardPage({
             <div className="space-y-6 text-xs">
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 font-mono-tabular">
                 <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4">
-                  <div className="text-[#94A3B8]">Active Gemini Model</div>
+                  <div className="text-[#94A3B8]">KRYPTON AI Engine</div>
                   <div className="mt-1 font-bold text-[#22D3EE]">
-                    {overview.aiSettings.metrics?.model || 'gemini-4-hydrogen'}
+                    {overview.aiSettings.metrics?.model || 'Krypton AI Engine (Intent + Semantic KB)'}
                   </div>
                   <div className="mt-1 text-[11px] text-[#94A3B8]">
-                    API Key:{' '}
-                    {overview.systemHealth.aiAssistant === 'healthy'
-                      ? 'Configured'
-                      : 'Missing GEMINI_API_KEY'}
+                    Mode:{' '}
+                    {aiProviderConfig.enabled && aiProviderConfig.apiKey
+                      ? `Local Engine + ${aiProviderConfig.model}`
+                      : '100% Local Intent & KB Engine'}
                   </div>
                 </div>
                 <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4">
@@ -2378,6 +2381,7 @@ export function AdminDashboardPage({
                           question: newKbQuestion.trim(),
                           answer: newKbAnswer.trim(),
                           category: newKbCategory.trim(),
+                          keywords: newKbKeywords.trim(),
                           active: true,
                         }),
                       });
@@ -2386,6 +2390,7 @@ export function AdminDashboardPage({
                         setKnowledgeBaseItems(parsed.data.knowledgeBase);
                         setNewKbQuestion('');
                         setNewKbAnswer('');
+                        setNewKbKeywords('');
                         showNotice('Knowledge base item added successfully.');
                         await loadOverview();
                       } else {
@@ -2398,9 +2403,9 @@ export function AdminDashboardPage({
                   className="rounded-lg border border-white/10 bg-[#06090D] p-3 space-y-3"
                 >
                   <div className="text-xs font-bold text-[#F8FAFC]">Add New Knowledge Base Q&A</div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
-                      <label className="block text-[#94A3B8] mb-1">Question / Prompt Keyword</label>
+                      <label className="block text-[#94A3B8] mb-1">Question / Title</label>
                       <input
                         type="text"
                         value={newKbQuestion}
@@ -2411,18 +2416,36 @@ export function AdminDashboardPage({
                       />
                     </div>
                     <div>
-                      <label className="block text-[#94A3B8] mb-1">Category</label>
-                      <input
-                        type="text"
+                      <label className="block text-[#94A3B8] mb-1">Topic Category</label>
+                      <select
                         value={newKbCategory}
                         onChange={(e) => setNewKbCategory(e.target.value)}
-                        placeholder="payment / topup / support"
+                        className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs"
+                      >
+                        <option value="platform">platform (KRYPTON FF)</option>
+                        <option value="payment">payment (Flexy Ooredoo)</option>
+                        <option value="topup">topup (Prices & Packs)</option>
+                        <option value="checker">checker (UID Checker)</option>
+                        <option value="support">support (Complaints & Tracking)</option>
+                        <option value="freefire">freefire (Game Info)</option>
+                        <option value="technical">technical (Tech & Code)</option>
+                        <option value="identity">identity (KRYPTON AI Identity)</option>
+                        <option value="general">general (General Knowledge)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[#94A3B8] mb-1">Keywords (comma-separated)</label>
+                      <input
+                        type="text"
+                        value={newKbKeywords}
+                        onChange={(e) => setNewKbKeywords(e.target.value)}
+                        placeholder="flexy, ooredoo, شحن"
                         className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs"
                       />
                     </div>
                   </div>
                   <div>
-                    <label className="block text-[#94A3B8] mb-1">Detailed Answer</label>
+                    <label className="block text-[#94A3B8] mb-1">Detailed Official Answer</label>
                     <textarea
                       rows={2}
                       value={newKbAnswer}
@@ -2441,6 +2464,118 @@ export function AdminDashboardPage({
                   </button>
                 </form>
 
+                {/* Edit modal/panel if editing an item */}
+                {editingKbItem && (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      setSavingFlag(true);
+                      try {
+                        const res = await fetch(
+                          apiUrl(`/api/admin/ai/kb/${encodeURIComponent(editingKbItem.id)}`),
+                          {
+                            method: 'PUT',
+                            headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
+                            credentials: 'include',
+                            body: JSON.stringify({
+                              question: editingKbItem.question,
+                              answer: editingKbItem.answer,
+                              category: editingKbItem.category,
+                              keywords: editKbKeywordsText,
+                              active: editingKbItem.active,
+                            }),
+                          }
+                        );
+                        const parsed = await readJsonSafe<{ knowledgeBase?: KnowledgeBaseItem[]; error?: string }>(res);
+                        if (parsed.ok && parsed.data?.knowledgeBase) {
+                          setKnowledgeBaseItems(parsed.data.knowledgeBase);
+                          setEditingKbItem(null);
+                          showNotice('Knowledge base item updated.');
+                          await loadOverview();
+                        } else {
+                          setError(parsed.error || 'Failed to update KB item.');
+                        }
+                      } finally {
+                        setSavingFlag(false);
+                      }
+                    }}
+                    className="rounded-lg border border-[#22D3EE]/40 bg-[#090D12] p-4 space-y-3"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-[#22D3EE]">Editing KB Item: {editingKbItem.id}</span>
+                      <button
+                        type="button"
+                        onClick={() => setEditingKbItem(null)}
+                        className="text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-[#94A3B8] mb-1">Question / Title</label>
+                        <input
+                          type="text"
+                          value={editingKbItem.question}
+                          onChange={(e) =>
+                            setEditingKbItem({ ...editingKbItem, question: e.target.value })
+                          }
+                          className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 text-xs"
+                          required
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[#94A3B8] mb-1">Category</label>
+                        <select
+                          value={editingKbItem.category || 'general'}
+                          onChange={(e) =>
+                            setEditingKbItem({ ...editingKbItem, category: e.target.value })
+                          }
+                          className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 text-xs"
+                        >
+                          <option value="platform">platform</option>
+                          <option value="payment">payment</option>
+                          <option value="topup">topup</option>
+                          <option value="checker">checker</option>
+                          <option value="support">support</option>
+                          <option value="freefire">freefire</option>
+                          <option value="technical">technical</option>
+                          <option value="identity">identity</option>
+                          <option value="general">general</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[#94A3B8] mb-1">Keywords</label>
+                        <input
+                          type="text"
+                          value={editKbKeywordsText}
+                          onChange={(e) => setEditKbKeywordsText(e.target.value)}
+                          className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 text-xs"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-[#94A3B8] mb-1">Answer</label>
+                      <textarea
+                        rows={3}
+                        value={editingKbItem.answer}
+                        onChange={(e) =>
+                          setEditingKbItem({ ...editingKbItem, answer: e.target.value })
+                        }
+                        className="w-full rounded-lg border border-white/15 bg-[#06090D] p-2.5 text-xs text-[#F8FAFC]"
+                        required
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={savingFlag}
+                      className="rounded-lg bg-[#18B982] px-3 py-1.5 font-bold text-[#06090D] cursor-pointer"
+                    >
+                      Save Changes
+                    </button>
+                  </form>
+                )}
+
                 {/* List of KB items */}
                 <div className="space-y-2 max-h-[420px] overflow-y-auto">
                   {knowledgeBaseItems.map((item) => (
@@ -2449,13 +2584,23 @@ export function AdminDashboardPage({
                       className="rounded-lg border border-white/10 bg-[#06090D] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                     >
                       <div className="space-y-1 flex-1">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <span className="rounded bg-[#18B982]/10 text-[#18B982] px-2 py-0.5 text-[10px] font-mono-tabular uppercase">
                             {item.category || 'general'}
                           </span>
+                          {item.source === 'admin' && (
+                            <span className="rounded bg-[#22D3EE]/10 text-[#22D3EE] px-2 py-0.5 text-[10px] font-mono-tabular">
+                              ADMIN PRIORITY
+                            </span>
+                          )}
                           <span className="font-bold text-[#F8FAFC]">{item.question}</span>
                         </div>
                         <p className="text-[#94A3B8] text-[11px]">{item.answer}</p>
+                        {item.keywords && item.keywords.length > 0 && (
+                          <div className="text-[10px] text-[#64748B] font-mono-tabular">
+                            Keywords: {item.keywords.join(', ')}
+                          </div>
+                        )}
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
                         <label className="flex items-center gap-1 cursor-pointer">
@@ -2487,28 +2632,49 @@ export function AdminDashboardPage({
                         </label>
                         <button
                           type="button"
-                          onClick={async () => {
-                            if (!window.confirm('Delete this KB item?')) return;
-                            setSavingFlag(true);
-                            try {
-                              const res = await fetch(apiUrl(`/api/admin/ai/kb/${encodeURIComponent(item.id)}`), {
-                                method: 'DELETE',
-                                headers: getAuthHeaders(authToken),
-                                credentials: 'include',
-                              });
-                              const parsed = await readJsonSafe<{ knowledgeBase?: KnowledgeBaseItem[] }>(res);
-                              if (parsed.ok && parsed.data?.knowledgeBase) {
-                                setKnowledgeBaseItems(parsed.data.knowledgeBase);
-                                await loadOverview();
-                              }
-                            } finally {
-                              setSavingFlag(false);
-                            }
+                          onClick={() => {
+                            setEditingKbItem({ ...item });
+                            setEditKbKeywordsText((item.keywords || []).join(', '));
                           }}
-                          className="rounded border border-red-400/30 px-2 py-1 text-[11px] text-red-300 hover:bg-red-500/10 cursor-pointer"
+                          className="rounded border border-[#22D3EE]/35 px-2 py-1 text-[11px] text-[#22D3EE] hover:bg-[#22D3EE]/10 cursor-pointer"
                         >
-                          Delete
+                          Edit
                         </button>
+                        {confirmDeleteKbId === item.id ? (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              setSavingFlag(true);
+                              setConfirmDeleteKbId(null);
+                              try {
+                                const res = await fetch(apiUrl(`/api/admin/ai/kb/${encodeURIComponent(item.id)}`), {
+                                  method: 'DELETE',
+                                  headers: getAuthHeaders(authToken),
+                                  credentials: 'include',
+                                });
+                                const parsed = await readJsonSafe<{ knowledgeBase?: KnowledgeBaseItem[] }>(res);
+                                if (parsed.ok && parsed.data?.knowledgeBase) {
+                                  setKnowledgeBaseItems(parsed.data.knowledgeBase);
+                                  showNotice('Knowledge base item deleted.');
+                                  await loadOverview();
+                                }
+                              } finally {
+                                setSavingFlag(false);
+                              }
+                            }}
+                            className="rounded bg-red-500 px-2 py-1 text-[11px] font-bold text-white cursor-pointer"
+                          >
+                            Confirm
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteKbId(item.id)}
+                            className="rounded border border-red-400/30 px-2 py-1 text-[11px] text-red-300 hover:bg-red-500/10 cursor-pointer"
+                          >
+                            Delete
+                          </button>
+                        )}
                       </div>
                     </div>
                   ))}

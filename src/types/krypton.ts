@@ -285,11 +285,25 @@ export interface AiRuntimeMetrics {
   model: string;
 }
 
+export type KryptonAiIntent =
+  | 'identity'
+  | 'developer_tech'
+  | 'platform_services'
+  | 'freefire_game'
+  | 'account_uid'
+  | 'general_knowledge'
+  | 'technical_programming'
+  | 'greeting_chat'
+  | 'ambiguous';
+
 export interface KnowledgeBaseItem {
   id: string;
   question: string;
   answer: string;
   category?: string;
+  keywords?: string[];
+  source?: 'admin' | 'system';
+  updatedAt?: string;
   active: boolean;
 }
 

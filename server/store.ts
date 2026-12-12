@@ -285,30 +285,42 @@ export const DEFAULT_AI_SETTINGS: AiSystemSettings = {
   knowledgeBase: [
     {
       id: 'kb-flexy',
-      question: 'كيفاش نشحن 100 جوهرة عبر Flexy Ooredoo؟ / How to top up via Flexy Ooredoo?',
-      answer: 'اختر باقة الجواهر (مثل 100 جوهرة بـ 270 د.ج)، ثم حوّل المبلغ عبر فليكسي أوريدو إلى رقم التاجر الرسمي، وأدخل رقم التحويل أو إيصال الدفع في قسم الدفع فليكسي. يقوم المدير بمراجعة الدفع يدوياً وتأكيد الشحن.',
+      question: 'كيفاش نشحن 100 جوهرة عبر Flexy Ooredoo؟ / How to pay via Flexy Ooredoo?',
+      answer:
+        'اختر باقة الجواهر (مثل 100 جوهرة بـ 270 د.ج)، ثم حوّل المبلغ عبر فليكسي أوريدو إلى رقم التاجر الرسمي، وأدخل رقم التحويل أو إيصال الدفع في قسم الدفع فليكسي. يقوم المدير بمراجعة الدفع يدوياً وتأكيد الشحن.',
       category: 'payment',
+      keywords: ['فليكسي', 'اوريدو', 'دفع', 'تحويل', 'ايصال', 'flexy', 'ooredoo', 'payment'],
+      source: 'system',
       active: true,
     },
     {
       id: 'kb-prices',
       question: 'ما هي أسعار باقات جواهر Free Fire بالدينار الجزائري؟ / What are Free Fire prices in DZD?',
-      answer: 'أسعار باقات Free Fire: 100 جوهرة = 270 د.ج، 310+31 جوهرة = 790 د.ج، 520+52 جوهرة = 1,290 د.ج، بطاقة الأسبوع = 430 د.ج، بطاقة الشهر = 2,050 د.ج، وبويّاه باس = 1,090 د.ج.',
+      answer:
+        'أسعار باقات Free Fire الرسمية: 100 جوهرة = 270 د.ج، 310+31 جوهرة = 790 د.ج، 520+52 جوهرة = 1,290 د.ج، 1,060+106 جوهرة = 2,490 د.ج، 2,180+218 جوهرة = 4,890 د.ج، 5,600+560 جوهرة = 11,900 د.ج، بطاقة الأسبوع = 430 د.ج، بطاقة الشهر = 2,050 د.ج، وبويّاه باس = 1,090 د.ج.',
       category: 'topup',
+      keywords: ['اسعار', 'سعر', 'باقات', 'جواهر', 'دينار', 'dzd', 'prices', 'packs'],
+      source: 'system',
       active: true,
     },
     {
       id: 'kb-checker',
-      question: 'كيف يعمل فاحص الحسابات UID؟ / How does UID checker work?',
-      answer: 'فاحص حسابات Free Fire يعرض إحصائيات اللاعب العامة فوراً عبر معرّف UID المكون من 8 إلى 12 رقماً دون طلب كلمة مرور أو رمز OTP.',
+      question: 'ماذا يقدم فاحص حسابات Free Fire UID؟ / How does UID checker work?',
+      answer:
+        'يتيح فاحص حسابات Free Fire عرض المعلومات والإحصائيات العامة المتاحة للاعب فوراً باستخدام معرّف اللاعب (UID المكوّن من 6 إلى 12 رقماً) والسيرفر، دون طلب كلمة مرور الحساب أو رمز OTP نهائياً.',
       category: 'checker',
+      keywords: ['فاحص', 'فحص', 'uid', 'كلمه مرور', 'otp', 'checker', 'account'],
+      source: 'system',
       active: true,
     },
     {
       id: 'kb-complaints',
       question: 'كيف أتابع شكواي أو طلبي؟ / How to track complaints or orders?',
-      answer: 'يمكنك متابعة طلباتك عبر رمز KFF-XXXXXX في قسم الدفع، ومتابعة شكاويك برقم CMP-XXXXXX في قسم الشكاوى مع إشعارات فورية عند رد الإدارة.',
+      answer:
+        'يمكنك متابعة طلباتك عبر رمز KFF-XXXXXX في قسم الدفع فليكسي، ومتابعة شكاويك برقم CMP-XXXXXX في قسم الشكاوى مع إشعارات فورية عند رد الإدارة.',
       category: 'support',
+      keywords: ['شكوى', 'شكاوي', 'طلب', 'تتبع', 'kff', 'cmp', 'complaints', 'orders'],
+      source: 'system',
       active: true,
     },
   ],

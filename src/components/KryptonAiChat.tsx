@@ -31,12 +31,17 @@ export function KryptonAiChat({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    {
-      role: 'assistant',
-      text: 'مرحباً بك في مساعد KRYPTON AI! أسألني بالعربية، الدارجة الجزائرية، الفرنسية أو الإنجليزية حول شحن Free Fire، دفع Flexy Ooredoo، فحص UID، أو متابعة طلباتك.',
-    },
-  ]);
+  const initialGreeting: ChatMessage = {
+    role: 'assistant',
+    text: 'مرحباً بك في مساعد KRYPTON AI! أسألني بالعربية، الدارجة الجزائرية، الفرنسية أو الإنجليزية حول شحن Free Fire، دفع Flexy Ooredoo، فحص UID، أو متابعة طلباتك.',
+  };
+  const [messages, setMessages] = useState<ChatMessage[]>([initialGreeting]);
+
+  useEffect(() => {
+    setSessionId(undefined);
+    setMessages([initialGreeting]);
+    setError(null);
+  }, [authToken]);
 
   useEffect(() => {
     if (!open) return;
@@ -145,9 +150,7 @@ export function KryptonAiChat({
               <div className="rounded-xl border border-amber-400/30 bg-amber-500/10 p-3 text-xs text-amber-200 flex items-start gap-2">
                 <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
                 <span>
-                  خدمة KRYPTON AI غير مفعّلة بعد على الخادم (GEMINI_API_KEY غير
-                  مضبوط). أضف مفتاح الذكاء الاصطناعي في إعدادات البيئة على الخادم
-                  لتفعيل الردود الفورية.
+                  مساعد KRYPTON AI غير مفعّل حالياً من قبل الإدارة.
                 </span>
               </div>
             )}

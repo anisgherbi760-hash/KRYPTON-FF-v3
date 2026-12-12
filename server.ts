@@ -29,9 +29,9 @@ import {
   generateKryptonAiReply,
   getAiRuntimeMetrics,
   isAiAssistantConfigured,
-  testGeminiConnection,
-  aiStylizeAvatar,
+  testKryptonAiConnection,
 } from './server/ai.ts';
+import { aiStylizeAvatar } from './server/avatarStylizer.ts';
 import {
   activatePendingAdminInviteForVerifiedUser,
   buildPublicUserWithAccess,
@@ -2413,12 +2413,19 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       return;
     }
 
-    const sessionId = parsed.data.sessionId || crypto.randomUUID();
+    let sessionId = parsed.data.sessionId || crypto.randomUUID();
     const db = getDb();
 
     let convo: AiConversationRecord | null = isSupabaseConfigured()
       ? await findAiConversationBySessionInSupabase(sessionId)
       : db.aiConversations.find((c) => c.sessionId === sessionId) ?? null;
+
+    // Strict per-user memory isolation: never reuse a session belonging to a different user
+    const currentUserId = req.userRecord?.id ?? null;
+    if (convo && convo.userId && convo.userId !== currentUserId) {
+      convo = null;
+      sessionId = crypto.randomUUID();
+    }
 
     const existingTurns = convo?.turns || [];
 
@@ -2572,7 +2579,18 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       recentChecks,
       complaints,
       aiConversations,
-      aiSettings: { ...aiSettings, metrics: aiMetrics },
+      aiSettings: {
+        ...aiSettings,
+        providerConfig: aiSettings.providerConfig
+          ? {
+              ...aiSettings.providerConfig,
+              apiKey: aiSettings.providerConfig.apiKey
+                ? maskReference(aiSettings.providerConfig.apiKey)
+                : '',
+            }
+          : undefined,
+        metrics: aiMetrics,
+      },
       apiProvider: toPublicProviderConfig(providerCfg, { includeKeyMeta: true }),
       supabaseConnected,
       recentUsers,
@@ -3310,7 +3328,20 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       saveDb();
     }
 
-    res.json({ aiSettings: { ...next, metrics: getAiRuntimeMetrics() } });
+    res.json({
+      aiSettings: {
+        ...next,
+        providerConfig: next.providerConfig
+          ? {
+              ...next.providerConfig,
+              apiKey: next.providerConfig.apiKey
+                ? maskReference(next.providerConfig.apiKey)
+                : '',
+            }
+          : undefined,
+        metrics: getAiRuntimeMetrics(),
+      },
+    });
   });
 
   app.get('/api/admin/ai/kb', requirePermission('ai'), async (_req, res) => {
@@ -3324,11 +3355,24 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     const current = isSupabaseConfigured() ? await getAiSettingsFromSupabase() : db.aiSettings;
     const kb = Array.isArray(current.knowledgeBase) ? [...current.knowledgeBase] : [];
 
+    const rawKeywords = req.body?.keywords;
+    const keywords: string[] = Array.isArray(rawKeywords)
+      ? rawKeywords.map((k) => String(k).trim()).filter(Boolean)
+      : typeof rawKeywords === 'string'
+      ? rawKeywords
+          .split(',')
+          .map((k) => k.trim())
+          .filter(Boolean)
+      : [];
+
     const newItem = {
       id: `kb-${crypto.randomBytes(4).toString('hex')}`,
       question: String(req.body?.question || '').trim(),
       answer: String(req.body?.answer || '').trim(),
       category: String(req.body?.category || 'general').trim(),
+      keywords,
+      source: 'admin' as const,
+      updatedAt: new Date().toISOString(),
       active: req.body?.active !== false,
     };
 
@@ -3362,11 +3406,27 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       return;
     }
 
+    const rawKeywords = req.body?.keywords;
+    const nextKeywords =
+      rawKeywords === undefined
+        ? kb[idx].keywords
+        : Array.isArray(rawKeywords)
+        ? rawKeywords.map((k) => String(k).trim()).filter(Boolean)
+        : typeof rawKeywords === 'string'
+        ? rawKeywords
+            .split(',')
+            .map((k) => k.trim())
+            .filter(Boolean)
+        : kb[idx].keywords;
+
     const updated = {
       ...kb[idx],
       question: req.body?.question !== undefined ? String(req.body.question).trim() : kb[idx].question,
       answer: req.body?.answer !== undefined ? String(req.body.answer).trim() : kb[idx].answer,
       category: req.body?.category !== undefined ? String(req.body.category).trim() : kb[idx].category,
+      keywords: nextKeywords,
+      source: 'admin' as const,
+      updatedAt: new Date().toISOString(),
       active: req.body?.active !== undefined ? Boolean(req.body.active) : kb[idx].active,
     };
 
@@ -3405,7 +3465,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   app.post('/api/admin/ai/test', requirePermission('ai'), async (req, res) => {
     const db = getDb();
     const current = isSupabaseConfigured() ? await getAiSettingsFromSupabase() : db.aiSettings;
-    const test = await testGeminiConnection(current.providerConfig);
+    const test = await testKryptonAiConnection(current.providerConfig);
     await recordAuditLog({
       actorUserId: req.userRecord?.id ?? null,
       actorEmail: req.userRecord?.email ?? 'admin',
