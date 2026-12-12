@@ -285,11 +285,28 @@ export interface AiRuntimeMetrics {
   model: string;
 }
 
+export interface KnowledgeBaseItem {
+  id: string;
+  question: string;
+  answer: string;
+  category?: string;
+  active: boolean;
+}
+
+export interface OpenAiCompatibleProviderConfig {
+  enabled: boolean;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+}
+
 export interface AiSystemSettings {
   aiEnabled: boolean;
   autoReplyEnabled: boolean;
   autoReplyTemplate: string;
   rateLimitPerMinute: number;
+  knowledgeBase?: KnowledgeBaseItem[];
+  providerConfig?: OpenAiCompatibleProviderConfig;
   metrics?: AiRuntimeMetrics;
 }
 

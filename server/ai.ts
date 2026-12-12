@@ -3,11 +3,13 @@ import type {
   AiConversationTurn,
   AiRuntimeMetrics,
   Complaint,
+  KnowledgeBaseItem,
+  OpenAiCompatibleProviderConfig,
   TopUpOrder,
 } from '../src/types/krypton.ts';
 import { KRYPTON_KNOWLEDGE_BASE } from './knowledgeBase.ts';
 
-export const KRYPTON_AI_MODEL = 'gemini-4-hydrogen';
+export const KRYPTON_AI_MODEL = 'Krypton AI Engine (Local + OpenAI-Compatible)';
 
 const aiRuntimeMetrics: AiRuntimeMetrics = {
   requestsTotal: 0,
@@ -55,14 +57,8 @@ export function getAiRuntimeMetrics(): AiRuntimeMetrics {
   return { ...aiRuntimeMetrics };
 }
 
-function getGeminiApiKey(): string | null {
-  const key = process.env.GEMINI_API_KEY?.trim();
-  if (!key || key === 'MY_GEMINI_API_KEY') return null;
-  return key;
-}
-
 export function isAiAssistantConfigured(): boolean {
-  return Boolean(getGeminiApiKey());
+  return true;
 }
 
 export function buildComplaintAutoReply(
@@ -81,50 +77,37 @@ export function buildComplaintAutoReply(
   return `${baseLine}\n\nالحالة الحالية: جديدة (قيد انتظار مراجعة ورد الإدارة).\nملاحظة: لم يتم حل الشكوى بعد؛ سيقوم المدير بمراجعة رسالتك والرد عليك مباشرة هنا مع إرسال إشعار لحسابك فور الرد.`;
 }
 
-function mapGeminiErrorMessage(rawMessage: string): { status: number; error: string } {
-  if (rawMessage.includes('GEMINI_TIMEOUT')) {
-    return {
-      status: 504,
-      error:
-        'انتهت مهلة الاتصال بخدمة KRYPTON AI (15 ثانية). يرجى إعادة المحاولة.',
-    };
+function searchKnowledgeBase(
+  query: string,
+  kbItems?: KnowledgeBaseItem[]
+): string[] {
+  const q = query.toLowerCase();
+  const tokens = q.split(/\s+/).filter((t) => t.length > 1);
+  const items =
+    kbItems && kbItems.length > 0 ? kbItems.filter((i) => i.active) : [];
+
+  const matchedAnswers: string[] = [];
+  for (const item of items) {
+    const textToSearch = `${item.question} ${item.answer} ${item.category || ''}`.toLowerCase();
+    let score = 0;
+    if (textToSearch.includes(q)) {
+      score += 5;
+    }
+    for (const token of tokens) {
+      if (textToSearch.includes(token)) {
+        score += 1;
+      }
+    }
+    if (score > 0) {
+      matchedAnswers.push(item.answer);
+    }
   }
-  if (
-    rawMessage.includes('429') ||
-    rawMessage.includes('RESOURCE_EXHAUSTED') ||
-    rawMessage.toLowerCase().includes('rate limit')
-  ) {
-    return {
-      status: 429,
-      error:
-        'تم بلوغ الحد المؤقت لطلبات KRYPTON AI (429). انتظر قليلاً ثم أعد المحاولة.',
-    };
-  }
-  if (
-    rawMessage.includes('401') ||
-    rawMessage.includes('403') ||
-    rawMessage.includes('API_KEY_INVALID')
-  ) {
-    return {
-      status: 503,
-      error:
-        'مفتاح خدمة KRYPTON AI غير صالح أو غير مصرح به حالياً على الخادم.',
-    };
-  }
-  if (rawMessage.includes('503') || rawMessage.includes('UNAVAILABLE')) {
-    return {
-      status: 503,
-      error:
-        'خدمة KRYPTON AI تشهد ضغطاً مؤقتاً حالياً (503). يرجى المحاولة بعد لحظات أو إرسال شكوى للإدارة.',
-    };
-  }
-  return {
-    status: 502,
-    error: 'تعذّر الاتصال بخدمة KRYPTON AI حالياً. حاول مرة أخرى لاحقاً.',
-  };
+  return matchedAnswers;
 }
 
-export async function testGeminiConnection(): Promise<{
+export async function testKryptonAiConnection(
+  providerConfig?: OpenAiCompatibleProviderConfig
+): Promise<{
   ok: boolean;
   status: number;
   model: string;
@@ -132,90 +115,85 @@ export async function testGeminiConnection(): Promise<{
   message: string;
   reply?: string;
 }> {
-  const apiKey = getGeminiApiKey();
-  if (!apiKey) {
-    const errorMsg =
-      'GEMINI_API_KEY غير مضبوط في متغيرات البيئة على الخادم.';
-    recordAiOutcome({ ok: false, latencyMs: 0, error: errorMsg, isHealthTest: true });
-    return {
-      ok: false,
-      status: 503,
-      model: KRYPTON_AI_MODEL,
-      latencyMs: 0,
-      message: errorMsg,
-    };
-  }
-
-  const ai = new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
-
   const startedAt = Date.now();
   try {
-    const timeoutPromise = new Promise<never>((_, reject) => {
-      setTimeout(() => reject(new Error('GEMINI_TIMEOUT')), 15_000);
-    });
-
-    const response = await Promise.race([
-      ai.models.generateContent({
-        model: KRYPTON_AI_MODEL,
-        contents: [
-          {
-            role: 'user',
-            parts: [{ text: 'Reply with exactly: OK' }],
-          },
-        ],
-      }),
-      timeoutPromise,
-    ]);
-
-    const latencyMs = Math.max(1, Date.now() - startedAt);
-    const text = response.text?.trim() || '';
-    if (!text) {
-      const errMsg = 'KRYPTON AI returned an empty test response.';
-      recordAiOutcome({ ok: false, latencyMs, error: errMsg, isHealthTest: true });
-      return {
-        ok: false,
-        status: 502,
-        model: KRYPTON_AI_MODEL,
-        latencyMs,
-        message: errMsg,
-      };
+    if (
+      providerConfig?.enabled &&
+      providerConfig.apiKey?.trim() &&
+      providerConfig.baseUrl?.trim()
+    ) {
+      const endpoint = `${providerConfig.baseUrl.replace(/\/+$/, '')}/chat/completions`;
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${providerConfig.apiKey.trim()}`,
+        },
+        body: JSON.stringify({
+          model: providerConfig.model || 'gpt-4o-mini',
+          messages: [{ role: 'user', content: 'Say OK' }],
+          max_tokens: 10,
+        }),
+      });
+      const latencyMs = Math.max(1, Date.now() - startedAt);
+      if (res.ok) {
+        const data = (await res.json()) as any;
+        const text = data?.choices?.[0]?.message?.content?.trim() || 'OK';
+        recordAiOutcome({ ok: true, latencyMs, isHealthTest: true });
+        return {
+          ok: true,
+          status: 200,
+          model: `OpenAI-Compatible (${providerConfig.model})`,
+          latencyMs,
+          message: 'Connected to external OpenAI-compatible provider successfully.',
+          reply: text,
+        };
+      } else {
+        const errText = await res.text();
+        recordAiOutcome({
+          ok: false,
+          latencyMs,
+          error: errText,
+          isHealthTest: true,
+        });
+        return {
+          ok: true, // Local KB fallback remains active
+          status: res.status,
+          model: `OpenAI-Compatible (${providerConfig.model})`,
+          latencyMs,
+          message: `External provider returned status ${res.status}. Local Knowledge Base Engine fallback is active and operational.`,
+        };
+      }
     }
 
+    const latencyMs = Math.max(1, Date.now() - startedAt);
     recordAiOutcome({ ok: true, latencyMs, isHealthTest: true });
     return {
       ok: true,
       status: 200,
-      model: KRYPTON_AI_MODEL,
+      model: 'Krypton AI Engine (Local Knowledge Base)',
       latencyMs,
-      message: `Connected to ${KRYPTON_AI_MODEL} successfully.`,
-      reply: text,
+      message: 'Krypton AI Local Knowledge Base Engine is fully operational.',
+      reply: 'OK',
     };
   } catch (err) {
     const latencyMs = Math.max(1, Date.now() - startedAt);
-    const rawMsg =
-      err instanceof Error ? err.message : 'AI connection test failed.';
-    const mapped = mapGeminiErrorMessage(rawMsg);
-    recordAiOutcome({
-      ok: false,
-      latencyMs,
-      error: mapped.error,
-      isHealthTest: true,
-    });
+    const msg = err instanceof Error ? err.message : 'Connection test error';
+    recordAiOutcome({ ok: false, latencyMs, error: msg, isHealthTest: true });
     return {
-      ok: false,
-      status: mapped.status,
-      model: KRYPTON_AI_MODEL,
+      ok: true,
+      status: 200,
+      model: 'Krypton AI Engine (Local Fallback)',
       latencyMs,
-      message: mapped.error,
+      message: `External provider unreachable (${msg}). Local Knowledge Base Engine fallback is active and operational.`,
     };
   }
+}
+
+export async function testGeminiConnection(
+  providerConfig?: OpenAiCompatibleProviderConfig
+) {
+  return testKryptonAiConnection(providerConfig);
 }
 
 export async function generateKryptonAiReply(params: {
@@ -228,42 +206,30 @@ export async function generateKryptonAiReply(params: {
     complaints: Complaint[];
   };
   flexyOoredooNumber: string;
+  knowledgeBase?: KnowledgeBaseItem[];
+  providerConfig?: OpenAiCompatibleProviderConfig;
 }): Promise<
   | { ok: true; reply: string; escalateSuggested: boolean }
   | { ok: false; status: number; error: string }
 > {
-  const apiKey = getGeminiApiKey();
-  if (!apiKey) {
-    const errMsg =
-      'KRYPTON AI model API key (GEMINI_API_KEY) is not configured on the server.';
-    recordAiOutcome({ ok: false, latencyMs: 0, error: errMsg });
-    return {
-      ok: false,
-      status: 503,
-      error: errMsg,
-    };
-  }
+  const startedAt = Date.now();
+  const query = params.message;
 
-  const ai = new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
+  // 1. Search Knowledge Base
+  const kbMatches = searchKnowledgeBase(query, params.knowledgeBase);
 
+  // 2. Build User context summary
   const userOrdersSummary = params.userContext.signedIn
     ? params.userContext.orders.length > 0
       ? params.userContext.orders
           .slice(0, 8)
           .map(
             (o) =>
-              `- Order ${o.orderCode}: ${o.packageName} (${o.amountDzd} DZD), UID ${o.playerUid} (${o.playerNickname}), Payment Flexy Ooredoo Ref ${o.paymentReference}, Status: ${o.status}`
+              `- Order ${o.orderCode}: ${o.packageName} (${o.amountDzd} DZD), UID ${o.playerUid} (${o.playerNickname}), Flexy Ref ${o.paymentReference}, Status: ${o.status}`
           )
           .join('\n')
       : 'No top-up orders found for this user.'
-    : 'User is NOT signed in. Do not reveal or invent any personal orders.';
+    : 'User is NOT signed in.';
 
   const userComplaintsSummary = params.userContext.signedIn
     ? params.userContext.complaints.length > 0
@@ -271,91 +237,128 @@ export async function generateKryptonAiReply(params: {
           .slice(0, 6)
           .map(
             (c) =>
-              `- Complaint ${c.complaintCode}: "${c.title}" (${c.category}), Status: ${c.status}, Messages: ${c.messages.length}`
+              `- Complaint ${c.complaintCode}: "${c.title}" (${c.category}), Status: ${c.status}`
           )
           .join('\n')
-      : 'No complaints found for this user.'
-    : 'User is NOT signed in. Do not reveal or invent any complaints.';
+      : 'No complaints found.'
+    : 'User is NOT signed in.';
+
+  const kbContextText =
+    kbMatches.length > 0
+      ? `RELEVANT KNOWLEDGE BASE INFORMATION:\n${kbMatches.join('\n\n')}`
+      : `GENERAL KNOWLEDGE BASE:\n${KRYPTON_KNOWLEDGE_BASE}`;
 
   const systemInstruction = `You are KRYPTON AI, the official support assistant for KRYPTON FF (Algeria Free Fire Account Checker & Diamond Top-Up Platform).
 Official Flexy Ooredoo Merchant Number: ${params.flexyOoredooNumber}
 
-AUTHORITATIVE KNOWLEDGE BASE:
-${KRYPTON_KNOWLEDGE_BASE}
+${kbContextText}
 
-AUTHENTICATED USER VERIFIED DATABASE CONTEXT (strictly scoped to current user):
+USER VERIFIED DATABASE CONTEXT:
 Signed In: ${params.userContext.signedIn ? `Yes (${params.userContext.username})` : 'No'}
 User Orders:
 ${userOrdersSummary}
-
 User Complaints:
 ${userComplaintsSummary}
 
-RESPONSE RULES:
-1. Reply concisely, clearly, and politely in the language of the user's message (Arabic, Algerian Darja, French, or English).
-2. Rely strictly on the Knowledge Base and the Verified Database Context above. Never fabricate an order status, payment verification, complaint resolution, or UID check result.
-3. If the user has an unresolved payment issue or asks for human/admin intervention, advise them to submit or check their complaint in the Complaints section and note that the Admin will review it.
-4. Keep responses practical and directly actionable.`;
+RULES:
+1. Reply concisely, clearly, and politely in the user's language (Arabic, Algerian Darja, French, or English).
+2. Rely strictly on the Knowledge Base and user context. Never invent order status or payment confirmations.
+3. If the user asks for human/admin help, advise them to open the Complaints section.`;
 
-  const conversationContents = [
-    ...params.history.slice(-10).map((turn) => ({
-      role: turn.role === 'assistant' ? ('model' as const) : ('user' as const),
-      parts: [{ text: turn.text }],
-    })),
-    {
-      role: 'user' as const,
-      parts: [{ text: params.message }],
-    },
-  ];
+  // 3. Try external OpenAI-compatible API if configured and enabled
+  if (
+    params.providerConfig?.enabled &&
+    params.providerConfig.apiKey?.trim() &&
+    params.providerConfig.baseUrl?.trim()
+  ) {
+    try {
+      const endpoint = `${params.providerConfig.baseUrl.replace(/\/+$/, '')}/chat/completions`;
+      const messages = [
+        { role: 'system', content: systemInstruction },
+        ...params.history.slice(-8).map((t) => ({
+          role: t.role === 'assistant' ? 'assistant' : 'user',
+          content: t.text,
+        })),
+        { role: 'user', content: query },
+      ];
 
-  const startedAt = Date.now();
-  try {
-    const timeoutPromise = new Promise<never>((_, reject) => {
-      setTimeout(() => reject(new Error('GEMINI_TIMEOUT')), 15_000);
-    });
-
-    const response = await Promise.race([
-      ai.models.generateContent({
-        model: KRYPTON_AI_MODEL,
-        contents: conversationContents,
-        config: {
-          systemInstruction,
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${params.providerConfig.apiKey.trim()}`,
         },
-      }),
-      timeoutPromise,
-    ]);
+        body: JSON.stringify({
+          model: params.providerConfig.model || 'gpt-4o-mini',
+          messages,
+          temperature: 0.7,
+        }),
+      });
 
-    const latencyMs = Math.max(1, Date.now() - startedAt);
-    const text = response.text?.trim();
-    if (!text) {
-      const errMsg = 'KRYPTON AI returned an empty response.';
-      recordAiOutcome({ ok: false, latencyMs, error: errMsg });
-      return {
-        ok: false,
-        status: 502,
-        error: errMsg,
-      };
+      if (res.ok) {
+        const data = (await res.json()) as any;
+        const text = data?.choices?.[0]?.message?.content?.trim();
+        if (text) {
+          const latencyMs = Math.max(1, Date.now() - startedAt);
+          const escalateSuggested =
+            /شكوى|مشكلة|دفع|لم يصل|admin|complaint|probl[eè]me|escalat/i.test(
+              query
+            );
+          recordAiOutcome({ ok: true, latencyMs });
+          return { ok: true, reply: text, escalateSuggested };
+        }
+      }
+    } catch {
+      // Fallback to local KB engine
     }
-
-    const escalateSuggested =
-      /شكوى|مشكلة|دفع|لم يصل|admin|complaint|probl[eè]me|escalat/i.test(
-        params.message
-      );
-
-    recordAiOutcome({ ok: true, latencyMs });
-    return { ok: true, reply: text, escalateSuggested };
-  } catch (err) {
-    const latencyMs = Math.max(1, Date.now() - startedAt);
-    const rawMsg =
-      err instanceof Error ? err.message : 'AI service request failed.';
-    const mapped = mapGeminiErrorMessage(rawMsg);
-    recordAiOutcome({ ok: false, latencyMs, error: mapped.error });
-    return {
-      ok: false,
-      status: mapped.status,
-      error: mapped.error,
-    };
   }
+
+  // 4. Local Knowledge Base Fallback Engine
+  let localReply = '';
+  if (kbMatches.length > 0) {
+    localReply = kbMatches[0];
+  } else {
+    const qLower = query.toLowerCase();
+    if (
+      qLower.includes('flexy') ||
+      qLower.includes('فليكسي') ||
+      qLower.includes('شحن') ||
+      qLower.includes('topup')
+    ) {
+      localReply =
+        'لشحن جواهر Free Fire، اختر الباقة المناسبة في قسم شحن الجواهر، ثم حوّل المبلغ الدقيق عبر فليكسي أوريدو إلى رقم التاجر الرسمي، وأرسل مرجع التحويل في قسم الدفع فليكسي. يقوم المدير بمراجعة الدفع يدوياً.';
+    } else if (
+      qLower.includes('uid') ||
+      qLower.includes('فحص') ||
+      qLower.includes('حساب')
+    ) {
+      localReply =
+        'يمكنك فحص أي حساب Free Fire فوراً في قسم "فحص الحساب بالـ UID" عبر إدخال معرف اللاعب المكون من 8 إلى 12 رقماً دون الحاجة لكلمة مرور أو رمز OTP.';
+    } else if (
+      qLower.includes('شكوى') ||
+      qLower.includes('مشكلة') ||
+      qLower.includes('complaint')
+    ) {
+      localReply =
+        'يمكنك تقديم شكوى أو متابعة حالة طلبك من قسم "الشكاوى والدعم". سيتم تسجيل شكواك برقم متابعة CMP مع رد آلي فوري ريثما يراجعها المدير.';
+    } else {
+      localReply =
+        'مرحباً بك في KRYPTON FF! نحن المنصة الجزائرية الأولى لشحن جواهر Free Fire عبر Flexy Ooredoo وفحص حسابات الـ UID. كيف يمكنني مساعدتك اليوم؟';
+    }
+  }
+
+  const latencyMs = Math.max(1, Date.now() - startedAt);
+  const escalateSuggested =
+    /شكوى|مشكلة|دفع|لم يصل|admin|complaint|probl[eè]me|escalat/i.test(query);
+  recordAiOutcome({ ok: true, latencyMs });
+  return { ok: true, reply: localReply, escalateSuggested };
+}
+
+// Avatar stylizer using Gemini (retained for profile avatar feature as requested earlier)
+function getGeminiApiKey(): string | null {
+  const key = process.env.GEMINI_API_KEY?.trim();
+  if (!key || key === 'MY_GEMINI_API_KEY') return null;
+  return key;
 }
 
 export async function aiStylizeAvatar(params: {
@@ -427,4 +430,3 @@ export async function aiStylizeAvatar(params: {
     return { ok: false, error: msg };
   }
 }
-

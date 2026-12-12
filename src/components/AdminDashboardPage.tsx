@@ -47,6 +47,8 @@ import {
   type FreeFireAccountProfile,
   type GalleryMediaItem,
   type HumanVerificationSettings,
+  type KnowledgeBaseItem,
+  type OpenAiCompatibleProviderConfig,
   type OrderStatus,
   type ProviderDiagnosticsResult,
   type PublicAppConfig,
@@ -168,6 +170,19 @@ export function AdminDashboardPage({
   const [testingAi, setTestingAi] = useState(false);
   const [aiTestMsg, setAiTestMsg] = useState<string | null>(null);
 
+  const [knowledgeBaseItems, setKnowledgeBaseItems] = useState<KnowledgeBaseItem[]>([]);
+  const [newKbQuestion, setNewKbQuestion] = useState('');
+  const [newKbAnswer, setNewKbAnswer] = useState('');
+  const [newKbCategory, setNewKbCategory] = useState('general');
+  const [editingKbItem, setEditingKbItem] = useState<KnowledgeBaseItem | null>(null);
+
+  const [aiProviderConfig, setAiProviderConfig] = useState<OpenAiCompatibleProviderConfig>({
+    enabled: false,
+    baseUrl: 'https://api.openai.com/v1',
+    apiKey: '',
+    model: 'gpt-4o-mini',
+  });
+
   // Provider state (Single Provider: NFTOKEN API)
   const [providerInfo, setProviderInfo] = useState<ApiProviderPublicConfig | null>(null);
   const [providerEnabledDraft, setProviderEnabledDraft] = useState(true);
@@ -273,6 +288,12 @@ export function AdminDashboardPage({
       setAutoReplyEnabled(parsed.data.aiSettings.autoReplyEnabled);
       setAutoReplyTemplate(parsed.data.aiSettings.autoReplyTemplate);
       setAiRateLimit(parsed.data.aiSettings.rateLimitPerMinute || 25);
+      if (parsed.data.aiSettings.knowledgeBase) {
+        setKnowledgeBaseItems(parsed.data.aiSettings.knowledgeBase);
+      }
+      if (parsed.data.aiSettings.providerConfig) {
+        setAiProviderConfig(parsed.data.aiSettings.providerConfig);
+      }
       if (parsed.data.apiProvider) syncProviderDrafts(parsed.data.apiProvider);
       const drafts: Record<string, string> = {};
       for (const p of parsed.data.packages) drafts[p.id] = String(p.priceDzd);
@@ -643,6 +664,8 @@ export function AdminDashboardPage({
           autoReplyEnabled,
           autoReplyTemplate,
           rateLimitPerMinute: aiRateLimit,
+          knowledgeBase: knowledgeBaseItems,
+          providerConfig: aiProviderConfig,
         }),
       });
       const parsed = await readJsonSafe<{ error?: string }>(res);
@@ -650,7 +673,7 @@ export function AdminDashboardPage({
         setError(parsed.error || 'تعذّر حفظ إعدادات الذكاء الاصطناعي.');
         return;
       }
-      showNotice('AI settings updated.');
+      showNotice('Krypton AI Engine settings saved successfully.');
       await loadOverview();
     } finally {
       setSavingFlag(false);
@@ -2221,7 +2244,7 @@ export function AdminDashboardPage({
                       onChange={(e) => setAiEnabled(e.target.checked)}
                       className="h-4 w-4 accent-[#18B982]"
                     />
-                    <span>Enable KRYPTON AI Assistant</span>
+                    <span>Enable KRYPTON AI Engine Assistant</span>
                   </label>
                   <label className="flex items-center gap-2.5 text-sm font-semibold cursor-pointer">
                     <input
@@ -2233,18 +2256,20 @@ export function AdminDashboardPage({
                     <span>Enable Automatic Receipt Reply on Complaints</span>
                   </label>
                 </div>
-                <div className="max-w-xs">
-                  <label className="block text-[#94A3B8] mb-1">
-                    Rate Limit (Requests / Minute)
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={200}
-                    value={aiRateLimit}
-                    onChange={(e) => setAiRateLimit(Number(e.target.value) || 25)}
-                    className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 font-mono-tabular"
-                  />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="max-w-xs">
+                    <label className="block text-[#94A3B8] mb-1">
+                      Rate Limit (Requests / Minute)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={200}
+                      value={aiRateLimit}
+                      onChange={(e) => setAiRateLimit(Number(e.target.value) || 25)}
+                      className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 font-mono-tabular"
+                    />
+                  </div>
                 </div>
                 <div>
                   <label className="block text-[#94A3B8] mb-1">
@@ -2257,14 +2282,238 @@ export function AdminDashboardPage({
                     className="w-full rounded-xl border border-white/15 bg-[#06090D] p-3 text-xs text-[#F8FAFC]"
                   />
                 </div>
+
+                {/* Optional OpenAI-Compatible Provider Section */}
+                <div className="border-t border-white/10 pt-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h4 className="font-bold text-[#F8FAFC]">Optional OpenAI-Compatible API Provider</h4>
+                      <p className="text-[11px] text-[#94A3B8]">
+                        Connect any OpenAI-compatible provider (OpenAI, Groq, local Ollama, LM Studio) optionally. If unconfigured, Krypton AI operates 100% locally via Knowledge Base.
+                      </p>
+                    </div>
+                    <label className="flex items-center gap-2 cursor-pointer font-semibold">
+                      <input
+                        type="checkbox"
+                        checked={aiProviderConfig.enabled}
+                        onChange={(e) =>
+                          setAiProviderConfig({ ...aiProviderConfig, enabled: e.target.checked })
+                        }
+                        className="h-4 w-4 accent-[#22D3EE]"
+                      />
+                      <span>Enable Provider</span>
+                    </label>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-[#94A3B8] mb-1">Base URL</label>
+                      <input
+                        type="text"
+                        value={aiProviderConfig.baseUrl}
+                        onChange={(e) =>
+                          setAiProviderConfig({ ...aiProviderConfig, baseUrl: e.target.value })
+                        }
+                        placeholder="https://api.openai.com/v1"
+                        className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 font-mono-tabular"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[#94A3B8] mb-1">API Key</label>
+                      <input
+                        type="password"
+                        value={aiProviderConfig.apiKey}
+                        onChange={(e) =>
+                          setAiProviderConfig({ ...aiProviderConfig, apiKey: e.target.value })
+                        }
+                        placeholder="sk-..."
+                        className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 font-mono-tabular"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[#94A3B8] mb-1">Model Name</label>
+                      <input
+                        type="text"
+                        value={aiProviderConfig.model}
+                        onChange={(e) =>
+                          setAiProviderConfig({ ...aiProviderConfig, model: e.target.value })
+                        }
+                        placeholder="gpt-4o-mini"
+                        className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 font-mono-tabular"
+                      />
+                    </div>
+                  </div>
+                </div>
+
                 <button
                   type="submit"
                   disabled={savingFlag}
                   className="rounded-xl bg-[#18B982] px-4 py-2 font-bold text-[#06090D] cursor-pointer"
                 >
-                  Save AI Settings
+                  Save AI Settings & Provider
                 </button>
               </form>
+
+              {/* Knowledge Base Manager Card */}
+              <div className="rounded-xl border border-white/10 bg-[#0B1117] p-5 space-y-4">
+                <h4 className="font-bold text-[#F8FAFC] flex items-center justify-between">
+                  <span>Manual Knowledge Base Engine ({knowledgeBaseItems.length} items)</span>
+                  <span className="text-[11px] text-[#18B982] font-mono-tabular">Searched first before external API</span>
+                </h4>
+                <p className="text-[11px] text-[#94A3B8]">
+                  Add, edit, or remove knowledge base Q&A items that Krypton AI uses locally.
+                </p>
+
+                {/* Add new KB item form */}
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (!newKbQuestion.trim() || !newKbAnswer.trim()) return;
+                    setSavingFlag(true);
+                    try {
+                      const res = await fetch(apiUrl('/api/admin/ai/kb'), {
+                        method: 'POST',
+                        headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
+                        credentials: 'include',
+                        body: JSON.stringify({
+                          question: newKbQuestion.trim(),
+                          answer: newKbAnswer.trim(),
+                          category: newKbCategory.trim(),
+                          active: true,
+                        }),
+                      });
+                      const parsed = await readJsonSafe<{ knowledgeBase?: KnowledgeBaseItem[]; error?: string }>(res);
+                      if (parsed.ok && parsed.data?.knowledgeBase) {
+                        setKnowledgeBaseItems(parsed.data.knowledgeBase);
+                        setNewKbQuestion('');
+                        setNewKbAnswer('');
+                        showNotice('Knowledge base item added successfully.');
+                        await loadOverview();
+                      } else {
+                        setError(parsed.error || 'Failed to add item.');
+                      }
+                    } finally {
+                      setSavingFlag(false);
+                    }
+                  }}
+                  className="rounded-lg border border-white/10 bg-[#06090D] p-3 space-y-3"
+                >
+                  <div className="text-xs font-bold text-[#F8FAFC]">Add New Knowledge Base Q&A</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[#94A3B8] mb-1">Question / Prompt Keyword</label>
+                      <input
+                        type="text"
+                        value={newKbQuestion}
+                        onChange={(e) => setNewKbQuestion(e.target.value)}
+                        placeholder="e.g. كيفاش نشحن فليكسي؟"
+                        className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[#94A3B8] mb-1">Category</label>
+                      <input
+                        type="text"
+                        value={newKbCategory}
+                        onChange={(e) => setNewKbCategory(e.target.value)}
+                        placeholder="payment / topup / support"
+                        className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[#94A3B8] mb-1">Detailed Answer</label>
+                    <textarea
+                      rows={2}
+                      value={newKbAnswer}
+                      onChange={(e) => setNewKbAnswer(e.target.value)}
+                      placeholder="Enter the official answer text..."
+                      className="w-full rounded-lg border border-white/15 bg-[#090D12] p-2.5 text-xs text-[#F8FAFC]"
+                      required
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={savingFlag}
+                    className="rounded-lg bg-[#22D3EE] px-3 py-1.5 font-bold text-[#06090D] cursor-pointer"
+                  >
+                    Add KB Item
+                  </button>
+                </form>
+
+                {/* List of KB items */}
+                <div className="space-y-2 max-h-[420px] overflow-y-auto">
+                  {knowledgeBaseItems.map((item) => (
+                    <div
+                      key={item.id}
+                      className="rounded-lg border border-white/10 bg-[#06090D] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="space-y-1 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="rounded bg-[#18B982]/10 text-[#18B982] px-2 py-0.5 text-[10px] font-mono-tabular uppercase">
+                            {item.category || 'general'}
+                          </span>
+                          <span className="font-bold text-[#F8FAFC]">{item.question}</span>
+                        </div>
+                        <p className="text-[#94A3B8] text-[11px]">{item.answer}</p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <label className="flex items-center gap-1 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={item.active}
+                            onChange={async (e) => {
+                              const updated = { ...item, active: e.target.checked };
+                              setSavingFlag(true);
+                              try {
+                                const res = await fetch(apiUrl(`/api/admin/ai/kb/${encodeURIComponent(item.id)}`), {
+                                  method: 'PUT',
+                                  headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
+                                  credentials: 'include',
+                                  body: JSON.stringify(updated),
+                                });
+                                const parsed = await readJsonSafe<{ knowledgeBase?: KnowledgeBaseItem[] }>(res);
+                                if (parsed.ok && parsed.data?.knowledgeBase) {
+                                  setKnowledgeBaseItems(parsed.data.knowledgeBase);
+                                  await loadOverview();
+                                }
+                              } finally {
+                                setSavingFlag(false);
+                              }
+                            }}
+                            className="h-3.5 w-3.5 accent-[#18B982]"
+                          />
+                          <span className="text-[10px] text-[#94A3B8]">Active</span>
+                        </label>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (!window.confirm('Delete this KB item?')) return;
+                            setSavingFlag(true);
+                            try {
+                              const res = await fetch(apiUrl(`/api/admin/ai/kb/${encodeURIComponent(item.id)}`), {
+                                method: 'DELETE',
+                                headers: getAuthHeaders(authToken),
+                                credentials: 'include',
+                              });
+                              const parsed = await readJsonSafe<{ knowledgeBase?: KnowledgeBaseItem[] }>(res);
+                              if (parsed.ok && parsed.data?.knowledgeBase) {
+                                setKnowledgeBaseItems(parsed.data.knowledgeBase);
+                                await loadOverview();
+                              }
+                            } finally {
+                              setSavingFlag(false);
+                            }
+                          }}
+                          className="rounded border border-red-400/30 px-2 py-1 text-[11px] text-red-300 hover:bg-red-500/10 cursor-pointer"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
 
               <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4 space-y-3">
                 <h4 className="font-bold text-[#F8FAFC]">

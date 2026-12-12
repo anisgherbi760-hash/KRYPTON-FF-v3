@@ -2446,6 +2446,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         complaints: userComplaints,
       },
       flexyOoredooNumber: getFlexyOoredooNumber(),
+      knowledgeBase: aiSettings.knowledgeBase,
+      providerConfig: aiSettings.providerConfig,
     });
 
     if (!aiRes.ok) {
@@ -3270,10 +3272,17 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     res.json({ complaint });
   });
 
-  // Admin: AI Settings & Test
+  // Admin: AI Settings, Knowledge Base & Test
   app.patch('/api/admin/ai-settings', requirePermission('ai'), async (req, res) => {
     const db = getDb();
     const current = isSupabaseConfigured() ? await getAiSettingsFromSupabase() : db.aiSettings;
+
+    const nextProviderConfig = req.body?.providerConfig ? {
+      enabled: typeof req.body.providerConfig.enabled === 'boolean' ? req.body.providerConfig.enabled : (current.providerConfig?.enabled ?? false),
+      baseUrl: typeof req.body.providerConfig.baseUrl === 'string' ? req.body.providerConfig.baseUrl.trim() : (current.providerConfig?.baseUrl ?? 'https://api.openai.com/v1'),
+      apiKey: typeof req.body.providerConfig.apiKey === 'string' && req.body.providerConfig.apiKey.trim() && !req.body.providerConfig.apiKey.includes('****') ? req.body.providerConfig.apiKey.trim() : (current.providerConfig?.apiKey ?? ''),
+      model: typeof req.body.providerConfig.model === 'string' && req.body.providerConfig.model.trim() ? req.body.providerConfig.model.trim() : (current.providerConfig?.model ?? 'gpt-4o-mini'),
+    } : current.providerConfig;
 
     const next = {
       aiEnabled:
@@ -3290,6 +3299,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         typeof req.body?.rateLimitPerMinute === 'number' && req.body.rateLimitPerMinute >= 1
           ? Math.min(200, Math.round(req.body.rateLimitPerMinute))
           : current.rateLimitPerMinute,
+      knowledgeBase: Array.isArray(req.body?.knowledgeBase) ? req.body.knowledgeBase : current.knowledgeBase,
+      providerConfig: nextProviderConfig,
     };
 
     if (isSupabaseConfigured()) {
@@ -3302,8 +3313,99 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     res.json({ aiSettings: { ...next, metrics: getAiRuntimeMetrics() } });
   });
 
+  app.get('/api/admin/ai/kb', requirePermission('ai'), async (_req, res) => {
+    const db = getDb();
+    const current = isSupabaseConfigured() ? await getAiSettingsFromSupabase() : db.aiSettings;
+    res.json({ knowledgeBase: current.knowledgeBase || [] });
+  });
+
+  app.post('/api/admin/ai/kb', requirePermission('ai'), async (req, res) => {
+    const db = getDb();
+    const current = isSupabaseConfigured() ? await getAiSettingsFromSupabase() : db.aiSettings;
+    const kb = Array.isArray(current.knowledgeBase) ? [...current.knowledgeBase] : [];
+
+    const newItem = {
+      id: `kb-${crypto.randomBytes(4).toString('hex')}`,
+      question: String(req.body?.question || '').trim(),
+      answer: String(req.body?.answer || '').trim(),
+      category: String(req.body?.category || 'general').trim(),
+      active: req.body?.active !== false,
+    };
+
+    if (!newItem.question || !newItem.answer) {
+      res.status(400).json({ error: 'Question and answer are required.' });
+      return;
+    }
+
+    kb.push(newItem);
+    const next = { ...current, knowledgeBase: kb };
+
+    if (isSupabaseConfigured()) {
+      await persistAppSettingToSupabase('ai_settings', next);
+    } else {
+      db.aiSettings = next;
+      saveDb();
+    }
+
+    res.status(201).json({ item: newItem, knowledgeBase: kb });
+  });
+
+  app.put('/api/admin/ai/kb/:id', requirePermission('ai'), async (req, res) => {
+    const id = String(req.params.id || '');
+    const db = getDb();
+    const current = isSupabaseConfigured() ? await getAiSettingsFromSupabase() : db.aiSettings;
+    const kb = Array.isArray(current.knowledgeBase) ? [...current.knowledgeBase] : [];
+    const idx = kb.findIndex((i) => i.id === id);
+
+    if (idx === -1) {
+      res.status(404).json({ error: 'Knowledge base item not found.' });
+      return;
+    }
+
+    const updated = {
+      ...kb[idx],
+      question: req.body?.question !== undefined ? String(req.body.question).trim() : kb[idx].question,
+      answer: req.body?.answer !== undefined ? String(req.body.answer).trim() : kb[idx].answer,
+      category: req.body?.category !== undefined ? String(req.body.category).trim() : kb[idx].category,
+      active: req.body?.active !== undefined ? Boolean(req.body.active) : kb[idx].active,
+    };
+
+    kb[idx] = updated;
+    const next = { ...current, knowledgeBase: kb };
+
+    if (isSupabaseConfigured()) {
+      await persistAppSettingToSupabase('ai_settings', next);
+    } else {
+      db.aiSettings = next;
+      saveDb();
+    }
+
+    res.json({ item: updated, knowledgeBase: kb });
+  });
+
+  app.delete('/api/admin/ai/kb/:id', requirePermission('ai'), async (req, res) => {
+    const id = String(req.params.id || '');
+    const db = getDb();
+    const current = isSupabaseConfigured() ? await getAiSettingsFromSupabase() : db.aiSettings;
+    const kb = Array.isArray(current.knowledgeBase) ? [...current.knowledgeBase] : [];
+    const filtered = kb.filter((i) => i.id !== id);
+
+    const next = { ...current, knowledgeBase: filtered };
+
+    if (isSupabaseConfigured()) {
+      await persistAppSettingToSupabase('ai_settings', next);
+    } else {
+      db.aiSettings = next;
+      saveDb();
+    }
+
+    res.json({ ok: true, knowledgeBase: filtered });
+  });
+
   app.post('/api/admin/ai/test', requirePermission('ai'), async (req, res) => {
-    const test = await testGeminiConnection();
+    const db = getDb();
+    const current = isSupabaseConfigured() ? await getAiSettingsFromSupabase() : db.aiSettings;
+    const test = await testGeminiConnection(current.providerConfig);
     await recordAuditLog({
       actorUserId: req.userRecord?.id ?? null,
       actorEmail: req.userRecord?.email ?? 'admin',

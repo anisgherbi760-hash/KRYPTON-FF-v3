@@ -1500,6 +1500,13 @@ export async function getAiSettingsFromSupabase(): Promise<AiSystemSettings> {
       typeof val.rateLimitPerMinute === 'number' && val.rateLimitPerMinute >= 1
         ? Math.min(val.rateLimitPerMinute, 200)
         : DEFAULT_AI_SETTINGS.rateLimitPerMinute,
+    knowledgeBase: Array.isArray(val.knowledgeBase)
+      ? val.knowledgeBase
+      : DEFAULT_AI_SETTINGS.knowledgeBase,
+    providerConfig:
+      val.providerConfig && typeof val.providerConfig === 'object'
+        ? val.providerConfig
+        : DEFAULT_AI_SETTINGS.providerConfig,
   };
 }
 

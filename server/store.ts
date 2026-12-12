@@ -282,6 +282,42 @@ export const DEFAULT_AI_SETTINGS: AiSystemSettings = {
   autoReplyTemplate:
     'مرحباً {name}، استلمنا شكواك حول "{title}" وتم تسجيلها برقم {code}.',
   rateLimitPerMinute: 25,
+  knowledgeBase: [
+    {
+      id: 'kb-flexy',
+      question: 'كيفاش نشحن 100 جوهرة عبر Flexy Ooredoo؟ / How to top up via Flexy Ooredoo?',
+      answer: 'اختر باقة الجواهر (مثل 100 جوهرة بـ 270 د.ج)، ثم حوّل المبلغ عبر فليكسي أوريدو إلى رقم التاجر الرسمي، وأدخل رقم التحويل أو إيصال الدفع في قسم الدفع فليكسي. يقوم المدير بمراجعة الدفع يدوياً وتأكيد الشحن.',
+      category: 'payment',
+      active: true,
+    },
+    {
+      id: 'kb-prices',
+      question: 'ما هي أسعار باقات جواهر Free Fire بالدينار الجزائري؟ / What are Free Fire prices in DZD?',
+      answer: 'أسعار باقات Free Fire: 100 جوهرة = 270 د.ج، 310+31 جوهرة = 790 د.ج، 520+52 جوهرة = 1,290 د.ج، بطاقة الأسبوع = 430 د.ج، بطاقة الشهر = 2,050 د.ج، وبويّاه باس = 1,090 د.ج.',
+      category: 'topup',
+      active: true,
+    },
+    {
+      id: 'kb-checker',
+      question: 'كيف يعمل فاحص الحسابات UID؟ / How does UID checker work?',
+      answer: 'فاحص حسابات Free Fire يعرض إحصائيات اللاعب العامة فوراً عبر معرّف UID المكون من 8 إلى 12 رقماً دون طلب كلمة مرور أو رمز OTP.',
+      category: 'checker',
+      active: true,
+    },
+    {
+      id: 'kb-complaints',
+      question: 'كيف أتابع شكواي أو طلبي؟ / How to track complaints or orders?',
+      answer: 'يمكنك متابعة طلباتك عبر رمز KFF-XXXXXX في قسم الدفع، ومتابعة شكاويك برقم CMP-XXXXXX في قسم الشكاوى مع إشعارات فورية عند رد الإدارة.',
+      category: 'support',
+      active: true,
+    },
+  ],
+  providerConfig: {
+    enabled: false,
+    baseUrl: 'https://api.openai.com/v1',
+    apiKey: '',
+    model: 'gpt-4o-mini',
+  },
 };
 
 export const DEFAULT_GALLERY_ITEMS: GalleryMediaItem[] = [
