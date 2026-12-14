@@ -162,10 +162,10 @@ export function FeaturesAndFaqSection({
                       </button>
                       <button
                         type="button"
-                        onClick={() => onSelectView('topup')}
-                        className="min-h-[42px] rounded-xl bg-[#18B982] px-4 py-2.5 text-xs font-bold text-[#06090D] hover:bg-[#1fd195] cursor-pointer"
+                        onClick={() => onSelectView('pubg')}
+                        className="min-h-[42px] rounded-xl bg-amber-400 px-4 py-2.5 text-xs font-bold text-[#06090D] hover:bg-amber-300 cursor-pointer"
                       >
-                        View DZD Packs
+                        PUBG Mobile Checker
                       </button>
                     </div>
                   </div>
@@ -367,17 +367,17 @@ export function FeaturesAndFaqSection({
             </button>
             <button
               type="button"
-              onClick={() => onSelectView('topup')}
+              onClick={() => onSelectView('pubg')}
               className="py-1.5 hover:text-[#F8FAFC] cursor-pointer"
             >
-              Diamond Top-Up
+              PUBG Checker
             </button>
             <button
               type="button"
-              onClick={() => onSelectView('payment')}
+              onClick={() => onSelectView('complaints')}
               className="py-1.5 hover:text-[#F8FAFC] cursor-pointer"
             >
-              Flexy Payment
+              Support & Tickets
             </button>
             <button
               type="button"

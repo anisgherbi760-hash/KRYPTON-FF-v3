@@ -1,0 +1,459 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import type http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { after, before, test } from 'node:test';
+
+const tempDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'krypton-turnstile-avatars-'));
+process.env.DATA_DIR = tempDataDir;
+process.env.SUPABASE_URL = '';
+process.env.SUPABASE_SERVICE_ROLE_KEY = '';
+process.env.SUPABASE_ANON_KEY = '';
+process.env.SESSION_SECRET = 'test_turnstile_avatar_secret_at_least_32_characters_long_999';
+process.env.ADMIN_EMAIL = 'owner@krypton-ff.test';
+process.env.TURNSTILE_SECRET_KEY = '';
+process.env.VITE_TURNSTILE_SITE_KEY = '';
+process.env.TURNSTILE_SITE_KEY = '';
+
+const { createApp } = await import('../server.ts');
+const { getDb, saveDb } = await import('./store.ts');
+const { hashPassword, signAuthToken } = await import('./auth.ts');
+const { resetRateLimiterForTests } = await import('./rateLimit.ts');
+
+let server: http.Server;
+let baseUrl = '';
+
+const regularUserId = 'aaaa1111-1111-4111-8111-111111111111';
+const adminUserId = 'bbbb2222-2222-4222-8222-222222222222';
+
+function seedData() {
+  const db = getDb();
+  const now = new Date().toISOString();
+  db.users = [
+    {
+      id: regularUserId,
+      username: 'avatar_tester',
+      fullName: 'Avatar Tester',
+      email: 'user@krypton-ff.test',
+      phone: '0550111222',
+      role: 'user',
+      status: 'active',
+      passwordHash: hashPassword('UserPass#1234'),
+      emailVerified: true,
+      verificationToken: null,
+      verificationExpiresAt: null,
+      resetToken: null,
+      resetExpiresAt: null,
+      authProvider: 'local',
+      termsAcceptedAt: now,
+      lastLoginAt: now,
+      tokenVersion: 1,
+      avatarUrl: null,
+      previousAvatarUrl: null,
+      createdAt: now,
+    },
+    {
+      id: adminUserId,
+      username: 'admin_owner',
+      fullName: 'Admin Owner',
+      email: 'owner@krypton-ff.test',
+      phone: '0550000000',
+      role: 'admin',
+      status: 'active',
+      passwordHash: hashPassword('AdminPass#9999'),
+      emailVerified: true,
+      verificationToken: null,
+      verificationExpiresAt: null,
+      resetToken: null,
+      resetExpiresAt: null,
+      authProvider: 'local',
+      termsAcceptedAt: now,
+      lastLoginAt: now,
+      tokenVersion: 1,
+      avatarUrl: null,
+      previousAvatarUrl: null,
+      createdAt: now,
+    },
+  ];
+  db.adminAllowlist = [
+    {
+      id: 'allow-owner',
+      email: 'owner@krypton-ff.test',
+      adminRole: 'super_admin',
+      permissions: [
+        'overview',
+        'users',
+        'admins',
+        'uid_checker',
+        'orders',
+        'payments',
+        'ai',
+        'providers',
+        'verification',
+        'gallery',
+        'faqs',
+        'content',
+        'notifications',
+        'analytics',
+        'logs',
+        'security',
+        'settings',
+      ],
+      inviteStatus: 'active',
+      accountStatus: 'active',
+      invitedByEmail: 'system',
+      addedAt: now,
+      acceptedAt: now,
+      lastLoginAt: now,
+      inviteTokenHash: null,
+      inviteExpiresAt: null,
+    },
+  ];
+  db.verificationSettings = {
+    enabled: false,
+    requireOnLogin: true,
+    requireOnRegister: true,
+    requireOnUidCheck: true,
+    requireOnForgotPassword: true,
+    allowedChallengeTypes: [
+      'image_select',
+      'color_match',
+      'size_order',
+      'pattern_sequence',
+      'math',
+    ],
+  };
+  saveDb();
+}
+
+before(async () => {
+  seedData();
+  const app = await createApp({ enableFrontend: false });
+  await new Promise<void>((resolve) => {
+    server = app.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      if (addr && typeof addr === 'object') {
+        baseUrl = `http://127.0.0.1:${addr.port}`;
+      }
+      resolve();
+    });
+  });
+});
+
+after(async () => {
+  if (server) {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+  fs.rmSync(tempDataDir, { recursive: true, force: true });
+});
+
+function makeToken(userId: string, role: 'user' | 'admin') {
+  const email = userId === adminUserId ? 'owner@krypton-ff.test' : 'user@krypton-ff.test';
+  return signAuthToken({ sub: userId, role, email, tokenVersion: 1 }, 3600);
+}
+
+test('1. Turnstile disabled: /api/config/public exposes false and endpoints skip Turnstile while keeping validation', async () => {
+  resetRateLimiterForTests();
+  const adminToken = makeToken(adminUserId, 'admin');
+
+  // Ensure admin toggle disables verification cleanly
+  const disableRes = await fetch(`${baseUrl}/api/admin/settings/verification`, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${adminToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      verification: {
+        enabled: false,
+        requireOnLogin: true,
+        requireOnRegister: true,
+        requireOnUidCheck: true,
+        requireOnForgotPassword: true,
+      },
+    }),
+  });
+  assert.equal(disableRes.status, 200);
+
+  const pubRes = await fetch(`${baseUrl}/api/config/public`);
+  assert.equal(pubRes.status, 200);
+  const pubJson = (await pubRes.json()) as {
+    humanVerificationEnabled: boolean;
+    verification: { enabled: boolean };
+    verificationConfigStatus: string;
+  };
+  assert.equal(pubJson.humanVerificationEnabled, false);
+  assert.equal(pubJson.verification.enabled, false);
+  assert.equal(pubJson.verificationConfigStatus, 'ok');
+  // Never expose secret key
+  assert.equal('turnstileSecretKey' in pubJson, false);
+
+  // Firebase precheck works without turnstile token when disabled
+  const precheckRes = await fetch(`${baseUrl}/api/auth/firebase/precheck`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      action: 'login',
+      email: 'user@krypton-ff.test',
+    }),
+  });
+  assert.equal(precheckRes.status, 200);
+  const precheckJson = (await precheckRes.json()) as { ok: boolean; precheckToken?: string };
+  assert.equal(precheckJson.ok, true);
+  assert.ok(precheckJson.precheckToken);
+
+  // Validation still enforced even when Turnstile disabled (invalid UID returns 400)
+  const invalidUidRes = await fetch(`${baseUrl}/api/freefire/check-account`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ uid: '12', region: 'AUTO' }),
+  });
+  assert.equal(invalidUidRes.status, 400);
+
+  // Valid UID passes Turnstile middleware without token (will fail lookup cleanly only if upstream is unconfigured, not 403/503 verification error)
+  const checkRes = await fetch(`${baseUrl}/api/freefire/check-account`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ uid: '123456789', region: 'ME' }),
+  });
+  assert.notEqual(checkRes.status, 403);
+  const checkBody = (await checkRes.json()) as { verificationConfigError?: boolean };
+  assert.notEqual(checkBody.verificationConfigError, true);
+});
+
+test('2. Turnstile enabled: requires token (403) when configured and fails closed (503) when keys missing or test keys used', async () => {
+  resetRateLimiterForTests();
+  const adminToken = makeToken(adminUserId, 'admin');
+
+  const enableRes = await fetch(`${baseUrl}/api/admin/settings/verification`, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${adminToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      verification: {
+        enabled: true,
+        requireOnLogin: true,
+        requireOnRegister: true,
+        requireOnUidCheck: true,
+        requireOnForgotPassword: true,
+      },
+    }),
+  });
+  assert.equal(enableRes.status, 200);
+
+  // Case A: Enabled with missing server/site keys -> fail closed 503
+  process.env.TURNSTILE_SECRET_KEY = '';
+  process.env.VITE_TURNSTILE_SITE_KEY = '';
+  const missingKeyCheck = await fetch(`${baseUrl}/api/freefire/check-account`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ uid: '123456789', region: 'ME' }),
+  });
+  assert.equal(missingKeyCheck.status, 503);
+
+  const missingKeyPrecheck = await fetch(`${baseUrl}/api/auth/firebase/precheck`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'login', email: 'user@krypton-ff.test' }),
+  });
+  assert.equal(missingKeyPrecheck.status, 503);
+
+  // Case B: Cloudflare test key configured -> fail closed 503
+  process.env.TURNSTILE_SECRET_KEY = '1x0000000000000000000000000000000AA';
+  process.env.VITE_TURNSTILE_SITE_KEY = '1x00000000000000000000AA';
+  const testKeyCheck = await fetch(`${baseUrl}/api/freefire/check-account`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ uid: '123456789', region: 'ME', turnstileToken: 'dummy' }),
+  });
+  assert.equal(testKeyCheck.status, 503);
+
+  // Case C: Real-looking keys configured, missing token -> 403
+  process.env.TURNSTILE_SECRET_KEY = '0x4AAAAAAABBBBBBBBBBBBBBBBBBBBBBBBB';
+  process.env.VITE_TURNSTILE_SITE_KEY = '0x4AAAAAAACCCCCCCCCCCCCCCCCCCCCCCCC';
+  const noTokenCheck = await fetch(`${baseUrl}/api/freefire/check-account`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ uid: '123456789', region: 'ME' }),
+  });
+  assert.equal(noTokenCheck.status, 403);
+
+  // Restore env + disabled state
+  process.env.TURNSTILE_SECRET_KEY = '';
+  process.env.VITE_TURNSTILE_SITE_KEY = '';
+  await fetch(`${baseUrl}/api/admin/settings/verification`, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${adminToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ verification: { enabled: false } }),
+  });
+});
+
+test('3. Avatar lifecycle: auth required, invalid payload rejected, upload persists across /api/auth/me, and revert restores previous avatar', async () => {
+  const userToken = makeToken(regularUserId, 'user');
+
+  // Unauthenticated upload blocked (401/403)
+  const unauthRes = await fetch(`${baseUrl}/api/user/avatar`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ dataUrl: 'data:image/png;base64,AAAA' }),
+  });
+  assert.ok(unauthRes.status === 401 || unauthRes.status === 403);
+
+  const badAuthRes = await fetch(`${baseUrl}/api/user/avatar`, {
+    method: 'POST',
+    headers: {
+      Authorization: 'Bearer invalid.jwt.token',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ dataUrl: 'data:image/png;base64,AAAA' }),
+  });
+  assert.equal(badAuthRes.status, 401);
+
+  // Invalid magic bytes rejected (400)
+  const forgedB64 = Buffer.from('not a real png file payload').toString('base64');
+  const forgedRes = await fetch(`${baseUrl}/api/user/avatar`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${userToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ dataUrl: `data:image/png;base64,${forgedB64}` }),
+  });
+  assert.equal(forgedRes.status, 400);
+
+  // Upload first valid PNG avatar
+  const validPng1 =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+  const upload1 = await fetch(`${baseUrl}/api/user/avatar`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${userToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ dataUrl: `data:image/png;base64,${validPng1}` }),
+  });
+  assert.equal(upload1.status, 200);
+  const up1Json = (await upload1.json()) as { ok: boolean; avatarUrl: string };
+  assert.equal(up1Json.ok, true);
+  assert.match(up1Json.avatarUrl, /^\/api\/avatars\/avatar_/);
+
+  // Upload second valid PNG avatar so previousAvatarUrl is populated
+  const upload2 = await fetch(`${baseUrl}/api/user/avatar`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${userToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ dataUrl: `data:image/png;base64,${validPng1}` }),
+  });
+  assert.equal(upload2.status, 200);
+  const up2Json = (await upload2.json()) as { ok: boolean; avatarUrl: string };
+  assert.notEqual(up2Json.avatarUrl, up1Json.avatarUrl);
+
+  // Persisted on GET /api/auth/me
+  const meRes = await fetch(`${baseUrl}/api/auth/me`, {
+    headers: { Authorization: `Bearer ${userToken}` },
+  });
+  assert.equal(meRes.status, 200);
+  const meJson = (await meRes.json()) as {
+    user: { avatarUrl: string | null; previousAvatarUrl: string | null };
+  };
+  assert.equal(meJson.user.avatarUrl, up2Json.avatarUrl);
+  assert.equal(meJson.user.previousAvatarUrl, up1Json.avatarUrl);
+
+  // Served cleanly with nosniff
+  const serveRes = await fetch(`${baseUrl}${up2Json.avatarUrl}`);
+  assert.equal(serveRes.status, 200);
+  assert.equal(serveRes.headers.get('x-content-type-options'), 'nosniff');
+
+  // Revert restores avatar1
+  const revertRes = await fetch(`${baseUrl}/api/user/avatar/revert`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${userToken}` },
+  });
+  assert.equal(revertRes.status, 200);
+  const revertJson = (await revertRes.json()) as { avatarUrl: string };
+  assert.equal(revertJson.avatarUrl, up1Json.avatarUrl);
+});
+
+test('4. Admin Avatar CMS: requires admin (403 for user), rejects unsafe URLs, updates /api/avatars/presets & /api/content/public', async () => {
+  const userToken = makeToken(regularUserId, 'user');
+  const adminToken = makeToken(adminUserId, 'admin');
+
+  const userBlocked = await fetch(`${baseUrl}/api/admin/cms/avatars`, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${userToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ avatars: [] }),
+  });
+  assert.equal(userBlocked.status, 403);
+
+  for (const unsafeUrl of [
+    'javascript:alert(1)',
+    'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=',
+    'https://evil.example/avatar.svg',
+  ]) {
+    const badRes = await fetch(`${baseUrl}/api/admin/cms/avatars`, {
+      method: 'PUT',
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        avatars: [{ id: 'bad', label: 'Bad', url: unsafeUrl, category: 'custom', active: true }],
+      }),
+    });
+    assert.equal(badRes.status, 400, `Expected 400 for unsafe avatar URL: ${unsafeUrl}`);
+  }
+
+  const updateRes = await fetch(`${baseUrl}/api/admin/cms/avatars`, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${adminToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      avatars: [
+        {
+          id: 'av-ninja-custom',
+          label: 'Cyber Ninja Test',
+          url: '/assets/cartoon/anime_ninja_avatar.jpg',
+          category: 'anime',
+          active: true,
+        },
+        {
+          id: 'av-hidden',
+          label: 'Hidden Avatar',
+          url: '/assets/cartoon/gaming_mecha_avatar.jpg',
+          category: 'gaming',
+          active: false,
+        },
+      ],
+    }),
+  });
+  assert.equal(updateRes.status, 200);
+
+  const presetsRes = await fetch(`${baseUrl}/api/avatars/presets`);
+  assert.equal(presetsRes.status, 200);
+  const presetsJson = (await presetsRes.json()) as {
+    avatars: { id: string; label: string; url: string }[];
+  };
+  assert.equal(presetsJson.avatars.length, 1);
+  assert.equal(presetsJson.avatars[0].id, 'av-ninja-custom');
+
+  const contentRes = await fetch(`${baseUrl}/api/content/public`);
+  assert.equal(contentRes.status, 200);
+  const contentJson = (await contentRes.json()) as {
+    avatars: { id: string }[];
+  };
+  assert.equal(contentJson.avatars.some((a) => a.id === 'av-ninja-custom'), true);
+  assert.equal(contentJson.avatars.some((a) => a.id === 'av-hidden'), false);
+});

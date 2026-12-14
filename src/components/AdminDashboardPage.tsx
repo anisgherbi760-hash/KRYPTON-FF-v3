@@ -6,6 +6,7 @@ import {
   Bot,
   CheckCircle2,
   CreditCard,
+  Crosshair,
   Database,
   Download,
   Eye,
@@ -62,6 +63,7 @@ import { NFTOKEN_SUPPORTED_REGIONS } from '../types/krypton.ts';
 import { AdminAdminsManager } from './AdminAdminsManager.tsx';
 import { AdminApiManagerPanel } from './AdminApiManagerPanel.tsx';
 import { AdminCharts } from './AdminCharts.tsx';
+import { AdminPubgProvidersPanel } from './AdminPubgProvidersPanel.tsx';
 import { BrandLogo } from './BrandLogo.tsx';
 import {
   TurnstileWidget,
@@ -93,6 +95,7 @@ const SIDEBAR_ITEMS: {
   { id: 'payments', label: { ar: 'المدفوعات والباقات', en: 'Payments & Packs', fr: 'Paiements & Packs' }, icon: CreditCard },
   { id: 'ai', label: { ar: 'الذكاء الاصطناعي', en: 'AI Management', fr: 'Gestion IA' }, icon: Bot },
   { id: 'providers', label: { ar: 'إدارة مزودي API', en: 'API Manager', fr: 'Gestionnaire API' }, icon: Server },
+  { id: 'pubg_providers', label: { ar: 'مزودو PUBG API', en: 'PUBG API PROVIDERS', fr: 'Fournisseurs PUBG API' }, icon: Crosshair },
   { id: 'verification', label: { ar: 'التحقق البشري', en: 'Human Verification', fr: 'Vérif. Humaine' }, icon: ShieldAlert },
   { id: 'gallery', label: { ar: 'إدارة المعرض', en: 'Gallery Management', fr: 'Galerie' }, icon: ImageIcon },
   { id: 'faqs', label: { ar: 'الأسئلة الشائعة', en: 'FAQ Management', fr: 'FAQ' }, icon: HelpCircle },
@@ -120,7 +123,9 @@ export function AdminDashboardPage({
   );
 
   const visibleSections = SIDEBAR_ITEMS.filter((item) =>
-    item.id === 'providers' ? isSuperAdmin : hasPerm(item.id)
+    item.id === 'providers' || item.id === 'pubg_providers'
+      ? isSuperAdmin
+      : hasPerm(item.id)
   );
   const [activeSection, setActiveSection] = useState<AdminSectionId>(
     visibleSections[0]?.id || 'overview'
@@ -2734,6 +2739,19 @@ export function AdminDashboardPage({
           {/* 8. ADVANCED API MANAGER (SUPER ADMIN ONLY) */}
           {activeSection === 'providers' && isSuperAdmin && (
             <AdminApiManagerPanel
+              authToken={authToken}
+              onProviderChanged={() => {
+                onCatalogUpdated();
+                void loadOverview();
+              }}
+              onNotice={showNotice}
+              onError={setError}
+            />
+          )}
+
+          {/* 8B. PUBG API PROVIDERS (SUPER ADMIN ONLY) */}
+          {activeSection === 'pubg_providers' && isSuperAdmin && (
+            <AdminPubgProvidersPanel
               authToken={authToken}
               onProviderChanged={() => {
                 onCatalogUpdated();

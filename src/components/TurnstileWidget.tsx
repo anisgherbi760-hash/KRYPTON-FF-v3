@@ -14,6 +14,7 @@ interface TurnstileWidgetProps {
   siteKey?: string | null;
   refreshSignal?: number;
   action?: string;
+  humanVerificationEnabled?: boolean;
   onChange: (payload: TurnstilePayload) => void;
   lang?: 'ar' | 'en' | 'fr';
 }

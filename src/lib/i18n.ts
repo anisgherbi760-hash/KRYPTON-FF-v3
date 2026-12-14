@@ -13,6 +13,7 @@ export interface Translations {
   nav: {
     home: string;
     checker: string;
+    pubg: string;
     topup: string;
     payment: string;
     gallery: string;
@@ -91,6 +92,7 @@ export const DICTIONARY: Record<SupportedLanguage, Translations> = {
     nav: {
       home: 'الرئيسية',
       checker: 'فحص الحساب',
+      pubg: 'PUBG Mobile',
       topup: 'شحن الجواهر',
       payment: 'الدفع فليكسي',
       gallery: 'المعرض',
@@ -169,6 +171,7 @@ export const DICTIONARY: Record<SupportedLanguage, Translations> = {
     nav: {
       home: 'Home',
       checker: 'Account Checker',
+      pubg: 'PUBG Mobile',
       topup: 'Diamond Top-Up',
       payment: 'Flexy Payment',
       gallery: 'Gallery',
@@ -247,6 +250,7 @@ export const DICTIONARY: Record<SupportedLanguage, Translations> = {
     nav: {
       home: 'Accueil',
       checker: 'Vérificateur UID',
+      pubg: 'PUBG Mobile',
       topup: 'Recharge Diamants',
       payment: 'Paiement Flexy',
       gallery: 'Galerie',

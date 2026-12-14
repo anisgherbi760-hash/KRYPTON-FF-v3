@@ -1,0 +1,667 @@
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
+  Award,
+  CheckCircle2,
+  Crosshair,
+  Globe,
+  Loader2,
+  Search,
+  Shield,
+  ShieldAlert,
+  Sparkles,
+  Trophy,
+  Users,
+} from 'lucide-react';
+import { useEffect, useState } from 'react';
+const pubgHeroImg = 'https://images.unsplash.com/photo-1511512578047-dfb367046420?q=80&w=1600&auto=format&fit=crop';
+import { apiUrl, readJsonSafe } from '../lib/api.ts';
+import { useI18n } from '../lib/i18n.ts';
+import {
+  PUBG_SUPPORTED_REGIONS,
+  type PubgAccountProfile,
+  type PubgCheckLog,
+  type PubgRegionCode,
+  type PublicAppConfig,
+} from '../types/krypton.ts';
+import {
+  TurnstileWidget,
+  type CaptchaPayload,
+} from './TurnstileWidget.tsx';
+
+interface PubgAccountCheckerPageProps {
+  publicConfig?: PublicAppConfig | null;
+  onBackToHome: () => void;
+}
+
+const PUBG_REGION_LABELS: Record<PubgRegionCode, string> = {
+  AUTO: 'AUTO — Auto Detect',
+  GLOBAL: 'GLOBAL — Global Server',
+  ME: 'ME — Middle East',
+  EU: 'EU — Europe',
+  NA: 'NA — North America',
+  ASIA: 'ASIA — Asia',
+  KRJP: 'KRJP — Korea / Japan',
+  TW: 'TW — Taiwan',
+  VN: 'VN — Vietnam',
+  SA: 'SA — South America',
+};
+
+export function PubgAccountCheckerPage({
+  publicConfig,
+  onBackToHome,
+}: PubgAccountCheckerPageProps) {
+  const { lang } = useI18n();
+  const isRtl = lang === 'ar';
+  const BackArrow = isRtl ? ArrowRight : ArrowLeft;
+
+  const supportedRegions: PubgRegionCode[] =
+    publicConfig?.pubgSupportedRegions && publicConfig.pubgSupportedRegions.length > 0
+      ? (publicConfig.pubgSupportedRegions as PubgRegionCode[])
+      : PUBG_SUPPORTED_REGIONS.map((r) => r.code);
+
+  const apiConfigured = Boolean(publicConfig?.pubgApiConfigured);
+  const activeProviderLabel = publicConfig?.pubgActiveProviderName || null;
+
+  const [playerId, setPlayerId] = useState('');
+  const [region, setRegion] = useState<PubgRegionCode>(supportedRegions[0] || 'AUTO');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [profile, setProfile] = useState<PubgAccountProfile | null>(null);
+  const [recentLookups, setRecentLookups] = useState<PubgCheckLog[]>([]);
+  const [captcha, setCaptcha] = useState<CaptchaPayload>({});
+  const [captchaRefresh, setCaptchaRefresh] = useState(0);
+  const [avatarError, setAvatarError] = useState(false);
+  const [heroImgError, setHeroImgError] = useState(false);
+
+  useEffect(() => {
+    if (!supportedRegions.includes(region) && supportedRegions[0]) {
+      setRegion(supportedRegions[0]);
+    }
+  }, [supportedRegions, region]);
+
+  const runPubgCheck = async (targetUid: string, targetRegion: PubgRegionCode) => {
+    const cleanUid = targetUid.trim();
+    if (!/^\d{5,15}$/.test(cleanUid)) {
+      setError(
+        lang === 'ar'
+          ? 'أدخل معرف PUBG Mobile Player ID صحيح (5 إلى 15 رقماً).'
+          : lang === 'fr'
+          ? 'Veuillez saisir un Player ID PUBG Mobile valide (5 à 15 chiffres).'
+          : 'Enter a valid PUBG Mobile Player ID (5 to 15 digits).'
+      );
+      return;
+    }
+
+    const captchaRequired = publicConfig?.humanVerificationEnabled !== false;
+    const hasCaptcha = Boolean(captcha.turnstileToken || captcha.challengeProof);
+    if (captchaRequired && !hasCaptcha) {
+      setError(
+        lang === 'ar'
+          ? 'يرجى إكمال التحقق البشري (Cloudflare Turnstile) قبل الفحص.'
+          : lang === 'fr'
+          ? 'Veuillez compléter la vérification humaine (Cloudflare Turnstile) avant de continuer.'
+          : 'Please complete human verification (Cloudflare Turnstile) before checking.'
+      );
+      return;
+    }
+
+    setLoading(true);
+    setError(null);
+    setProfile(null);
+    setAvatarError(false);
+
+    try {
+      const res = await fetch(apiUrl('/api/pubg/check-account'), {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          uid: cleanUid,
+          region: targetRegion,
+          lang,
+          ...captcha,
+        }),
+      });
+
+      const parsed = await readJsonSafe<{
+        profile?: PubgAccountProfile;
+        error?: string;
+      }>(res);
+
+      if (!parsed.ok || !parsed.data?.profile) {
+        if (parsed.data?.error || parsed.error) {
+          setError(parsed.data?.error || parsed.error || null);
+        } else if (res.status === 503) {
+          setError(
+            lang === 'ar'
+              ? 'مزود PUBG API غير مُعدّ أو غير مفعّل حالياً في لوحة الإدارة.'
+              : lang === 'fr'
+              ? 'Aucun fournisseur API PUBG Mobile actif n’est configuré.'
+              : 'No active PUBG Mobile API provider is currently configured.'
+          );
+        } else if (res.status === 404) {
+          setError(
+            lang === 'ar'
+              ? 'لم يتم العثور على حساب PUBG Mobile بهذا المعرّف.'
+              : lang === 'fr'
+              ? 'Aucun compte PUBG Mobile trouvé avec ce Player ID.'
+              : 'PUBG Mobile player not found for this Player ID.'
+          );
+        } else {
+          setError(
+            lang === 'ar'
+              ? 'تعذّر فحص حساب PUBG Mobile من الخادم.'
+              : lang === 'fr'
+              ? 'Échec de la récupération des informations du compte PUBG Mobile.'
+              : 'Failed to retrieve PUBG Mobile account information.'
+          );
+        }
+        return;
+      }
+
+      const found = parsed.data.profile;
+      setProfile(found);
+      setRecentLookups((prev) =>
+        [
+          {
+            id: `${found.uid}-${Date.now()}`,
+            game: 'pubg' as const,
+            uid: found.uid,
+            region: found.region || targetRegion,
+            nickname: found.nickname || 'Unknown',
+            level: found.level ?? 0,
+            providerName: found.providerName ?? null,
+            success: true,
+            checkedAt: found.checkedAt,
+          },
+          ...prev.filter((item) => item.uid !== found.uid),
+        ].slice(0, 4)
+      );
+    } catch {
+      setError(
+        lang === 'ar'
+          ? 'حدث خطأ في الشبكة أثناء الاتصال بخادم PUBG Mobile.'
+          : lang === 'fr'
+          ? 'Erreur réseau lors de la connexion au service PUBG Mobile.'
+          : 'Network error while contacting the PUBG Mobile checker.'
+      );
+    } finally {
+      setLoading(false);
+      setCaptcha({});
+      setCaptchaRefresh((n) => n + 1);
+    }
+  };
+
+  const statEntries = profile?.statistics
+    ? [
+        {
+          label: lang === 'ar' ? 'المباريات' : lang === 'fr' ? 'Matchs' : 'Matches',
+          value: profile.statistics.matches,
+        },
+        {
+          label: lang === 'ar' ? 'الانتصارات (Wins)' : lang === 'fr' ? 'Victoires' : 'Wins',
+          value: profile.statistics.wins,
+        },
+        {
+          label: lang === 'ar' ? 'أفضل 10 (Top 10)' : 'Top 10',
+          value: profile.statistics.top10,
+        },
+        {
+          label: lang === 'ar' ? 'الإقصاءات (Kills)' : lang === 'fr' ? 'Éliminations' : 'Kills',
+          value: profile.statistics.kills,
+        },
+        {
+          label: 'K/D Ratio',
+          value: profile.statistics.kd ?? profile.statistics.kdRatio,
+        },
+        {
+          label: lang === 'ar' ? 'نسبة الفوز' : lang === 'fr' ? 'Taux de victoire' : 'Win Rate',
+          value: profile.statistics.winRate,
+        },
+        {
+          label: lang === 'ar' ? 'نسبة الهيدشوت' : 'Headshot %',
+          value: profile.statistics.headshotRate,
+        },
+        {
+          label: lang === 'ar' ? 'متوسط الضرر' : lang === 'fr' ? 'Dégâts moy.' : 'Avg Damage',
+          value: profile.statistics.damageAvg ?? profile.statistics.avgDamage,
+        },
+      ].filter((item) => item.value !== undefined && item.value !== null && String(item.value).trim() !== '')
+    : [];
+
+  const clanEntries = profile?.clan
+    ? [
+        {
+          label: lang === 'ar' ? 'اسم الكلان' : lang === 'fr' ? 'Nom du Clan' : 'Clan Name',
+          value: profile.clan.name,
+        },
+        {
+          label: lang === 'ar' ? 'وسم الكلان' : 'Clan Tag',
+          value: profile.clan.tag,
+        },
+        {
+          label: lang === 'ar' ? 'معرّف الكلان' : 'Clan ID',
+          value: profile.clan.id,
+        },
+        {
+          label: lang === 'ar' ? 'مستوى الكلان' : 'Clan Level',
+          value: profile.clan.level,
+        },
+        {
+          label: lang === 'ar' ? 'الدور في الكلان' : 'Clan Role',
+          value: profile.clan.role,
+        },
+      ].filter((item) => item.value !== undefined && item.value !== null && String(item.value).trim() !== '')
+    : [];
+
+  return (
+    <section className="relative z-10 pb-16">
+      {/* Dedicated PUBG Hero Backdrop */}
+      <div className="relative overflow-hidden border-b border-white/10 bg-[#090D12]">
+        {!heroImgError && (
+          <img
+            src={pubgHeroImg}
+            alt="PUBG Mobile battlegrounds supply drop vista"
+            referrerPolicy="no-referrer"
+            onError={() => setHeroImgError(true)}
+            className="absolute inset-0 h-full w-full object-cover opacity-30"
+          />
+        )}
+        <div className="absolute inset-0 bg-gradient-to-b from-[#090D12]/65 via-[#090D12]/80 to-[#090D12]" />
+
+        <div className="relative z-10 mx-auto max-w-7xl px-4 sm:px-6 py-8 sm:py-12">
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+            <button
+              type="button"
+              onClick={onBackToHome}
+              className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-[#111820]/90 px-4 py-2 min-h-[44px] text-xs sm:text-sm font-semibold text-[#F8FAFC] hover:border-amber-400/60 transition-colors cursor-pointer"
+            >
+              <BackArrow className="h-4 w-4 shrink-0 text-amber-300" />
+              <span>
+                {lang === 'ar'
+                  ? 'العودة للرئيسية'
+                  : lang === 'fr'
+                  ? 'Retour à l’accueil'
+                  : 'Back to Home'}
+              </span>
+            </button>
+
+            <div className="inline-flex items-center gap-2 rounded-lg border border-amber-400/35 bg-amber-500/10 px-3 py-1.5 text-xs font-mono-tabular text-amber-200">
+              <Crosshair className="h-3.5 w-3.5 text-amber-300 shrink-0" />
+              <span>
+                {activeProviderLabel
+                  ? `API: ${activeProviderLabel}`
+                  : lang === 'ar'
+                  ? 'مسار مستقل: /pubg'
+                  : 'INDEPENDENT ROUTE: /pubg'}
+              </span>
+            </div>
+          </div>
+
+          <div className="max-w-3xl space-y-2.5">
+            <p className="text-xs font-semibold uppercase tracking-widest text-amber-300">
+              KRYPTON · PUBG MOBILE
+            </p>
+            <h1 className="font-display text-2xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight text-[#F8FAFC] text-balance">
+              PUBG MOBILE ACCOUNT CHECKER
+            </h1>
+            <p className="text-sm sm:text-base text-[#CBD5E1] leading-relaxed">
+              {lang === 'ar'
+                ? 'فحص فوري لبيانات حساب PUBG Mobile باستخدام Player ID (UID). تُعرض فقط المعلومات الرسمية المرجعة من مزود API المفعّل دون أي بيانات تخمينية.'
+                : lang === 'fr'
+                ? 'Vérification instantanée de compte PUBG Mobile par Player ID (UID). Seules les données réelles retournées par le fournisseur actif sont affichées.'
+                : 'Live PUBG Mobile player inspection by Player ID (UID). Displays only authentic fields returned by the active PUBG API provider—never fabricated.'}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* Main Checker Workspace */}
+      <div className="mx-auto max-w-7xl px-4 sm:px-6 pt-8">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Left Column: Input Form & Status */}
+          <div className="lg:col-span-7 min-w-0 rounded-2xl krypton-surface p-5 sm:p-7 space-y-5">
+            {!apiConfigured && (
+              <div className="rounded-xl border border-amber-400/40 bg-amber-500/10 p-4 text-xs text-amber-100 flex items-start gap-3">
+                <AlertTriangle className="h-4 w-4 text-amber-300 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <div className="font-bold">
+                    {lang === 'ar'
+                      ? 'لا يوجد مزود PUBG API مفعّل حالياً'
+                      : lang === 'fr'
+                      ? 'Aucun fournisseur PUBG API actif'
+                      : 'No Active PUBG API Provider Configured'}
+                  </div>
+                  <p className="text-amber-100/85 leading-relaxed">
+                    {lang === 'ar'
+                      ? 'لا يعرض النظام أي بيانات وهمية أو تخمينية. يجب على المشرف إضافة واختبار وتفعيل مزود حقيقي في قسم PUBG API PROVIDERS داخل لوحة الإدارة.'
+                      : lang === 'fr'
+                      ? 'Aucune donnée fictive n’est affichée. Un administrateur doit configurer, tester et activer un fournisseur dans PUBG API PROVIDERS.'
+                      : 'Zero mock results are shown. An administrator must configure, test, and activate a real provider in Admin -> PUBG API PROVIDERS.'}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void runPubgCheck(playerId, region);
+              }}
+              className="space-y-4"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                <div className="sm:col-span-7">
+                  <label
+                    htmlFor="pubg-uid-input"
+                    className="block text-xs font-medium text-[#94A3B8] mb-1.5"
+                  >
+                    Player ID (UID)
+                  </label>
+                  <input
+                    id="pubg-uid-input"
+                    type="text"
+                    inputMode="numeric"
+                    value={playerId}
+                    onChange={(e) =>
+                      setPlayerId(e.target.value.replace(/[^\d]/g, '').slice(0, 15))
+                    }
+                    placeholder={
+                      lang === 'ar'
+                        ? 'أدخل معرّف اللاعب (5 إلى 15 رقماً)'
+                        : 'Enter PUBG Player ID (5–15 digits)'
+                    }
+                    className="w-full min-h-[48px] rounded-xl border border-white/15 bg-[#06090D] px-4 py-2.5 text-sm font-mono-tabular text-[#F8FAFC] placeholder:text-[#94A3B8]/50 focus:border-amber-400 focus:outline-none"
+                  />
+                </div>
+
+                <div className="sm:col-span-5">
+                  <label
+                    htmlFor="pubg-region-select"
+                    className="block text-xs font-medium text-[#94A3B8] mb-1.5"
+                  >
+                    {lang === 'ar' ? 'المنطقة / السيرفر' : 'Server Region'}
+                  </label>
+                  <select
+                    id="pubg-region-select"
+                    value={region}
+                    onChange={(e) => setRegion(e.target.value as PubgRegionCode)}
+                    className="w-full min-h-[48px] rounded-xl border border-white/15 bg-[#06090D] px-3 py-2.5 text-sm text-[#F8FAFC] focus:border-amber-400 focus:outline-none"
+                  >
+                    {supportedRegions.map((code) => (
+                      <option key={code} value={code}>
+                        {PUBG_REGION_LABELS[code] || code}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {publicConfig?.humanVerificationEnabled !== false && (
+                <TurnstileWidget
+                  action="uid_check"
+                  siteKey={publicConfig?.turnstileSiteKey}
+                  humanVerificationEnabled={publicConfig?.humanVerificationEnabled}
+                  refreshSignal={captchaRefresh}
+                  onChange={setCaptcha}
+                />
+              )}
+
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full min-h-[48px] rounded-xl bg-amber-400 px-6 py-3 text-sm font-extrabold text-[#06090D] hover:bg-amber-300 disabled:opacity-60 transition-colors flex items-center justify-center gap-2 cursor-pointer"
+              >
+                {loading ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>
+                      {lang === 'ar'
+                        ? 'جاري فحص حساب PUBG...'
+                        : lang === 'fr'
+                        ? 'Vérification en cours...'
+                        : 'CHECKING ACCOUNT...'}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <Search className="h-4 w-4" />
+                    <span>CHECK ACCOUNT</span>
+                  </>
+                )}
+              </button>
+            </form>
+
+            {error && (
+              <div
+                role="alert"
+                className="rounded-xl border border-red-400/40 bg-red-500/10 p-4 text-xs sm:text-sm text-red-200 flex items-start gap-2.5"
+              >
+                <ShieldAlert className="h-4 w-4 text-red-400 shrink-0 mt-0.5" />
+                <span>{error}</span>
+              </div>
+            )}
+
+            {recentLookups.length > 0 && (
+              <div className="pt-3 border-t border-white/10 space-y-2">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8]">
+                  {lang === 'ar'
+                    ? 'عمليات الفحص الأخيرة في هذه الجلسة'
+                    : 'Recent Session Lookups'}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {recentLookups.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setPlayerId(item.uid);
+                        void runPubgCheck(item.uid, region);
+                      }}
+                      className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-[#0B1016] px-3 py-1.5 min-h-[38px] text-xs text-[#E2E8F0] hover:border-amber-400/60 transition-colors cursor-pointer"
+                    >
+                      <span className="font-semibold">{item.nickname}</span>
+                      <span className="font-mono-tabular text-[#94A3B8]">
+                        #{item.uid}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Right Column: Live Account Result Card */}
+          <div className="lg:col-span-5 min-w-0 rounded-2xl krypton-surface p-5 sm:p-7 space-y-5">
+            {!profile && !loading && (
+              <div className="py-10 text-center space-y-3">
+                <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-amber-400/30 bg-amber-500/10 text-amber-300">
+                  <Crosshair className="h-7 w-7" />
+                </div>
+                <h2 className="font-display text-lg font-bold text-[#F8FAFC]">
+                  {lang === 'ar'
+                    ? 'بانتظار Player ID للفحص'
+                    : lang === 'fr'
+                    ? 'En attente d’un Player ID'
+                    : 'Ready to Inspect Player'}
+                </h2>
+                <p className="text-xs text-[#94A3B8] max-w-xs mx-auto leading-relaxed">
+                  {lang === 'ar'
+                    ? 'أدخل معرّف حساب PUBG Mobile واضغط CHECK ACCOUNT لعرض النتائج الحقيقية المتاحة من API.'
+                    : 'Enter a PUBG Mobile Player ID and press CHECK ACCOUNT to view live fields returned by the API.'}
+                </p>
+              </div>
+            )}
+
+            {loading && (
+              <div className="py-14 flex flex-col items-center justify-center gap-3 text-center">
+                <Loader2 className="h-8 w-8 animate-spin text-amber-300" />
+                <p className="text-sm font-semibold text-[#F8FAFC]">
+                  {lang === 'ar'
+                    ? 'جاري جلب بيانات الحساب من مزود PUBG...'
+                    : 'Fetching PUBG Mobile profile from active provider...'}
+                </p>
+              </div>
+            )}
+
+            {profile && !loading && (
+              <div className="space-y-5">
+                {/* Identity Header */}
+                <div className="flex items-center gap-4 pb-4 border-b border-white/10">
+                  {profile.avatarUrl && !avatarError ? (
+                    <img
+                      src={profile.avatarUrl}
+                      alt={profile.nickname || 'Player'}
+                      referrerPolicy="no-referrer"
+                      onError={() => setAvatarError(true)}
+                      className="h-16 w-16 rounded-2xl object-cover border border-amber-400/50 bg-[#06090D] shrink-0"
+                    />
+                  ) : (
+                    <div className="h-16 w-16 rounded-2xl border border-amber-400/40 bg-amber-500/15 text-amber-300 flex items-center justify-center font-display text-xl font-extrabold shrink-0">
+                      {(profile.nickname || 'PU').slice(0, 2).toUpperCase()}
+                    </div>
+                  )}
+
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="font-display text-xl font-extrabold text-[#F8FAFC] truncate">
+                        {profile.nickname || 'Unknown Player'}
+                      </h2>
+                      <CheckCircle2 className="h-4 w-4 text-[#18B982] shrink-0" />
+                    </div>
+                    <div className="text-xs font-mono-tabular text-[#94A3B8]">
+                      Player ID: <span className="text-[#F8FAFC]">{profile.uid}</span>
+                    </div>
+                    {profile.providerName && (
+                      <div className="text-[11px] text-amber-300 font-medium">
+                        {profile.providerName}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Core Profile Fields (Only shown when returned or marked unavailable cleanly) */}
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="rounded-xl border border-white/10 bg-[#090D12] p-3">
+                    <div className="text-[11px] text-[#94A3B8]">
+                      {lang === 'ar' ? 'المستوى (Level)' : 'Level'}
+                    </div>
+                    <div className="mt-1 font-mono-tabular text-base font-bold text-[#F8FAFC]">
+                      {profile.level !== undefined
+                        ? profile.level
+                        : lang === 'ar'
+                        ? 'غير متاح'
+                        : 'Unavailable'}
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-white/10 bg-[#090D12] p-3">
+                    <div className="text-[11px] text-[#94A3B8] flex items-center gap-1">
+                      <Globe className="h-3 w-3 text-cyan-400" />
+                      <span>{lang === 'ar' ? 'المنطقة (Region)' : 'Region'}</span>
+                    </div>
+                    <div className="mt-1 font-mono-tabular text-base font-bold text-[#F8FAFC]">
+                      {profile.region || (lang === 'ar' ? 'غير متاح' : 'Unavailable')}
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-white/10 bg-[#090D12] p-3">
+                    <div className="text-[11px] text-[#94A3B8] flex items-center gap-1">
+                      <Trophy className="h-3 w-3 text-amber-300" />
+                      <span>{lang === 'ar' ? 'الرتبة (Rank)' : 'Rank'}</span>
+                    </div>
+                    <div className="mt-1 text-sm font-bold text-amber-300 truncate">
+                      {profile.rank || (lang === 'ar' ? 'غير متاح' : 'Unavailable')}
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-white/10 bg-[#090D12] p-3">
+                    <div className="text-[11px] text-[#94A3B8] flex items-center gap-1">
+                      <Award className="h-3 w-3 text-[#18B982]" />
+                      <span>
+                        {lang === 'ar' ? 'نقاط التصنيف (Points)' : 'Ranking Points'}
+                      </span>
+                    </div>
+                    <div className="mt-1 font-mono-tabular text-base font-bold text-[#F8FAFC]">
+                      {profile.rankingPoints !== undefined
+                        ? profile.rankingPoints.toLocaleString()
+                        : lang === 'ar'
+                        ? 'غير متاح'
+                        : 'Unavailable'}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Clan Information (rendered strictly when returned by API) */}
+                {clanEntries.length > 0 && (
+                  <div className="rounded-xl border border-white/10 bg-[#090D12] p-4 space-y-2.5">
+                    <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-cyan-300">
+                      <Users className="h-3.5 w-3.5" />
+                      <span>
+                        {lang === 'ar' ? 'معلومات الكلان (Clan)' : 'Clan Information'}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2.5 text-xs">
+                      {clanEntries.map((item) => (
+                        <div key={item.label} className="min-w-0">
+                          <div className="text-[#94A3B8] text-[11px]">{item.label}</div>
+                          <div className="font-semibold text-[#F8FAFC] truncate font-mono-tabular">
+                            {String(item.value)}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Statistics (rendered strictly for fields provided by API) */}
+                {statEntries.length > 0 && (
+                  <div className="rounded-xl border border-white/10 bg-[#090D12] p-4 space-y-2.5">
+                    <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#18B982]">
+                      <Sparkles className="h-3.5 w-3.5" />
+                      <span>
+                        {lang === 'ar' ? 'الإحصائيات (Statistics)' : 'Statistics'}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                      {statEntries.map((stat) => (
+                        <div
+                          key={stat.label}
+                          className="rounded-lg border border-white/5 bg-[#0D1219] p-2.5"
+                        >
+                          <div className="text-[10px] text-[#94A3B8]">{stat.label}</div>
+                          <div className="mt-0.5 font-mono-tabular text-sm font-bold text-[#F8FAFC]">
+                            {typeof stat.value === 'number'
+                              ? stat.value.toLocaleString()
+                              : String(stat.value)}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Integrity Footer */}
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/10 text-[11px] text-[#94A3B8]">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Shield className="h-3.5 w-3.5 text-[#18B982]" />
+                    <span>
+                      {lang === 'ar'
+                        ? 'بيانات حقيقية مباشرة من API'
+                        : 'Live API Data Only'}
+                    </span>
+                  </span>
+                  <span className="font-mono-tabular">
+                    {new Date(profile.checkedAt).toLocaleTimeString()}
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}

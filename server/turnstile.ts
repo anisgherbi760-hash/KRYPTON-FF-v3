@@ -231,20 +231,22 @@ export async function verifyCloudflareTurnstileToken(
     expectedAction?: string;
     lang?: TurnstileLang;
   }
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{ ok: boolean; status?: number; error?: string }> {
   const lang = options?.lang || 'ar';
 
   if (hasTurnstileTestKeyConfigured()) {
     return {
       ok: false,
+      status: 503,
       error: msg('test_key_forbidden', lang),
     };
   }
 
   const secret = getTurnstileSecretKey();
-  if (!secret) {
+  if (!secret || !getTurnstileSiteKey()) {
     return {
       ok: false,
+      status: 503,
       error: msg('missing_secret', lang),
     };
   }
@@ -253,6 +255,7 @@ export async function verifyCloudflareTurnstileToken(
   if (!cleanToken || isCloudflareTestKey(cleanToken)) {
     return {
       ok: false,
+      status: 403,
       error: msg('missing_token', lang),
     };
   }
@@ -267,6 +270,7 @@ export async function verifyCloudflareTurnstileToken(
   if (usedTurnstileTokens.has(cleanToken)) {
     return {
       ok: false,
+      status: 403,
       error: msg('replay_token', lang),
     };
   }
@@ -294,6 +298,7 @@ export async function verifyCloudflareTurnstileToken(
     if (!response.ok) {
       return {
         ok: false,
+        status: 503,
         error: msg('upstream_unreachable', lang),
       };
     }
@@ -312,23 +317,27 @@ export async function verifyCloudflareTurnstileToken(
       if (codes.includes('timeout-or-duplicate')) {
         return {
           ok: false,
+          status: 403,
           error: msg('expired_or_duplicate', lang),
         };
       }
       if (codes.includes('invalid-input-secret')) {
         return {
           ok: false,
+          status: 503,
           error: msg('invalid_secret', lang),
         };
       }
       if (codes.includes('invalid-input-response')) {
         return {
           ok: false,
+          status: 403,
           error: msg('invalid_token', lang),
         };
       }
       return {
         ok: false,
+        status: 403,
         error: msg('verification_failed', lang),
       };
     }
@@ -337,6 +346,7 @@ export async function verifyCloudflareTurnstileToken(
       if (!data.action || data.action !== options.expectedAction) {
         return {
           ok: false,
+          status: 403,
           error: msg('action_mismatch', lang),
         };
       }
@@ -347,6 +357,7 @@ export async function verifyCloudflareTurnstileToken(
       if (verifiedHost === 'example.com' || verifiedHost === 'dummy-key') {
         return {
           ok: false,
+          status: 503,
           error: msg('test_key_forbidden', lang),
         };
       }
@@ -359,6 +370,7 @@ export async function verifyCloudflareTurnstileToken(
       ) {
         return {
           ok: false,
+          status: 403,
           error: msg('hostname_mismatch', lang),
         };
       }
@@ -369,6 +381,7 @@ export async function verifyCloudflareTurnstileToken(
   } catch {
     return {
       ok: false,
+      status: 503,
       error: msg('network_error', lang),
     };
   }
@@ -381,12 +394,30 @@ export async function verifyHumanCaptcha(params: {
   remoteIp?: string;
   expectedAction?: string;
   lang?: string;
-}): Promise<{ ok: boolean; error?: string }> {
+}): Promise<{ ok: boolean; status?: number; error?: string }> {
   const lang = resolveTurnstileLang(params.req, params.lang);
+
+  // Fail closed when verification is active but server/client Turnstile keys are missing or test keys
+  if (hasTurnstileTestKeyConfigured()) {
+    return {
+      ok: false,
+      status: 503,
+      error: msg('test_key_forbidden', lang),
+    };
+  }
+  if (!getTurnstileSecretKey() || !getTurnstileSiteKey()) {
+    return {
+      ok: false,
+      status: 503,
+      error: msg('missing_secret', lang),
+    };
+  }
+
   const token = (params.turnstileToken || params.challengeProof || '').trim();
   if (!token) {
     return {
       ok: false,
+      status: 403,
       error: msg('missing_token', lang),
     };
   }

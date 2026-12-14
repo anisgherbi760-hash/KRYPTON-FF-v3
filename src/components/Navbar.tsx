@@ -19,8 +19,7 @@ import { UserAvatar } from './UserAvatar.tsx';
 export type ActiveAppView =
   | 'home'
   | 'checker'
-  | 'topup'
-  | 'payment'
+  | 'pubg'
   | 'gallery'
   | 'complaints'
   | 'account';
@@ -74,8 +73,7 @@ export function Navbar({
   const navItems: { id: ActiveAppView; label: string }[] = [
     { id: 'home', label: t.nav.home },
     { id: 'checker', label: t.nav.checker },
-    { id: 'topup', label: t.nav.topup },
-    { id: 'payment', label: t.nav.payment },
+    { id: 'pubg', label: t.nav.pubg },
     { id: 'gallery', label: t.nav.gallery },
     { id: 'complaints', label: t.nav.complaints },
   ];

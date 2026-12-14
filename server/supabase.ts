@@ -9,6 +9,7 @@ import type {
   Complaint,
   DiamondPackage,
   KryptonChallengeType,
+  PubgCheckLog,
   ServerRegion,
   SupabaseDiagnosticStatus,
   TopUpOrder,
@@ -17,17 +18,21 @@ import type {
 import {
   ALL_ADMIN_PERMISSIONS,
   createDefaultProvidersRegistry,
+  createDefaultPubgProvidersRegistry,
   createSeedAllowlistFromEnv,
   DEFAULT_AI_SETTINGS,
   DEFAULT_PACKAGES,
   getEnvProviderConfig,
   normalizeStoredProviderConfig,
   normalizeStoredProvidersRegistry,
+  normalizeStoredPubgProvidersRegistry,
   sanitizeProviderForPersistence,
+  sanitizePubgProviderForPersistence,
   type StoredAdminAllowlistRecord,
   type StoredApiProviderConfig,
   type StoredApiProvidersRegistry,
   type StoredHumanChallengeRecord,
+  type StoredPubgProvidersRegistry,
   type StoredUserRecord,
 } from './store.ts';
 
@@ -1183,6 +1188,41 @@ export async function updateOrderStatusInSupabase(
   return { ok: true };
 }
 
+export async function getPubgProvidersRegistryFromSupabase(): Promise<StoredPubgProvidersRegistry> {
+  const client = getSupabaseAdmin();
+  if (!client) return createDefaultPubgProvidersRegistry();
+
+  const { data, error } = await client
+    .from('app_settings')
+    .select('value')
+    .eq('key', 'pubg_api_providers_registry')
+    .maybeSingle();
+
+  if (error || !data?.value || typeof data.value !== 'object') {
+    return createDefaultPubgProvidersRegistry();
+  }
+
+  return normalizeStoredPubgProvidersRegistry(
+    data.value as Partial<StoredPubgProvidersRegistry>
+  );
+}
+
+export async function savePubgProvidersRegistryToSupabase(
+  registry: StoredPubgProvidersRegistry
+): Promise<{ ok: boolean; error?: string }> {
+  const norm = normalizeStoredPubgProvidersRegistry(registry);
+  const sanitizedRegistry: StoredPubgProvidersRegistry = {
+    activeProviderId: norm.activeProviderId,
+    providers: norm.providers.map(sanitizePubgProviderForPersistence),
+    changeLogs: norm.changeLogs.slice(0, 200),
+  };
+
+  return persistAppSettingToSupabase(
+    'pubg_api_providers_registry',
+    sanitizedRegistry
+  );
+}
+
 // ==================================================
 // CHECK LOGS, COMPLAINTS, NOTIFICATIONS, AI & SETTINGS
 // ==================================================
@@ -1243,6 +1283,70 @@ export async function listRecentCheckLogsFromSupabase(
     region: String(row.region) as ServerRegion,
     nickname: String(row.nickname),
     level: Number(row.level),
+    success: row.success === undefined ? true : Boolean(row.success),
+    errorMessage: row.error_message ? String(row.error_message) : undefined,
+    checkedAt: String(row.checked_at),
+  }));
+}
+
+export async function persistPubgCheckLogToSupabase(
+  log: PubgCheckLog
+): Promise<void> {
+  const client = getSupabaseAdmin();
+  if (!client) return;
+  const payload: Record<string, unknown> = {
+    id: log.id,
+    game: 'pubg',
+    provider_id: log.providerId ?? null,
+    provider_name: log.providerName ?? null,
+    uid: log.uid,
+    region: log.region,
+    nickname: log.nickname,
+    level: log.level,
+    rank: log.rank ?? null,
+    success: log.success !== false,
+    error_message: log.errorMessage ?? null,
+    checked_at: log.checkedAt,
+  };
+  if (log.userId) {
+    payload.user_id = log.userId;
+  }
+  const { error } = await client.from('pubg_check_logs').insert(payload);
+  if (error) {
+    if (!isSupabaseMissingTableError(error)) {
+      console.error('[Supabase] persistPubgCheckLogToSupabase failed:', error.message);
+    }
+  }
+}
+
+export async function listRecentPubgCheckLogsFromSupabase(
+  limit = 100
+): Promise<PubgCheckLog[]> {
+  const client = getSupabaseAdmin();
+  if (!client) return [];
+  const { data, error } = await client
+    .from('pubg_check_logs')
+    .select('*')
+    .order('checked_at', { ascending: false })
+    .limit(limit);
+  if (error) {
+    if (!isSupabaseMissingTableError(error)) {
+      console.error('[Supabase] listRecentPubgCheckLogsFromSupabase failed:', error.message);
+    }
+    return [];
+  }
+  if (!data) return [];
+  return data.map((row) => ({
+    id: String(row.id),
+    game: 'pubg',
+    providerId: row.provider_id ? String(row.provider_id) : null,
+    providerName: row.provider_name ? String(row.provider_name) : null,
+    userId: row.user_id ? String(row.user_id) : null,
+    uid: String(row.uid),
+    region: String(row.region || 'AUTO'),
+    nickname: String(row.nickname || 'Unknown'),
+    level: Number(row.level || 0),
+    rank: row.rank ? String(row.rank) : undefined,
     success: row.success === undefined ? true : Boolean(row.success),
     errorMessage: row.error_message ? String(row.error_message) : undefined,
     checkedAt: String(row.checked_at),

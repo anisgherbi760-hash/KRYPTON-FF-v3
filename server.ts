@@ -85,6 +85,19 @@ import {
   updateApiProviderById,
 } from './server/freefire.ts';
 import {
+  activatePubgProviderById,
+  adminTestPubgAccountLookup,
+  createPubgProvider,
+  deletePubgProviderById,
+  getPubgProvidersOverview,
+  isPubgApiConfiguredAsync,
+  lookupPubgAccount,
+  resolveActivePubgProviderConfig,
+  setPubgProviderStatusById,
+  testPubgProviderById,
+  updatePubgProviderById,
+} from './server/pubg.ts';
+import {
   hashToken,
   secureTokenCompare,
   sendEmailWithResend,
@@ -106,6 +119,7 @@ import {
 import {
   ALL_ADMIN_PERMISSIONS,
   ALL_PROVIDER_REGIONS,
+  ALL_PUBG_REGIONS,
   DEFAULT_PACKAGES,
   DEFAULT_ROLE_PERMISSIONS,
   getDb,
@@ -116,6 +130,7 @@ import {
   NFTOKEN_CONFIRMED_CHECKER_REGIONS,
   saveDb,
   toPublicProviderConfig,
+  toPublicPubgProviderConfig,
   type StoredAdminAllowlistRecord,
   type StoredUserRecord,
 } from './server/store.ts';
@@ -153,6 +168,7 @@ import {
   persistAiConversationToSupabase,
   persistAppSettingToSupabase,
   persistCheckLogToSupabase,
+  persistPubgCheckLogToSupabase,
   persistComplaintToSupabase,
   persistNotificationToSupabase,
   seedMissingPackagesInSupabase,
@@ -181,6 +197,8 @@ import type {
   CheckerRegion,
   Complaint,
   DiamondPackage,
+  PubgCheckLog,
+  PubgRegionCode,
   TopUpOrder,
   UserNotification,
 } from './src/types/krypton.ts';
@@ -203,6 +221,7 @@ const registerLimiter = createRateLimiter({
 const orderLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 15, keyPrefix: 'order', keyByUser: true });
 const aiLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 25, keyPrefix: 'ai', keyByUser: true });
 const checkerLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 30, keyPrefix: 'checker', keyByUser: true });
+const pubgCheckerLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 30, keyPrefix: 'pubg_checker', keyByUser: true });
 const trackLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 30, keyPrefix: 'track' });
 const apiGeneralLimiter = createRateLimiter({
   windowMs: 60_000,
@@ -283,6 +302,74 @@ const ApiProviderMutationSchema = z.object({
     .string()
     .trim()
     .regex(/^\d{6,12}$/)
+    .optional(),
+});
+
+const PubgRegionEnum = z.enum(['AUTO', 'GLOBAL', 'ME', 'EU', 'NA', 'ASIA', 'KRJP', 'TW', 'VN']);
+
+const PubgAccountCheckSchema = z.object({
+  uid: z.string().trim().regex(/^\d{5,15}$/),
+  region: z.preprocess(
+    (v) => (typeof v === 'string' ? v.trim().toUpperCase() : v),
+    PubgRegionEnum.default('AUTO')
+  ),
+  turnstileToken: z.string().optional(),
+  challengeProof: z.string().optional(),
+  lang: z.enum(['ar', 'en', 'fr']).optional(),
+});
+
+const PubgProviderMutationSchema = z.object({
+  name: z.string().trim().min(2).max(80).optional(),
+  baseUrl: z.string().trim().min(8).max(400).optional(),
+  endpoint: z.string().trim().max(200).optional(),
+  apiKey: z.string().max(500).optional(),
+  clearApiKey: z.boolean().optional(),
+  httpMethod: z.enum(['GET', 'POST']).optional(),
+  authType: z.enum(['none', 'bearer', 'header', 'query']).optional(),
+  authParamName: z.string().trim().max(64).optional(),
+  headers: z.record(z.string(), z.string()).optional(),
+  requestParams: z
+    .object({
+      uidParam: z.string().trim().max(48).optional(),
+      regionParam: z.string().trim().max(48).optional(),
+      extraParams: z.record(z.string(), z.string()).optional(),
+    })
+    .optional(),
+  responseMapping: z
+    .object({
+      rootDataPath: z.string().trim().max(120).optional(),
+      nicknamePath: z.string().trim().max(120).optional(),
+      playerIdPath: z.string().trim().max(120).optional(),
+      levelPath: z.string().trim().max(120).optional(),
+      rankPath: z.string().trim().max(120).optional(),
+      rankingPointsPath: z.string().trim().max(120).optional(),
+      regionPath: z.string().trim().max(120).optional(),
+      avatarUrlPath: z.string().trim().max(120).optional(),
+      clanNamePath: z.string().trim().max(120).optional(),
+      clanIdPath: z.string().trim().max(120).optional(),
+      clanTagPath: z.string().trim().max(120).optional(),
+      clanLevelPath: z.string().trim().max(120).optional(),
+      clanRolePath: z.string().trim().max(120).optional(),
+      matchesPath: z.string().trim().max(120).optional(),
+      winsPath: z.string().trim().max(120).optional(),
+      top10Path: z.string().trim().max(120).optional(),
+      killsPath: z.string().trim().max(120).optional(),
+      kdRatioPath: z.string().trim().max(120).optional(),
+      winRatePath: z.string().trim().max(120).optional(),
+      headshotRatePath: z.string().trim().max(120).optional(),
+      avgDamagePath: z.string().trim().max(120).optional(),
+    })
+    .optional(),
+  supportedRegions: z.array(PubgRegionEnum).min(1).max(9).optional(),
+  timeoutMs: z.number().min(1500).max(30_000).optional(),
+  cacheTtlSeconds: z.number().min(0).max(3600).optional(),
+  rateLimitPerMinute: z.number().min(1).max(300).optional(),
+  status: z.enum(['active', 'disabled']).optional(),
+  enabled: z.boolean().optional(),
+  testUid: z
+    .string()
+    .trim()
+    .regex(/^\d{5,15}$/)
     .optional(),
 });
 
@@ -829,12 +916,15 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   app.use('/api', apiGeneralLimiter);
 
   app.get('/api/config/public', async (_req, res) => {
-    const [ffConfigured, activeProvider, verif, sys] = await Promise.all([
-      isFreeFireApiConfiguredAsync(),
-      resolveActiveProviderConfig(),
-      getVerificationSettings(),
-      getSystemSettings(),
-    ]);
+    const [ffConfigured, activeProvider, pubgConfigured, activePubgProvider, verif, sys] =
+      await Promise.all([
+        isFreeFireApiConfiguredAsync(),
+        resolveActiveProviderConfig(),
+        isPubgApiConfiguredAsync(),
+        resolveActivePubgProviderConfig(),
+        getVerificationSettings(),
+        getSystemSettings(),
+      ]);
     res.json({
       paymentMethod: 'flexy_ooredoo',
       flexyOoredooNumber: getFlexyOoredooNumber(),
@@ -851,6 +941,13 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         activeProvider.supportedRegions.length > 0
           ? activeProvider.supportedRegions
           : NFTOKEN_CONFIRMED_CHECKER_REGIONS,
+      pubgApiConfigured: pubgConfigured,
+      pubgActiveProviderName: activePubgProvider?.name ?? null,
+      pubgSupportedRegions:
+        Array.isArray(activePubgProvider?.supportedRegions) &&
+        activePubgProvider.supportedRegions.length > 0
+          ? activePubgProvider.supportedRegions
+          : ALL_PUBG_REGIONS,
       googleOAuthConfigured: isGoogleOAuthConfigured(),
       tiktokOAuthConfigured: isTikTokOAuthConfigured(),
       aiAssistantConfigured: isAiAssistantConfigured(),
@@ -1008,6 +1105,89 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     res.setHeader('Content-Type', img.contentType);
     res.setHeader('Cache-Control', img.cacheControl || 'public, max-age=1800');
     res.send(img.buffer);
+  });
+
+  // --------------------------------------------------
+  // PUBG MOBILE ACCOUNT CHECKER (STRICTLY ISOLATED FROM FREE FIRE)
+  // --------------------------------------------------
+
+  app.post('/api/pubg/check-account', pubgCheckerLimiter, optionalAuth, async (req, res) => {
+    const sys = await getSystemSettings();
+    if (sys.maintenanceMode && !req.adminAccess) {
+      res.status(503).json({
+        error: sys.maintenanceMessage || 'المنصة في وضع الصيانة المجدولة حالياً.',
+        maintenanceMode: true,
+      });
+      return;
+    }
+    if (!sys.checkerEnabled) {
+      res.status(503).json({
+        error: 'خدمة فحص حسابات اللاعبين متوقفة مؤقتاً من قبل الإدارة.',
+      });
+      return;
+    }
+
+    const parsed = PubgAccountCheckSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: 'أدخل معرف PUBG Mobile Player ID صحيح (5 إلى 15 رقماً).',
+      });
+      return;
+    }
+
+    const verif = await getVerificationSettings();
+    if (verif.enabled && verif.requireOnUidCheck) {
+      const captchaCheck = await verifyHumanCaptcha({
+        req,
+        turnstileToken: parsed.data.turnstileToken,
+        challengeProof: parsed.data.challengeProof,
+        remoteIp: getClientIp(req),
+        expectedAction: 'uid_check',
+        lang: parsed.data.lang,
+      });
+      if (!captchaCheck.ok) {
+        res.status(403).json({ error: captchaCheck.error });
+        return;
+      }
+    }
+
+    const { uid, region } = parsed.data;
+    const result = await lookupPubgAccount(uid, region as PubgRegionCode);
+
+    const logEntry: PubgCheckLog = {
+      id: crypto.randomUUID(),
+      game: 'pubg',
+      userId: req.userRecord?.id ?? null,
+      uid,
+      region: (result.ok && result.profile.region ? result.profile.region : region) as string,
+      nickname: result.ok ? result.profile.nickname || 'Unknown' : 'Lookup Failed',
+      level: result.ok ? result.profile.level ?? 0 : 0,
+      providerId: result.providerId ?? null,
+      providerName: result.ok ? result.profile.providerName ?? null : result.providerName ?? null,
+      success: result.ok,
+      errorMessage: result.ok ? undefined : result.error,
+      checkedAt: new Date().toISOString(),
+    };
+
+    if (isSupabaseConfigured()) {
+      await persistPubgCheckLogToSupabase(logEntry).catch(() => {});
+    } else {
+      const db = getDb();
+      db.pubgCheckLogs.unshift(logEntry);
+      if (db.pubgCheckLogs.length > 500) db.pubgCheckLogs.length = 500;
+      saveDb();
+    }
+
+    if (!result.ok) {
+      res.status(result.status).json({
+        error: result.error,
+        httpStatus: result.httpStatus ?? result.status,
+        contentType: result.contentType,
+      });
+      return;
+    }
+
+    res.json({ profile: result.profile });
   });
 
   // --------------------------------------------------
@@ -4333,6 +4513,291 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         actorRole: 'super_admin',
         action: 'PROVIDER_TEST_ACCOUNT',
         targetType: 'api_provider',
+        targetId: id,
+        details: {
+          uid: parsed.data.uid,
+          region: parsed.data.region,
+          ok: result.ok,
+          httpStatus: result.httpStatus ?? (result.ok ? 200 : result.status),
+        },
+        ipAddress: getClientIp(req),
+      });
+
+      if (!result.ok) {
+        res.status(result.status).json({
+          ok: false,
+          error: result.error,
+          httpStatus: result.httpStatus ?? result.status,
+          contentType: result.contentType ?? 'unknown',
+          diagnosticDetail: result.diagnosticDetail ?? result.error,
+          latencyMs: result.latencyMs ?? 0,
+        });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        profile: result.profile,
+        httpStatus: result.httpStatus ?? 200,
+        contentType: result.contentType ?? 'application/json',
+        latencyMs: result.latencyMs ?? 0,
+      });
+    }
+  );
+
+  // Admin: PUBG API Providers Management (Super Admin Only, Strictly Isolated from Free Fire)
+  app.get('/api/admin/pubg-providers', requireSuperAdmin, async (_req, res) => {
+    const overview = await getPubgProvidersOverview();
+    res.json({ manager: overview });
+  });
+
+  app.post('/api/admin/pubg-providers', requireSuperAdmin, async (req, res) => {
+    const parsed = PubgProviderMutationSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: 'بيانات مزود PUBG API غير صالحة. تحقق من الاسم والرابط والإعدادات.',
+        details: parsed.error.issues.slice(0, 4).map((i) => `${i.path.join('.')}: ${i.message}`),
+      });
+      return;
+    }
+    const actor = req.userRecord?.email ?? 'super_admin';
+    const created = await createPubgProvider(parsed.data, actor);
+    if (!created.ok) {
+      res.status(400).json({ error: created.error });
+      return;
+    }
+
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: actor,
+      actorRole: 'super_admin',
+      action: 'PUBG_API_PROVIDER_CREATED',
+      targetType: 'pubg_api_provider',
+      targetId: created.provider.id,
+      details: {
+        name: created.provider.name,
+        baseUrl: created.provider.baseUrl,
+        endpoint: created.provider.endpoint,
+        authType: created.provider.authType,
+        hasApiKey: created.provider.hasApiKey,
+      },
+      ipAddress: getClientIp(req),
+    });
+
+    res.status(201).json({
+      provider: created.provider,
+      manager: created.overview,
+    });
+  });
+
+  app.put('/api/admin/pubg-providers/:id', requireSuperAdmin, async (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const parsed = PubgProviderMutationSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: 'بيانات تحديث مزود PUBG API غير صالحة.',
+        details: parsed.error.issues.slice(0, 4).map((i) => `${i.path.join('.')}: ${i.message}`),
+      });
+      return;
+    }
+    const actor = req.userRecord?.email ?? 'super_admin';
+    const updated = await updatePubgProviderById(id, parsed.data, actor);
+    if (!updated.ok) {
+      res.status(400).json({ error: updated.error });
+      return;
+    }
+
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: actor,
+      actorRole: 'super_admin',
+      action: 'PUBG_API_PROVIDER_UPDATED',
+      targetType: 'pubg_api_provider',
+      targetId: updated.provider.id,
+      details: {
+        name: updated.provider.name,
+        baseUrl: updated.provider.baseUrl,
+        endpoint: updated.provider.endpoint,
+        authType: updated.provider.authType,
+        hasApiKey: updated.provider.hasApiKey,
+        status: updated.provider.status,
+      },
+      ipAddress: getClientIp(req),
+    });
+
+    res.json({
+      provider: updated.provider,
+      manager: updated.overview,
+    });
+  });
+
+  app.delete('/api/admin/pubg-providers/:id', requireSuperAdmin, async (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const actor = req.userRecord?.email ?? 'super_admin';
+    const deleted = await deletePubgProviderById(id, actor);
+    if (!deleted.ok) {
+      res.status(400).json({ error: deleted.error });
+      return;
+    }
+
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: actor,
+      actorRole: 'super_admin',
+      action: 'PUBG_API_PROVIDER_DELETED',
+      targetType: 'pubg_api_provider',
+      targetId: id,
+      ipAddress: getClientIp(req),
+    });
+
+    res.json({ ok: true, manager: deleted.overview });
+  });
+
+  app.post('/api/admin/pubg-providers/:id/status', requireSuperAdmin, async (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const status = req.body?.status === 'disabled' ? 'disabled' : req.body?.status === 'active' ? 'active' : null;
+    if (!status) {
+      res.status(400).json({ error: 'Invalid status. Expected "active" or "disabled".' });
+      return;
+    }
+    const actor = req.userRecord?.email ?? 'super_admin';
+    const updated = await setPubgProviderStatusById(id, status, actor);
+    if (!updated.ok) {
+      res.status(400).json({ error: updated.error });
+      return;
+    }
+
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: actor,
+      actorRole: 'super_admin',
+      action: status === 'disabled' ? 'PUBG_API_PROVIDER_DISABLED' : 'PUBG_API_PROVIDER_ENABLED',
+      targetType: 'pubg_api_provider',
+      targetId: id,
+      ipAddress: getClientIp(req),
+    });
+
+    res.json({
+      ok: true,
+      provider: updated.provider,
+      manager: updated.overview,
+    });
+  });
+
+  app.post('/api/admin/pubg-providers/:id/activate', requireSuperAdmin, async (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const actor = req.userRecord?.email ?? 'super_admin';
+    const activated = await activatePubgProviderById(id, actor);
+    if (!activated.ok) {
+      res.status(400).json({ error: activated.error });
+      return;
+    }
+
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: actor,
+      actorRole: 'super_admin',
+      action: 'PUBG_API_PROVIDER_ACTIVATED',
+      targetType: 'pubg_api_provider',
+      targetId: activated.activeProvider.id,
+      details: {
+        name: activated.activeProvider.name,
+        baseUrl: activated.activeProvider.baseUrl,
+      },
+      ipAddress: getClientIp(req),
+    });
+
+    res.json({
+      ok: true,
+      activeProvider: activated.activeProvider,
+      manager: activated.overview,
+    });
+  });
+
+  app.post('/api/admin/pubg-providers/:id/test', requireSuperAdmin, async (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const actor = req.userRecord?.email ?? 'super_admin';
+    const hasDraft = req.body && typeof req.body.draft === 'object' && req.body.draft !== null;
+    let draftInput: z.infer<typeof PubgProviderMutationSchema> | undefined;
+
+    if (hasDraft) {
+      const draftParsed = PubgProviderMutationSchema.safeParse(req.body.draft);
+      if (!draftParsed.success) {
+        res.status(400).json({ error: 'بيانات المسودة للاختبار غير صالحة.' });
+        return;
+      }
+      draftInput = draftParsed.data;
+    }
+
+    const testUid =
+      typeof req.body?.testUid === 'string' && /^\d{5,15}$/.test(req.body.testUid.trim())
+        ? req.body.testUid.trim()
+        : undefined;
+    const regionParse = PubgRegionEnum.safeParse(
+      typeof req.body?.region === 'string' ? req.body.region.trim().toUpperCase() : undefined
+    );
+
+    const tested = await testPubgProviderById(id, {
+      draft: draftInput,
+      testUid,
+      region: regionParse.success ? regionParse.data : undefined,
+      actorEmail: actor,
+    });
+
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: actor,
+      actorRole: 'super_admin',
+      action: 'PUBG_API_PROVIDER_TESTED',
+      targetType: 'pubg_api_provider',
+      targetId: id,
+      details: {
+        ok: tested.test.ok,
+        httpStatus: tested.test.httpStatus,
+        latencyMs: tested.test.latencyMs,
+        statusLabel: tested.test.statusLabel,
+      },
+      ipAddress: getClientIp(req),
+    });
+
+    res.json({
+      provider: tested.provider ? toPublicPubgProviderConfig(tested.provider) : null,
+      test: tested.test,
+      manager: tested.overview,
+    });
+  });
+
+  app.post(
+    '/api/admin/pubg-providers/:id/test-account',
+    requireSuperAdmin,
+    pubgCheckerLimiter,
+    async (req, res) => {
+      const id = String(req.params.id || '').trim();
+      const schema = z.object({
+        uid: z.string().trim().regex(/^\d{5,15}$/),
+        region: z.preprocess(
+          (v) => (typeof v === 'string' ? v.trim().toUpperCase() : v),
+          PubgRegionEnum.default('AUTO')
+        ),
+      });
+      const parsed = schema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'أدخل معرف PUBG Mobile Player ID صحيح (5 إلى 15 رقماً).' });
+        return;
+      }
+
+      const result = await adminTestPubgAccountLookup({
+        providerId: id,
+        uid: parsed.data.uid,
+        region: parsed.data.region,
+      });
+
+      await recordAuditLog({
+        actorUserId: req.userRecord?.id ?? null,
+        actorEmail: req.userRecord?.email ?? 'super_admin',
+        actorRole: 'super_admin',
+        action: 'PUBG_PROVIDER_TEST_ACCOUNT',
+        targetType: 'pubg_api_provider',
         targetId: id,
         details: {
           uid: parsed.data.uid,

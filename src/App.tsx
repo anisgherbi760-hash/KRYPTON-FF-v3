@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   CreditCard,
+  Crosshair,
   Gem,
   Image,
   Loader2,
@@ -18,14 +19,14 @@ import {
   type PublicAuthTab,
 } from './components/AuthModal.tsx';
 import { ComplaintsSection } from './components/ComplaintsSection.tsx';
-import { DiamondTopUpSection } from './components/DiamondTopUpSection.tsx';
 import { DnaBackground3D } from './components/DnaBackground3D.tsx';
 import { FeaturesAndFaqSection } from './components/FeaturesAndFaqSection.tsx';
 import { FreeFireGallerySection } from './components/FreeFireGallerySection.tsx';
+import { GameSelectionSection } from './components/GameSelectionSection.tsx';
 import { HeroSection } from './components/HeroSection.tsx';
 import { KryptonAiChat } from './components/KryptonAiChat.tsx';
 import { Navbar, type ActiveAppView } from './components/Navbar.tsx';
-import { PaymentSection } from './components/PaymentSection.tsx';
+import { PubgAccountCheckerPage } from './components/PubgAccountCheckerPage.tsx';
 import { PwaInstallBanner } from './components/PwaInstallBanner.tsx';
 import { WelcomeGate } from './components/WelcomeGate.tsx';
 import {
@@ -160,20 +161,20 @@ const SERVICE_CARDS: {
     accent: 'text-[#18B982]',
   },
   {
-    view: 'topup',
-    code: '02 · DZD PACKS',
-    title: 'شحن جواهر Free Fire',
-    desc: 'باقات مخصصة حصراً لـ Free Fire بالدينار الجزائري، تبدأ من 100 جوهرة = 270 DZD.',
-    icon: Gem,
-    accent: 'text-[#22D3EE]',
+    view: 'pubg',
+    code: '02 · PUBG MOBILE',
+    title: 'فحص حسابات PUBG Mobile',
+    desc: 'فحص مباشر وموثوق لمعرف اللاعب UID لببجي موبايل عبر مزود API خارجي حقيقي.',
+    icon: Crosshair,
+    accent: 'text-amber-400',
   },
   {
-    view: 'payment',
-    code: '03 · FLEXY OOREDOO',
-    title: 'الدفع عبر Flexy Ooredoo',
-    desc: 'تعليمات التحويل، رفع الإثبات، وتتبع حالة الطلب حتى التأكيد اليدوي من المدير.',
-    icon: CreditCard,
-    accent: 'text-[#9333EA]',
+    view: 'gallery',
+    code: '03 · GALLERY',
+    title: 'معرض صور الألعاب',
+    desc: 'استعراض أحدث الخلفيات والملفات الأصلية الخاصة بألعاب الكونسول والموبايل.',
+    icon: Image,
+    accent: 'text-[#22D3EE]',
   },
   {
     view: 'gallery',
@@ -198,6 +199,11 @@ function checkIsAdminPath(): boolean {
   return window.location.pathname.toLowerCase().startsWith('/admin');
 }
 
+function checkIsPubgPath(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.location.pathname.toLowerCase().startsWith('/pubg');
+}
+
 function KryptonApp() {
   const { lang, setLang, theme, setTheme } = useI18n();
 
@@ -205,14 +211,16 @@ function KryptonApp() {
     checkIsAdminPath()
   );
   const [enteredPlatform, setEnteredPlatform] = useState<boolean>(() => {
-    if (checkIsAdminPath()) return true;
+    if (checkIsAdminPath() || checkIsPubgPath()) return true;
     try {
       return window.sessionStorage.getItem('krypton_entered') === '1';
     } catch {
       return false;
     }
   });
-  const [activeView, setActiveView] = useState<ActiveAppView>('home');
+  const [activeView, setActiveView] = useState<ActiveAppView>(() =>
+    checkIsPubgPath() ? 'pubg' : 'home'
+  );
 
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [authChecked, setAuthChecked] = useState<boolean>(false);
@@ -247,7 +255,15 @@ function KryptonApp() {
 
   useEffect(() => {
     const onPopState = () => {
-      setIsAdminRoute(checkIsAdminPath());
+      const adminPath = checkIsAdminPath();
+      const pubgPath = checkIsPubgPath();
+      setIsAdminRoute(adminPath);
+      if (pubgPath) {
+        setEnteredPlatform(true);
+        setActiveView('pubg');
+      } else if (!adminPath) {
+        setActiveView((prev) => (prev === 'pubg' ? 'home' : prev));
+      }
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -490,6 +506,16 @@ function KryptonApp() {
 
   const navigateView = (view: ActiveAppView) => {
     setActiveView(view);
+    try {
+      const isCurrentlyPubg = checkIsPubgPath();
+      if (view === 'pubg' && !isCurrentlyPubg) {
+        window.history.pushState(null, '', '/pubg');
+      } else if (view !== 'pubg' && isCurrentlyPubg) {
+        window.history.pushState(null, '', '/');
+      }
+    } catch {
+      // ignore history error
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -503,8 +529,8 @@ function KryptonApp() {
     region: ServerRegion,
     nickname: string
   ) => {
-    setPaymentPrefill({ uid, region, nickname });
-    navigateView('topup');
+    setCheckerUidOverride(uid);
+    navigateView('checker');
   };
 
   const handleQuickCheckUid = (uid: string) => {
@@ -597,7 +623,13 @@ function KryptonApp() {
               <HeroSection
                 content={publicContent?.websiteContent}
                 onGoToChecker={() => navigateView('checker')}
-                onGoToTopUp={() => navigateView('topup')}
+                onGoToTopUp={() => navigateView('pubg')}
+              />
+
+              <GameSelectionSection
+                publicConfig={publicConfig}
+                onSelectFreeFire={() => navigateView('checker')}
+                onSelectPubg={() => navigateView('pubg')}
               />
 
               <section className="relative z-10 py-6">
@@ -633,19 +665,6 @@ function KryptonApp() {
                 </div>
               </section>
 
-              <DiamondTopUpSection
-                packages={packages}
-                loading={packagesLoading}
-                error={packagesError}
-                onRetry={loadCatalogAndConfig}
-                selectedPkgId={selectedPkgId}
-                onSelectPackage={(pkg) => setSelectedPkgId(pkg.id)}
-                onProceedToPayment={(pkg) => {
-                  setSelectedPkgId(pkg.id);
-                  navigateView('payment');
-                }}
-              />
-
               <FeaturesAndFaqSection
                 showMainFeatures
                 faqs={publicContent?.faqs}
@@ -670,49 +689,11 @@ function KryptonApp() {
             </>
           )}
 
-          {activeView === 'topup' && (
-            <>
-              <DiamondTopUpSection
-                packages={packages}
-                loading={packagesLoading}
-                error={packagesError}
-                onRetry={loadCatalogAndConfig}
-                selectedPkgId={selectedPkgId}
-                onSelectPackage={(pkg) => setSelectedPkgId(pkg.id)}
-                onProceedToPayment={(pkg) => {
-                  setSelectedPkgId(pkg.id);
-                  navigateView('payment');
-                }}
-              />
-              <FeaturesAndFaqSection
-                showMainFeatures={false}
-                faqs={publicContent?.faqs}
-                onSelectView={navigateView}
-              />
-            </>
-          )}
-
-          {activeView === 'payment' && (
-            <>
-              <PaymentSection
-                authToken={authToken}
-                publicConfig={publicConfig}
-                selectedPackage={selectedPackage}
-                flexyOoredooNumber={
-                  publicConfig?.flexyOoredooNumber?.trim() ||
-                  (import.meta.env.VITE_FLEXY_OOREDOO_NUMBER as string | undefined)?.trim() ||
-                  ''
-                }
-                prefilledUid={paymentPrefill.uid}
-                prefilledRegion={paymentPrefill.region}
-                prefilledNickname={paymentPrefill.nickname}
-              />
-              <FeaturesAndFaqSection
-                showMainFeatures={false}
-                faqs={publicContent?.faqs}
-                onSelectView={navigateView}
-              />
-            </>
+          {activeView === 'pubg' && (
+            <PubgAccountCheckerPage
+              publicConfig={publicConfig}
+              onBackToHome={() => navigateView('home')}
+            />
           )}
 
           {activeView === 'gallery' && (

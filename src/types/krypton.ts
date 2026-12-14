@@ -236,6 +236,7 @@ export type AdminPermission =
   | 'payments'
   | 'ai'
   | 'providers'
+  | 'pubg_providers'
   | 'verification'
   | 'gallery'
   | 'faqs'
@@ -705,6 +706,9 @@ export interface PublicAppConfig {
   maintenanceMode?: boolean;
   firebaseAuthEnabled?: boolean;
   firebaseProjectId?: string | null;
+  pubgApiConfigured?: boolean;
+  pubgActiveProviderName?: string | null;
+  pubgSupportedRegions?: string[];
 }
 
 export type KryptonChallengeType =
@@ -811,3 +815,205 @@ export interface AdminOverviewData {
     flexyPayment: 'configured' | 'unconfigured';
   };
 }
+
+// ==================================================
+// PUBG MOBILE ACCOUNT CHECKER & INDEPENDENT PROVIDERS
+// ==================================================
+
+export type PubgRegionCode =
+  | 'AUTO'
+  | 'GLOBAL'
+  | 'ME'
+  | 'EU'
+  | 'ASIA'
+  | 'NA'
+  | 'KRJP'
+  | 'SA'
+  | 'TW'
+  | 'VN';
+
+export const PUBG_SUPPORTED_REGIONS: { code: PubgRegionCode; label: string }[] = [
+  { code: 'AUTO', label: 'AUTO — Auto Detect' },
+  { code: 'GLOBAL', label: 'GLOBAL — Global Server' },
+  { code: 'ME', label: 'ME — Middle East' },
+  { code: 'EU', label: 'EU — Europe' },
+  { code: 'ASIA', label: 'ASIA — Asia' },
+  { code: 'NA', label: 'NA — North America' },
+  { code: 'KRJP', label: 'KRJP — Korea / Japan' },
+  { code: 'SA', label: 'SA — South America' },
+  { code: 'TW', label: 'TW — Taiwan' },
+  { code: 'VN', label: 'VN — Vietnam' },
+];
+
+export interface PubgClanInfo {
+  id?: string;
+  name?: string;
+  tag?: string;
+  level?: number;
+  role?: string;
+}
+
+export interface PubgStatistics {
+  matches?: number;
+  wins?: number;
+  kills?: number;
+  kd?: number;
+  kdRatio?: number;
+  winRate?: number;
+  headshotRate?: number;
+  top10?: number;
+  damageAvg?: number;
+  avgDamage?: number;
+}
+
+export interface PubgAccountProfile {
+  game: 'pubg';
+  uid: string;
+  playerId?: string;
+  nickname?: string;
+  level?: number;
+  rank?: string;
+  rankingPoints?: number;
+  region?: string;
+  clan?: PubgClanInfo;
+  statistics?: PubgStatistics;
+  avatarUrl?: string;
+  providerName: string;
+  cached: boolean;
+  dataSource: 'live-api';
+  checkedAt: string;
+}
+
+export interface PubgResponseMapping {
+  rootDataPath?: string;
+  nicknamePath: string;
+  uidPath?: string;
+  playerIdPath?: string;
+  levelPath?: string;
+  rankPath?: string;
+  rankingPointsPath?: string;
+  regionPath?: string;
+  clanIdPath?: string;
+  clanNamePath?: string;
+  clanTagPath?: string;
+  clanLevelPath?: string;
+  clanRolePath?: string;
+  matchesPath?: string;
+  winsPath?: string;
+  killsPath?: string;
+  kdPath?: string;
+  kdRatioPath?: string;
+  winRatePath?: string;
+  headshotRatePath?: string;
+  top10Path?: string;
+  damageAvgPath?: string;
+  avgDamagePath?: string;
+  avatarUrlPath?: string;
+}
+
+export interface PubgRequestParamsConfig {
+  uidParam: string;
+  regionParam?: string;
+  extraParams?: Record<string, string>;
+}
+
+export interface PubgApiProviderPublicConfig {
+  id: string;
+  game: 'pubg';
+  name: string;
+  baseUrl: string;
+  endpoint: string;
+  status: ApiProviderStatus;
+  enabled: boolean;
+  httpMethod: ApiHttpMethod;
+  authType: ApiAuthType;
+  authParamName?: string;
+  headers: Record<string, string>;
+  requestParams: PubgRequestParamsConfig;
+  responseMapping: PubgResponseMapping;
+  testUid?: string;
+  hasApiKey: boolean;
+  apiKeyLast4?: string | null;
+  apiKeyUpdatedAt?: string | null;
+  supportedRegions: PubgRegionCode[];
+  timeoutMs: number;
+  cacheTtlSeconds: number;
+  rateLimitPerMinute: number;
+  lastStatus: 'untested' | 'ok' | 'degraded' | 'error';
+  lastError: string | null;
+  lastTestedAt: string | null;
+  lastSuccessAt?: string | null;
+  lastHttpStatus?: number | null;
+  lastContentType?: string | null;
+  lastDiagnosticDetail?: string | null;
+  requestsTotal?: number;
+  errorsTotal?: number;
+  successCount?: number;
+  failedCount?: number;
+  lastLatencyMs?: number | null;
+  avgLatencyMs?: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface PubgProviderDiagnosticsResult {
+  ok: boolean;
+  status: 'ok' | 'error';
+  statusLabel: string;
+  httpStatus: number;
+  contentType: string;
+  latencyMs: number;
+  endpointTested?: string;
+  message: string;
+  diagnosticDetail?: string | null;
+  validatedFields?: string[];
+  sampleMappedFields?: Record<string, string | number | null>;
+  testedAt?: string;
+}
+
+export interface PubgProviderChangeLogEntry {
+  id: string;
+  game: 'pubg';
+  action:
+    | 'PUBG_PROVIDER_CREATED'
+    | 'PUBG_PROVIDER_UPDATED'
+    | 'PUBG_PROVIDER_TESTED'
+    | 'PUBG_PROVIDER_ACTIVATED'
+    | 'PUBG_PROVIDER_DISABLED'
+    | 'PUBG_PROVIDER_ENABLED'
+    | 'PUBG_PROVIDER_DELETED';
+  providerId: string;
+  providerName: string;
+  actorEmail: string;
+  details: string;
+  httpStatus?: number | null;
+  latencyMs?: number | null;
+  ok?: boolean;
+  createdAt: string;
+}
+
+export interface PubgProvidersOverview {
+  game: 'pubg';
+  activeProviderId: string | null;
+  providers: PubgApiProviderPublicConfig[];
+  changeLogs: PubgProviderChangeLogEntry[];
+  encryptionConfigured: boolean;
+  encryptionSource: 'provider_env' | 'session_fallback';
+}
+
+export interface PubgCheckLog {
+  id: string;
+  game: 'pubg';
+  providerId?: string | null;
+  providerName?: string | null;
+  userId?: string | null;
+  uid: string;
+  region: string;
+  nickname: string;
+  level: number;
+  rank?: string;
+  success: boolean;
+  errorMessage?: string;
+  checkedAt: string;
+}
+

@@ -27,6 +27,12 @@ import type {
   HumanVerificationSettings,
   KryptonChallengeType,
   LoginAttemptRecord,
+  PubgApiProviderPublicConfig,
+  PubgCheckLog,
+  PubgProviderChangeLogEntry,
+  PubgRegionCode,
+  PubgRequestParamsConfig,
+  PubgResponseMapping,
   SecurityAlertRecord,
   SecurityEventRecord,
   SecuritySelfScanResult,
@@ -49,6 +55,17 @@ export interface StoredApiProvidersRegistry {
   fallbackProviderId: string | null;
   providers: StoredApiProviderConfig[];
   changeLogs: ApiProviderChangeLogEntry[];
+}
+
+export interface StoredPubgProviderConfig extends PubgApiProviderPublicConfig {
+  apiKey: string | null;
+  encryptedApiKey?: string | null;
+}
+
+export interface StoredPubgProvidersRegistry {
+  activeProviderId: string | null;
+  providers: StoredPubgProviderConfig[];
+  changeLogs: PubgProviderChangeLogEntry[];
 }
 
 export interface StoredUserRecord {
@@ -115,12 +132,14 @@ export interface KryptonDatabase {
   adminAuditLogs: AdminAuditLog[];
   orders: TopUpOrder[];
   checkLogs: AccountCheckLog[];
+  pubgCheckLogs: PubgCheckLog[];
   complaints: Complaint[];
   notifications: UserNotification[];
   aiConversations: AiConversationRecord[];
   aiSettings: AiSystemSettings;
   apiProvider: StoredApiProviderConfig;
   apiProvidersRegistry: StoredApiProvidersRegistry;
+  pubgProvidersRegistry: StoredPubgProvidersRegistry;
   humanChallenges: StoredHumanChallengeRecord[];
   siteGallery: GalleryMediaItem[];
   avatarPresets: AvatarPresetItem[];
@@ -144,6 +163,7 @@ export const ALL_ADMIN_PERMISSIONS: AdminPermission[] = [
   'payments',
   'ai',
   'providers',
+  'pubg_providers',
   'verification',
   'gallery',
   'faqs',
@@ -1141,6 +1161,296 @@ export function toPublicProviderConfig(
   };
 }
 
+// ==================================================
+// PUBG MOBILE PROVIDERS REGISTRY (STRICTLY ISOLATED)
+// ==================================================
+
+export const ALL_PUBG_REGIONS: PubgRegionCode[] = [
+  'AUTO',
+  'GLOBAL',
+  'ME',
+  'EU',
+  'ASIA',
+  'NA',
+  'KRJP',
+  'SA',
+];
+
+export const DEFAULT_PUBG_RESPONSE_MAPPING: PubgResponseMapping = {
+  rootDataPath: '',
+  nicknamePath: 'nickname',
+  uidPath: 'uid',
+  levelPath: 'level',
+  rankPath: 'rank',
+  rankingPointsPath: 'rankingPoints',
+  regionPath: 'region',
+  clanNamePath: 'clan.name',
+  clanTagPath: 'clan.tag',
+  clanLevelPath: 'clan.level',
+  matchesPath: 'statistics.matches',
+  winsPath: 'statistics.wins',
+  killsPath: 'statistics.kills',
+  kdPath: 'statistics.kd',
+  winRatePath: 'statistics.winRate',
+  headshotRatePath: 'statistics.headshotRate',
+  top10Path: 'statistics.top10',
+  damageAvgPath: 'statistics.damageAvg',
+  avatarUrlPath: 'avatarUrl',
+};
+
+export function normalizeStoredPubgProviderConfig(
+  raw: Partial<StoredPubgProviderConfig> | null | undefined
+): StoredPubgProviderConfig {
+  const now = new Date().toISOString();
+  const safeId =
+    typeof raw?.id === 'string' && raw.id.trim()
+      ? raw.id.trim().slice(0, 64)
+      : `pubg-prov-${Date.now()}`;
+  const rawBaseUrl =
+    typeof raw?.baseUrl === 'string' && raw.baseUrl.trim()
+      ? raw.baseUrl.trim().replace(/\/+$/, '')
+      : 'https://api.example.com';
+  const rawEndpoint =
+    typeof raw?.endpoint === 'string' && raw.endpoint.trim()
+      ? raw.endpoint.trim()
+      : '/player';
+  const normalizedEndpoint = rawEndpoint.startsWith('/') ? rawEndpoint : `/${rawEndpoint}`;
+
+  const status: ApiProviderStatus =
+    raw?.status === 'disabled' || raw?.enabled === false ? 'disabled' : 'active';
+  const httpMethod: ApiHttpMethod = raw?.httpMethod === 'POST' ? 'POST' : 'GET';
+  const authType: ApiAuthType =
+    raw?.authType === 'bearer' ||
+    raw?.authType === 'header' ||
+    raw?.authType === 'query' ||
+    raw?.authType === 'none'
+      ? raw.authType
+      : 'none';
+
+  const regionsRaw = Array.isArray(raw?.supportedRegions)
+    ? raw.supportedRegions.filter((r): r is PubgRegionCode =>
+        ALL_PUBG_REGIONS.includes(r as PubgRegionCode)
+      )
+    : [];
+  const supportedRegions: PubgRegionCode[] =
+    regionsRaw.length > 0 ? regionsRaw : ['AUTO', 'GLOBAL', 'ME', 'EU'];
+
+  const encryptedApiKey =
+    typeof raw?.encryptedApiKey === 'string' && raw.encryptedApiKey.trim()
+      ? raw.encryptedApiKey.trim()
+      : null;
+  const hasApiKey = Boolean(encryptedApiKey);
+
+  const reqParamsRaw = (raw?.requestParams || {}) as Partial<PubgRequestParamsConfig>;
+  const mapRaw = (raw?.responseMapping || {}) as Partial<PubgResponseMapping>;
+  const mapField = (val: unknown, fallback: string) =>
+    typeof val === 'string' ? val.trim() : fallback;
+
+  return {
+    id: safeId,
+    game: 'pubg',
+    name:
+      typeof raw?.name === 'string' && raw.name.trim()
+        ? raw.name.trim().slice(0, 80)
+        : 'PUBG API Provider',
+    baseUrl: rawBaseUrl,
+    endpoint: normalizedEndpoint,
+    status,
+    enabled: status === 'active',
+    httpMethod,
+    authType,
+    authParamName:
+      typeof raw?.authParamName === 'string' ? raw.authParamName.trim().slice(0, 64) : '',
+    headers: sanitizeProviderHeadersForStore(
+      raw?.headers as Record<string, unknown> | undefined
+    ),
+    requestParams: {
+      uidParam:
+        typeof reqParamsRaw.uidParam === 'string' && reqParamsRaw.uidParam.trim()
+          ? reqParamsRaw.uidParam.trim().slice(0, 48)
+          : 'uid',
+      regionParam:
+        typeof reqParamsRaw.regionParam === 'string'
+          ? reqParamsRaw.regionParam.trim().slice(0, 48)
+          : 'region',
+      extraParams: sanitizeStringRecordForStore(
+        reqParamsRaw.extraParams as Record<string, unknown> | undefined
+      ),
+    },
+    responseMapping: {
+      rootDataPath: mapField(mapRaw.rootDataPath, DEFAULT_PUBG_RESPONSE_MAPPING.rootDataPath || ''),
+      nicknamePath:
+        typeof mapRaw.nicknamePath === 'string' && mapRaw.nicknamePath.trim()
+          ? mapRaw.nicknamePath.trim()
+          : DEFAULT_PUBG_RESPONSE_MAPPING.nicknamePath,
+      uidPath: mapField(mapRaw.uidPath, DEFAULT_PUBG_RESPONSE_MAPPING.uidPath || 'uid'),
+      levelPath: mapField(mapRaw.levelPath, DEFAULT_PUBG_RESPONSE_MAPPING.levelPath || 'level'),
+      rankPath: mapField(mapRaw.rankPath, DEFAULT_PUBG_RESPONSE_MAPPING.rankPath || 'rank'),
+      rankingPointsPath: mapField(
+        mapRaw.rankingPointsPath,
+        DEFAULT_PUBG_RESPONSE_MAPPING.rankingPointsPath || 'rankingPoints'
+      ),
+      regionPath: mapField(mapRaw.regionPath, DEFAULT_PUBG_RESPONSE_MAPPING.regionPath || 'region'),
+      clanNamePath: mapField(
+        mapRaw.clanNamePath,
+        DEFAULT_PUBG_RESPONSE_MAPPING.clanNamePath || 'clan.name'
+      ),
+      clanTagPath: mapField(
+        mapRaw.clanTagPath,
+        DEFAULT_PUBG_RESPONSE_MAPPING.clanTagPath || 'clan.tag'
+      ),
+      clanLevelPath: mapField(
+        mapRaw.clanLevelPath,
+        DEFAULT_PUBG_RESPONSE_MAPPING.clanLevelPath || 'clan.level'
+      ),
+      matchesPath: mapField(
+        mapRaw.matchesPath,
+        DEFAULT_PUBG_RESPONSE_MAPPING.matchesPath || 'statistics.matches'
+      ),
+      winsPath: mapField(
+        mapRaw.winsPath,
+        DEFAULT_PUBG_RESPONSE_MAPPING.winsPath || 'statistics.wins'
+      ),
+      killsPath: mapField(
+        mapRaw.killsPath,
+        DEFAULT_PUBG_RESPONSE_MAPPING.killsPath || 'statistics.kills'
+      ),
+      kdPath: mapField(mapRaw.kdPath, DEFAULT_PUBG_RESPONSE_MAPPING.kdPath || 'statistics.kd'),
+      winRatePath: mapField(
+        mapRaw.winRatePath,
+        DEFAULT_PUBG_RESPONSE_MAPPING.winRatePath || 'statistics.winRate'
+      ),
+      headshotRatePath: mapField(
+        mapRaw.headshotRatePath,
+        DEFAULT_PUBG_RESPONSE_MAPPING.headshotRatePath || 'statistics.headshotRate'
+      ),
+      top10Path: mapField(
+        mapRaw.top10Path,
+        DEFAULT_PUBG_RESPONSE_MAPPING.top10Path || 'statistics.top10'
+      ),
+      damageAvgPath: mapField(
+        mapRaw.damageAvgPath,
+        DEFAULT_PUBG_RESPONSE_MAPPING.damageAvgPath || 'statistics.damageAvg'
+      ),
+      avatarUrlPath: mapField(
+        mapRaw.avatarUrlPath,
+        DEFAULT_PUBG_RESPONSE_MAPPING.avatarUrlPath || 'avatarUrl'
+      ),
+    },
+    testUid:
+      typeof raw?.testUid === 'string' && /^\d{5,15}$/.test(raw.testUid.trim())
+        ? raw.testUid.trim()
+        : '5123456789',
+    apiKey: null,
+    encryptedApiKey,
+    hasApiKey,
+    apiKeyLast4: hasApiKey ? raw?.apiKeyLast4 ?? '••••' : null,
+    apiKeyUpdatedAt: hasApiKey ? raw?.apiKeyUpdatedAt ?? null : null,
+    supportedRegions,
+    timeoutMs:
+      typeof raw?.timeoutMs === 'number' && Number.isFinite(raw.timeoutMs)
+        ? Math.min(30_000, Math.max(1500, Math.round(raw.timeoutMs)))
+        : 8000,
+    cacheTtlSeconds:
+      typeof raw?.cacheTtlSeconds === 'number' && Number.isFinite(raw.cacheTtlSeconds)
+        ? Math.min(3600, Math.max(0, Math.round(raw.cacheTtlSeconds)))
+        : 300,
+    rateLimitPerMinute:
+      typeof raw?.rateLimitPerMinute === 'number' && Number.isFinite(raw.rateLimitPerMinute)
+        ? Math.min(300, Math.max(1, Math.round(raw.rateLimitPerMinute)))
+        : 30,
+    lastStatus:
+      raw?.lastStatus === 'ok' ||
+      raw?.lastStatus === 'degraded' ||
+      raw?.lastStatus === 'error'
+        ? raw.lastStatus
+        : 'untested',
+    lastError: raw?.lastError ?? null,
+    lastTestedAt: raw?.lastTestedAt ?? null,
+    lastSuccessAt: raw?.lastSuccessAt ?? null,
+    lastHttpStatus: raw?.lastHttpStatus ?? null,
+    lastContentType: raw?.lastContentType ?? null,
+    lastDiagnosticDetail: raw?.lastDiagnosticDetail ?? null,
+    requestsTotal: Number(raw?.requestsTotal ?? 0) || 0,
+    errorsTotal: Number(raw?.errorsTotal ?? 0) || 0,
+    successCount: Number(raw?.successCount ?? 0) || 0,
+    failedCount: Number(raw?.failedCount ?? 0) || 0,
+    lastLatencyMs: typeof raw?.lastLatencyMs === 'number' ? raw.lastLatencyMs : null,
+    avgLatencyMs: Number(raw?.avgLatencyMs ?? 0) || 0,
+    createdAt: raw?.createdAt ?? now,
+    updatedAt: raw?.updatedAt ?? now,
+  };
+}
+
+export function createDefaultPubgProvidersRegistry(): StoredPubgProvidersRegistry {
+  // Never pre-seed fake/mock PUBG API providers. Admin configures & tests real PUBG API providers.
+  return {
+    activeProviderId: null,
+    providers: [],
+    changeLogs: [],
+  };
+}
+
+export function normalizeStoredPubgProvidersRegistry(
+  raw: Partial<StoredPubgProvidersRegistry> | null | undefined
+): StoredPubgProvidersRegistry {
+  const rawList = Array.isArray(raw?.providers) ? raw.providers : [];
+  const providers: StoredPubgProviderConfig[] = [];
+  const seenIds = new Set<string>();
+
+  for (const item of rawList) {
+    if (!item || typeof item !== 'object') continue;
+    const norm = normalizeStoredPubgProviderConfig(item);
+    if (!seenIds.has(norm.id)) {
+      seenIds.add(norm.id);
+      providers.push(norm);
+    }
+  }
+
+  const activeProviderId =
+    typeof raw?.activeProviderId === 'string' && seenIds.has(raw.activeProviderId)
+      ? raw.activeProviderId
+      : null;
+
+  const changeLogs = Array.isArray(raw?.changeLogs)
+    ? raw.changeLogs.slice(0, 200)
+    : [];
+
+  return {
+    activeProviderId,
+    providers,
+    changeLogs,
+  };
+}
+
+export function sanitizePubgProviderForPersistence(
+  cfg: StoredPubgProviderConfig
+): StoredPubgProviderConfig {
+  const norm = normalizeStoredPubgProviderConfig(cfg);
+  return {
+    ...norm,
+    // Plaintext secret is NEVER persisted; only encryptedApiKey is stored.
+    apiKey: null,
+  };
+}
+
+export function toPublicPubgProviderConfig(
+  cfg: StoredPubgProviderConfig
+): PubgApiProviderPublicConfig {
+  const norm = normalizeStoredPubgProviderConfig(cfg);
+  const { apiKey: _apiKey, encryptedApiKey, ...rest } = norm;
+  const hasApiKey = Boolean(encryptedApiKey || rest.hasApiKey);
+  return {
+    ...rest,
+    hasApiKey,
+    apiKeyLast4: hasApiKey ? rest.apiKeyLast4 ?? '••••' : null,
+    apiKeyUpdatedAt: hasApiKey ? rest.apiKeyUpdatedAt ?? null : null,
+    lastSuccessAt: rest.lastSuccessAt ?? null,
+    successCount: Number(rest.successCount ?? 0),
+    failedCount: Number(rest.failedCount ?? 0),
+  };
+}
+
 export function getOwnerAdminEmailsFromEnv(): string[] {
   const adminEnv = process.env.ADMIN_EMAIL?.trim() || '';
   const ownerEnv = process.env.OWNER_ADMIN_EMAIL?.trim() || '';
@@ -1187,12 +1497,14 @@ function createInitialDb(): KryptonDatabase {
     adminAuditLogs: [],
     orders: [],
     checkLogs: [],
+    pubgCheckLogs: [],
     complaints: [],
     notifications: [],
     aiConversations: [],
     aiSettings: { ...DEFAULT_AI_SETTINGS },
     apiProvider: getEnvProviderConfig(),
     apiProvidersRegistry: createDefaultProvidersRegistry(),
+    pubgProvidersRegistry: createDefaultPubgProvidersRegistry(),
     humanChallenges: [],
     siteGallery: DEFAULT_GALLERY_ITEMS,
     avatarPresets: DEFAULT_AVATAR_PRESETS,
@@ -1314,6 +1626,13 @@ export function getDb(): KryptonDatabase {
               success: c.success !== false,
             }))
           : [],
+        pubgCheckLogs: Array.isArray(parsed.pubgCheckLogs)
+          ? parsed.pubgCheckLogs.map((c) => ({
+              ...c,
+              game: 'pubg' as const,
+              success: c.success !== false,
+            }))
+          : [],
         complaints: Array.isArray(parsed.complaints) ? parsed.complaints : [],
         notifications: Array.isArray(parsed.notifications)
           ? parsed.notifications
@@ -1332,6 +1651,9 @@ export function getDb(): KryptonDatabase {
         apiProvidersRegistry: normalizeStoredProvidersRegistry(
           parsed.apiProvidersRegistry as Partial<StoredApiProvidersRegistry> | undefined,
           parsed.apiProvider as Partial<StoredApiProviderConfig> | undefined
+        ),
+        pubgProvidersRegistry: normalizeStoredPubgProvidersRegistry(
+          parsed.pubgProvidersRegistry as Partial<StoredPubgProvidersRegistry> | undefined
         ),
         humanChallenges: Array.isArray(parsed.humanChallenges)
           ? parsed.humanChallenges
@@ -1409,6 +1731,9 @@ export function saveDb(): void {
     dbCache.apiProvidersRegistry,
     dbCache.apiProvider
   );
+  const pubgReg = normalizeStoredPubgProvidersRegistry(
+    dbCache.pubgProvidersRegistry
+  );
   const active =
     reg.providers.find((p) => p.id === reg.activeProviderId) || reg.providers[0];
   const persistable: KryptonDatabase = {
@@ -1418,6 +1743,11 @@ export function saveDb(): void {
       ...reg,
       providers: reg.providers.map(sanitizeProviderForPersistence),
       changeLogs: reg.changeLogs.slice(0, 200),
+    },
+    pubgProvidersRegistry: {
+      ...pubgReg,
+      providers: pubgReg.providers.map(sanitizePubgProviderForPersistence),
+      changeLogs: pubgReg.changeLogs.slice(0, 200),
     },
     users: dbCache.users,
   };
