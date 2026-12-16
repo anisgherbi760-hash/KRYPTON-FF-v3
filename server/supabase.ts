@@ -38,7 +38,9 @@ import {
 } from './store.ts';
 
 let adminClient: SupabaseClient | null = null;
+let adminClientSignature = '';
 let publicClient: SupabaseClient | null = null;
+let publicClientSignature = '';
 
 export function isSupabaseConfigured(): boolean {
   return Boolean(
@@ -48,18 +50,22 @@ export function isSupabaseConfigured(): boolean {
 }
 
 export function getSupabaseAdmin(): SupabaseClient | null {
-  if (!isSupabaseConfigured()) return null;
-  if (!adminClient) {
-    adminClient = createClient(
-      process.env.SUPABASE_URL!.trim(),
-      process.env.SUPABASE_SERVICE_ROLE_KEY!.trim(),
-      {
-        auth: {
-          autoRefreshToken: false,
-          persistSession: false,
-        },
-      }
-    );
+  if (!isSupabaseConfigured()) {
+    adminClient = null;
+    adminClientSignature = '';
+    return null;
+  }
+  const url = process.env.SUPABASE_URL!.trim();
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY!.trim();
+  const signature = `${url}::${key}`;
+  if (!adminClient || adminClientSignature !== signature) {
+    adminClient = createClient(url, key, {
+      auth: {
+        autoRefreshToken: false,
+        persistSession: false,
+      },
+    });
+    adminClientSignature = signature;
   }
   return adminClient;
 }
@@ -67,14 +73,20 @@ export function getSupabaseAdmin(): SupabaseClient | null {
 export function getSupabasePublic(): SupabaseClient | null {
   const url = process.env.SUPABASE_URL?.trim();
   const anonKey = process.env.SUPABASE_ANON_KEY?.trim();
-  if (!url || !anonKey) return null;
-  if (!publicClient) {
+  if (!url || !anonKey) {
+    publicClient = null;
+    publicClientSignature = '';
+    return null;
+  }
+  const signature = `${url}::${anonKey}`;
+  if (!publicClient || publicClientSignature !== signature) {
     publicClient = createClient(url, anonKey, {
       auth: {
         autoRefreshToken: false,
         persistSession: false,
       },
     });
+    publicClientSignature = signature;
   }
   return publicClient;
 }
@@ -119,6 +131,74 @@ function getSupabaseHostSafe(): string {
     return new URL(raw).host;
   } catch {
     return 'invalid-url';
+  }
+}
+
+const AVATAR_STORAGE_BUCKET = 'user-avatars';
+const LEGACY_AVATAR_STORAGE_BUCKET = 'profile-avatars';
+const AVATAR_BUCKET_OPTIONS = {
+  public: false,
+  fileSizeLimit: 5242880,
+  allowedMimeTypes: ['image/png', 'image/jpeg', 'image/webp', 'image/gif'],
+};
+
+export async function ensureAvatarStorageBucketInSupabase(
+  client: SupabaseClient
+): Promise<{ ok: boolean; created?: boolean; error?: string }> {
+  try {
+    const { data: buckets, error: listErr } = await client.storage.listBuckets();
+    if (!listErr && Array.isArray(buckets)) {
+      const exists = buckets.some(
+        (b) => b.id === AVATAR_STORAGE_BUCKET || b.name === AVATAR_STORAGE_BUCKET
+      );
+      if (exists) {
+        return { ok: true, created: false };
+      }
+
+      const { error: createErr } = await client.storage.createBucket(
+        AVATAR_STORAGE_BUCKET,
+        AVATAR_BUCKET_OPTIONS
+      );
+      if (!createErr) {
+        return { ok: true, created: true };
+      }
+      const createMsg = String(createErr.message || '').toLowerCase();
+      if (createMsg.includes('already exists') || createMsg.includes('duplicate')) {
+        return { ok: true, created: false };
+      }
+      return { ok: false, error: createErr.message };
+    }
+
+    // Fallback when listBuckets is restricted/unavailable: check bucket directly or create it
+    if (typeof client.storage.getBucket === 'function') {
+      const { data: existingBucket, error: getErr } = await client.storage.getBucket(
+        AVATAR_STORAGE_BUCKET
+      );
+      if (!getErr && existingBucket) {
+        return { ok: true, created: false };
+      }
+    }
+
+    const { error: createErr } = await client.storage.createBucket(
+      AVATAR_STORAGE_BUCKET,
+      AVATAR_BUCKET_OPTIONS
+    );
+    if (!createErr) {
+      return { ok: true, created: true };
+    }
+    const createMsg = String(createErr.message || '').toLowerCase();
+    if (createMsg.includes('already exists') || createMsg.includes('duplicate')) {
+      return { ok: true, created: false };
+    }
+    return {
+      ok: false,
+      error: listErr?.message || createErr.message || 'Storage bucket unavailable',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Storage bucket check failed',
+    };
   }
 }
 
@@ -195,13 +275,11 @@ export async function getSupabaseDiagnostics(): Promise<SupabaseDiagnosticStatus
     }
 
     let storageBucketOk: boolean | null = null;
-    try {
-      const { data: buckets, error: bucketErr } = await client.storage.listBuckets();
-      if (!bucketErr && Array.isArray(buckets)) {
-        storageBucketOk = buckets.some((b) => b.id === 'user-avatars' || b.name === 'user-avatars');
-      }
-    } catch {
-      storageBucketOk = false;
+    let storageBucketError: string | null = null;
+    if (!authOrRlsError) {
+      const bucketRes = await ensureAvatarStorageBucketInSupabase(client);
+      storageBucketOk = bucketRes.ok;
+      storageBucketError = bucketRes.error ?? null;
     }
 
     const latencyMs = Date.now() - started;
@@ -222,10 +300,19 @@ export async function getSupabaseDiagnostics(): Promise<SupabaseDiagnosticStatus
     }
 
     if (missingTables.length > 0) {
-      const migrationHint =
-        missingTables.length === 1 && missingTables[0] === 'users'
-          ? 'supabase/migrations/20261211_create_public_users.sql'
-          : 'supabase/schema.sql';
+      const isOnlyUsers = missingTables.length === 1 && missingTables[0] === 'users';
+      const hasV4Tables = missingTables.some((name) =>
+        ['pubg_check_logs', 'point_transactions', 'referrals', 'dna_cards'].includes(name)
+      );
+      const migrationHint = isOnlyUsers
+        ? 'supabase/migrations/20261211_create_public_users.sql'
+        : hasV4Tables
+        ? 'supabase/migrations/20261216_fix_missing_tables_rls_and_storage.sql'
+        : 'supabase/schema.sql';
+      const storageNote =
+        storageBucketOk === false && storageBucketError
+          ? ` Storage bucket "${AVATAR_STORAGE_BUCKET}" error: ${storageBucketError}.`
+          : '';
       return {
         configured: true,
         connected: false,
@@ -235,7 +322,7 @@ export async function getSupabaseDiagnostics(): Promise<SupabaseDiagnosticStatus
         missingTables,
         storageBucketOk,
         error: `الاتصال يعمل لكن جداول SQL مفقودة (${missingTables.join(', ')}). شغّل ${migrationHint} في Supabase SQL Editor للمشروع (${supabaseHost}).`,
-        details: `Missing tables on ${supabaseHost}: ${missingTables.join(', ')}. Run ${migrationHint} + NOTIFY pgrst, 'reload schema'.`,
+        details: `Missing tables on ${supabaseHost}: ${missingTables.join(', ')}. Run ${migrationHint} + NOTIFY pgrst, 'reload schema'.${storageNote}`,
         timestamp,
       };
     }
@@ -265,7 +352,7 @@ export async function getSupabaseDiagnostics(): Promise<SupabaseDiagnosticStatus
       storageBucketOk,
       error: null,
       details: storageBucketOk === false
-        ? 'All core tables reachable; storage bucket "user-avatars" not created yet (auto-creates on first avatar upload).'
+        ? `All core tables reachable; storage bucket "${AVATAR_STORAGE_BUCKET}" inaccessible${storageBucketError ? ` (${storageBucketError})` : ''}.`
         : 'All core tables and schema checks passed.',
       timestamp,
     };
@@ -1898,7 +1985,7 @@ export async function uploadAvatarToSupabaseStorage(
   const client = getSupabaseAdmin();
   if (!client) return null;
   let { error } = await client.storage
-    .from('user-avatars')
+    .from(AVATAR_STORAGE_BUCKET)
     .upload(fileName, buffer, {
       contentType,
       upsert: true,
@@ -1907,9 +1994,9 @@ export async function uploadAvatarToSupabaseStorage(
     error &&
     String(error.message || '').toLowerCase().includes('not found')
   ) {
-    await client.storage.createBucket('user-avatars', { public: false }).catch(() => {});
+    await ensureAvatarStorageBucketInSupabase(client);
     const retry = await client.storage
-      .from('user-avatars')
+      .from(AVATAR_STORAGE_BUCKET)
       .upload(fileName, buffer, {
         contentType,
         upsert: true,
@@ -1928,15 +2015,19 @@ export async function downloadAvatarFromSupabaseStorage(
 ): Promise<{ buffer: Buffer; contentType: string } | null> {
   const client = getSupabaseAdmin();
   if (!client) return null;
-  const { data, error } = await client.storage
-    .from('user-avatars')
-    .download(fileName);
-  if (error || !data) return null;
-  const arrayBuf = await data.arrayBuffer();
-  return {
-    buffer: Buffer.from(arrayBuf),
-    contentType: data.type || 'image/png',
-  };
+  for (const bucketName of [AVATAR_STORAGE_BUCKET, LEGACY_AVATAR_STORAGE_BUCKET]) {
+    const { data, error } = await client.storage
+      .from(bucketName)
+      .download(fileName);
+    if (!error && data) {
+      const arrayBuf = await data.arrayBuffer();
+      return {
+        buffer: Buffer.from(arrayBuf),
+        contentType: data.type || 'image/png',
+      };
+    }
+  }
+  return null;
 }
 
 export async function getAppSettingFromSupabase<T>(
