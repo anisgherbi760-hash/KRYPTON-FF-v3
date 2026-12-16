@@ -14,7 +14,9 @@ import {
   Users,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { apiUrl, readJsonSafe } from '../lib/api.ts';
+import { apiUrl } from '../lib/api.ts';
+import { streamAccountCheck, type CheckProgressState } from '../lib/checkStream.ts';
+import { useI18n } from '../lib/i18n.ts';
 import {
   NFTOKEN_SUPPORTED_REGIONS,
   type AccountCheckLog,
@@ -24,10 +26,7 @@ import {
   type FreeFireAccountProfile,
   type PublicAppConfig,
 } from '../types/krypton.ts';
-import {
-  TurnstileWidget,
-  type CaptchaPayload,
-} from './TurnstileWidget.tsx';
+import { AccountCheckProgressBar } from './AccountCheckProgressBar.tsx';
 import { UserAvatar } from './UserAvatar.tsx';
 
 interface AccountCheckerSectionProps {
@@ -72,6 +71,7 @@ export function AccountCheckerSection({
   dnaCardCost = 5,
   onOpenDnaCard,
 }: AccountCheckerSectionProps) {
+  const { lang } = useI18n();
   const activeRegions: ApiRegionCode[] =
     publicConfig?.activeCheckerRegions && publicConfig.activeCheckerRegions.length > 0
       ? publicConfig.activeCheckerRegions
@@ -85,8 +85,7 @@ export function AccountCheckerSection({
   const [error, setError] = useState<string | null>(null);
   const [profile, setProfile] = useState<FreeFireAccountProfile | null>(null);
   const [recentChecks, setRecentChecks] = useState<AccountCheckLog[]>([]);
-  const [captcha, setCaptcha] = useState<CaptchaPayload>({});
-  const [captchaRefresh, setCaptchaRefresh] = useState(0);
+  const [progress, setProgress] = useState<CheckProgressState>({ stage: 'idle', percent: 0 });
   const [charImgError, setCharImgError] = useState(false);
   const [bannerImgError, setBannerImgError] = useState(false);
 
@@ -99,57 +98,46 @@ export function AccountCheckerSection({
   const runCheck = async (targetUid: string, targetRegion: ApiRegionCode) => {
     const cleanUid = targetUid.trim();
     if (!/^\d{6,12}$/.test(cleanUid)) {
+      setProgress({ stage: 'idle', percent: 0 });
       setError(
         'أدخل معرف Free Fire UID صحيح (6–12 رقماً) · Enter a valid 6–12 digit Free Fire UID.'
       );
       return;
     }
-    const captchaRequired = publicConfig?.humanVerificationEnabled !== false;
-    const hasCaptcha = Boolean(captcha.turnstileToken || captcha.challengeProof);
-    if (captchaRequired && !hasCaptcha) {
-      setError(
-        'أكمل التحقق البشري (Cloudflare Turnstile) أولاً · Complete the human verification first.'
-      );
-      return;
-    }
+
     setLoading(true);
     setError(null);
     setProfile(null);
     setCharImgError(false);
     setBannerImgError(false);
+    setProgress({ stage: 'connecting', percent: 12 });
+
     try {
-      const res = await fetch(apiUrl('/api/freefire/check-account'), {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const result = await streamAccountCheck<FreeFireAccountProfile>({
+        endpoint: '/api/freefire/check-account',
+        body: {
           uid: cleanUid,
           region: targetRegion,
-          ...captcha,
-        }),
+        },
+        onProgress: setProgress,
       });
-      const parsed = await readJsonSafe<{
-        profile?: FreeFireAccountProfile;
-        error?: string;
-      }>(res);
-      if (!parsed.ok || !parsed.data?.profile) {
-        if (parsed.data?.error || parsed.error) {
-          setError(parsed.data?.error || parsed.error || null);
-        } else if (res.status === 403) {
-          setError(
-            'تعذّر التحقق البشري أو تم رفض الوصول (403 Forbidden).'
-          );
-        } else if (res.status === 404) {
+
+      if (!result.ok || !result.profile) {
+        if (result.error) {
+          setError(result.error);
+        } else if (result.status === 403) {
+          setError('تم رفض الوصول من خادم الفحص (403 Forbidden).');
+        } else if (result.status === 404) {
           setError(
             `لم يتم العثور على الحساب لهذا الـ UID في ${activeProviderLabel} (404 Not Found).`
           );
-        } else if (res.status === 429) {
+        } else if (result.status === 429) {
           setError(
             `تم تجاوز حد الطلبات المسموح به في ${activeProviderLabel}، يرجى الانتظار قليلاً (429).`
           );
-        } else if (res.status >= 500) {
+        } else if (result.status >= 500) {
           setError(
-            `خطأ من خادم ${activeProviderLabel} (${res.status}) · يرجى المحاولة بعد لحظات.`
+            `خطأ من خادم ${activeProviderLabel} (${result.status}) · يرجى المحاولة بعد لحظات.`
           );
         } else {
           setError(
@@ -157,7 +145,7 @@ export function AccountCheckerSection({
           );
         }
       } else {
-        const fetchedProfile = parsed.data.profile;
+        const fetchedProfile = result.profile;
         setProfile(fetchedProfile);
         setRecentChecks((prev) =>
           [
@@ -174,13 +162,12 @@ export function AccountCheckerSection({
         );
       }
     } catch {
+      setProgress({ stage: 'error', percent: 0 });
       setError(
         'خطأ في الشبكة أثناء الاتصال بخادم فحص UID · Network error contacting UID checker.'
       );
     } finally {
       setLoading(false);
-      setCaptcha({});
-      setCaptchaRefresh((n) => n + 1);
     }
   };
 
@@ -317,11 +304,12 @@ export function AccountCheckerSection({
                 </div>
               </div>
 
-              <TurnstileWidget
-                config={publicConfig ?? null}
-                refreshSignal={captchaRefresh}
-                action="uid_check"
-                onChange={setCaptcha}
+              <AccountCheckProgressBar
+                game="freefire"
+                stage={progress.stage}
+                percent={progress.percent}
+                lang={lang}
+                providerLabel={activeProviderLabel}
               />
 
               {error && (
@@ -578,12 +566,19 @@ export function AccountCheckerSection({
                 </div>
               )}
               <div className="absolute inset-0 z-20 bg-gradient-to-t from-[#06090D] via-transparent to-transparent pointer-events-none" />
-              <div className="absolute bottom-0 inset-x-0 z-30 p-5">
-                <div className="text-xs text-[#22D3EE]">
-                  NFTOKEN API · REAL-TIME DIAGNOSTICS
-                </div>
-                <div className="mt-1 text-base font-bold text-[#F8FAFC]">
-                  Live Keyless UID Verification
+              <div className="absolute bottom-0 inset-x-0 z-30 p-5 flex items-center gap-3">
+                <img
+                  src="/assets/freefire/ff_app_icon.png"
+                  alt="Garena Free Fire official icon"
+                  className="h-11 w-11 rounded-xl border border-[#18B982]/45 object-cover shrink-0 shadow-lg"
+                />
+                <div className="min-w-0">
+                  <div className="text-xs text-[#22D3EE]">
+                    NFTOKEN API · REAL-TIME DIAGNOSTICS
+                  </div>
+                  <div className="mt-0.5 text-base font-bold text-[#F8FAFC] truncate">
+                    Live Keyless UID Verification
+                  </div>
                 </div>
               </div>
             </div>

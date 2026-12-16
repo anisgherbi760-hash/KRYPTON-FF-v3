@@ -17,8 +17,7 @@ import {
   Users,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import pubgHeroImg from '../assets/images/pubg_tactical_hero_1797436884102.jpg';
-import { apiUrl, readJsonSafe } from '../lib/api.ts';
+import { streamAccountCheck, type CheckProgressState } from '../lib/checkStream.ts';
 import { useI18n } from '../lib/i18n.ts';
 import {
   PUBG_SUPPORTED_REGIONS,
@@ -28,10 +27,7 @@ import {
   type PubgRegionCode,
   type PublicAppConfig,
 } from '../types/krypton.ts';
-import {
-  TurnstileWidget,
-  type CaptchaPayload,
-} from './TurnstileWidget.tsx';
+import { AccountCheckProgressBar } from './AccountCheckProgressBar.tsx';
 
 interface PubgAccountCheckerPageProps {
   publicConfig?: PublicAppConfig | null;
@@ -82,10 +78,10 @@ export function PubgAccountCheckerPage({
   const [error, setError] = useState<string | null>(null);
   const [profile, setProfile] = useState<PubgAccountProfile | null>(null);
   const [recentLookups, setRecentLookups] = useState<PubgCheckLog[]>([]);
-  const [captcha, setCaptcha] = useState<CaptchaPayload>({});
-  const [captchaRefresh, setCaptchaRefresh] = useState(0);
+  const [progress, setProgress] = useState<CheckProgressState>({ stage: 'idle', percent: 0 });
   const [avatarError, setAvatarError] = useState(false);
   const [heroImgError, setHeroImgError] = useState(false);
+  const [pubgIconError, setPubgIconError] = useState(false);
 
   useEffect(() => {
     if (!supportedRegions.includes(region) && supportedRegions[0]) {
@@ -96,6 +92,7 @@ export function PubgAccountCheckerPage({
   const runPubgCheck = async (targetUid: string, targetRegion: PubgRegionCode) => {
     const cleanUid = targetUid.trim();
     if (!/^\d{5,15}$/.test(cleanUid)) {
+      setProgress({ stage: 'idle', percent: 0 });
       setError(
         lang === 'ar'
           ? 'أدخل معرف PUBG Mobile Player ID صحيح (5 إلى 15 رقماً).'
@@ -106,46 +103,27 @@ export function PubgAccountCheckerPage({
       return;
     }
 
-    const captchaRequired = publicConfig?.humanVerificationEnabled !== false;
-    const hasCaptcha = Boolean(captcha.turnstileToken || captcha.challengeProof);
-    if (captchaRequired && !hasCaptcha) {
-      setError(
-        lang === 'ar'
-          ? 'يرجى إكمال التحقق البشري (Cloudflare Turnstile) قبل الفحص.'
-          : lang === 'fr'
-          ? 'Veuillez compléter la vérification humaine (Cloudflare Turnstile) avant de continuer.'
-          : 'Please complete human verification (Cloudflare Turnstile) before checking.'
-      );
-      return;
-    }
-
     setLoading(true);
     setError(null);
     setProfile(null);
     setAvatarError(false);
+    setProgress({ stage: 'connecting', percent: 12 });
 
     try {
-      const res = await fetch(apiUrl('/api/pubg/check-account'), {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const result = await streamAccountCheck<PubgAccountProfile>({
+        endpoint: '/api/pubg/check-account',
+        body: {
           uid: cleanUid,
           region: targetRegion,
           lang,
-          ...captcha,
-        }),
+        },
+        onProgress: setProgress,
       });
 
-      const parsed = await readJsonSafe<{
-        profile?: PubgAccountProfile;
-        error?: string;
-      }>(res);
-
-      if (!parsed.ok || !parsed.data?.profile) {
-        if (parsed.data?.error || parsed.error) {
-          setError(parsed.data?.error || parsed.error || null);
-        } else if (res.status === 503) {
+      if (!result.ok || !result.profile) {
+        if (result.error) {
+          setError(result.error);
+        } else if (result.status === 503) {
           setError(
             lang === 'ar'
               ? 'مزود PUBG API غير مُعدّ أو غير مفعّل حالياً في لوحة الإدارة.'
@@ -153,7 +131,7 @@ export function PubgAccountCheckerPage({
               ? 'Aucun fournisseur API PUBG Mobile actif n’est configuré.'
               : 'No active PUBG Mobile API provider is currently configured.'
           );
-        } else if (res.status === 404) {
+        } else if (result.status === 404) {
           setError(
             lang === 'ar'
               ? 'لم يتم العثور على حساب PUBG Mobile بهذا المعرّف.'
@@ -173,7 +151,7 @@ export function PubgAccountCheckerPage({
         return;
       }
 
-      const found = parsed.data.profile;
+      const found = result.profile;
       setProfile(found);
       setRecentLookups((prev) =>
         [
@@ -192,6 +170,7 @@ export function PubgAccountCheckerPage({
         ].slice(0, 4)
       );
     } catch {
+      setProgress({ stage: 'error', percent: 0 });
       setError(
         lang === 'ar'
           ? 'حدث خطأ في الشبكة أثناء الاتصال بخادم PUBG Mobile.'
@@ -201,8 +180,6 @@ export function PubgAccountCheckerPage({
       );
     } finally {
       setLoading(false);
-      setCaptcha({});
-      setCaptchaRefresh((n) => n + 1);
     }
   };
 
@@ -274,11 +251,11 @@ export function PubgAccountCheckerPage({
       <div className="relative overflow-hidden border-b border-white/10 bg-[#090D12]">
         {!heroImgError && (
           <img
-            src={pubgHeroImg}
-            alt="PUBG Mobile battlegrounds supply drop vista"
+            src="/assets/pubg/pubg_official_3.jpg"
+            alt="PUBG Mobile official battlegrounds artwork"
             referrerPolicy="no-referrer"
             onError={() => setHeroImgError(true)}
-            className="absolute inset-0 h-full w-full object-cover opacity-30"
+            className="absolute inset-0 h-full w-full object-cover object-top opacity-35"
           />
         )}
         <div className="absolute inset-0 bg-gradient-to-b from-[#090D12]/65 via-[#090D12]/80 to-[#090D12]" />
@@ -441,16 +418,6 @@ export function PubgAccountCheckerPage({
                 </div>
               </div>
 
-              {publicConfig?.humanVerificationEnabled !== false && (
-                <TurnstileWidget
-                  action="uid_check"
-                  siteKey={publicConfig?.turnstileSiteKey}
-                  humanVerificationEnabled={publicConfig?.humanVerificationEnabled}
-                  refreshSignal={captchaRefresh}
-                  onChange={setCaptcha}
-                />
-              )}
-
               <button
                 type="submit"
                 disabled={loading || sectionDisabled}
@@ -475,6 +442,14 @@ export function PubgAccountCheckerPage({
                 )}
               </button>
             </form>
+
+            <AccountCheckProgressBar
+              game="pubg"
+              stage={progress.stage}
+              percent={progress.percent}
+              lang={lang}
+              providerLabel={activeProviderLabel}
+            />
 
             {error && (
               <div
@@ -519,9 +494,18 @@ export function PubgAccountCheckerPage({
           <div className="lg:col-span-5 min-w-0 rounded-2xl krypton-surface p-5 sm:p-7 space-y-5">
             {!profile && !loading && (
               <div className="py-10 text-center space-y-3">
-                <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-amber-400/30 bg-amber-500/10 text-amber-300">
-                  <Crosshair className="h-7 w-7" />
-                </div>
+                {!pubgIconError ? (
+                  <img
+                    src="/assets/pubg/pubg_app_icon.png"
+                    alt="PUBG Mobile official icon"
+                    onError={() => setPubgIconError(true)}
+                    className="mx-auto h-16 w-16 rounded-2xl border border-amber-400/40 object-cover shadow-lg"
+                  />
+                ) : (
+                  <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-amber-400/30 bg-amber-500/10 text-amber-300">
+                    <Crosshair className="h-7 w-7" />
+                  </div>
+                )}
                 <h2 className="font-display text-lg font-bold text-[#F8FAFC]">
                   {lang === 'ar'
                     ? 'بانتظار Player ID للفحص'
@@ -538,13 +522,27 @@ export function PubgAccountCheckerPage({
             )}
 
             {loading && (
-              <div className="py-14 flex flex-col items-center justify-center gap-3 text-center">
-                <Loader2 className="h-8 w-8 animate-spin text-amber-300" />
+              <div className="py-12 flex flex-col items-center justify-center gap-3 text-center">
+                {!pubgIconError ? (
+                  <img
+                    src="/assets/pubg/pubg_app_icon.png"
+                    alt="PUBG Mobile official icon"
+                    onError={() => setPubgIconError(true)}
+                    className="h-14 w-14 rounded-2xl border border-amber-400/45 object-cover shadow-lg"
+                  />
+                ) : (
+                  <Loader2 className="h-8 w-8 animate-spin text-amber-300" />
+                )}
                 <p className="text-sm font-semibold text-[#F8FAFC]">
                   {lang === 'ar'
-                    ? 'جاري جلب بيانات الحساب من مزود PUBG...'
-                    : 'Fetching PUBG Mobile profile from active provider...'}
+                    ? 'جاري جلب بيانات الحساب الحقيقية من مزود PUBG...'
+                    : lang === 'fr'
+                    ? 'Récupération du profil PUBG Mobile en cours...'
+                    : 'Fetching live PUBG Mobile profile from active provider...'}
                 </p>
+                <span className="font-mono-tabular text-xs font-bold text-amber-300">
+                  {progress.percent}%
+                </span>
               </div>
             )}
 

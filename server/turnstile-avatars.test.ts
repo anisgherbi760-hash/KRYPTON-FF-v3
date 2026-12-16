@@ -231,7 +231,7 @@ test('1. Turnstile disabled: /api/config/public exposes false and endpoints skip
   assert.notEqual(checkBody.verificationConfigError, true);
 });
 
-test('2. Turnstile enabled: requires token (403) when configured and fails closed (503) when keys missing or test keys used', async () => {
+test('2. Turnstile enabled: enforced on register/login (403/503), bypassed on FF/PUBG account checkers with NDJSON progress stream', async () => {
   resetRateLimiterForTests();
   const adminToken = makeToken(adminUserId, 'admin');
 
@@ -246,49 +246,122 @@ test('2. Turnstile enabled: requires token (403) when configured and fails close
         enabled: true,
         requireOnLogin: true,
         requireOnRegister: true,
-        requireOnUidCheck: true,
+        requireOnUidCheck: false,
         requireOnForgotPassword: true,
       },
     }),
   });
   assert.equal(enableRes.status, 200);
 
-  // Case A: Enabled with missing server/site keys -> fail closed 503
+  // Case A: Enabled with missing server/site keys -> auth precheck (register & login) fails closed 503
   process.env.TURNSTILE_SECRET_KEY = '';
   process.env.VITE_TURNSTILE_SITE_KEY = '';
-  const missingKeyCheck = await fetch(`${baseUrl}/api/freefire/check-account`, {
+
+  const missingKeyRegisterPrecheck = await fetch(`${baseUrl}/api/auth/firebase/precheck`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ uid: '123456789', region: 'ME' }),
+    body: JSON.stringify({ action: 'register', email: 'newuser@krypton-ff.test', acceptTerms: true }),
   });
-  assert.equal(missingKeyCheck.status, 503);
+  assert.equal(missingKeyRegisterPrecheck.status, 503);
 
-  const missingKeyPrecheck = await fetch(`${baseUrl}/api/auth/firebase/precheck`, {
+  const missingKeyLoginPrecheck = await fetch(`${baseUrl}/api/auth/firebase/precheck`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ action: 'login', email: 'user@krypton-ff.test' }),
   });
-  assert.equal(missingKeyPrecheck.status, 503);
+  assert.equal(missingKeyLoginPrecheck.status, 503);
 
-  // Case B: Cloudflare test key configured -> fail closed 503
-  process.env.TURNSTILE_SECRET_KEY = '1x0000000000000000000000000000000AA';
-  process.env.VITE_TURNSTILE_SITE_KEY = '1x00000000000000000000AA';
-  const testKeyCheck = await fetch(`${baseUrl}/api/freefire/check-account`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ uid: '123456789', region: 'ME', turnstileToken: 'dummy' }),
-  });
-  assert.equal(testKeyCheck.status, 503);
-
-  // Case C: Real-looking keys configured, missing token -> 403
-  process.env.TURNSTILE_SECRET_KEY = '0x4AAAAAAABBBBBBBBBBBBBBBBBBBBBBBBB';
-  process.env.VITE_TURNSTILE_SITE_KEY = '0x4AAAAAAACCCCCCCCCCCCCCCCCCCCCCCCC';
-  const noTokenCheck = await fetch(`${baseUrl}/api/freefire/check-account`, {
+  // Account checkers MUST NOT fail CAPTCHA even when Turnstile keys are missing
+  const ffNoCaptchaCheck = await fetch(`${baseUrl}/api/freefire/check-account`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ uid: '123456789', region: 'ME' }),
   });
-  assert.equal(noTokenCheck.status, 403);
+  assert.notEqual(ffNoCaptchaCheck.status, 403);
+  const ffBody = (await ffNoCaptchaCheck.json()) as { verificationConfigError?: boolean };
+  assert.notEqual(ffBody.verificationConfigError, true);
+
+  const pubgNoCaptchaCheck = await fetch(`${baseUrl}/api/pubg/check-account`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ uid: '5123456789', region: 'AUTO' }),
+  });
+  assert.notEqual(pubgNoCaptchaCheck.status, 403);
+  const pubgBody = (await pubgNoCaptchaCheck.json()) as { verificationConfigError?: boolean };
+  assert.notEqual(pubgBody.verificationConfigError, true);
+
+  // Case B: Cloudflare test key configured -> register precheck fails closed 503
+  process.env.TURNSTILE_SECRET_KEY = '1x0000000000000000000000000000000AA';
+  process.env.VITE_TURNSTILE_SITE_KEY = '1x00000000000000000000AA';
+  const testKeyRegister = await fetch(`${baseUrl}/api/auth/firebase/precheck`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      action: 'register',
+      email: 'newuser@krypton-ff.test',
+      acceptTerms: true,
+      turnstileToken: 'dummy',
+    }),
+  });
+  assert.equal(testKeyRegister.status, 503);
+
+  // Case C: Real-looking keys configured, missing token -> register returns 403, checkers stay CAPTCHA-free
+  process.env.TURNSTILE_SECRET_KEY = '0x4AAAAAAABBBBBBBBBBBBBBBBBBBBBBBBB';
+  process.env.VITE_TURNSTILE_SITE_KEY = '0x4AAAAAAACCCCCCCCCCCCCCCCCCCCCCCCC';
+  const noTokenRegister = await fetch(`${baseUrl}/api/auth/firebase/precheck`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'register', email: 'newuser@krypton-ff.test', acceptTerms: true }),
+  });
+  assert.equal(noTokenRegister.status, 403);
+
+  // NDJSON real-progress streaming verification on Free Fire & PUBG checkers (never reaches 100% on error)
+  const ffStreamRes = await fetch(`${baseUrl}/api/freefire/check-account`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-krypton-progress': '1',
+    },
+    body: JSON.stringify({ uid: '123456789', region: 'ME' }),
+  });
+  assert.equal(ffStreamRes.status, 200);
+  assert.match(String(ffStreamRes.headers.get('content-type') || ''), /application\/x-ndjson/i);
+  const ffLines = (await ffStreamRes.text())
+    .trim()
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as { type: string; stage?: string; percent?: number });
+  assert.equal(ffLines[0].type, 'progress');
+  assert.equal(ffLines[0].stage, 'connecting');
+  assert.equal(ffLines[0].percent, 25);
+  assert.ok(ffLines.some((ev) => ev.type === 'progress' && ev.stage === 'fetching'));
+  assert.equal(
+    ffLines.some((ev) => ev.percent === 100 && ev.type !== 'result'),
+    false,
+  );
+
+  const pubgStreamRes = await fetch(`${baseUrl}/api/pubg/check-account`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-krypton-progress': '1',
+    },
+    body: JSON.stringify({ uid: '5123456789', region: 'AUTO' }),
+  });
+  assert.equal(pubgStreamRes.status, 200);
+  assert.match(String(pubgStreamRes.headers.get('content-type') || ''), /application\/x-ndjson/i);
+  const pubgLines = (await pubgStreamRes.text())
+    .trim()
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as { type: string; stage?: string; percent?: number });
+  assert.equal(pubgLines[0].type, 'progress');
+  assert.equal(pubgLines[0].stage, 'connecting');
+  assert.equal(pubgLines[0].percent, 25);
+  assert.equal(
+    pubgLines.some((ev) => ev.percent === 100 && ev.type !== 'result'),
+    false,
+  );
 
   // Restore env + disabled state
   process.env.TURNSTILE_SECRET_KEY = '';

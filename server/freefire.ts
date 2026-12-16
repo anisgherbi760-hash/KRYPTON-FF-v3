@@ -1087,7 +1087,10 @@ function recordProviderTelemetryOnRegistry(
 export async function lookupFreeFireAccount(
   uid: string,
   region: ApiRegionCode,
-  options: { fetchImpl?: FetchLike } = {}
+  options: {
+    fetchImpl?: FetchLike;
+    onProgress?: (stage: 'fetching' | 'processing') => void;
+  } = {}
 ): Promise<
   | {
       ok: true;
@@ -1125,6 +1128,7 @@ export async function lookupFreeFireAccount(
     };
   }
 
+  options.onProgress?.('fetching');
   const startedAt = Date.now();
   const primaryRes = await executeSingleProviderLookup(
     uid,
@@ -1163,6 +1167,7 @@ export async function lookupFreeFireAccount(
       recordProviderTelemetryOnRegistry(reg, fallbackCfg.id, fbRes);
 
       if (fbRes.ok) {
+        options.onProgress?.('processing');
         appendChangeLog(reg, {
           action: 'PROVIDER_FAILOVER_USED',
           providerId: fallbackCfg.id,
@@ -1186,6 +1191,7 @@ export async function lookupFreeFireAccount(
     }
   }
 
+  options.onProgress?.('processing');
   await persistRegistry(reg).catch(() => {});
   return primaryRes;
 }

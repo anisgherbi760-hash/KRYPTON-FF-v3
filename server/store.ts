@@ -597,7 +597,7 @@ export const DEFAULT_VERIFICATION_SETTINGS: HumanVerificationSettings = {
   enabled: true,
   requireOnLogin: true,
   requireOnRegister: true,
-  requireOnUidCheck: true,
+  requireOnUidCheck: false,
   requireOnForgotPassword: true,
   allowedChallengeTypes: [
     'image_select',

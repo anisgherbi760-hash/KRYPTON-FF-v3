@@ -936,24 +936,33 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       return;
     }
 
-    const verif = await getVerificationSettings();
-    if (verif.enabled && verif.requireOnUidCheck) {
-      const captchaCheck = await verifyHumanCaptcha({
-        req,
-        turnstileToken: parsed.data.turnstileToken,
-        challengeProof: parsed.data.challengeProof,
-        remoteIp: getClientIp(req),
-        expectedAction: 'uid_check',
-        lang: parsed.data.lang,
-      });
-      if (!captchaCheck.ok) {
-        res.status(captchaCheck.status ?? 403).json({ error: captchaCheck.error });
-        return;
-      }
+    const wantsProgressStream =
+      req.headers['x-krypton-progress'] === '1' ||
+      String(req.headers.accept || '').includes('application/x-ndjson');
+
+    const emitEvent = (payload: Record<string, unknown>) => {
+      if (!wantsProgressStream || res.writableEnded) return;
+      res.write(`${JSON.stringify(payload)}\n`);
+    };
+
+    if (wantsProgressStream) {
+      res.status(200);
+      res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      emitEvent({ type: 'progress', stage: 'connecting', percent: 25 });
     }
 
     const { uid, region } = parsed.data;
-    const result = await lookupFreeFireAccount(uid, region);
+    const result = await lookupFreeFireAccount(uid, region, {
+      onProgress: (stage) => {
+        emitEvent({
+          type: 'progress',
+          stage,
+          percent: stage === 'fetching' ? 55 : 85,
+        });
+      },
+    });
 
     const logEntry: AccountCheckLog = {
       id: crypto.randomUUID(),
@@ -977,11 +986,33 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     }
 
     if (!result.ok) {
+      if (wantsProgressStream) {
+        emitEvent({
+          type: 'error',
+          status: result.status,
+          error: result.error,
+          httpStatus: result.httpStatus ?? result.status,
+          contentType: result.contentType,
+        });
+        res.end();
+        return;
+      }
       res.status(result.status).json({
         error: result.error,
         httpStatus: result.httpStatus ?? result.status,
         contentType: result.contentType,
       });
+      return;
+    }
+
+    if (wantsProgressStream) {
+      emitEvent({
+        type: 'result',
+        stage: 'completed',
+        percent: 100,
+        profile: result.profile,
+      });
+      res.end();
       return;
     }
 
@@ -1046,24 +1077,33 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       return;
     }
 
-    const verif = await getVerificationSettings();
-    if (verif.enabled && verif.requireOnUidCheck) {
-      const captchaCheck = await verifyHumanCaptcha({
-        req,
-        turnstileToken: parsed.data.turnstileToken,
-        challengeProof: parsed.data.challengeProof,
-        remoteIp: getClientIp(req),
-        expectedAction: 'uid_check',
-        lang: parsed.data.lang,
-      });
-      if (!captchaCheck.ok) {
-        res.status(captchaCheck.status ?? 403).json({ error: captchaCheck.error });
-        return;
-      }
+    const wantsProgressStream =
+      req.headers['x-krypton-progress'] === '1' ||
+      String(req.headers.accept || '').includes('application/x-ndjson');
+
+    const emitEvent = (payload: Record<string, unknown>) => {
+      if (!wantsProgressStream || res.writableEnded) return;
+      res.write(`${JSON.stringify(payload)}\n`);
+    };
+
+    if (wantsProgressStream) {
+      res.status(200);
+      res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      emitEvent({ type: 'progress', stage: 'connecting', percent: 25 });
     }
 
     const { uid, region } = parsed.data;
-    const result = await lookupPubgAccount(uid, region as PubgRegionCode);
+    const result = await lookupPubgAccount(uid, region as PubgRegionCode, {
+      onProgress: (stage) => {
+        emitEvent({
+          type: 'progress',
+          stage,
+          percent: stage === 'fetching' ? 55 : 85,
+        });
+      },
+    });
 
     const logEntry: PubgCheckLog = {
       id: crypto.randomUUID(),
@@ -1090,11 +1130,33 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     }
 
     if (!result.ok) {
+      if (wantsProgressStream) {
+        emitEvent({
+          type: 'error',
+          status: result.status,
+          error: result.error,
+          httpStatus: result.httpStatus ?? result.status,
+          contentType: result.contentType,
+        });
+        res.end();
+        return;
+      }
       res.status(result.status).json({
         error: result.error,
         httpStatus: result.httpStatus ?? result.status,
         contentType: result.contentType,
       });
+      return;
+    }
+
+    if (wantsProgressStream) {
+      emitEvent({
+        type: 'result',
+        stage: 'completed',
+        percent: 100,
+        profile: result.profile,
+      });
+      res.end();
       return;
     }
 

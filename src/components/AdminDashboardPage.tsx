@@ -71,10 +71,6 @@ import { AdminApiManagerPanel } from './AdminApiManagerPanel.tsx';
 import { AdminCharts } from './AdminCharts.tsx';
 import { AdminPubgProvidersPanel } from './AdminPubgProvidersPanel.tsx';
 import { BrandLogo } from './BrandLogo.tsx';
-import {
-  TurnstileWidget,
-  type CaptchaPayload,
-} from './TurnstileWidget.tsx';
 import { UserAvatar } from './UserAvatar.tsx';
 
 export type AdminSectionId = AdminPermission;
@@ -158,8 +154,6 @@ export function AdminDashboardPage({
   // UID checker section state
   const [testUid, setTestUid] = useState('');
   const [testRegion, setTestRegion] = useState<CheckerRegion>('AUTO');
-  const [testCaptcha, setTestCaptcha] = useState<CaptchaPayload>({});
-  const [testCaptchaRefresh, setTestCaptchaRefresh] = useState(0);
   const [uidCheckLoading, setUidCheckLoading] = useState(false);
   const [uidCheckProfile, setUidCheckProfile] = useState<FreeFireAccountProfile | null>(null);
   const [uidLogFilter, setUidLogFilter] = useState<'all' | 'success' | 'failed'>('all');
@@ -470,13 +464,6 @@ export function AdminDashboardPage({
 
   const handleRunAdminUidCheck = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (
-      publicConfig?.humanVerificationEnabled !== false &&
-      !(testCaptcha.turnstileToken || testCaptcha.challengeProof)
-    ) {
-      setError('يرجى إكمال التحقق البشري (Cloudflare Turnstile) أولاً.');
-      return;
-    }
     setUidCheckLoading(true);
     setError(null);
     setUidCheckProfile(null);
@@ -488,15 +475,12 @@ export function AdminDashboardPage({
         body: JSON.stringify({
           uid: testUid.trim(),
           region: testRegion,
-          ...testCaptcha,
         }),
       });
       const parsed = await readJsonSafe<{
         profile?: FreeFireAccountProfile;
         error?: string;
       }>(res);
-      setTestCaptcha({});
-      setTestCaptchaRefresh((n) => n + 1);
       if (!parsed.ok || !parsed.data?.profile) {
         setError(parsed.error || 'Lookup failed.');
         await loadOverview();
@@ -1765,14 +1749,6 @@ export function AdminDashboardPage({
                     {uidCheckLoading ? 'Checking...' : 'Run UID Check'}
                   </button>
                 </div>
-                {publicConfig?.humanVerificationEnabled !== false && (
-                  <TurnstileWidget
-                    config={publicConfig}
-                    refreshSignal={testCaptchaRefresh}
-                    action="uid_check"
-                    onChange={setTestCaptcha}
-                  />
-                )}
                 {uidCheckProfile && (
                   <div className="rounded-xl border border-[#18B982]/35 bg-[#06090D] overflow-hidden text-xs">
                     <div className="relative h-28 w-full overflow-hidden border-b border-white/10 bg-[#0B1117]">
@@ -2878,7 +2854,6 @@ export function AdminDashboardPage({
                     ['enabled', 'تفعيل التحقق البشري Cloudflare Turnstile عاماً'],
                     ['requireOnLogin', 'إلزام التحقق عند تسجيل الدخول (Sign In)'],
                     ['requireOnRegister', 'إلزام التحقق عند إنشاء حساب جديد (Register)'],
-                    ['requireOnUidCheck', 'إلزام التحقق عند فحص معرّف Free Fire UID'],
                     ['requireOnForgotPassword', 'إلزام التحقق عند استعادة كلمة المرور'],
                   ] as const
                 ).map(([key, label]) => (

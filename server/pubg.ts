@@ -801,7 +801,11 @@ function recordPubgTelemetryOnRegistry(
 export async function lookupPubgAccount(
   uid: string,
   region: PubgRegionCode = 'AUTO',
-  options: { fetchImpl?: FetchLike; bypassCache?: boolean } = {}
+  options: {
+    fetchImpl?: FetchLike;
+    bypassCache?: boolean;
+    onProgress?: (stage: 'fetching' | 'processing') => void;
+  } = {}
 ): Promise<
   | {
       ok: true;
@@ -861,10 +865,12 @@ export async function lookupPubgAccount(
     };
   }
 
+  options.onProgress?.('fetching');
   const startedAt = Date.now();
   const res = await lookupPubgProviderAccount(uid, region, activeCfg, options);
   const latencyMs = res.latencyMs ?? Math.max(1, Date.now() - startedAt);
 
+  options.onProgress?.('processing');
   recordPubgTelemetryOnRegistry(reg, activeCfg.id, {
     ...res,
     latencyMs,

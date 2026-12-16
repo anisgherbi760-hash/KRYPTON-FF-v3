@@ -173,6 +173,19 @@ html.theme-light body {
   color: #64748B !important;
 }
 
+@keyframes krypton-progress-sheen {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+.krypton-progress-sheen {
+  animation: krypton-progress-sheen 1.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
@@ -186,3 +199,4 @@ html.theme-light body {
     transition-duration: 0.01ms !important;
   }
 }
+

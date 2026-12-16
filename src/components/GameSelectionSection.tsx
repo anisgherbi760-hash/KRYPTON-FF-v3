@@ -1,6 +1,5 @@
-import { ArrowLeft, ArrowRight, Crosshair, Flame, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ShieldCheck } from 'lucide-react';
 import { useState } from 'react';
-import pubgCardImg from '../assets/images/pubg_selection_card_1797436884205.jpg';
 import { useI18n } from '../lib/i18n.ts';
 import type { PublicAppConfig } from '../types/krypton.ts';
 
@@ -86,8 +85,12 @@ export function GameSelectionSection({
 
             <div className="relative z-10 p-5 sm:p-7 flex flex-col justify-between flex-1 gap-5">
               <div className="flex items-start justify-between gap-3">
-                <div className="inline-flex items-center gap-2 rounded-lg border border-[#18B982]/40 bg-[#18B982]/15 px-3 py-1 text-xs font-bold text-[#18B982]">
-                  <Flame className="h-3.5 w-3.5 shrink-0" />
+                <div className="inline-flex items-center gap-2 rounded-lg border border-[#18B982]/40 bg-[#18B982]/15 px-2.5 py-1 text-xs font-bold text-[#18B982]">
+                  <img
+                    src="/assets/freefire/ff_app_icon.png"
+                    alt="Free Fire official icon"
+                    className="h-5 w-5 rounded object-cover shrink-0"
+                  />
                   <span>FREE FIRE</span>
                 </div>
                 <span className="text-[11px] font-mono-tabular text-[#94A3B8]">
@@ -157,19 +160,23 @@ export function GameSelectionSection({
           <article className="group relative overflow-hidden rounded-2xl border border-amber-400/35 bg-[#0D1219] flex flex-col justify-between min-h-[280px] sm:min-h-[320px] transition-colors hover:border-amber-400/80">
             {!pubgBgError && (
               <img
-                src={pubgCardImg}
-                alt="PUBG Mobile tactical battle royale artwork"
+                src="/assets/pubg/pubg_official_3.jpg"
+                alt="PUBG Mobile official artwork"
                 referrerPolicy="no-referrer"
                 onError={() => setPubgBgError(true)}
-                className="absolute inset-0 h-full w-full object-cover opacity-45 transition-transform duration-500 group-hover:scale-105"
+                className="absolute inset-0 h-full w-full object-cover object-top opacity-45 transition-transform duration-500 group-hover:scale-105"
               />
             )}
             <div className="absolute inset-0 bg-gradient-to-t from-[#06090D] via-[#090D12]/75 to-[#090D12]/45" />
 
             <div className="relative z-10 p-5 sm:p-7 flex flex-col justify-between flex-1 gap-5">
               <div className="flex items-start justify-between gap-3">
-                <div className="inline-flex items-center gap-2 rounded-lg border border-amber-400/45 bg-amber-500/15 px-3 py-1 text-xs font-bold text-amber-300">
-                  <Crosshair className="h-3.5 w-3.5 shrink-0" />
+                <div className="inline-flex items-center gap-2 rounded-lg border border-amber-400/45 bg-amber-500/15 px-2.5 py-1 text-xs font-bold text-amber-300">
+                  <img
+                    src="/assets/pubg/pubg_app_icon.png"
+                    alt="PUBG Mobile official icon"
+                    className="h-5 w-5 rounded object-cover shrink-0"
+                  />
                   <span>PUBG MOBILE</span>
                 </div>
                 <span className="text-[11px] font-mono-tabular text-[#94A3B8]">
