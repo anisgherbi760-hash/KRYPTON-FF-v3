@@ -542,7 +542,7 @@ export function AdminAdminsManager({
                         </div>
                         <div className="text-[11px] text-[#94A3B8] font-mono-tabular">
                           {entry.adminRole === 'super_admin'
-                            ? 'All 17 sections'
+                            ? `All ${allPermissions.length || 20} sections`
                             : `${entry.permissions.length} sections`}
                         </div>
                       </td>

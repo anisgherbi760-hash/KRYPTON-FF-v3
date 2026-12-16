@@ -1,4 +1,4 @@
-import { ArrowLeft, Gem, Search, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, Coins, Crosshair, Dna, Search, ShieldCheck } from 'lucide-react';
 import { motion } from 'motion/react';
 import { BrandLogo } from './BrandLogo.tsx';
 
@@ -14,7 +14,7 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
     >
       <img
         src="/assets/freefire/ff_hero_bg.jpg"
-        alt="Garena Free Fire Official Key Visual"
+        alt="KRYPTON Gaming Visual"
         referrerPolicy="no-referrer"
         className="absolute inset-0 h-full w-full object-cover opacity-35"
       />
@@ -33,7 +33,7 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
           </div>
           <div className="space-y-1.5">
             <div className="font-display text-2xl sm:text-5xl font-extrabold tracking-wider text-[#F8FAFC]">
-              KRYPTON <span className="text-[#18B982]">FF</span>
+              KRYP<span className="text-[#18B982]">TON</span>
             </div>
             <p className="text-[11px] sm:text-sm tracking-[0.14em] sm:tracking-[0.22em] text-[#22D3EE] font-medium">
               UNLOCK YOUR GAMING IDENTITY
@@ -43,27 +43,26 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
 
         <div className="space-y-3">
           <h1 className="text-xl sm:text-2xl font-bold text-[#F8FAFC] text-balance">
-            منصة Free Fire الرسمية في الجزائر لفحص الحسابات وشحن الجواهر
+            منصة KRYPTON المتخصصة في فحص حسابات Free Fire وPUBG Mobile والهوية الرقمية
           </h1>
           <p className="text-sm sm:text-base text-[#94A3B8] leading-relaxed max-w-xl mx-auto">
-            تحقق من بيانات حساب Free Fire عبر معرف UID الحقيقي، واشحن جواهرك بالدينار
-            الجزائري (ابتداءً من 100 جوهرة بسعر 270 دج) عبر Flexy Ooredoo بمراجعة يدوية
-            آمنة.
+            تحقق من إحصائيات حسابات Free Fire وPUBG Mobile عبر معرف اللاعب الحقيقي (UID)،
+            واجمع النقاط في محافظ منفصلة لكل لعبة، وأنشئ بطاقات KRYPTON DNA الاحترافية.
           </p>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs text-right">
           <div className="rounded-xl border border-white/10 bg-[#111820]/90 p-3.5 flex items-center gap-2.5">
             <Search className="h-4 w-4 text-[#18B982] shrink-0" />
-            <span className="text-[#F8FAFC] font-medium">فحص حسابات حقيقي بـ UID</span>
+            <span className="text-[#F8FAFC] font-medium">فحص حقيقي لـ Free Fire &amp; PUBG</span>
           </div>
           <div className="rounded-xl border border-white/10 bg-[#111820]/90 p-3.5 flex items-center gap-2.5">
-            <Gem className="h-4 w-4 text-[#22D3EE] shrink-0" />
-            <span className="text-[#F8FAFC] font-medium">100 جوهرة = 270 DZD</span>
+            <Coins className="h-4 w-4 text-[#22D3EE] shrink-0" />
+            <span className="text-[#F8FAFC] font-medium">محافظ نقاط منفصلة + دعوات (+10)</span>
           </div>
           <div className="rounded-xl border border-white/10 bg-[#111820]/90 p-3.5 flex items-center gap-2.5">
-            <ShieldCheck className="h-4 w-4 text-[#9333EA] shrink-0" />
-            <span className="text-[#F8FAFC] font-medium">دفع Flexy Ooredoo مؤمّن</span>
+            <Dna className="h-4 w-4 text-[#9333EA] shrink-0" />
+            <span className="text-[#F8FAFC] font-medium">بطاقات KRYPTON DNA عالية الدقة</span>
           </div>
         </div>
 
@@ -76,8 +75,9 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
             <span>دخول إلى المنصة</span>
             <ArrowLeft className="h-5 w-5" />
           </button>
-          <p className="text-xs text-[#94A3B8]">
-            آمن 100% · لا يُطلب أبداً كلمة مرور Free Fire أو رمز OTP
+          <p className="text-xs text-[#94A3B8] inline-flex items-center gap-1.5">
+            <ShieldCheck className="h-3.5 w-3.5 text-[#18B982]" />
+            <span>آمن 100% · لا يُطلب أبداً كلمة مرور الحساب أو رمز OTP</span>
           </p>
         </div>
       </motion.div>

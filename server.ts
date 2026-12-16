@@ -98,6 +98,14 @@ import {
   updatePubgProviderById,
 } from './server/pubg.ts';
 import {
+  applyPointTransaction,
+  claimDnaCard,
+  getUserReferralSummary,
+  getUserTransactionsAndCards,
+  redeemReferralCode,
+  validateReferralCodeExists,
+} from './server/economy.ts';
+import {
   hashToken,
   secureTokenCompare,
   sendEmailWithResend,
@@ -120,12 +128,11 @@ import {
   ALL_ADMIN_PERMISSIONS,
   ALL_PROVIDER_REGIONS,
   ALL_PUBG_REGIONS,
-  DEFAULT_PACKAGES,
   DEFAULT_ROLE_PERMISSIONS,
+  generateDeterministicReferralCode,
+  getAvatarsDir,
   getDb,
   getOwnerAdminEmailsFromEnv,
-  getProofsDir,
-  getAvatarsDir,
   isDesignatedAdminEmail,
   NFTOKEN_CONFIRMED_CHECKER_REGIONS,
   saveDb,
@@ -136,50 +143,40 @@ import {
 } from './server/store.ts';
 import {
   checkSupabaseHealth,
-  createOrderInSupabase,
   createUserInSupabase,
   deleteAdminAllowlistInSupabase,
   downloadAvatarFromSupabaseStorage,
-  downloadProofFromSupabaseStorage,
-  fetchActivePackagesFromSupabase,
-  fetchAllPackagesFromSupabase,
-  findActiveOrderByReferenceInSupabase,
   findAdminAllowlistByEmailFromSupabase,
   findAiConversationBySessionInSupabase,
   findComplaintByIdInSupabase,
-  findOrderByCodeInSupabase,
-  findOrderByIdInSupabase,
   getAiSettingsFromSupabase,
   getSupabaseDiagnostics,
   isSupabaseConfigured,
   listAdminAllowlistFromSupabase,
   listAiConversationsFromSupabase,
   listAllComplaintsInSupabase,
-  listAllOrdersInSupabase,
   listAllUsersFromSupabase,
   listAuditLogsFromSupabase,
   listComplaintsByUserInSupabase,
+  listDnaCardsInSupabase,
   listNotificationsByUserInSupabase,
-  listOrdersByUserInSupabase,
+  listPointTransactionsInSupabase,
   listRecentCheckLogsFromSupabase,
+  listRecentPubgCheckLogsFromSupabase,
+  listReferralsInSupabase,
   lookupUserByEmailInSupabase,
   lookupUserByIdInSupabase,
   markNotificationsReadInSupabase,
   persistAiConversationToSupabase,
   persistAppSettingToSupabase,
   persistCheckLogToSupabase,
-  persistPubgCheckLogToSupabase,
   persistComplaintToSupabase,
   persistNotificationToSupabase,
-  seedMissingPackagesInSupabase,
-  syncPackagesToSupabase,
-  updateOrderStatusInSupabase,
+  persistPubgCheckLogToSupabase,
   updateUserInSupabase,
   uploadAvatarToSupabaseStorage,
-  uploadProofToSupabaseStorage,
   upsertAdminAllowlistInSupabase,
   upsertOAuthUserInSupabase,
-  upsertPackageInSupabase,
   type SupabaseLookupErrorCode,
 } from './server/supabase.ts';
 import {
@@ -196,10 +193,12 @@ import type {
   AvatarPresetItem,
   CheckerRegion,
   Complaint,
-  DiamondPackage,
+  DnaCardRecord,
+  GameType,
+  PointTransaction,
   PubgCheckLog,
   PubgRegionCode,
-  TopUpOrder,
+  ReferralRecord,
   UserNotification,
 } from './src/types/krypton.ts';
 
@@ -218,11 +217,15 @@ const registerLimiter = createRateLimiter({
   keyPrefix: 'register',
   getMaxRequests: async () => (await getSecuritySettings()).registerRateLimitPerMinute ?? 10,
 });
-const orderLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 15, keyPrefix: 'order', keyByUser: true });
+const economyLimiter = createRateLimiter({
+  windowMs: 60_000,
+  maxRequests: 25,
+  keyPrefix: 'economy',
+  keyByUser: true,
+});
 const aiLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 25, keyPrefix: 'ai', keyByUser: true });
 const checkerLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 30, keyPrefix: 'checker', keyByUser: true });
 const pubgCheckerLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 30, keyPrefix: 'pubg_checker', keyByUser: true });
-const trackLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 30, keyPrefix: 'track' });
 const apiGeneralLimiter = createRateLimiter({
   windowMs: 60_000,
   maxRequests: 120,
@@ -391,47 +394,39 @@ function rejectClientRoleOverride(req: Request, res: Response): boolean {
     return false;
   }
   const body = req.body as Record<string, unknown>;
-  if (
-    'role' in body ||
-    'adminRole' in body ||
-    'adminPermissions' in body ||
-    'isAdmin' in body ||
-    'permissions' in body
-  ) {
+  const forbiddenKeys = [
+    'role',
+    'adminRole',
+    'adminPermissions',
+    'isAdmin',
+    'permissions',
+    'ffPoints',
+    'pubgPoints',
+    'ff_points',
+    'pubg_points',
+    'referredByUserId',
+    'referred_by_user_id',
+  ];
+  const matchedKeys = forbiddenKeys.filter((k) => k in body);
+  if (matchedKeys.length > 0) {
     void recordSecurityEvent({
       category: 'privilege_escalation',
       severity: 'high',
-      message: `Blocked browser privilege escalation payload on ${req.method} ${req.originalUrl}`,
+      message: `Blocked browser privilege/balance override payload on ${req.method} ${req.originalUrl}`,
       ip: getClientIp(req),
       method: req.method,
       path: req.originalUrl,
       actorEmail: req.userRecord?.email ?? null,
       userId: req.userRecord?.id ?? null,
-      details: { keys: Object.keys(body).filter((k) => ['role', 'adminRole', 'adminPermissions', 'isAdmin', 'permissions'].includes(k)) },
+      details: { keys: matchedKeys },
     });
     res.status(403).json({
-      error: 'لا يُسمح بتحديد أو تعديل صلاحيات الحساب من المتصفح.',
+      error: 'لا يُسمح بتحديد أو تعديل الصلاحيات أو الأرصدة من المتصفح.',
     });
     return true;
   }
   return false;
 }
-
-const CreateOrderSchema = z.object({
-  playerUid: z.string().trim().regex(/^\d{6,12}$/),
-  region: z.enum(['ME', 'EU', 'BR', 'IND', 'SG', 'ID', 'TH']).default('ME'),
-  packageId: z.string().trim().min(2).max(64),
-  paymentMethod: z.literal('flexy_ooredoo').default('flexy_ooredoo'),
-  paymentReference: z.string().trim().min(4).max(80),
-  customerPhone: z
-    .string()
-    .trim()
-    .transform((v) => v.replace(/[\s-]/g, ''))
-    .refine((v) => /^(?:\+?213|0)(?:5|6|7)\d{8}$/.test(v), {
-      message: 'رقم الهاتف الجزائري غير صالح.',
-    }),
-  proofImageBase64: z.string().max(3_200_000).optional(),
-});
 
 const FirebasePrecheckSchema = z.object({
   action: z.enum(['register', 'login', 'forgot_password']),
@@ -448,6 +443,8 @@ const FirebaseSessionSchema = z.object({
   fullName: z.string().trim().min(2).max(80).optional(),
   phone: z.string().trim().max(25).optional(),
   favoriteUid: z.string().trim().regex(/^\d{6,12}$/).optional(),
+  referralCode: z.string().trim().max(32).optional(),
+  referralContext: z.enum(['freefire', 'pubg']).optional(),
   rememberMe: z.boolean().optional(),
   acceptTerms: z.boolean().optional(),
 });
@@ -478,9 +475,10 @@ const ResetPasswordSchema = z.object({
 
 const CreateComplaintSchema = z.object({
   category: z.enum([
-    'payment_verification',
-    'diamond_delivery',
     'account_checker',
+    'pubg_checker',
+    'dna_card',
+    'points_referral',
     'account_access',
     'other',
   ]),
@@ -498,40 +496,35 @@ const AiChatSchema = z.object({
   message: z.string().trim().min(1).max(1500),
 });
 
-const UpdatePackageSchema = z.object({
-  name: z.string().trim().min(2).max(80).optional(),
-  category: z.enum(['diamonds', 'membership', 'pass']).optional(),
-  diamonds: z.number().int().min(1).max(100_000).optional(),
-  bonusDiamonds: z.number().int().min(0).max(50_000).optional(),
-  priceDzd: z.number().int().min(50).max(500_000).optional(),
-  deliveryEta: z.string().trim().min(3).max(80).optional(),
-  popular: z.boolean().optional(),
-  active: z.boolean().optional(),
+const RedeemReferralSchema = z.object({
+  referralCode: z.string().trim().min(4).max(32),
+  gameContext: z.enum(['freefire', 'pubg']).default('freefire'),
 });
 
-const CreatePackageSchema = z.object({
-  id: z.string().trim().min(2).max(64).regex(/^[a-zA-Z0-9_-]+$/),
-  name: z.string().trim().min(2).max(80),
-  category: z.enum(['diamonds', 'membership', 'pass']).default('diamonds'),
-  diamonds: z.number().int().min(1).max(100_000),
-  bonusDiamonds: z.number().int().min(0).max(50_000).default(0),
-  priceDzd: z.number().int().min(10).max(500_000),
-  deliveryEta: z.string().trim().min(3).max(80).default('Manual Verification (5–15 min)'),
-  popular: z.boolean().optional(),
-  active: z.boolean().default(true),
+const ClaimDnaCardSchema = z.object({
+  game: z.enum(['freefire', 'pubg']),
+  uid: z.string().trim().min(4).max(24),
+  nickname: z.string().trim().min(1).max(120),
+  region: z.string().trim().min(1).max(32),
+  level: z.number().int().min(0).max(1000).nullable().optional(),
+  rank: z.string().trim().max(80).nullable().optional(),
+  guildOrClan: z.string().trim().max(120).nullable().optional(),
+  idempotencyKey: z.string().trim().min(8).max(128),
+  profileSnapshot: z.record(z.string(), z.unknown()).optional(),
+});
+
+const AdminAdjustPointsSchema = z.object({
+  userId: z.string().trim().min(4).max(80),
+  game: z.enum(['freefire', 'pubg']),
+  amount: z.number().int().refine((n) => n !== 0 && Math.abs(n) <= 100_000, {
+    message: 'قيمة النقاط يجب أن تكون عدداً صحيحاً غير صفري (حتى 100,000).',
+  }),
+  reason: z.string().trim().min(2).max(200),
 });
 
 // ==================================================
 // HELPERS
 // ==================================================
-
-export function getFlexyOoredooNumber(): string {
-  const raw =
-    process.env.FLEXY_OOREDOO_NUMBER?.trim() ||
-    process.env.VITE_FLEXY_OOREDOO_NUMBER?.trim() ||
-    '';
-  return raw.replace(/^["']|["']$/g, '').trim();
-}
 
 function getClientIp(req: Request): string | undefined {
   return req.ip || req.socket.remoteAddress || undefined;
@@ -637,90 +630,17 @@ function renderOAuthPopupResultHtml(params: {
 </html>`;
 }
 
-function parseAndValidateProofImage(
-  orderCode: string,
-  dataUrl: string
-): { fileName: string; buffer: Buffer; mimeType: string } | null {
-  const match = dataUrl.match(/^data:(image\/(?:png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=]+)$/);
-  if (!match) return null;
-  const mimeType = match[1] === 'image/jpg' ? 'image/jpeg' : match[1];
-  const ext = mimeType === 'image/png' ? 'png' : mimeType === 'image/webp' ? 'webp' : 'jpg';
-  const buffer = Buffer.from(match[2], 'base64');
-  if (buffer.byteLength > 2 * 1024 * 1024) return null;
-  if (!validateImageMagicBytes(buffer, mimeType) || containsDangerousActiveContent(buffer)) return null;
-  const safeName = `${orderCode}-${crypto.randomBytes(6).toString('hex')}.${ext}`;
-  return { fileName: safeName, buffer, mimeType };
-}
-
-function saveLocalProofFile(fileName: string, buffer: Buffer): void {
-  if (isProductionRuntime()) return;
-  const proofsDir = path.resolve(getProofsDir());
-  const targetPath = path.resolve(proofsDir, fileName);
-  if (!targetPath.startsWith(proofsDir + path.sep)) return;
-  fs.mkdirSync(proofsDir, { recursive: true });
-  fs.writeFileSync(targetPath, buffer);
-}
-
-function deleteLocalProofFile(fileName: string | undefined): void {
-  if (!fileName || isProductionRuntime()) return;
-  try {
-    const proofsDir = path.resolve(getProofsDir());
-    const targetPath = path.resolve(proofsDir, fileName);
-    if (targetPath.startsWith(proofsDir + path.sep) && fs.existsSync(targetPath)) {
-      fs.unlinkSync(targetPath);
-    }
-  } catch {
-    // best-effort cleanup
-  }
-}
-
 function maskReference(ref: string): string {
   const s = String(ref ?? '');
   return s.length > 4 ? `${'*'.repeat(Math.min(s.length - 4, 8))}${s.slice(-4)}` : '****';
 }
 
-async function resolveActivePackagesList(): Promise<{
-  packages: DiamondPackage[];
-  source: 'supabase' | 'local-store' | 'fallback';
-  fallbackUsed: boolean;
-  dbError?: string;
-}> {
+async function countUserReferrals(userId: string): Promise<number> {
   if (isSupabaseConfigured()) {
-    const res = await fetchActivePackagesFromSupabase();
-    if (res.ok && res.packages.length > 0) {
-      return { packages: res.packages, source: 'supabase', fallbackUsed: false };
-    }
-    if (res.ok && res.packages.length === 0) {
-      await seedMissingPackagesInSupabase(DEFAULT_PACKAGES).catch(() => {});
-      const retry = await fetchActivePackagesFromSupabase();
-      if (retry.ok && retry.packages.length > 0) {
-        return { packages: retry.packages, source: 'supabase', fallbackUsed: false };
-      }
-    }
-    return {
-      packages: DEFAULT_PACKAGES.filter((p) => p.active),
-      source: 'fallback',
-      fallbackUsed: true,
-      dbError: res.ok ? undefined : res.error,
-    };
+    const refs = await listReferralsInSupabase({ referrerUserId: userId, limit: 500 });
+    return refs.length;
   }
-  const db = getDb();
-  const active = db.packages.filter((p) => p.active);
-  return {
-    packages: active.length > 0 ? active : DEFAULT_PACKAGES.filter((p) => p.active),
-    source: 'local-store',
-    fallbackUsed: false,
-  };
-}
-
-async function resolveAllPackagesList(): Promise<DiamondPackage[]> {
-  if (isSupabaseConfigured()) {
-    const res = await fetchAllPackagesFromSupabase();
-    if (res.ok && res.packages.length > 0) {
-      return res.packages;
-    }
-  }
-  return getDb().packages;
+  return getDb().referrals.filter((r) => r.referrerUserId === userId).length;
 }
 
 function generateCode(prefix: string): string {
@@ -926,9 +846,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         getSystemSettings(),
       ]);
     res.json({
-      paymentMethod: 'flexy_ooredoo',
-      flexyOoredooNumber: getFlexyOoredooNumber(),
-      verificationMode: 'manual',
+      platformMode: 'account_checker',
       turnstileMode: 'cloudflare',
       turnstileSiteKey: getTurnstileSiteKey(),
       turnstileConfigured: isTurnstileConfigured(),
@@ -955,6 +873,17 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       maintenanceMode: sys.maintenanceMode,
       firebaseAuthEnabled: isFirebaseAuthConfigured(),
       firebaseProjectId: getFirebaseProjectId() || null,
+      freeFireEnabled: sys.freeFireEnabled,
+      pubgEnabled: sys.pubgEnabled,
+      dnaEnabled: sys.dnaEnabled,
+      referralsEnabled: sys.referralsEnabled,
+      aiEnabled: sys.aiEnabled,
+      complaintsEnabled: sys.complaintsEnabled,
+      musicEnabled: sys.musicEnabled,
+      dnaCardCost: sys.dnaCardCost,
+      referralBonusPoints: sys.referralBonusPoints,
+      defaultMusicTrack: sys.defaultMusicTrack,
+      defaultMusicVolume: sys.defaultMusicVolume,
     });
   });
 
@@ -978,24 +907,6 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     });
   });
 
-  app.get('/api/packages', async (_req, res) => {
-    try {
-      const result = await resolveActivePackagesList();
-      res.json({
-        packages: result.packages,
-        source: result.source,
-        fallbackUsed: result.fallbackUsed,
-      });
-    } catch (err) {
-      console.error('[GET /api/packages] fallback triggered:', err instanceof Error ? err.message : err);
-      res.json({
-        packages: DEFAULT_PACKAGES.filter((p) => p.active),
-        source: 'fallback',
-        fallbackUsed: true,
-      });
-    }
-  });
-
   // --------------------------------------------------
   // FREE FIRE UID CHECKER & ASSET IMAGE PROXY
   // --------------------------------------------------
@@ -1009,9 +920,9 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       });
       return;
     }
-    if (!sys.checkerEnabled) {
+    if (!sys.freeFireEnabled && !req.adminAccess) {
       res.status(503).json({
-        error: 'خدمة فحص حسابات Free Fire متوقفة مؤقتاً من قبل الإدارة.',
+        error: 'قسم فحص حسابات Free Fire متوقف مؤقتاً من قبل الإدارة.',
       });
       return;
     }
@@ -1036,7 +947,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         lang: parsed.data.lang,
       });
       if (!captchaCheck.ok) {
-        res.status(403).json({ error: captchaCheck.error });
+        res.status(captchaCheck.status ?? 403).json({ error: captchaCheck.error });
         return;
       }
     }
@@ -1120,9 +1031,9 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       });
       return;
     }
-    if (!sys.checkerEnabled) {
+    if (!sys.pubgEnabled && !req.adminAccess) {
       res.status(503).json({
-        error: 'خدمة فحص حسابات اللاعبين متوقفة مؤقتاً من قبل الإدارة.',
+        error: 'قسم فحص حسابات PUBG Mobile متوقف مؤقتاً من قبل الإدارة.',
       });
       return;
     }
@@ -1146,7 +1057,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         lang: parsed.data.lang,
       });
       if (!captchaCheck.ok) {
-        res.status(403).json({ error: captchaCheck.error });
+        res.status(captchaCheck.status ?? 403).json({ error: captchaCheck.error });
         return;
       }
     }
@@ -1191,10 +1102,61 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   });
 
   // --------------------------------------------------
-  // TOP-UP ORDERS & PAYMENT PROOFS (FLEXY OOREDOO)
+  // DUAL POINT WALLETS, REFERRALS & KRYPTON DNA CARDS
   // --------------------------------------------------
 
-  app.post('/api/orders', orderLimiter, optionalAuth, async (req, res) => {
+  app.get('/api/wallets/me', requireAuth, async (req, res) => {
+    if (!req.userRecord) {
+      res.status(401).json({ error: 'يجب تسجيل الدخول أولاً.' });
+      return;
+    }
+    const [sys, refSummary, history] = await Promise.all([
+      getSystemSettings(),
+      getUserReferralSummary(req.userRecord.id, 10),
+      getUserTransactionsAndCards(req.userRecord.id),
+    ]);
+    res.json({
+      ffPoints: req.userRecord.ffPoints ?? 0,
+      pubgPoints: req.userRecord.pubgPoints ?? 0,
+      referralCode:
+        req.userRecord.referralCode ||
+        generateDeterministicReferralCode(req.userRecord.id),
+      referredByUserId: req.userRecord.referredByUserId ?? null,
+      referralContext: req.userRecord.referralContext ?? null,
+      invitedCount: refSummary.invitedCount,
+      dnaCardCost: sys.dnaCardCost,
+      referralBonusPoints: sys.referralBonusPoints,
+      transactions: history.transactions,
+      dnaCards: history.dnaCards,
+    });
+  });
+
+  app.get('/api/referrals/me', requireAuth, async (req, res) => {
+    if (!req.userRecord) {
+      res.status(401).json({ error: 'يجب تسجيل الدخول أولاً.' });
+      return;
+    }
+    const sys = await getSystemSettings();
+    const summary = await getUserReferralSummary(
+      req.userRecord.id,
+      sys.referralBonusPoints
+    );
+    res.json(summary);
+  });
+
+  app.get('/api/referrals/validate/:code', economyLimiter, async (req, res) => {
+    const code = String(req.params.code || '').trim().toUpperCase();
+    const valid = await validateReferralCodeExists(code);
+    res.json({ valid, code });
+  });
+
+  app.post('/api/referrals/redeem', requireAuth, economyLimiter, async (req, res) => {
+    if (!req.userRecord) {
+      res.status(401).json({ error: 'يجب تسجيل الدخول أولاً.' });
+      return;
+    }
+    if (rejectClientRoleOverride(req, res)) return;
+
     const sys = await getSystemSettings();
     if (sys.maintenanceMode && !req.adminAccess) {
       res.status(503).json({
@@ -1203,218 +1165,136 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       });
       return;
     }
-    if (!sys.topupEnabled) {
-      res.status(503).json({ error: 'خدمة طلبات الشحن متوقفة مؤقتاً للصيانة.' });
+    if (!sys.referralsEnabled) {
+      res.status(503).json({ error: 'نظام الدعوات والنقاط معطّل مؤقتاً من قبل الإدارة.' });
       return;
     }
-
     const sec = await getSecuritySettings();
-    if (sec.requireVerifiedEmailForOrders) {
-      if (!req.userRecord || !req.userRecord.emailVerified) {
-        res.status(403).json({
-          error: 'يتطلب إرسال طلب الشحن تسجيل الدخول بحساب مؤكد البريد الإلكتروني.',
-        });
-        return;
-      }
-    }
-
-    const parsed = CreateOrderSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({
-        error: parsed.error.issues[0]?.message || 'بيانات الطلب غير مكتملة أو غير صالحة.',
+    if (sec.requireVerifiedEmailForActions && !req.userRecord.emailVerified) {
+      res.status(403).json({
+        error: 'يتطلب تفعيل مكافأة الإحالة حساباً مؤكداً بالبريد الإلكتروني.',
       });
       return;
     }
 
-    const { packages } = await resolveActivePackagesList();
-    const pkg = packages.find((p) => p.id === parsed.data.packageId);
-    if (!pkg || !pkg.active) {
-      res.status(404).json({ error: 'الباقة المختارة غير متوفرة حالياً.' });
+    const parsed = RedeemReferralSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'أدخل رمز إحالة صالحاً وحدد محفظة اللعبة.' });
       return;
     }
 
-    const refTrimmed = parsed.data.paymentReference.trim();
-    if (isSupabaseConfigured()) {
-      const existing = await findActiveOrderByReferenceInSupabase(refTrimmed);
-      if (existing) {
-        res.status(409).json({ error: `مرجع الدفع "${refTrimmed}" مستخدم مسبقاً في طلب آخر.` });
-        return;
-      }
-    } else {
-      const db = getDb();
-      const dup = db.orders.find(
-        (o) =>
-          o.status !== 'rejected' &&
-          o.paymentReference.trim().toLowerCase() === refTrimmed.toLowerCase()
-      );
-      if (dup) {
-        res.status(409).json({ error: `مرجع الدفع "${refTrimmed}" مستخدم مسبقاً في طلب آخر.` });
-        return;
-      }
-    }
-
-    const orderCode = generateCode('KFF');
-    let proofFileName: string | undefined;
-    let proofUrl: string | undefined;
-    let localProofSaved = false;
-
-    if (parsed.data.proofImageBase64) {
-      const parsedProof = parseAndValidateProofImage(orderCode, parsed.data.proofImageBase64);
-      if (!parsedProof) {
-        res.status(400).json({
-          error: 'صورة إثبات الدفع غير صالحة. يجب أن تكون PNG أو JPEG أو WEBP وبحجم لا يتجاوز 2MB.',
-        });
-        return;
-      }
-      proofFileName = parsedProof.fileName;
-      if (isSupabaseConfigured()) {
-        const uploadedUrl = await uploadProofToSupabaseStorage(
-          parsedProof.fileName,
-          parsedProof.buffer,
-          parsedProof.mimeType
-        );
-        if (uploadedUrl) {
-          proofUrl = uploadedUrl;
-        }
-      } else {
-        saveLocalProofFile(parsedProof.fileName, parsedProof.buffer);
-        localProofSaved = true;
-        proofUrl = `/api/proofs/${parsedProof.fileName}`;
-      }
-    }
-
-    let playerNickname = `Player_${parsed.data.playerUid.slice(-4)}`;
-    try {
-      const checkerRegion: CheckerRegion =
-        parsed.data.region === 'IND' ? 'IND' : 'AUTO';
-      const ffRes = await lookupFreeFireAccount(parsed.data.playerUid, checkerRegion);
-      if (ffRes.ok && ffRes.profile.nickname) {
-        playerNickname = ffRes.profile.nickname;
-      }
-    } catch {
-      // keep default player label if provider is offline
-    }
-
-    const now = new Date().toISOString();
-    const order: TopUpOrder = {
-      id: crypto.randomUUID(),
-      orderCode,
-      userId: req.userRecord?.id ?? null,
-      playerUid: parsed.data.playerUid,
-      playerNickname,
-      region: parsed.data.region,
-      packageId: pkg.id,
-      packageName: pkg.name,
-      totalDiamonds: pkg.diamonds + pkg.bonusDiamonds,
-      amountDzd: pkg.priceDzd,
-      paymentMethod: 'flexy_ooredoo',
-      paymentReference: refTrimmed,
-      proofFileName,
-      proofUrl,
-      customerPhone: parsed.data.customerPhone,
-      status: 'awaiting_verification',
-      createdAt: now,
-      updatedAt: now,
-    };
-
-    if (isSupabaseConfigured()) {
-      const created = await createOrderInSupabase(order);
-      if (!created.ok) {
-        if (localProofSaved) deleteLocalProofFile(proofFileName);
-        res.status(created.conflict ? 409 : 500).json({ error: created.error });
-        return;
-      }
-      res.status(201).json({ order: created.order });
+    const result = await redeemReferralCode({
+      userId: req.userRecord.id,
+      referralCode: parsed.data.referralCode,
+      gameContext: parsed.data.gameContext,
+      bonusPoints: sys.referralBonusPoints,
+    });
+    if (!result.ok) {
+      res.status(result.status ?? 400).json({
+        error: result.error,
+        ffPoints: result.ffPoints,
+        pubgPoints: result.pubgPoints,
+      });
       return;
     }
 
-    const db = getDb();
-    db.orders.unshift(order);
-    saveDb();
-    res.status(201).json({ order });
-  });
-
-  app.get('/api/orders/track/:orderCode', trackLimiter, async (req, res) => {
-    const rawCode = String(req.params.orderCode ?? '').trim().toUpperCase();
-    if (!/^KFF-[A-F0-9]{6}$/.test(rawCode)) {
-      res.status(400).json({ error: 'كود تتبع الطلب غير صالح. الصيغة الصحيحة: KFF-XXXXXX.' });
-      return;
-    }
-
-    const order = isSupabaseConfigured()
-      ? await findOrderByCodeInSupabase(rawCode)
-      : getDb().orders.find((o) => o.orderCode === rawCode) ?? null;
-
-    if (!order) {
-      res.status(404).json({ error: 'لم يتم العثور على طلب بهذا الكود.' });
-      return;
-    }
-
-    // Omit sensitive customerPhone / proofUrl; mask paymentReference in public tracking response
     res.json({
-      order: {
-        id: order.id,
-        orderCode: order.orderCode,
-        userId: null,
-        playerUid: order.playerUid,
-        playerNickname: order.playerNickname,
-        region: order.region,
-        packageId: order.packageId,
-        packageName: order.packageName,
-        totalDiamonds: order.totalDiamonds,
-        amountDzd: order.amountDzd,
-        paymentMethod: order.paymentMethod,
-        paymentReference: maskReference(order.paymentReference),
-        customerPhone: '',
-        status: order.status,
-        adminNote: order.adminNote,
-        verifiedByAdminAt: order.verifiedByAdminAt,
-        createdAt: order.createdAt,
-        updatedAt: order.updatedAt,
-      } satisfies TopUpOrder,
+      ok: true,
+      game: result.game,
+      bonusPoints: result.bonusPoints,
+      ffPoints: result.ffPoints,
+      pubgPoints: result.pubgPoints,
     });
   });
 
-  app.get('/api/orders/my', requireAuth, async (req, res) => {
+  app.get('/api/dna/cards', requireAuth, async (req, res) => {
     if (!req.userRecord) {
       res.status(401).json({ error: 'يجب تسجيل الدخول أولاً.' });
       return;
     }
-    const orders = isSupabaseConfigured()
-      ? await listOrdersByUserInSupabase(req.userRecord.id)
-      : getDb().orders.filter((o) => o.userId === req.userRecord!.id);
-    res.json({ orders });
+    const { dnaCards } = await getUserTransactionsAndCards(req.userRecord.id);
+    res.json({ cards: dnaCards });
   });
 
-  app.get('/api/proofs/:fileName', requirePermission('orders'), async (req, res) => {
-    const fileName = String(req.params.fileName || '').trim();
-    if (!/^[a-zA-Z0-9._-]+$/.test(fileName) || fileName.includes('..')) {
-      res.status(400).json({ error: 'Invalid proof filename.' });
+  app.post('/api/dna/claim', requireAuth, economyLimiter, async (req, res) => {
+    if (!req.userRecord) {
+      res.status(401).json({ error: 'يجب تسجيل الدخول أولاً.' });
+      return;
+    }
+    if (rejectClientRoleOverride(req, res)) return;
+
+    const sys = await getSystemSettings();
+    if (sys.maintenanceMode && !req.adminAccess) {
+      res.status(503).json({
+        error: sys.maintenanceMessage || 'المنصة في وضع الصيانة المجدولة حالياً.',
+        maintenanceMode: true,
+      });
+      return;
+    }
+    if (!sys.dnaEnabled) {
+      res.status(503).json({ error: 'قسم بطاقات KRYPTON DNA متوقف مؤقتاً من قبل الإدارة.' });
       return;
     }
 
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Content-Disposition', 'inline');
-    res.setHeader('Cache-Control', 'private, no-store');
-
-    if (isSupabaseConfigured()) {
-      const downloaded = await downloadProofFromSupabaseStorage(fileName);
-      if (!downloaded) {
-        res.status(404).json({ error: 'Proof image not found.' });
-        return;
-      }
-      res.setHeader('Content-Type', downloaded.contentType);
-      res.send(downloaded.buffer);
+    const sec = await getSecuritySettings();
+    if (sec.requireVerifiedEmailForActions && !req.userRecord.emailVerified) {
+      res.status(403).json({
+        error: 'يتطلب إنشاء بطاقة DNA حساباً مؤكداً بالبريد الإلكتروني.',
+      });
       return;
     }
 
-    const proofsDir = path.resolve(getProofsDir());
-    const targetPath = path.resolve(proofsDir, fileName);
-    if (!targetPath.startsWith(proofsDir + path.sep) || !fs.existsSync(targetPath)) {
-      res.status(404).json({ error: 'Proof image not found.' });
+    const parsed = ClaimDnaCardSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'بيانات بطاقة KRYPTON DNA غير مكتملة.' });
       return;
     }
-    res.sendFile(targetPath);
+
+    if (parsed.data.game === 'freefire' && !sys.freeFireEnabled && !req.adminAccess) {
+      res.status(503).json({ error: 'قسم Free Fire متوقف مؤقتاً من قبل الإدارة.' });
+      return;
+    }
+    if (parsed.data.game === 'pubg' && !sys.pubgEnabled && !req.adminAccess) {
+      res.status(503).json({ error: 'قسم PUBG Mobile متوقف مؤقتاً من قبل الإدارة.' });
+      return;
+    }
+
+    const result = await claimDnaCard({
+      userId: req.userRecord.id,
+      userEmail: req.userRecord.email,
+      game: parsed.data.game,
+      uid: parsed.data.uid,
+      nickname: parsed.data.nickname,
+      region: parsed.data.region,
+      level: parsed.data.level ?? null,
+      rank: parsed.data.rank ?? null,
+      guildOrClan: parsed.data.guildOrClan ?? null,
+      pointsCost: sys.dnaCardCost,
+      idempotencyKey: parsed.data.idempotencyKey,
+      profileSnapshot: parsed.data.profileSnapshot,
+    });
+
+    if (!result.ok) {
+      res.status(result.status ?? 400).json({
+        error: result.error,
+        ffPoints: result.ffPoints,
+        pubgPoints: result.pubgPoints,
+      });
+      return;
+    }
+
+    res.status(result.idempotentReplay ? 200 : 201).json({
+      ok: true,
+      idempotentReplay: Boolean(result.idempotentReplay),
+      card: result.card,
+      ffPoints: result.ffPoints,
+      pubgPoints: result.pubgPoints,
+    });
+  });
+
+  app.get('/api/avatars/presets', async (_req, res) => {
+    const avatars = await getAvatarPresets();
+    res.json({ avatars: avatars.filter((a) => a.active !== false) });
   });
 
   app.get('/api/avatars/:fileName', async (req, res) => {
@@ -1542,7 +1422,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         lang,
       });
       if (!captchaCheck.ok) {
-        res.status(403).json({ error: captchaCheck.error });
+        res.status(captchaCheck.status ?? 403).json({ error: captchaCheck.error });
         return;
       }
     }
@@ -1692,8 +1572,9 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         const assignedRole: 'user' | 'admin' =
           isOwnerAdmin || hasValidAdminInvite ? 'admin' : 'user';
 
+        const newUserId = crypto.randomUUID();
         const newUserRecord: StoredUserRecord = {
-          id: crypto.randomUUID(),
+          id: newUserId,
           username: resolvedName.slice(0, 80),
           fullName: resolvedName.slice(0, 80),
           email: emailNorm,
@@ -1712,6 +1593,12 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
           lastLoginAt: nowIso,
           tokenVersion: 1,
           passwordChangedAt: null,
+          ffPoints: 0,
+          pubgPoints: 0,
+          referralCode: generateDeterministicReferralCode(newUserId),
+          referredByUserId: null,
+          referralContext: null,
+          referralRedeemedAt: null,
           createdAt: nowIso,
         };
 
@@ -1739,6 +1626,43 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
         await activatePendingAdminInviteForVerifiedUser(userRecord, true);
 
+        if (sys.startingPointsFf > 0) {
+          const bonusRes = await applyPointTransaction({
+            userId: userRecord.id,
+            game: 'freefire',
+            amount: sys.startingPointsFf,
+            type: 'signup_bonus',
+            description: 'رصيد ترحيبي لحساب Free Fire',
+            idempotencyKey: `welcome:ff:${userRecord.id}`,
+            createdBy: 'system',
+          });
+          if (bonusRes.ok) userRecord.ffPoints = bonusRes.ffPoints;
+        }
+        if (sys.startingPointsPubg > 0) {
+          const bonusRes = await applyPointTransaction({
+            userId: userRecord.id,
+            game: 'pubg',
+            amount: sys.startingPointsPubg,
+            type: 'signup_bonus',
+            description: 'رصيد ترحيبي لحساب PUBG Mobile',
+            idempotencyKey: `welcome:pubg:${userRecord.id}`,
+            createdBy: 'system',
+          });
+          if (bonusRes.ok) userRecord.pubgPoints = bonusRes.pubgPoints;
+        }
+        if (parsed.data.referralCode?.trim() && sys.referralsEnabled) {
+          const refRes = await redeemReferralCode({
+            userId: userRecord.id,
+            referralCode: parsed.data.referralCode.trim(),
+            gameContext: parsed.data.referralContext || 'freefire',
+            bonusPoints: sys.referralBonusPoints,
+          });
+          if (refRes.ok) {
+            userRecord.ffPoints = refRes.ffPoints;
+            userRecord.pubgPoints = refRes.pubgPoints;
+          }
+        }
+
         await recordAuditLog({
           actorUserId: userRecord.id,
           actorEmail: userRecord.email,
@@ -1752,7 +1676,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         }).catch(() => {});
       }
 
-      const publicUser = await buildPublicUserWithAccess(userRecord);
+      const referredCount = await countUserReferrals(userRecord.id);
+      const publicUser = await buildPublicUserWithAccess(userRecord, referredCount);
       const sec = await getSecuritySettings();
       const maxAgeSec = parsed.data.rememberMe
         ? (sec.rememberMeDays || 30) * 86_400
@@ -1868,7 +1793,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
           lang: parsed.data.lang,
         });
         if (!captchaCheck.ok) {
-          res.status(403).json({ error: captchaCheck.error });
+          res.status(captchaCheck.status ?? 403).json({ error: captchaCheck.error });
           return;
         }
       }
@@ -2007,7 +1932,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         lang: parsed.data.lang,
       });
       if (!captchaCheck.ok) {
-        res.status(403).json({ error: captchaCheck.error });
+        res.status(captchaCheck.status ?? 403).json({ error: captchaCheck.error });
         return;
       }
     }
@@ -2204,7 +2129,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       res.status(401).json({ error: 'غير مصرح.' });
       return;
     }
-    const user = await buildPublicUserWithAccess(req.userRecord);
+    const referredCount = await countUserReferrals(req.userRecord.id);
+    const user = await buildPublicUserWithAccess(req.userRecord, referredCount);
     res.json({ user });
   });
 
@@ -2213,7 +2139,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       res.status(401).json({ error: 'غير مصرح.' });
       return;
     }
-    const user = await buildPublicUserWithAccess(req.userRecord);
+    const referredCount = await countUserReferrals(req.userRecord.id);
+    const user = await buildPublicUserWithAccess(req.userRecord, referredCount);
     res.json({ user });
   });
 
@@ -2800,8 +2727,9 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         let existing = db.users.find((u) => u.email.toLowerCase() === email);
         const nowIso = new Date().toISOString();
         if (!existing) {
+          const oauthUserId = crypto.randomUUID();
           existing = {
-            id: crypto.randomUUID(),
+            id: oauthUserId,
             username,
             fullName: username,
             email,
@@ -2818,6 +2746,12 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
             termsAcceptedAt: nowIso,
             lastLoginAt: nowIso,
             tokenVersion: 1,
+            ffPoints: 0,
+            pubgPoints: 0,
+            referralCode: generateDeterministicReferralCode(oauthUserId),
+            referredByUserId: null,
+            referralContext: null,
+            referralRedeemedAt: null,
             createdAt: nowIso,
           };
           db.users.push(existing);
@@ -2848,7 +2782,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
           saveDb();
         }
       }
-      const publicUser = await buildPublicUserWithAccess(userRecord);
+      const referredCount = await countUserReferrals(userRecord.id);
+      const publicUser = await buildPublicUserWithAccess(userRecord, referredCount);
 
       // FIX: use the same configurable session lifetime as the other login routes
       const sec = await getSecuritySettings();
@@ -2897,6 +2832,10 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         error: sys.maintenanceMessage || 'المنصة في وضع الصيانة المجدولة حالياً.',
         maintenanceMode: true,
       });
+      return;
+    }
+    if (!sys.complaintsEnabled) {
+      res.status(503).json({ error: 'قسم الشكاوى والدعم معطّل مؤقتاً من قبل الإدارة.' });
       return;
     }
 
@@ -3089,7 +3028,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       ? await getAiSettingsFromSupabase()
       : getDb().aiSettings;
 
-    if (!aiSettings.aiEnabled) {
+    if (!sys.aiEnabled || !aiSettings.aiEnabled) {
       res.status(503).json({ error: 'مساعد KRYPTON AI معطّل مؤقتاً من قبل الإدارة.' });
       return;
     }
@@ -3116,18 +3055,11 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
     const existingTurns = convo?.turns || [];
 
-    let userOrders: TopUpOrder[] = [];
     let userComplaints: Complaint[] = [];
     if (req.userRecord) {
-      if (isSupabaseConfigured()) {
-        [userOrders, userComplaints] = await Promise.all([
-          listOrdersByUserInSupabase(req.userRecord.id),
-          listComplaintsByUserInSupabase(req.userRecord.id),
-        ]);
-      } else {
-        userOrders = db.orders.filter((o) => o.userId === req.userRecord!.id);
-        userComplaints = db.complaints.filter((c) => c.userId === req.userRecord!.id);
-      }
+      userComplaints = isSupabaseConfigured()
+        ? await listComplaintsByUserInSupabase(req.userRecord.id)
+        : db.complaints.filter((c) => c.userId === req.userRecord!.id);
     }
 
     const aiRes = await generateKryptonAiReply({
@@ -3136,10 +3068,11 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       userContext: {
         signedIn: Boolean(req.userRecord),
         username: req.userRecord?.fullName || req.userRecord?.username,
-        orders: userOrders,
+        ffPoints: req.userRecord?.ffPoints ?? 0,
+        pubgPoints: req.userRecord?.pubgPoints ?? 0,
+        referralCode: req.userRecord?.referralCode,
         complaints: userComplaints,
       },
-      flexyOoredooNumber: getFlexyOoredooNumber(),
       knowledgeBase: aiSettings.knowledgeBase,
       providerConfig: aiSettings.providerConfig,
     });
@@ -3202,29 +3135,45 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     const db = getDb();
     const [
       users,
-      packages,
-      orders,
       recentChecks,
+      pubgChecks,
+      pointTransactions,
+      referrals,
+      dnaCards,
       complaints,
       aiConversations,
       aiSettings,
       providerCfg,
+      pubgProviderCfg,
       allowlist,
       auditLogs,
       verifSettings,
+      systemSettings,
       ffConfigured,
+      pubgConfigured,
       supabaseConnected,
     ] = await Promise.all([
       isSupabaseConfigured() ? listAllUsersFromSupabase(500) : Promise.resolve(db.users),
-      resolveAllPackagesList(),
-      isSupabaseConfigured() ? listAllOrdersInSupabase() : Promise.resolve(db.orders),
-      isSupabaseConfigured() ? listRecentCheckLogsFromSupabase(200) : Promise.resolve(db.checkLogs),
+      isSupabaseConfigured() ? listRecentCheckLogsFromSupabase(250) : Promise.resolve(db.checkLogs),
+      isSupabaseConfigured()
+        ? listRecentPubgCheckLogsFromSupabase(250)
+        : Promise.resolve(db.pubgCheckLogs),
+      isSupabaseConfigured()
+        ? listPointTransactionsInSupabase({ limit: 300 })
+        : Promise.resolve(db.pointTransactions.slice(0, 300)),
+      isSupabaseConfigured()
+        ? listReferralsInSupabase({ limit: 300 })
+        : Promise.resolve(db.referrals.slice(0, 300)),
+      isSupabaseConfigured()
+        ? listDnaCardsInSupabase({ limit: 300 })
+        : Promise.resolve(db.dnaCards.slice(0, 300)),
       isSupabaseConfigured() ? listAllComplaintsInSupabase() : Promise.resolve(db.complaints),
       isSupabaseConfigured()
         ? listAiConversationsFromSupabase(60)
         : Promise.resolve(db.aiConversations),
       isSupabaseConfigured() ? getAiSettingsFromSupabase() : Promise.resolve(db.aiSettings),
       resolveActiveProviderConfig(),
+      resolveActivePubgProviderConfig(),
       isSupabaseConfigured()
         ? listAdminAllowlistFromSupabase()
         : Promise.resolve(db.adminAllowlist),
@@ -3232,7 +3181,9 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         ? listAuditLogsFromSupabase(100)
         : Promise.resolve(db.adminAuditLogs),
       getVerificationSettings(),
+      getSystemSettings(),
       isFreeFireApiConfiguredAsync(),
+      isPubgApiConfiguredAsync(),
       isSupabaseConfigured()
         ? checkSupabaseHealth().then((h) => h.connected)
         : Promise.resolve(false),
@@ -3241,29 +3192,42 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     const aiMetrics = getAiRuntimeMetrics();
     const stats = computeOverviewStats({
       users,
-      orders,
       checkLogs: recentChecks,
+      pubgCheckLogs: pubgChecks,
+      referralsCount: referrals.length,
+      dnaCardsCount: dnaCards.length,
       complaints,
       aiConversationsCount: aiConversations.length,
       aiRequestsTotal: aiMetrics.requestsTotal,
       providerAvailable: ffConfigured && providerCfg.lastStatus === 'ok',
+      pubgProviderAvailable:
+        pubgConfigured && Boolean(pubgProviderCfg && pubgProviderCfg.lastStatus === 'ok'),
     });
 
-    const charts = buildChartsPayload({ users, orders, checkLogs: recentChecks });
+    const charts = buildChartsPayload({
+      users,
+      checkLogs: recentChecks,
+      pubgCheckLogs: pubgChecks,
+      dnaCards,
+      referrals,
+    });
 
     const recentUsers = buildAdminUserSummaries({
       users: users.slice(0, 50),
-      orders,
       complaints,
       allowlist,
+      referrals,
+      dnaCards,
     });
 
     res.json({
       stats,
       charts,
-      orders,
-      packages,
       recentChecks,
+      pubgChecks,
+      pointTransactions,
+      referrals,
+      dnaCards,
       complaints,
       aiConversations,
       aiSettings: {
@@ -3279,6 +3243,10 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         metrics: aiMetrics,
       },
       apiProvider: toPublicProviderConfig(providerCfg, { includeKeyMeta: true }),
+      pubgProvider: pubgProviderCfg
+        ? toPublicPubgProviderConfig(pubgProviderCfg)
+        : null,
+      systemSettings,
       supabaseConnected,
       recentUsers,
       recentAuditLogs: auditLogs,
@@ -3290,6 +3258,13 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
           : providerCfg.lastStatus === 'error'
           ? 'error'
           : 'untested',
+        pubgApi: !pubgConfigured || !pubgProviderCfg
+          ? 'unconfigured'
+          : pubgProviderCfg.lastStatus === 'ok'
+          ? 'healthy'
+          : pubgProviderCfg.lastStatus === 'error'
+          ? 'error'
+          : 'untested',
         supabase: !isSupabaseConfigured()
           ? 'unconfigured'
           : supabaseConnected
@@ -3298,7 +3273,6 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         resendMail: process.env.RESEND_API_KEY?.trim() ? 'healthy' : 'unconfigured',
         aiAssistant: isAiAssistantConfigured() ? 'healthy' : 'unconfigured',
         humanVerification: verifSettings.enabled ? 'active' : 'disabled',
-        flexyPayment: getFlexyOoredooNumber() ? 'configured' : 'unconfigured',
       },
     });
   });
@@ -3306,15 +3280,26 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   // Admin: Users
   app.get('/api/admin/users', requirePermission('users'), async (_req, res) => {
     const db = getDb();
-    const [users, orders, complaints, allowlist] = await Promise.all([
+    const [users, complaints, allowlist, referrals, dnaCards] = await Promise.all([
       isSupabaseConfigured() ? listAllUsersFromSupabase(500) : Promise.resolve(db.users),
-      isSupabaseConfigured() ? listAllOrdersInSupabase() : Promise.resolve(db.orders),
       isSupabaseConfigured() ? listAllComplaintsInSupabase() : Promise.resolve(db.complaints),
       isSupabaseConfigured()
         ? listAdminAllowlistFromSupabase()
         : Promise.resolve(db.adminAllowlist),
+      isSupabaseConfigured()
+        ? listReferralsInSupabase({ limit: 500 })
+        : Promise.resolve(db.referrals),
+      isSupabaseConfigured()
+        ? listDnaCardsInSupabase({ limit: 500 })
+        : Promise.resolve(db.dnaCards),
     ]);
-    const summaries = buildAdminUserSummaries({ users, orders, complaints, allowlist });
+    const summaries = buildAdminUserSummaries({
+      users,
+      complaints,
+      allowlist,
+      referrals,
+      dnaCards,
+    });
     res.json({ users: summaries });
   });
 
@@ -3342,31 +3327,52 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       return;
     }
 
-    const [orders, complaints, checkLogs, allowlist] = await Promise.all([
-      isSupabaseConfigured()
-        ? listOrdersByUserInSupabase(userId)
-        : Promise.resolve(db.orders.filter((o) => o.userId === userId)),
-      isSupabaseConfigured()
-        ? listComplaintsByUserInSupabase(userId)
-        : Promise.resolve(db.complaints.filter((c) => c.userId === userId)),
-      isSupabaseConfigured()
-        ? listRecentCheckLogsFromSupabase(200).then((logs) =>
-            logs.filter((l) => l.userId === userId)
-          )
-        : Promise.resolve(db.checkLogs.filter((l) => l.userId === userId)),
-      isSupabaseConfigured()
-        ? listAdminAllowlistFromSupabase()
-        : Promise.resolve(db.adminAllowlist),
-    ]);
+    const [complaints, checkLogs, pubgCheckLogs, transactions, dnaCards, referrals, allowlist] =
+      await Promise.all([
+        isSupabaseConfigured()
+          ? listComplaintsByUserInSupabase(userId)
+          : Promise.resolve(db.complaints.filter((c) => c.userId === userId)),
+        isSupabaseConfigured()
+          ? listRecentCheckLogsFromSupabase(200).then((logs) =>
+              logs.filter((l) => l.userId === userId)
+            )
+          : Promise.resolve(db.checkLogs.filter((l) => l.userId === userId)),
+        isSupabaseConfigured()
+          ? listRecentPubgCheckLogsFromSupabase(200).then((logs) =>
+              logs.filter((l) => l.userId === userId)
+            )
+          : Promise.resolve(db.pubgCheckLogs.filter((l) => l.userId === userId)),
+        isSupabaseConfigured()
+          ? listPointTransactionsInSupabase({ userId, limit: 100 })
+          : Promise.resolve(db.pointTransactions.filter((t) => t.userId === userId)),
+        isSupabaseConfigured()
+          ? listDnaCardsInSupabase({ userId, limit: 100 })
+          : Promise.resolve(db.dnaCards.filter((d) => d.userId === userId)),
+        isSupabaseConfigured()
+          ? listReferralsInSupabase({ referrerUserId: userId, limit: 100 })
+          : Promise.resolve(db.referrals.filter((r) => r.referrerUserId === userId)),
+        isSupabaseConfigured()
+          ? listAdminAllowlistFromSupabase()
+          : Promise.resolve(db.adminAllowlist),
+      ]);
 
     const [summary] = buildAdminUserSummaries({
       users: [user],
-      orders,
       complaints,
       allowlist,
+      referrals,
+      dnaCards,
     });
 
-    res.json({ user: summary, orders, checkLogs, complaints });
+    res.json({
+      user: summary,
+      checkLogs,
+      pubgCheckLogs,
+      complaints,
+      transactions,
+      dnaCards,
+      referrals,
+    });
   });
 
   app.patch('/api/admin/users/:id/status', requirePermission('users'), async (req, res) => {
@@ -3748,110 +3754,49 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     res.json({ ok: true });
   });
 
-  // Admin: Orders
-  app.patch('/api/admin/orders/:id', requirePermission('orders'), async (req, res) => {
-    const orderId = String(req.params.id || '').trim();
-    const orderUpdateSchema = z.object({
-      status: z.enum(['awaiting_verification', 'completed', 'rejected']),
-      adminNote: z.string().trim().max(500).optional(),
-    });
-    const parsedOrder = orderUpdateSchema.safeParse(req.body);
-    if (!orderId || !parsedOrder.success) {
-      res.status(400).json({ error: 'حالة الطلب أو الملاحظة الإدارية غير صالحة.' });
-      return;
-    }
-    const status = parsedOrder.data.status;
-
-    const db = getDb();
-    const order = isSupabaseConfigured()
-      ? await findOrderByIdInSupabase(orderId)
-      : db.orders.find((o) => o.id === orderId) ?? null;
-
-    if (!order) {
-      res.status(404).json({ error: 'الطلب غير موجود.' });
-      return;
-    }
-
-    const statusChanged = order.status !== status;
-    order.status = status;
-    if (parsedOrder.data.adminNote !== undefined) {
-      order.adminNote = parsedOrder.data.adminNote || undefined;
-    }
-    if (status === 'completed' || status === 'rejected') {
-      order.verifiedByAdminAt = new Date().toISOString();
-    }
-    order.updatedAt = new Date().toISOString();
-
-    if (isSupabaseConfigured()) {
-      const updated = await updateOrderStatusInSupabase(order);
-      if (!updated.ok) {
-        res.status(500).json({ error: updated.error || 'تعذّر تحديث الطلب.' });
-        return;
-      }
-    } else {
-      saveDb();
-    }
-
-    if (order.userId && statusChanged) {
-      const note: UserNotification = {
-        id: crypto.randomUUID(),
-        userId: order.userId,
-        type: 'order_update',
-        title: `تحديث حالة الطلب ${order.orderCode}`,
-        body:
-          order.status === 'completed'
-            ? `تمت الموافقة على دفع Flexy Ooredoo وشحن ${order.totalDiamonds} جوهرة لحساب ${order.playerUid}.`
-            : order.status === 'rejected'
-            ? `تم رفض الطلب ${order.orderCode} بعد مراجعة مرجع الدفع.`
-            : `الطلب ${order.orderCode} قيد المراجعة اليدوية.`,
-        orderCode: order.orderCode,
-        read: false,
-        createdAt: new Date().toISOString(),
-      };
-      if (isSupabaseConfigured()) {
-        await persistNotificationToSupabase(note);
-      } else {
-        db.notifications.unshift(note);
-        saveDb();
-      }
-    }
-
-    await recordAuditLog({
-      actorUserId: req.userRecord?.id ?? null,
-      actorEmail: req.userRecord?.email ?? 'admin',
-      actorRole: req.adminAccess?.adminRole ?? 'admin',
-      action: 'ORDER_STATUS_UPDATED',
-      targetType: 'order',
-      targetId: order.id,
-      details: { orderCode: order.orderCode, status: order.status },
-      ipAddress: getClientIp(req),
-    });
-
-    res.json({ order });
-  });
-
-  // Admin: Packages
-  app.post('/api/admin/packages', requirePermission('orders'), async (req, res) => {
-    const parsed = CreatePackageSchema.safeParse(req.body);
+  // Admin: Dual Wallets, Referrals & DNA Cards
+  app.post('/api/admin/points/adjust', requirePermission('points'), async (req, res) => {
+    const parsed = AdminAdjustPointsSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({
-        error: parsed.error.issues[0]?.message || 'بيانات الباقة غير صالحة.',
+        error: parsed.error.issues[0]?.message || 'بيانات تعديل النقاط غير صالحة.',
       });
       return;
     }
 
-    const newPkg: DiamondPackage = parsed.data;
+    const result = await applyPointTransaction({
+      userId: parsed.data.userId,
+      game: parsed.data.game,
+      amount: parsed.data.amount,
+      type: parsed.data.amount > 0 ? 'admin_credit' : 'admin_debit',
+      description: parsed.data.reason,
+      createdBy: req.userRecord?.email ?? 'admin',
+    });
+
+    if (!result.ok) {
+      res.status(result.status ?? 400).json({
+        error: result.error,
+        ffPoints: result.ffPoints,
+        pubgPoints: result.pubgPoints,
+      });
+      return;
+    }
+
     const db = getDb();
+    const note: UserNotification = {
+      id: crypto.randomUUID(),
+      userId: parsed.data.userId,
+      type: 'points_update',
+      title: `تحديث رصيد نقاط ${parsed.data.game === 'pubg' ? 'PUBG' : 'Free Fire'}`,
+      body: `${parsed.data.amount > 0 ? '+' : ''}${parsed.data.amount} نقطة — ${parsed.data.reason}`,
+      game: parsed.data.game,
+      read: false,
+      createdAt: new Date().toISOString(),
+    };
     if (isSupabaseConfigured()) {
-      const resUpsert = await upsertPackageInSupabase(newPkg);
-      if (!resUpsert.ok) {
-        res.status(500).json({ error: resUpsert.error });
-        return;
-      }
+      await persistNotificationToSupabase(note).catch(() => {});
     } else {
-      const idx = db.packages.findIndex((p) => p.id === newPkg.id);
-      if (idx >= 0) db.packages[idx] = newPkg;
-      else db.packages.push(newPkg);
+      db.notifications.unshift(note);
       saveDb();
     }
 
@@ -3859,61 +3804,59 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       actorUserId: req.userRecord?.id ?? null,
       actorEmail: req.userRecord?.email ?? 'admin',
       actorRole: req.adminAccess?.adminRole ?? 'admin',
-      action: 'PACKAGE_CREATED',
-      targetType: 'package',
-      targetId: newPkg.id,
-      details: { name: newPkg.name, priceDzd: newPkg.priceDzd },
+      action: 'POINTS_ADJUSTED',
+      targetType: 'wallet',
+      targetId: parsed.data.userId,
+      details: {
+        game: parsed.data.game,
+        amount: parsed.data.amount,
+        reason: parsed.data.reason,
+        ffPoints: result.ffPoints,
+        pubgPoints: result.pubgPoints,
+      },
       ipAddress: getClientIp(req),
     });
 
-    res.status(201).json({ package: newPkg });
+    res.json({
+      ok: true,
+      ffPoints: result.ffPoints,
+      pubgPoints: result.pubgPoints,
+      transaction: result.transaction,
+    });
   });
 
-  app.patch('/api/admin/packages/:id', requirePermission('orders'), async (req, res) => {
-    const pkgId = String(req.params.id || '');
-    const parsed = UpdatePackageSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: 'بيانات تعديل الباقة غير صالحة.' });
-      return;
-    }
+  app.get('/api/admin/points/transactions', requirePermission('points'), async (req, res) => {
+    const gameParam = req.query.game === 'freefire' || req.query.game === 'pubg' ? req.query.game : undefined;
+    const db = getDb();
+    const transactions: PointTransaction[] = isSupabaseConfigured()
+      ? await listPointTransactionsInSupabase({ game: gameParam, limit: 300 })
+      : db.pointTransactions
+          .filter((t) => (!gameParam ? true : t.game === gameParam))
+          .slice(0, 300);
+    res.json({ transactions });
+  });
 
-    const allPkgs = await resolveAllPackagesList();
-    const target = allPkgs.find((p) => p.id === pkgId);
-    if (!target) {
-      res.status(404).json({ error: 'الباقة غير موجودة.' });
-      return;
-    }
+  app.get('/api/admin/referrals', requirePermission('referrals'), async (_req, res) => {
+    const db = getDb();
+    const referrals: ReferralRecord[] = isSupabaseConfigured()
+      ? await listReferralsInSupabase({ limit: 300 })
+      : db.referrals.slice(0, 300);
+    res.json({ referrals });
+  });
 
-    const updated: DiamondPackage = { ...target, ...parsed.data };
-    if (isSupabaseConfigured()) {
-      const resUpsert = await upsertPackageInSupabase(updated);
-      if (!resUpsert.ok) {
-        res.status(500).json({ error: resUpsert.error });
-        return;
-      }
-    } else {
-      const db = getDb();
-      const idx = db.packages.findIndex((p) => p.id === pkgId);
-      if (idx >= 0) db.packages[idx] = updated;
-      saveDb();
-    }
-
-    await recordAuditLog({
-      actorUserId: req.userRecord?.id ?? null,
-      actorEmail: req.userRecord?.email ?? 'admin',
-      actorRole: req.adminAccess?.adminRole ?? 'admin',
-      action: 'PACKAGE_UPDATED',
-      targetType: 'package',
-      targetId: updated.id,
-      details: { name: updated.name, priceDzd: updated.priceDzd, active: updated.active },
-      ipAddress: getClientIp(req),
-    });
-
-    res.json({ package: updated });
+  app.get('/api/admin/dna', requirePermission('dna'), async (req, res) => {
+    const gameParam = req.query.game === 'freefire' || req.query.game === 'pubg' ? req.query.game : undefined;
+    const db = getDb();
+    const dnaCards: DnaCardRecord[] = isSupabaseConfigured()
+      ? await listDnaCardsInSupabase({ game: gameParam, limit: 300 })
+      : db.dnaCards
+          .filter((c) => (!gameParam ? true : c.game === gameParam))
+          .slice(0, 300);
+    res.json({ dnaCards });
   });
 
   // Admin: Complaints
-  app.post('/api/admin/complaints/:id/reply', requirePermission('orders'), async (req, res) => {
+  app.post('/api/admin/complaints/:id/reply', requirePermission('complaints'), async (req, res) => {
     const complaintId = String(req.params.id || '');
     const reply = String(req.body?.reply ?? '').trim();
     const nextStatus = ['new', 'in_progress', 'replied', 'closed'].includes(req.body?.status)
@@ -3983,7 +3926,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     res.json({ complaint });
   });
 
-  app.patch('/api/admin/complaints/:id/status', requirePermission('orders'), async (req, res) => {
+  app.patch('/api/admin/complaints/:id/status', requirePermission('complaints'), async (req, res) => {
     const complaintId = String(req.params.id || '');
     const status = req.body?.status;
     if (!['new', 'in_progress', 'replied', 'closed'].includes(status)) {
@@ -5309,9 +5252,10 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         .max(512)
         .refine(
           (v) =>
-            v.startsWith('/assets/') ||
-            v.startsWith('/api/avatars/') ||
-            v.startsWith('https://'),
+            (v.startsWith('/assets/') ||
+              v.startsWith('/api/avatars/') ||
+              v.startsWith('https://')) &&
+            !/\.svg(\?|#|$)/i.test(v),
           { message: 'رابط الصورة الرمزية غير آمن.' }
         ),
       active: z.boolean().default(true),
@@ -5423,15 +5367,26 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   app.get('/api/admin/export/users', requirePermission('users'), async (req, res) => {
     const format = String(req.query.format || 'json').toLowerCase();
     const db = getDb();
-    const [users, orders, complaints, allowlist] = await Promise.all([
+    const [users, complaints, allowlist, referrals, dnaCards] = await Promise.all([
       isSupabaseConfigured() ? listAllUsersFromSupabase(500) : Promise.resolve(db.users),
-      isSupabaseConfigured() ? listAllOrdersInSupabase() : Promise.resolve(db.orders),
       isSupabaseConfigured() ? listAllComplaintsInSupabase() : Promise.resolve(db.complaints),
       isSupabaseConfigured()
         ? listAdminAllowlistFromSupabase()
         : Promise.resolve(db.adminAllowlist),
+      isSupabaseConfigured()
+        ? listReferralsInSupabase({ limit: 500 })
+        : Promise.resolve(db.referrals),
+      isSupabaseConfigured()
+        ? listDnaCardsInSupabase({ limit: 500 })
+        : Promise.resolve(db.dnaCards),
     ]);
-    const summaries = buildAdminUserSummaries({ users, orders, complaints, allowlist });
+    const summaries = buildAdminUserSummaries({
+      users,
+      complaints,
+      allowlist,
+      referrals,
+      dnaCards,
+    });
 
     if (format === 'csv') {
       const headers = [
@@ -5442,8 +5397,11 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         'favoriteUid',
         'status',
         'emailVerified',
-        'ordersCount',
-        'totalSpentDzd',
+        'ffPoints',
+        'pubgPoints',
+        'referralCode',
+        'referredCount',
+        'dnaCardsCount',
         'createdAt',
       ];
       const rows = summaries.map((u) =>
@@ -5455,8 +5413,11 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
           u.favoriteUid || '',
           u.status,
           u.emailVerified,
-          u.ordersCount,
-          u.totalSpentDzd,
+          u.ffPoints,
+          u.pubgPoints,
+          u.referralCode,
+          u.referredCount,
+          u.dnaCardsCount,
           u.createdAt,
         ]
           .map(csvEscape)
@@ -5471,52 +5432,6 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="krypton-users.json"');
     res.json(summaries);
-  });
-
-  app.get('/api/admin/export/orders', requirePermission('orders'), async (req, res) => {
-    const format = String(req.query.format || 'json').toLowerCase();
-    const orders = isSupabaseConfigured() ? await listAllOrdersInSupabase() : getDb().orders;
-
-    if (format === 'csv') {
-      const headers = [
-        'orderCode',
-        'playerUid',
-        'playerNickname',
-        'region',
-        'packageName',
-        'totalDiamonds',
-        'amountDzd',
-        'paymentReference',
-        'customerPhone',
-        'status',
-        'createdAt',
-      ];
-      const rows = orders.map((o) =>
-        [
-          o.orderCode,
-          o.playerUid,
-          o.playerNickname,
-          o.region,
-          o.packageName,
-          o.totalDiamonds,
-          o.amountDzd,
-          o.paymentReference,
-          o.customerPhone,
-          o.status,
-          o.createdAt,
-        ]
-          .map(csvEscape)
-          .join(',')
-      );
-      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-      res.setHeader('Content-Disposition', 'attachment; filename="krypton-orders.csv"');
-      res.send([headers.join(','), ...rows].join('\n'));
-      return;
-    }
-
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('Content-Disposition', 'attachment; filename="krypton-orders.json"');
-    res.json(orders);
   });
 
   // API 404 & Error Handlers

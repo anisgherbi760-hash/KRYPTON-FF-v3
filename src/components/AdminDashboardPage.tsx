@@ -5,12 +5,14 @@ import {
   Bell,
   Bot,
   CheckCircle2,
-  CreditCard,
+  Coins,
   Crosshair,
   Database,
+  Dna,
   Download,
   Eye,
   FileText,
+  Gift,
   Globe,
   HelpCircle,
   Image as ImageIcon,
@@ -19,7 +21,8 @@ import {
   Lock,
   LogOut,
   Menu,
-  Package,
+  MessageSquare,
+  Music,
   RefreshCw,
   Search,
   Send,
@@ -27,12 +30,12 @@ import {
   Settings,
   ShieldAlert,
   ShieldCheck,
-  ShoppingBag,
   Users,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
+import { MUSIC_TRACKS } from '../lib/audioEngine.ts';
 import type {
   AdminAuditLog,
   AdminOverviewData,
@@ -44,19 +47,22 @@ import type {
   CheckerRegion,
   CmsFaqItem,
   ComplaintStatus,
+  DnaCardRecord,
   FreeFireAccountProfile,
   GalleryMediaItem,
+  GameType,
   HumanVerificationSettings,
   KnowledgeBaseItem,
+  MusicTrackId,
   OpenAiCompatibleProviderConfig,
-  OrderStatus,
+  PointTransaction,
   PublicAppConfig,
+  ReferralRecord,
   SecurityCenterOverview,
   SecuritySelfScanResult,
   SecuritySettings,
   SupabaseDiagnosticStatus,
   SystemSettings,
-  TopUpOrder,
   WebsiteContentConfig,
 } from '../types/krypton.ts';
 import { NFTOKEN_SUPPORTED_REGIONS } from '../types/krypton.ts';
@@ -91,8 +97,10 @@ const SIDEBAR_ITEMS: {
   { id: 'users', label: { ar: 'المستخدمون', en: 'Users', fr: 'Utilisateurs' }, icon: Users },
   { id: 'admins', label: { ar: 'المشرفون', en: 'Administrators', fr: 'Administrateurs' }, icon: ShieldCheck },
   { id: 'uid_checker', label: { ar: 'فحص UID', en: 'Free Fire UID Checker', fr: 'Vérif. UID FF' }, icon: Search },
-  { id: 'orders', label: { ar: 'الطلبات والشكاوى', en: 'Orders & Support', fr: 'Commandes & Support' }, icon: ShoppingBag },
-  { id: 'payments', label: { ar: 'المدفوعات والباقات', en: 'Payments & Packs', fr: 'Paiements & Packs' }, icon: CreditCard },
+  { id: 'complaints', label: { ar: 'الشكاوى والدعم', en: 'Complaints & Support', fr: 'Support & Plaintes' }, icon: MessageSquare },
+  { id: 'points', label: { ar: 'محافظ النقاط', en: 'Points & Wallets', fr: 'Points & Portefeuilles' }, icon: Coins },
+  { id: 'referrals', label: { ar: 'نظام الدعوات', en: 'Referrals', fr: 'Parrainages' }, icon: Gift },
+  { id: 'dna', label: { ar: 'بطاقات DNA', en: 'DNA Cards', fr: 'Cartes DNA' }, icon: Dna },
   { id: 'ai', label: { ar: 'الذكاء الاصطناعي', en: 'AI Management', fr: 'Gestion IA' }, icon: Bot },
   { id: 'providers', label: { ar: 'إدارة مزودي API', en: 'API Manager', fr: 'Gestionnaire API' }, icon: Server },
   { id: 'pubg_providers', label: { ar: 'مزودو PUBG API', en: 'PUBG API PROVIDERS', fr: 'Fournisseurs PUBG API' }, icon: Crosshair },
@@ -156,21 +164,17 @@ export function AdminDashboardPage({
   const [uidCheckProfile, setUidCheckProfile] = useState<FreeFireAccountProfile | null>(null);
   const [uidLogFilter, setUidLogFilter] = useState<'all' | 'success' | 'failed'>('all');
 
-  // Orders & Complaints state
-  const [orderStatusFilter, setOrderStatusFilter] = useState<'all' | OrderStatus>('all');
-  const [orderNoteMap, setOrderNoteMap] = useState<Record<string, string>>({});
-  const [previewProofSrc, setPreviewProofSrc] = useState<string | null>(null);
-  const proofObjRef = useRef<string | null>(null);
+  // Complaints, Dual Wallets, Referrals & DNA state
   const [complaintReplyMap, setComplaintReplyMap] = useState<Record<string, string>>({});
-
-  // Payments & Packages state
-  const [pkgPriceDrafts, setPkgPriceDrafts] = useState<Record<string, string>>({});
-  const [newPkgId, setNewPkgId] = useState('');
-  const [newPkgName, setNewPkgName] = useState('');
-  const [newPkgCategory, setNewPkgCategory] = useState<'diamonds' | 'membership' | 'pass'>('diamonds');
-  const [newPkgDiamonds, setNewPkgDiamonds] = useState('');
-  const [newPkgBonus, setNewPkgBonus] = useState('0');
-  const [newPkgPrice, setNewPkgPrice] = useState('');
+  const [pointTransactions, setPointTransactions] = useState<PointTransaction[]>([]);
+  const [pointsGameFilter, setPointsGameFilter] = useState<'all' | GameType>('all');
+  const [adjustUserId, setAdjustUserId] = useState('');
+  const [adjustGame, setAdjustGame] = useState<GameType>('freefire');
+  const [adjustAmount, setAdjustAmount] = useState('10');
+  const [adjustReason, setAdjustReason] = useState('Admin manual wallet adjustment');
+  const [referralsList, setReferralsList] = useState<ReferralRecord[]>([]);
+  const [dnaCardsList, setDnaCardsList] = useState<DnaCardRecord[]>([]);
+  const [dnaGameFilter, setDnaGameFilter] = useState<'all' | GameType>('all');
 
   // AI settings & test
   const [aiEnabled, setAiEnabled] = useState(true);
@@ -250,14 +254,6 @@ export function AdminDashboardPage({
 
   const [savingFlag, setSavingFlag] = useState(false);
 
-  useEffect(() => {
-    return () => {
-      if (proofObjRef.current) {
-        URL.revokeObjectURL(proofObjRef.current);
-      }
-    };
-  }, []);
-
   const loadOverview = useCallback(async () => {
     setLoadingOverview(true);
     setError(null);
@@ -272,6 +268,9 @@ export function AdminDashboardPage({
         return;
       }
       setOverview(parsed.data);
+      setPointTransactions(parsed.data.pointTransactions || []);
+      setReferralsList(parsed.data.referrals || []);
+      setDnaCardsList(parsed.data.dnaCards || []);
       setAiEnabled(parsed.data.aiSettings.aiEnabled !== false);
       setAutoReplyEnabled(parsed.data.aiSettings.autoReplyEnabled);
       setAutoReplyTemplate(parsed.data.aiSettings.autoReplyTemplate);
@@ -282,9 +281,6 @@ export function AdminDashboardPage({
       if (parsed.data.aiSettings.providerConfig) {
         setAiProviderConfig(parsed.data.aiSettings.providerConfig);
       }
-      const drafts: Record<string, string> = {};
-      for (const p of parsed.data.packages) drafts[p.id] = String(p.priceDzd);
-      setPkgPriceDrafts(drafts);
     } catch {
       setError('تعذّر الاتصال بخادم الإدارة.');
     } finally {
@@ -307,6 +303,31 @@ export function AdminDashboardPage({
           if (p.ok && p.data?.users) setUsersList(p.data.users);
         })
         .finally(() => setLoadingUsers(false));
+    } else if (activeSection === 'points' && hasPerm('points')) {
+      fetch(apiUrl('/api/admin/points/transactions'), { credentials: 'include', headers: hdrs })
+        .then((r) => readJsonSafe<{ transactions?: PointTransaction[] }>(r))
+        .then((p) => {
+          if (p.ok && p.data?.transactions) setPointTransactions(p.data.transactions);
+        });
+      if (usersList.length === 0) {
+        fetch(apiUrl('/api/admin/users'), { credentials: 'include', headers: hdrs })
+          .then((r) => readJsonSafe<{ users?: AdminUserSummary[] }>(r))
+          .then((p) => {
+            if (p.ok && p.data?.users) setUsersList(p.data.users);
+          });
+      }
+    } else if (activeSection === 'referrals' && hasPerm('referrals')) {
+      fetch(apiUrl('/api/admin/referrals'), { credentials: 'include', headers: hdrs })
+        .then((r) => readJsonSafe<{ referrals?: ReferralRecord[] }>(r))
+        .then((p) => {
+          if (p.ok && p.data?.referrals) setReferralsList(p.data.referrals);
+        });
+    } else if (activeSection === 'dna' && hasPerm('dna')) {
+      fetch(apiUrl('/api/admin/dna'), { credentials: 'include', headers: hdrs })
+        .then((r) => readJsonSafe<{ dnaCards?: DnaCardRecord[] }>(r))
+        .then((p) => {
+          if (p.ok && p.data?.dnaCards) setDnaCardsList(p.data.dnaCards);
+        });
     } else if (activeSection === 'verification' && hasPerm('verification')) {
       fetch(apiUrl('/api/admin/settings/verification'), { credentials: 'include', headers: hdrs })
         .then((r) => readJsonSafe<{ verification?: HumanVerificationSettings }>(r))
@@ -362,7 +383,7 @@ export function AdminDashboardPage({
           if (p.ok && p.data?.system) setSystemSettings(p.data.system);
         });
     }
-  }, [activeSection, authToken, hasPerm]);
+  }, [activeSection, authToken, hasPerm, usersList.length]);
 
   const showNotice = (msg: string) => {
     setError(null);
@@ -488,49 +509,62 @@ export function AdminDashboardPage({
     }
   };
 
-  const handlePreviewProof = async (proofUrl: string) => {
-    setError(null);
-    try {
-      const res = await fetch(apiUrl(proofUrl), {
-        credentials: 'include',
-        headers: getAuthHeaders(authToken),
-      });
-      if (!res.ok) {
-        setError('تعذّر تحميل صورة إثبات الدفع.');
-        return;
-      }
-      const blob = await res.blob();
-      if (proofObjRef.current) URL.revokeObjectURL(proofObjRef.current);
-      const objUrl = URL.createObjectURL(blob);
-      proofObjRef.current = objUrl;
-      setPreviewProofSrc(objUrl);
-    } catch {
-      setError('تعذّر تحميل الإثبات.');
+  const handleAdjustPoints = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanUserId = adjustUserId.trim();
+    const numericAmount = Number(adjustAmount);
+    const cleanReason = adjustReason.trim();
+    if (!cleanUserId || !Number.isFinite(numericAmount) || numericAmount === 0 || !cleanReason) {
+      setError('أدخل معرف المستخدم والمبلغ الصحيح والسبب.');
+      return;
     }
-  };
-
-  const handleUpdateOrderStatus = async (order: TopUpOrder, status: OrderStatus) => {
     setSavingFlag(true);
     setError(null);
     try {
-      const res = await fetch(
-        apiUrl(`/api/admin/orders/${encodeURIComponent(order.id)}`),
-        {
-          method: 'PATCH',
-          headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
-          credentials: 'include',
-          body: JSON.stringify({
-            status,
-            adminNote: orderNoteMap[order.id]?.trim() || undefined,
-          }),
-        }
-      );
-      const parsed = await readJsonSafe<{ error?: string }>(res);
-      if (!parsed.ok) {
-        setError(parsed.error || 'تعذّر تحديث الطلب.');
+      const res = await fetch(apiUrl('/api/admin/points/adjust'), {
+        method: 'POST',
+        headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
+        credentials: 'include',
+        body: JSON.stringify({
+          userId: cleanUserId,
+          game: adjustGame,
+          amount: Math.trunc(numericAmount),
+          reason: cleanReason,
+        }),
+      });
+      const parsed = await readJsonSafe<{
+        ok?: boolean;
+        ffPoints?: number;
+        pubgPoints?: number;
+        transaction?: PointTransaction;
+        error?: string;
+      }>(res);
+      if (!parsed.ok || !parsed.data?.ok) {
+        setError(parsed.error || 'تعذّر تعديل النقاط.');
         return;
       }
-      showNotice(`Order ${order.orderCode} updated to ${status}.`);
+      if (parsed.data.transaction) {
+        setPointTransactions((prev) => [parsed.data!.transaction!, ...prev]);
+      }
+      setUsersList((prev) =>
+        prev.map((u) =>
+          u.id === cleanUserId
+            ? {
+                ...u,
+                ffPoints: parsed.data?.ffPoints ?? u.ffPoints,
+                pubgPoints: parsed.data?.pubgPoints ?? u.pubgPoints,
+              }
+            : u
+        )
+      );
+      if (userDetail && userDetail.user.id === cleanUserId) {
+        void handleOpenUserDetail(cleanUserId);
+      }
+      showNotice(
+        `Adjusted ${numericAmount > 0 ? `+${numericAmount}` : numericAmount} ${
+          adjustGame === 'pubg' ? 'PUBG' : 'Free Fire'
+        } pts for user ${cleanUserId}.`
+      );
       await loadOverview();
     } finally {
       setSavingFlag(false);
@@ -580,70 +614,6 @@ export function AdminDashboardPage({
         }
       );
       if (res.ok) await loadOverview();
-    } finally {
-      setSavingFlag(false);
-    }
-  };
-
-  const handleSavePackagePrice = async (pkgId: string, active?: boolean) => {
-    const priceDzd = Number(pkgPriceDrafts[pkgId]);
-    setSavingFlag(true);
-    try {
-      const payload: Record<string, unknown> = {};
-      if (Number.isFinite(priceDzd) && priceDzd >= 10) payload.priceDzd = priceDzd;
-      if (active !== undefined) payload.active = active;
-      const res = await fetch(
-        apiUrl(`/api/admin/packages/${encodeURIComponent(pkgId)}`),
-        {
-          method: 'PATCH',
-          headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
-          credentials: 'include',
-          body: JSON.stringify(payload),
-        }
-      );
-      const parsed = await readJsonSafe<{ error?: string }>(res);
-      if (!parsed.ok) {
-        setError(parsed.error || 'تعذّر تحديث الباقة.');
-        return;
-      }
-      onCatalogUpdated();
-      showNotice(`Package ${pkgId} saved.`);
-      await loadOverview();
-    } finally {
-      setSavingFlag(false);
-    }
-  };
-
-  const handleCreatePackage = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSavingFlag(true);
-    try {
-      const res = await fetch(apiUrl('/api/admin/packages'), {
-        method: 'POST',
-        headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
-        credentials: 'include',
-        body: JSON.stringify({
-          id: newPkgId.trim(),
-          name: newPkgName.trim(),
-          category: newPkgCategory,
-          diamonds: Number(newPkgDiamonds),
-          bonusDiamonds: Number(newPkgBonus || 0),
-          priceDzd: Number(newPkgPrice),
-          active: true,
-        }),
-      });
-      const parsed = await readJsonSafe<{ error?: string }>(res);
-      if (!parsed.ok) {
-        setError(parsed.error || 'تعذّر إضافة الباقة.');
-        return;
-      }
-      setNewPkgId('');
-      setNewPkgName('');
-      setNewPkgDiamonds('');
-      setNewPkgPrice('');
-      onCatalogUpdated();
-      showNotice('New diamond pack created.');
-      await loadOverview();
     } finally {
       setSavingFlag(false);
     }
@@ -1136,21 +1106,25 @@ export function AdminDashboardPage({
                   { label: 'Total Users', value: stats.totalUsers, tone: 'text-[#F8FAFC]' },
                   { label: 'Active Users', value: stats.activeUsers, tone: 'text-[#18B982]' },
                   { label: 'New Users (24h)', value: stats.newRegistrations24h, tone: 'text-[#22D3EE]' },
-                  { label: 'New Users (7d)', value: stats.newRegistrations7d, tone: 'text-[#22D3EE]' },
-                  { label: 'Total Revenue', value: `${stats.totalRevenueDzd.toLocaleString()} DZD`, tone: 'text-[#18B982]' },
-                  { label: 'Total Orders', value: stats.totalOrders, tone: 'text-[#F8FAFC]' },
-                  { label: 'Pending Orders', value: stats.pendingOrders, tone: 'text-amber-300' },
-                  { label: 'Completed Orders', value: stats.completedOrders, tone: 'text-[#18B982]' },
-                  { label: 'Rejected Orders', value: stats.rejectedOrders, tone: 'text-red-300' },
-                  { label: 'UID Checks Total', value: stats.totalAccountChecks, tone: 'text-[#F8FAFC]' },
-                  { label: 'UID Checks OK', value: stats.successfulAccountChecks, tone: 'text-[#18B982]' },
-                  { label: 'UID Checks Failed', value: stats.failedAccountChecks, tone: 'text-red-300' },
+                  { label: 'FF Points Circulating', value: `${stats.totalFfPointsCirculating.toLocaleString()} pts`, tone: 'text-[#18B982]' },
+                  { label: 'PUBG Points Circulating', value: `${stats.totalPubgPointsCirculating.toLocaleString()} pts`, tone: 'text-amber-300' },
+                  { label: 'FF Checks Total', value: stats.totalAccountChecks, tone: 'text-[#F8FAFC]' },
+                  { label: 'FF Checks OK', value: stats.successfulAccountChecks, tone: 'text-[#18B982]' },
+                  { label: 'PUBG Checks Total', value: stats.totalPubgChecks, tone: 'text-[#F8FAFC]' },
+                  { label: 'PUBG Checks OK', value: stats.successfulPubgChecks, tone: 'text-amber-300' },
+                  { label: 'Referrals Credited', value: stats.totalReferrals, tone: 'text-[#22D3EE]' },
+                  { label: 'DNA Cards Minted', value: stats.totalDnaCards, tone: 'text-[#9333EA]' },
                   { label: 'AI Requests', value: stats.aiRequestsTotal, tone: 'text-[#9333EA]' },
                   { label: 'Open Complaints', value: stats.openComplaints, tone: 'text-amber-300' },
                   {
                     label: 'FF API Provider',
                     value: stats.providerAvailable ? 'ONLINE' : 'OFFLINE',
                     tone: stats.providerAvailable ? 'text-[#18B982]' : 'text-red-300',
+                  },
+                  {
+                    label: 'PUBG API Provider',
+                    value: stats.pubgProviderAvailable ? 'ONLINE' : 'OFFLINE',
+                    tone: stats.pubgProviderAvailable ? 'text-[#18B982]' : 'text-amber-300',
                   },
                 ].map((kpi) => (
                   <div
@@ -1182,7 +1156,7 @@ export function AdminDashboardPage({
                       <span className="text-[#94A3B8] truncate">{k}</span>
                       <span
                         className={
-                          v === 'healthy' || v === 'active' || v === 'configured'
+                          v === 'healthy' || v === 'active'
                             ? 'text-[#18B982] font-bold'
                             : v === 'error'
                             ? 'text-red-300 font-bold'
@@ -1199,7 +1173,7 @@ export function AdminDashboardPage({
               {/* Interactive Charts */}
               <AdminCharts charts={overview.charts} lang={lang} />
 
-              {/* Recent Registrations, Orders & Audit Logs */}
+              {/* Recent Registrations, DNA Cards & Audit Logs */}
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
                 <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4 space-y-3">
                   <h3 className="text-xs font-bold text-[#F8FAFC]">
@@ -1236,35 +1210,33 @@ export function AdminDashboardPage({
 
                 <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4 space-y-3">
                   <h3 className="text-xs font-bold text-[#F8FAFC]">
-                    Recent Top-Up Orders
+                    Recent DNA Cards
                   </h3>
                   <div className="space-y-2 text-xs">
-                    {overview.orders.slice(0, 6).map((ord) => (
-                      <div
-                        key={ord.id}
-                        className="flex items-center justify-between border-b border-white/5 pb-2"
-                      >
-                        <div>
-                          <div className="font-mono-tabular font-semibold text-[#F8FAFC]">
-                            {ord.orderCode} · {ord.amountDzd} DZD
-                          </div>
-                          <div className="text-[11px] text-[#94A3B8]">
-                            UID {ord.playerUid}
-                          </div>
-                        </div>
-                        <span
-                          className={`font-mono-tabular text-[11px] ${
-                            ord.status === 'completed'
-                              ? 'text-[#18B982]'
-                              : ord.status === 'rejected'
-                              ? 'text-red-300'
-                              : 'text-amber-300'
-                          }`}
+                    {(overview.dnaCards || []).length === 0 ? (
+                      <p className="text-[11px] text-[#94A3B8]">
+                        No KRYPTON DNA cards generated yet.
+                      </p>
+                    ) : (
+                      (overview.dnaCards || []).slice(0, 6).map((card) => (
+                        <div
+                          key={card.id}
+                          className="flex items-center justify-between border-b border-white/5 pb-2"
                         >
-                          {ord.status}
-                        </span>
-                      </div>
-                    ))}
+                          <div className="min-w-0">
+                            <div className="font-mono-tabular font-semibold text-[#F8FAFC] truncate">
+                              {card.nickname} · {card.game === 'pubg' ? 'PUBG' : 'FF'}
+                            </div>
+                            <div className="text-[11px] text-[#94A3B8]">
+                              UID {card.uid} · {card.certificateCode}
+                            </div>
+                          </div>
+                          <span className="font-mono-tabular text-[11px] text-[#22D3EE] shrink-0">
+                            -{card.pointsCost} pts
+                          </span>
+                        </div>
+                      ))
+                    )}
                   </div>
                 </div>
 
@@ -1359,7 +1331,7 @@ export function AdminDashboardPage({
                         <tr>
                           <th className="px-4 py-3">User</th>
                           <th className="px-4 py-3">Verified / Role</th>
-                          <th className="px-4 py-3">Orders & Spend</th>
+                          <th className="px-4 py-3">Wallets & Referrals</th>
                           <th className="px-4 py-3">Status</th>
                           <th className="px-4 py-3 text-right">Action</th>
                         </tr>
@@ -1379,7 +1351,8 @@ export function AdminDashboardPage({
                               u.email.toLowerCase().includes(q) ||
                               (u.fullName || u.username).toLowerCase().includes(q) ||
                               u.phone.includes(q) ||
-                              (u.favoriteUid || '').includes(q)
+                              (u.favoriteUid || '').includes(q) ||
+                              (u.referralCode || '').toLowerCase().includes(q)
                             );
                           })
                           .map((u) => (
@@ -1413,10 +1386,16 @@ export function AdminDashboardPage({
                                   {u.adminRole ? u.adminRole : 'player'}
                                 </div>
                               </td>
-                              <td className="px-4 py-3 font-mono-tabular">
-                                <div>{u.ordersCount} orders</div>
+                              <td className="px-4 py-3 font-mono-tabular text-[11px]">
                                 <div className="text-[#18B982]">
-                                  {u.totalSpentDzd.toLocaleString()} DZD
+                                  FF: {u.ffPoints} pts ·{' '}
+                                  <span className="text-amber-300">
+                                    PUBG: {u.pubgPoints} pts
+                                  </span>
+                                </div>
+                                <div className="text-[#94A3B8]">
+                                  Ref: {u.referralCode} ({u.referredCount} invites) ·{' '}
+                                  {u.dnaCardsCount} DNA
                                 </div>
                               </td>
                               <td className="px-4 py-3 font-mono-tabular">
@@ -1545,14 +1524,21 @@ export function AdminDashboardPage({
                             </div>
                           </div>
                           <div>
-                            <div className="text-[#94A3B8]">Total Spent</div>
-                            <div className="text-[#18B982] font-bold">
-                              {userDetail.user.totalSpentDzd.toLocaleString()} DZD
+                            <div className="text-[#94A3B8]">Wallets (Isolated)</div>
+                            <div className="font-bold">
+                              <span className="text-[#18B982]">
+                                FF: {userDetail.user.ffPoints} pts
+                              </span>{' '}
+                              ·{' '}
+                              <span className="text-amber-300">
+                                PUBG: {userDetail.user.pubgPoints} pts
+                              </span>
                             </div>
                           </div>
                           <div>
-                            <div className="text-[#94A3B8]">Last Login</div>
+                            <div className="text-[#94A3B8]">Referral / Last Login</div>
                             <div>
+                              {userDetail.user.referralCode} ({userDetail.user.referredCount}) ·{' '}
                               {userDetail.user.lastLoginAt
                                 ? userDetail.user.lastLoginAt
                                     .slice(0, 16)
@@ -1563,23 +1549,69 @@ export function AdminDashboardPage({
                         </div>
 
                         <div className="space-y-2">
-                          <h5 className="font-bold text-[#F8FAFC]">
-                            Orders ({userDetail.orders.length})
-                          </h5>
-                          {userDetail.orders.length === 0 ? (
-                            <p className="text-[#94A3B8]">No top-up orders recorded.</p>
+                          <div className="flex items-center justify-between">
+                            <h5 className="font-bold text-[#F8FAFC]">
+                              Point Transactions ({userDetail.pointTransactions.length})
+                            </h5>
+                            {hasPerm('points') && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setAdjustUserId(userDetail.user.id);
+                                  setUserDetail(null);
+                                  setActiveSection('points');
+                                }}
+                                className="rounded-lg border border-[#18B982]/40 px-2.5 py-1 text-[11px] text-[#18B982] cursor-pointer"
+                              >
+                                Adjust Wallet Points
+                              </button>
+                            )}
+                          </div>
+                          {userDetail.pointTransactions.length === 0 ? (
+                            <p className="text-[#94A3B8]">No point transactions recorded.</p>
                           ) : (
                             <div className="space-y-1.5 max-h-36 overflow-y-auto">
-                              {userDetail.orders.map((o) => (
+                              {userDetail.pointTransactions.map((tx) => (
                                 <div
-                                  key={o.id}
+                                  key={tx.id}
                                   className="flex justify-between rounded-lg border border-white/10 bg-[#0B1117] px-3 py-2 font-mono-tabular"
                                 >
                                   <span>
-                                    {o.orderCode} · UID {o.playerUid} · {o.packageName}
+                                    [{tx.game === 'pubg' ? 'PUBG' : 'FF'}] {tx.type} ·{' '}
+                                    {tx.description}
                                   </span>
-                                  <span className="text-[#18B982]">
-                                    {o.amountDzd} DZD ({o.status})
+                                  <span
+                                    className={
+                                      tx.amount >= 0 ? 'text-[#18B982]' : 'text-amber-300'
+                                    }
+                                  >
+                                    {tx.amount >= 0 ? `+${tx.amount}` : tx.amount} pts
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="space-y-2">
+                          <h5 className="font-bold text-[#F8FAFC]">
+                            Generated DNA Cards ({userDetail.dnaCards.length})
+                          </h5>
+                          {userDetail.dnaCards.length === 0 ? (
+                            <p className="text-[#94A3B8]">No DNA cards minted.</p>
+                          ) : (
+                            <div className="space-y-1.5 max-h-32 overflow-y-auto">
+                              {userDetail.dnaCards.map((card) => (
+                                <div
+                                  key={card.id}
+                                  className="flex justify-between rounded-lg border border-white/10 bg-[#0B1117] px-3 py-2 font-mono-tabular"
+                                >
+                                  <span>
+                                    {card.certificateCode} · {card.nickname} (
+                                    {card.game.toUpperCase()})
+                                  </span>
+                                  <span className="text-[#22D3EE]">
+                                    -{card.pointsCost} pts
                                   </span>
                                 </div>
                               ))}
@@ -1888,143 +1920,28 @@ export function AdminDashboardPage({
             </div>
           )}
 
-          {/* 5. ORDERS & SUPPORT COMPLAINTS */}
-          {activeSection === 'orders' && overview && (
-            <div className="space-y-6">
+          {/* 5. COMPLAINTS & SUPPORT */}
+          {activeSection === 'complaints' && overview && (
+            <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <h3 className="font-display text-sm font-bold text-[#F8FAFC]">
-                  Top-Up Orders ({overview.orders.length})
-                </h3>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void handleExportDownload(
-                        '/api/admin/export/orders?format=csv',
-                        'krypton-orders.csv'
-                      )
-                    }
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#18B982]/40 bg-[#06090D] px-3 py-2 text-xs font-semibold text-[#18B982] cursor-pointer"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    <span>Export CSV</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void handleExportDownload(
-                        '/api/admin/export/orders?format=json',
-                        'krypton-orders.json'
-                      )
-                    }
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-[#06090D] px-3 py-2 text-xs font-semibold text-[#F8FAFC] cursor-pointer"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    <span>Export JSON</span>
-                  </button>
-                  <select
-                    value={orderStatusFilter}
-                    onChange={(e) =>
-                      setOrderStatusFilter(e.target.value as 'all' | OrderStatus)
-                    }
-                    className="rounded-xl border border-white/15 bg-[#06090D] px-3 py-2 text-xs text-[#F8FAFC]"
-                  >
-                    <option value="all">All Orders</option>
-                    <option value="awaiting_verification">Awaiting Verification</option>
-                    <option value="completed">Completed</option>
-                    <option value="rejected">Rejected</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="space-y-3">
-                {overview.orders
-                  .filter(
-                    (o) => orderStatusFilter === 'all' || o.status === orderStatusFilter
-                  )
-                  .map((ord) => (
-                    <div
-                      key={ord.id}
-                      className="rounded-xl border border-white/10 bg-[#0B1117] p-4 space-y-3 text-xs"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="font-mono-tabular">
-                          <span className="font-bold text-[#F8FAFC]">
-                            {ord.orderCode}
-                          </span>{' '}
-                          · {ord.packageName} ({ord.totalDiamonds} Diamonds) ·{' '}
-                          <span className="text-[#18B982]">{ord.amountDzd} DZD</span>
-                        </div>
-                        <span
-                          className={`font-mono-tabular font-bold uppercase ${
-                            ord.status === 'completed'
-                              ? 'text-[#18B982]'
-                              : ord.status === 'rejected'
-                              ? 'text-red-300'
-                              : 'text-amber-300'
-                          }`}
-                        >
-                          {ord.status}
-                        </span>
-                      </div>
-                      <div className="text-[#94A3B8] font-mono-tabular">
-                        UID: {ord.playerUid} ({ord.region}) · Phone: {ord.customerPhone} ·
-                        Ref: {ord.paymentReference}
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        {ord.proofUrl && (
-                          <button
-                            type="button"
-                            onClick={() => void handlePreviewProof(ord.proofUrl!)}
-                            className="rounded-lg border border-[#22D3EE]/40 px-3 py-1.5 text-[#22D3EE] inline-flex items-center gap-1.5 cursor-pointer"
-                          >
-                            <Eye className="h-3.5 w-3.5" />
-                            <span>View Proof</span>
-                          </button>
-                        )}
-                        <input
-                          type="text"
-                          value={orderNoteMap[ord.id] ?? ord.adminNote ?? ''}
-                          onChange={(e) =>
-                            setOrderNoteMap((prev) => ({
-                              ...prev,
-                              [ord.id]: e.target.value,
-                            }))
-                          }
-                          placeholder="Optional admin note..."
-                          className="w-full sm:w-auto sm:flex-1 sm:min-w-[180px] min-w-0 rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 text-xs text-[#F8FAFC]"
-                        />
-                        {ord.status !== 'completed' && (
-                          <button
-                            type="button"
-                            disabled={savingFlag}
-                            onClick={() => void handleUpdateOrderStatus(ord, 'completed')}
-                            className="rounded-lg bg-[#18B982] px-3 py-1.5 font-bold text-[#06090D] cursor-pointer"
-                          >
-                            Approve
-                          </button>
-                        )}
-                        {ord.status === 'awaiting_verification' && (
-                          <button
-                            type="button"
-                            disabled={savingFlag}
-                            onClick={() => void handleUpdateOrderStatus(ord, 'rejected')}
-                            className="rounded-lg border border-red-400/40 px-3 py-1.5 text-red-300 cursor-pointer"
-                          >
-                            Reject
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-              </div>
-
-              {/* Support Complaints */}
-              <div className="pt-4 border-t border-white/10 space-y-3">
                 <h3 className="font-display text-sm font-bold text-[#F8FAFC]">
                   Player Complaints Desk ({overview.complaints.length})
                 </h3>
-                {overview.complaints.map((cmp) => (
+                <button
+                  type="button"
+                  onClick={() => void loadOverview()}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-[#06090D] px-3 py-2 text-xs text-[#F8FAFC] cursor-pointer"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  <span>Refresh</span>
+                </button>
+              </div>
+              {overview.complaints.length === 0 ? (
+                <div className="rounded-xl border border-white/10 bg-[#0B1117] p-6 text-center text-xs text-[#94A3B8]">
+                  No complaints recorded yet.
+                </div>
+              ) : (
+                overview.complaints.map((cmp) => (
                   <div
                     key={cmp.id}
                     className="rounded-xl border border-white/10 bg-[#0B1117] p-4 space-y-2.5 text-xs"
@@ -2078,135 +1995,291 @@ export function AdminDashboardPage({
                       </button>
                     </div>
                   </div>
-                ))}
-              </div>
+                ))
+              )}
             </div>
           )}
 
-          {/* 6. PAYMENTS & PACKAGES */}
-          {activeSection === 'payments' && overview && (
-            <div className="space-y-6">
-              <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4 flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <div className="text-xs text-[#94A3B8]">
-                    Configured Flexy Ooredoo Merchant Number (Server Env)
-                  </div>
-                  <div className="text-lg font-mono-tabular font-bold text-[#18B982]">
-                    {publicConfig?.flexyOoredooNumber || 'Not configured in FLEXY_OOREDOO_NUMBER'}
+          {/* 6. POINTS & WALLETS LEDGER */}
+          {activeSection === 'points' && (
+            <div className="space-y-6 text-xs">
+              <form
+                onSubmit={handleAdjustPoints}
+                className="rounded-xl border border-white/10 bg-[#0B1117] p-5 space-y-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-display text-sm font-bold text-[#F8FAFC] flex items-center gap-2">
+                      <Coins className="h-4 w-4 text-amber-300" />
+                      <span>Manual Wallet Points Adjustment (Atomic & Audited)</span>
+                    </h3>
+                    <p className="text-[#94A3B8] mt-0.5">
+                      Credit or debit a player&apos;s isolated Free Fire or PUBG wallet. Negative balances are strictly rejected by the server.
+                    </p>
                   </div>
                 </div>
-                <Package className="h-6 w-6 text-[#22D3EE]" />
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {overview.packages.map((pkg) => (
-                  <div
-                    key={pkg.id}
-                    className="rounded-xl border border-white/10 bg-[#0B1117] p-4 flex flex-wrap items-center justify-between gap-3 text-xs"
-                  >
-                    <div>
-                      <div className="font-bold text-[#F8FAFC]">{pkg.name}</div>
-                      <div className="text-[#94A3B8] font-mono-tabular">
-                        {pkg.id} · {pkg.diamonds + pkg.bonusDiamonds} Diamonds ·{' '}
-                        {pkg.active ? 'Active' : 'Hidden'}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="number"
-                        value={pkgPriceDrafts[pkg.id] ?? String(pkg.priceDzd)}
-                        onChange={(e) =>
-                          setPkgPriceDrafts((prev) => ({
-                            ...prev,
-                            [pkg.id]: e.target.value,
-                          }))
-                        }
-                        className="w-24 rounded-lg border border-white/15 bg-[#06090D] px-2.5 py-1.5 font-mono-tabular"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => void handleSavePackagePrice(pkg.id)}
-                        className="rounded-lg bg-[#18B982] px-3 py-1.5 font-bold text-[#06090D] cursor-pointer"
-                      >
-                        Save
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleSavePackagePrice(pkg.id, !pkg.active)}
-                        className="rounded-lg border border-white/15 px-2.5 py-1.5 text-[#94A3B8] cursor-pointer"
-                      >
-                        {pkg.active ? 'Hide' : 'Show'}
-                      </button>
-                    </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block text-[#94A3B8] mb-1">Target User</label>
+                    <select
+                      value={adjustUserId}
+                      onChange={(e) => setAdjustUserId(e.target.value)}
+                      required
+                      className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 text-xs text-[#F8FAFC]"
+                    >
+                      <option value="">Select user...</option>
+                      {(usersList.length > 0 ? usersList : overview?.recentUsers || []).map(
+                        (u) => (
+                          <option key={u.id} value={u.id}>
+                            {u.email} (FF:{u.ffPoints} / PUBG:{u.pubgPoints})
+                          </option>
+                        )
+                      )}
+                    </select>
                   </div>
-                ))}
-              </div>
-
-              <form
-                onSubmit={handleCreatePackage}
-                className="rounded-xl border border-white/10 bg-[#0B1117] p-5 space-y-3 text-xs"
-              >
-                <h4 className="font-bold text-[#F8FAFC]">Add New Diamond Package</h4>
-                <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-                  <input
-                    required
-                    value={newPkgId}
-                    onChange={(e) => setNewPkgId(e.target.value)}
-                    placeholder="id (e.g. ff-999)"
-                    className="rounded-lg border border-white/15 bg-[#06090D] px-3 py-2"
-                  />
-                  <input
-                    required
-                    value={newPkgName}
-                    onChange={(e) => setNewPkgName(e.target.value)}
-                    placeholder="Pack Name"
-                    className="rounded-lg border border-white/15 bg-[#06090D] px-3 py-2"
-                  />
-                  <select
-                    value={newPkgCategory}
-                    onChange={(e) =>
-                      setNewPkgCategory(
-                        e.target.value as 'diamonds' | 'membership' | 'pass'
-                      )
-                    }
-                    className="rounded-lg border border-white/15 bg-[#06090D] px-3 py-2"
-                  >
-                    <option value="diamonds">Diamonds</option>
-                    <option value="membership">Membership</option>
-                    <option value="pass">Pass</option>
-                  </select>
-                  <input
-                    required
-                    type="number"
-                    value={newPkgDiamonds}
-                    onChange={(e) => setNewPkgDiamonds(e.target.value)}
-                    placeholder="Diamonds"
-                    className="rounded-lg border border-white/15 bg-[#06090D] px-3 py-2"
-                  />
-                  <input
-                    type="number"
-                    value={newPkgBonus}
-                    onChange={(e) => setNewPkgBonus(e.target.value)}
-                    placeholder="Bonus"
-                    className="rounded-lg border border-white/15 bg-[#06090D] px-3 py-2"
-                  />
-                  <input
-                    required
-                    type="number"
-                    value={newPkgPrice}
-                    onChange={(e) => setNewPkgPrice(e.target.value)}
-                    placeholder="Price DZD"
-                    className="rounded-lg border border-white/15 bg-[#06090D] px-3 py-2"
-                  />
+                  <div>
+                    <label className="block text-[#94A3B8] mb-1">Game Wallet</label>
+                    <select
+                      value={adjustGame}
+                      onChange={(e) => setAdjustGame(e.target.value as GameType)}
+                      className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 text-xs text-[#F8FAFC]"
+                    >
+                      <option value="freefire">Free Fire Wallet</option>
+                      <option value="pubg">PUBG Mobile Wallet</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[#94A3B8] mb-1">
+                      Amount (+ credit / - debit)
+                    </label>
+                    <input
+                      type="number"
+                      required
+                      value={adjustAmount}
+                      onChange={(e) => setAdjustAmount(e.target.value)}
+                      className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 font-mono-tabular text-[#F8FAFC]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[#94A3B8] mb-1">Reason / Audit Note</label>
+                    <input
+                      type="text"
+                      required
+                      value={adjustReason}
+                      onChange={(e) => setAdjustReason(e.target.value)}
+                      className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 text-[#F8FAFC]"
+                    />
+                  </div>
                 </div>
                 <button
                   type="submit"
                   disabled={savingFlag}
-                  className="rounded-xl bg-[#22D3EE] px-4 py-2 font-bold text-[#06090D] cursor-pointer"
+                  className="rounded-xl bg-[#18B982] px-5 py-2.5 font-bold text-[#06090D] hover:bg-[#1fd195] cursor-pointer disabled:opacity-50"
                 >
-                  Create Package
+                  Apply Atomic Point Adjustment
                 </button>
               </form>
+
+              <div className="rounded-xl border border-white/10 bg-[#0B1117] overflow-hidden">
+                <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-white/10">
+                  <h4 className="font-display font-bold text-[#F8FAFC]">
+                    Point Ledger ({pointTransactions.length})
+                  </h4>
+                  <select
+                    value={pointsGameFilter}
+                    onChange={(e) =>
+                      setPointsGameFilter(e.target.value as 'all' | GameType)
+                    }
+                    className="rounded-lg border border-white/15 bg-[#06090D] px-3 py-1.5 text-xs"
+                  >
+                    <option value="all">All Wallets</option>
+                    <option value="freefire">Free Fire Only</option>
+                    <option value="pubg">PUBG Mobile Only</option>
+                  </select>
+                </div>
+                <div className="overflow-x-auto max-h-96 overflow-y-auto">
+                  <table className="w-full text-left">
+                    <thead className="bg-[#06090D] text-[#94A3B8] border-b border-white/10">
+                      <tr>
+                        <th className="px-4 py-2.5">Date</th>
+                        <th className="px-4 py-2.5">User</th>
+                        <th className="px-4 py-2.5">Wallet</th>
+                        <th className="px-4 py-2.5">Type / Description</th>
+                        <th className="px-4 py-2.5">Delta</th>
+                        <th className="px-4 py-2.5">Balance After</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/5 font-mono-tabular">
+                      {pointTransactions
+                        .filter(
+                          (tx) =>
+                            pointsGameFilter === 'all' || tx.game === pointsGameFilter
+                        )
+                        .map((tx) => (
+                          <tr key={tx.id}>
+                            <td className="px-4 py-2.5 text-[#94A3B8]">
+                              {tx.createdAt.slice(0, 16).replace('T', ' ')}
+                            </td>
+                            <td className="px-4 py-2.5 text-[#F8FAFC]">
+                              {tx.userEmail || tx.userId}
+                            </td>
+                            <td className="px-4 py-2.5 uppercase">
+                              <span
+                                className={
+                                  tx.game === 'pubg'
+                                    ? 'text-amber-300'
+                                    : 'text-[#18B982]'
+                                }
+                              >
+                                {tx.game}
+                              </span>
+                            </td>
+                            <td className="px-4 py-2.5 text-[#94A3B8]">
+                              {tx.type} · {tx.description}
+                            </td>
+                            <td
+                              className={`px-4 py-2.5 font-bold ${
+                                tx.amount >= 0 ? 'text-[#18B982]' : 'text-red-300'
+                              }`}
+                            >
+                              {tx.amount >= 0 ? `+${tx.amount}` : tx.amount}
+                            </td>
+                            <td className="px-4 py-2.5 text-[#22D3EE]">
+                              {tx.balanceAfter} pts
+                            </td>
+                          </tr>
+                        ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 7. REFERRALS */}
+          {activeSection === 'referrals' && (
+            <div className="space-y-4 text-xs">
+              <div className="rounded-xl border border-white/10 bg-[#0B1117] overflow-hidden">
+                <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between">
+                  <h3 className="font-display text-sm font-bold text-[#F8FAFC] flex items-center gap-2">
+                    <Gift className="h-4 w-4 text-[#22D3EE]" />
+                    <span>Referral Rewards Ledger ({referralsList.length})</span>
+                  </h3>
+                </div>
+                <div className="overflow-x-auto max-h-96 overflow-y-auto">
+                  <table className="w-full text-left">
+                    <thead className="bg-[#06090D] text-[#94A3B8] border-b border-white/10">
+                      <tr>
+                        <th className="px-4 py-2.5">Date</th>
+                        <th className="px-4 py-2.5">Code</th>
+                        <th className="px-4 py-2.5">Referrer</th>
+                        <th className="px-4 py-2.5">Referred User</th>
+                        <th className="px-4 py-2.5">Wallet</th>
+                        <th className="px-4 py-2.5">Bonus</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/5 font-mono-tabular">
+                      {referralsList.map((ref) => (
+                        <tr key={ref.id}>
+                          <td className="px-4 py-2.5 text-[#94A3B8]">
+                            {ref.createdAt.slice(0, 16).replace('T', ' ')}
+                          </td>
+                          <td className="px-4 py-2.5 text-[#22D3EE]">
+                            {ref.referralCode}
+                          </td>
+                          <td className="px-4 py-2.5 text-[#F8FAFC]">
+                            {ref.referrerEmail || ref.referrerUserId}
+                          </td>
+                          <td className="px-4 py-2.5 text-[#F8FAFC]">
+                            {ref.referredEmail || ref.referredUserId}
+                          </td>
+                          <td className="px-4 py-2.5 uppercase text-amber-300">
+                            {ref.gameContext}
+                          </td>
+                          <td className="px-4 py-2.5 text-[#18B982] font-bold">
+                            +{ref.bonusPoints} pts
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 8. DNA CARDS */}
+          {activeSection === 'dna' && (
+            <div className="space-y-4 text-xs">
+              <div className="rounded-xl border border-white/10 bg-[#0B1117] overflow-hidden">
+                <div className="px-4 py-3 border-b border-white/10 flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-display text-sm font-bold text-[#F8FAFC] flex items-center gap-2">
+                    <Dna className="h-4 w-4 text-[#9333EA]" />
+                    <span>Minted KRYPTON DNA Cards ({dnaCardsList.length})</span>
+                  </h3>
+                  <select
+                    value={dnaGameFilter}
+                    onChange={(e) =>
+                      setDnaGameFilter(e.target.value as 'all' | GameType)
+                    }
+                    className="rounded-lg border border-white/15 bg-[#06090D] px-3 py-1.5 text-xs"
+                  >
+                    <option value="all">All Games</option>
+                    <option value="freefire">Free Fire</option>
+                    <option value="pubg">PUBG Mobile</option>
+                  </select>
+                </div>
+                <div className="overflow-x-auto max-h-96 overflow-y-auto">
+                  <table className="w-full text-left">
+                    <thead className="bg-[#06090D] text-[#94A3B8] border-b border-white/10">
+                      <tr>
+                        <th className="px-4 py-2.5">Certificate</th>
+                        <th className="px-4 py-2.5">Game</th>
+                        <th className="px-4 py-2.5">Player / UID</th>
+                        <th className="px-4 py-2.5">Owner</th>
+                        <th className="px-4 py-2.5">Cost</th>
+                        <th className="px-4 py-2.5">Created</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/5 font-mono-tabular">
+                      {dnaCardsList
+                        .filter(
+                          (c) => dnaGameFilter === 'all' || c.game === dnaGameFilter
+                        )
+                        .map((card) => (
+                          <tr key={card.id}>
+                            <td className="px-4 py-2.5 text-[#22D3EE]">
+                              {card.certificateCode}
+                            </td>
+                            <td className="px-4 py-2.5 uppercase">
+                              <span
+                                className={
+                                  card.game === 'pubg'
+                                    ? 'text-amber-300'
+                                    : 'text-[#18B982]'
+                                }
+                              >
+                                {card.game}
+                              </span>
+                            </td>
+                            <td className="px-4 py-2.5 text-[#F8FAFC]">
+                              {card.nickname} · {card.uid} ({card.region})
+                            </td>
+                            <td className="px-4 py-2.5 text-[#94A3B8]">
+                              {card.userEmail || card.userId}
+                            </td>
+                            <td className="px-4 py-2.5 text-amber-300">
+                              -{card.pointsCost} pts
+                            </td>
+                            <td className="px-4 py-2.5 text-[#94A3B8]">
+                              {card.createdAt.slice(0, 16).replace('T', ' ')}
+                            </td>
+                          </tr>
+                        ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
             </div>
           )}
 
@@ -2453,10 +2526,11 @@ export function AdminDashboardPage({
                         onChange={(e) => setNewKbCategory(e.target.value)}
                         className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs"
                       >
-                        <option value="platform">platform (KRYPTON FF)</option>
-                        <option value="payment">payment (Flexy Ooredoo)</option>
-                        <option value="topup">topup (Prices & Packs)</option>
-                        <option value="checker">checker (UID Checker)</option>
+                        <option value="platform">platform (KRYPTON)</option>
+                        <option value="checker">checker (Free Fire UID)</option>
+                        <option value="pubg">pubg (PUBG Mobile Checker)</option>
+                        <option value="points">points (Dual Wallets & Referrals)</option>
+                        <option value="dna">dna (KRYPTON DNA Cards)</option>
                         <option value="support">support (Complaints & Tracking)</option>
                         <option value="freefire">freefire (Game Info)</option>
                         <option value="technical">technical (Tech & Code)</option>
@@ -2470,7 +2544,7 @@ export function AdminDashboardPage({
                         type="text"
                         value={newKbKeywords}
                         onChange={(e) => setNewKbKeywords(e.target.value)}
-                        placeholder="flexy, ooredoo, شحن"
+                        placeholder="dna, pubg, referral, نقاط"
                         className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs"
                       />
                     </div>
@@ -3412,16 +3486,18 @@ export function AdminDashboardPage({
               <AdminCharts charts={overview.charts} lang={lang} />
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs font-mono-tabular">
                 <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4">
-                  <div className="text-[#94A3B8]">Order Approval Rate</div>
-                  <div className="mt-1 text-lg font-bold text-[#18B982]">
-                    {stats.totalOrders > 0
-                      ? Math.round((stats.completedOrders / stats.totalOrders) * 100)
+                  <div className="text-[#94A3B8]">PUBG Check Success Rate</div>
+                  <div className="mt-1 text-lg font-bold text-amber-400">
+                    {stats.totalPubgChecks > 0
+                      ? Math.round(
+                          (stats.successfulPubgChecks / stats.totalPubgChecks) * 100
+                        )
                       : 0}
                     %
                   </div>
                 </div>
                 <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4">
-                  <div className="text-[#94A3B8]">UID Check Success Rate</div>
+                  <div className="text-[#94A3B8]">Free Fire Check Success Rate</div>
                   <div className="mt-1 text-lg font-bold text-[#22D3EE]">
                     {stats.totalAccountChecks > 0
                       ? Math.round(
@@ -3441,14 +3517,9 @@ export function AdminDashboardPage({
                   </div>
                 </div>
                 <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4">
-                  <div className="text-[#94A3B8]">Avg Completed Order</div>
+                  <div className="text-[#94A3B8]">DNA Cards / Referrals</div>
                   <div className="mt-1 text-lg font-bold text-[#F8FAFC]">
-                    {stats.completedOrders > 0
-                      ? Math.round(
-                          stats.totalRevenueDzd / stats.completedOrders
-                        ).toLocaleString()
-                      : 0}{' '}
-                    DZD
+                    {stats.totalDnaCards} / {stats.totalReferrals}
                   </div>
                 </div>
               </div>
@@ -3883,16 +3954,16 @@ export function AdminDashboardPage({
                       <label className="flex items-center gap-2 cursor-pointer">
                         <input
                           type="checkbox"
-                          checked={securitySettings.requireVerifiedEmailForOrders}
+                          checked={securitySettings.requireVerifiedEmailForActions}
                           onChange={(e) =>
                             setSecuritySettings({
                               ...securitySettings,
-                              requireVerifiedEmailForOrders: e.target.checked,
+                              requireVerifiedEmailForActions: e.target.checked,
                             })
                           }
                           className="accent-[#18B982]"
                         />
-                        <span>Require Verified Email Account to Place Top-Up Orders</span>
+                        <span>Require Verified Email Account for Protected Actions</span>
                       </label>
                     </div>
                   </div>
@@ -4093,31 +4164,167 @@ export function AdminDashboardPage({
 
           {/* 17. SYSTEM SETTINGS */}
           {activeSection === 'settings' && systemSettings && (
-            <div className="space-y-6 text-xs max-w-2xl">
+            <div className="space-y-6 text-xs max-w-3xl">
               <div className="rounded-xl border border-white/10 bg-[#0B1117] p-5 space-y-4">
                 <h3 className="font-display text-sm font-bold text-[#F8FAFC]">
-                  Platform Feature Flags & Maintenance
+                  Section Visibility & Platform Feature Toggles
                 </h3>
-                {(
-                  [
-                    ['maintenanceMode', 'Enable Maintenance Mode Banner'],
-                    ['registrationEnabled', 'Allow New User Registrations'],
-                    ['topupEnabled', 'Enable Diamond Top-Up Orders'],
-                    ['checkerEnabled', 'Enable Free Fire UID Checker'],
-                  ] as const
-                ).map(([key, label]) => (
-                  <label key={key} className="flex items-center gap-2.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(systemSettings[key])}
-                      onChange={(e) =>
-                        setSystemSettings({ ...systemSettings, [key]: e.target.checked })
-                      }
-                      className="h-4 w-4 accent-[#18B982]"
-                    />
-                    <span>{label}</span>
-                  </label>
-                ))}
+                <p className="text-[#94A3B8]">
+                  Disabling a section hides it from users and returns 503 on its public APIs without deleting any database records.
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {(
+                    [
+                      ['maintenanceMode', 'Enable Maintenance Mode Banner'],
+                      ['registrationEnabled', 'Allow New User Registrations'],
+                      ['freeFireEnabled', 'Show Free Fire UID Checker'],
+                      ['pubgEnabled', 'Show PUBG Mobile Checker (/pubg)'],
+                      ['dnaEnabled', 'Enable KRYPTON DNA Card Generator'],
+                      ['referralsEnabled', 'Enable Referral Code System'],
+                      ['aiEnabled', 'Show KRYPTON AI Assistant'],
+                      ['complaintsEnabled', 'Show Player Complaints Section'],
+                      ['musicEnabled', 'Enable Background Music in Settings'],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <label
+                      key={key}
+                      className="flex items-center gap-2.5 rounded-lg border border-white/10 bg-[#06090D] px-3 py-2.5 cursor-pointer"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={Boolean(systemSettings[key])}
+                        onChange={(e) =>
+                          setSystemSettings({ ...systemSettings, [key]: e.target.checked })
+                        }
+                        className="h-4 w-4 accent-[#18B982]"
+                      />
+                      <span>{label}</span>
+                    </label>
+                  ))}
+                </div>
+
+                {/* Economy & Starting Points */}
+                <div className="pt-3 border-t border-white/10 space-y-3">
+                  <h4 className="font-display font-bold text-[#F8FAFC] flex items-center gap-2">
+                    <Coins className="h-4 w-4 text-amber-300" />
+                    <span>Dual Wallets, DNA Cost & Referral Economy</span>
+                  </h4>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div>
+                      <label className="block text-[#94A3B8] mb-1">DNA Card Cost (pts)</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={1000}
+                        value={systemSettings.dnaCardCost}
+                        onChange={(e) =>
+                          setSystemSettings({
+                            ...systemSettings,
+                            dnaCardCost: Number(e.target.value) || 5,
+                          })
+                        }
+                        className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 font-mono-tabular"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[#94A3B8] mb-1">Referral Bonus (pts)</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={1000}
+                        value={systemSettings.referralBonusPoints}
+                        onChange={(e) =>
+                          setSystemSettings({
+                            ...systemSettings,
+                            referralBonusPoints: Number(e.target.value) || 10,
+                          })
+                        }
+                        className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 font-mono-tabular"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[#94A3B8] mb-1">Signup Bonus FF</label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={500}
+                        value={systemSettings.startingPointsFf}
+                        onChange={(e) =>
+                          setSystemSettings({
+                            ...systemSettings,
+                            startingPointsFf: Number(e.target.value) || 0,
+                          })
+                        }
+                        className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 font-mono-tabular"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[#94A3B8] mb-1">Signup Bonus PUBG</label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={500}
+                        value={systemSettings.startingPointsPubg}
+                        onChange={(e) =>
+                          setSystemSettings({
+                            ...systemSettings,
+                            startingPointsPubg: Number(e.target.value) || 0,
+                          })
+                        }
+                        className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 font-mono-tabular"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Audio Defaults */}
+                <div className="pt-3 border-t border-white/10 space-y-3">
+                  <h4 className="font-display font-bold text-[#F8FAFC] flex items-center gap-2">
+                    <Music className="h-4 w-4 text-[#18B982]" />
+                    <span>Default Background Music Settings</span>
+                  </h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[#94A3B8] mb-1">Default Track</label>
+                      <select
+                        value={systemSettings.defaultMusicTrack}
+                        onChange={(e) =>
+                          setSystemSettings({
+                            ...systemSettings,
+                            defaultMusicTrack: e.target.value as MusicTrackId,
+                          })
+                        }
+                        className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2"
+                      >
+                        {MUSIC_TRACKS.map((track) => (
+                          <option key={track.id} value={track.id}>
+                            {track.label.en}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[#94A3B8] mb-1">
+                        Default Volume ({Math.round((systemSettings.defaultMusicVolume ?? 0.35) * 100)}%)
+                      </label>
+                      <input
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.05}
+                        value={systemSettings.defaultMusicVolume ?? 0.35}
+                        onChange={(e) =>
+                          setSystemSettings({
+                            ...systemSettings,
+                            defaultMusicVolume: Number(e.target.value),
+                          })
+                        }
+                        className="w-full accent-[#18B982] mt-2 cursor-pointer"
+                      />
+                    </div>
+                  </div>
+                </div>
+
                 <div>
                   <label className="block text-[#94A3B8] mb-1">
                     Maintenance Message
@@ -4143,7 +4350,7 @@ export function AdminDashboardPage({
                       'System settings updated.'
                     )
                   }
-                  className="rounded-xl bg-[#18B982] px-5 py-2 font-bold text-[#06090D] cursor-pointer"
+                  className="rounded-xl bg-[#18B982] px-5 py-2.5 font-bold text-[#06090D] cursor-pointer"
                 >
                   Save System Settings
                 </button>
@@ -4206,36 +4413,6 @@ export function AdminDashboardPage({
           )}
         </main>
       </div>
-
-      {/* Proof Image Lightbox Modal */}
-      {previewProofSrc && (
-        <div
-          onClick={() => setPreviewProofSrc(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="relative max-w-2xl w-full max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl border border-white/15 bg-[#090D12] p-4"
-          >
-            <div className="flex justify-between items-center pb-2 mb-2 border-b border-white/10">
-              <span className="text-xs font-bold">Flexy Payment Proof</span>
-              <button
-                type="button"
-                aria-label="Close payment proof"
-                onClick={() => setPreviewProofSrc(null)}
-                className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <img
-              src={previewProofSrc}
-              alt="Payment Proof"
-              className="max-h-[70dvh] w-auto mx-auto rounded-lg object-contain"
-            />
-          </div>
-        </div>
-      )}
     </div>
   );
 }

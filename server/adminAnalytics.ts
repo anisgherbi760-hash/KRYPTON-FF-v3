@@ -10,12 +10,14 @@ import type {
   AvatarPresetItem,
   CmsFaqItem,
   Complaint,
-  DiamondPackage,
+  DnaCardRecord,
   GalleryMediaItem,
   HumanVerificationSettings,
+  MusicTrackId,
+  PubgCheckLog,
+  ReferralRecord,
   SecuritySettings,
   SystemSettings,
-  TopUpOrder,
   WebsiteContentConfig,
 } from '../src/types/krypton.ts';
 import {
@@ -26,7 +28,9 @@ import {
   DEFAULT_SYSTEM_SETTINGS,
   DEFAULT_VERIFICATION_SETTINGS,
   DEFAULT_WEBSITE_CONTENT,
+  generateDeterministicReferralCode,
   getDb,
+  normalizeAdminPermissions,
   saveDb,
   type StoredAdminAllowlistRecord,
   type StoredUserRecord,
@@ -83,7 +87,7 @@ export function toPublicAllowlistEntry(
     id: record.id,
     email: record.email,
     adminRole: record.adminRole,
-    permissions: record.permissions,
+    permissions: normalizeAdminPermissions(record.permissions),
     inviteStatus: record.inviteStatus,
     accountStatus: record.accountStatus,
     invitedByEmail: record.invitedByEmail,
@@ -237,7 +241,7 @@ export async function saveVerificationSettings(
 }
 
 function normalizeSecuritySettings(
-  raw: Partial<SecuritySettings>
+  raw: Partial<SecuritySettings> & { requireVerifiedEmailForOrders?: boolean }
 ): SecuritySettings {
   const merged = { ...DEFAULT_SECURITY_SETTINGS, ...raw };
   const blockedIps = Array.isArray(merged.blockedIps)
@@ -255,7 +259,9 @@ function normalizeSecuritySettings(
     registerRateLimitPerMinute: Math.min(60, Math.max(2, Math.round(Number(merged.registerRateLimitPerMinute) || 10))),
     bruteForceMaxFailures: Math.min(30, Math.max(3, Math.round(Number(merged.bruteForceMaxFailures) || 6))),
     bruteForceLockoutMinutes: Math.min(120, Math.max(1, Math.round(Number(merged.bruteForceLockoutMinutes) || 15))),
-    requireVerifiedEmailForOrders: Boolean(merged.requireVerifiedEmailForOrders),
+    requireVerifiedEmailForActions: Boolean(
+      merged.requireVerifiedEmailForActions ?? raw.requireVerifiedEmailForOrders
+    ),
     sessionDefaultHours: Math.min(168, Math.max(1, Math.round(Number(merged.sessionDefaultHours) || 24))),
     rememberMeDays: Math.min(90, Math.max(1, Math.round(Number(merged.rememberMeDays) || 30))),
     blockedIps,
@@ -287,35 +293,118 @@ export async function saveSecuritySettings(
   return normalized;
 }
 
+const VALID_MUSIC_TRACKS = new Set<MusicTrackId>([
+  'cyber_pulse',
+  'tactical_night',
+  'obsidian_chill',
+]);
+
+function normalizeSystemSettings(
+  raw: Partial<SystemSettings> & { topupEnabled?: boolean }
+): SystemSettings {
+  const freeFireEnabled =
+    typeof raw.freeFireEnabled === 'boolean'
+      ? raw.freeFireEnabled
+      : typeof raw.checkerEnabled === 'boolean'
+      ? raw.checkerEnabled
+      : DEFAULT_SYSTEM_SETTINGS.freeFireEnabled;
+
+  const track = VALID_MUSIC_TRACKS.has(raw.defaultMusicTrack as MusicTrackId)
+    ? (raw.defaultMusicTrack as MusicTrackId)
+    : DEFAULT_SYSTEM_SETTINGS.defaultMusicTrack;
+
+  return {
+    maintenanceMode: Boolean(raw.maintenanceMode ?? DEFAULT_SYSTEM_SETTINGS.maintenanceMode),
+    maintenanceMessage:
+      typeof raw.maintenanceMessage === 'string' && raw.maintenanceMessage.trim()
+        ? raw.maintenanceMessage
+        : DEFAULT_SYSTEM_SETTINGS.maintenanceMessage,
+    registrationEnabled:
+      typeof raw.registrationEnabled === 'boolean'
+        ? raw.registrationEnabled
+        : DEFAULT_SYSTEM_SETTINGS.registrationEnabled,
+    freeFireEnabled,
+    pubgEnabled:
+      typeof raw.pubgEnabled === 'boolean'
+        ? raw.pubgEnabled
+        : DEFAULT_SYSTEM_SETTINGS.pubgEnabled,
+    checkerEnabled: freeFireEnabled,
+    dnaEnabled:
+      typeof raw.dnaEnabled === 'boolean'
+        ? raw.dnaEnabled
+        : DEFAULT_SYSTEM_SETTINGS.dnaEnabled,
+    referralsEnabled:
+      typeof raw.referralsEnabled === 'boolean'
+        ? raw.referralsEnabled
+        : DEFAULT_SYSTEM_SETTINGS.referralsEnabled,
+    aiEnabled:
+      typeof raw.aiEnabled === 'boolean'
+        ? raw.aiEnabled
+        : DEFAULT_SYSTEM_SETTINGS.aiEnabled,
+    complaintsEnabled:
+      typeof raw.complaintsEnabled === 'boolean'
+        ? raw.complaintsEnabled
+        : DEFAULT_SYSTEM_SETTINGS.complaintsEnabled,
+    musicEnabled:
+      typeof raw.musicEnabled === 'boolean'
+        ? raw.musicEnabled
+        : DEFAULT_SYSTEM_SETTINGS.musicEnabled,
+    dnaCardCost: Math.min(
+      500,
+      Math.max(0, Math.round(Number(raw.dnaCardCost ?? DEFAULT_SYSTEM_SETTINGS.dnaCardCost)))
+    ),
+    referralBonusPoints: Math.min(
+      500,
+      Math.max(1, Math.round(Number(raw.referralBonusPoints ?? DEFAULT_SYSTEM_SETTINGS.referralBonusPoints)))
+    ),
+    startingPointsFf: Math.min(
+      500,
+      Math.max(0, Math.round(Number(raw.startingPointsFf ?? DEFAULT_SYSTEM_SETTINGS.startingPointsFf)))
+    ),
+    startingPointsPubg: Math.min(
+      500,
+      Math.max(0, Math.round(Number(raw.startingPointsPubg ?? DEFAULT_SYSTEM_SETTINGS.startingPointsPubg)))
+    ),
+    defaultMusicTrack: track,
+    defaultMusicVolume: Math.min(
+      1,
+      Math.max(0, Number(raw.defaultMusicVolume ?? DEFAULT_SYSTEM_SETTINGS.defaultMusicVolume))
+    ),
+  };
+}
+
 export async function getSystemSettings(): Promise<SystemSettings> {
   if (isSupabaseConfigured()) {
     const val = await getAppSettingFromSupabase<Partial<SystemSettings>>(
       'system_settings',
       DEFAULT_SYSTEM_SETTINGS
     );
-    return { ...DEFAULT_SYSTEM_SETTINGS, ...val };
+    return normalizeSystemSettings(val);
   }
-  return { ...DEFAULT_SYSTEM_SETTINGS, ...getDb().systemSettings };
+  return normalizeSystemSettings(getDb().systemSettings);
 }
 
 export async function saveSystemSettings(
   settings: SystemSettings
 ): Promise<SystemSettings> {
+  const normalized = normalizeSystemSettings(settings);
   if (isSupabaseConfigured()) {
-    await persistAppSettingToSupabase('system_settings', settings);
-    return settings;
+    await persistAppSettingToSupabase('system_settings', normalized);
+    return normalized;
   }
   const db = getDb();
-  db.systemSettings = settings;
+  db.systemSettings = normalized;
   saveDb();
-  return settings;
+  return normalized;
 }
 
 function buildTimeframeBuckets(params: {
   timeframe: AnalyticsTimeframe;
   users: StoredUserRecord[];
-  orders: TopUpOrder[];
   checkLogs: AccountCheckLog[];
+  pubgCheckLogs: PubgCheckLog[];
+  dnaCards: DnaCardRecord[];
+  referrals: ReferralRecord[];
 }): AnalyticsSeriesPoint[] {
   const now = new Date();
   const buckets: {
@@ -396,28 +485,33 @@ function buildTimeframeBuckets(params: {
       return Number.isFinite(t) && t >= b.startMs && t < b.endMs;
     };
 
-    const bucketOrders = params.orders.filter((o) => inRange(o.createdAt));
-    const bucketChecks = params.checkLogs.filter((c) => inRange(c.checkedAt));
+    const ff = params.checkLogs.filter((c) => inRange(c.checkedAt));
+    const pubg = params.pubgCheckLogs.filter((c) => inRange(c.checkedAt));
 
     return {
       label: b.label,
       users: params.users.filter((u) => inRange(u.createdAt)).length,
-      orders: bucketOrders.length,
-      revenueDzd: bucketOrders
-        .filter((o) => o.status === 'completed')
-        .reduce((sum, o) => sum + o.amountDzd, 0),
-      uidChecks: bucketChecks.length,
-      uidSuccess: bucketChecks.filter((c) => c.success !== false).length,
-      uidFailed: bucketChecks.filter((c) => c.success === false).length,
+      ffChecks: ff.length,
+      pubgChecks: pubg.length,
+      uidChecks: ff.length + pubg.length,
+      uidSuccess:
+        ff.filter((c) => c.success !== false).length +
+        pubg.filter((c) => c.success !== false).length,
+      uidFailed:
+        ff.filter((c) => c.success === false).length +
+        pubg.filter((c) => c.success === false).length,
+      dnaCards: params.dnaCards.filter((d) => inRange(d.createdAt)).length,
+      referrals: params.referrals.filter((r) => inRange(r.createdAt)).length,
     };
   });
 }
 
 export function buildAdminUserSummaries(params: {
   users: StoredUserRecord[];
-  orders: TopUpOrder[];
   complaints: Complaint[];
   allowlist: StoredAdminAllowlistRecord[];
+  referrals?: ReferralRecord[];
+  dnaCards?: DnaCardRecord[];
 }): AdminUserSummary[] {
   const allowMap = new Map(
     params.allowlist
@@ -425,8 +519,20 @@ export function buildAdminUserSummaries(params: {
       .map((a) => [a.email.toLowerCase(), a.adminRole])
   );
 
+  const referralsByReferrer = new Map<string, number>();
+  for (const r of params.referrals || []) {
+    referralsByReferrer.set(
+      r.referrerUserId,
+      (referralsByReferrer.get(r.referrerUserId) || 0) + 1
+    );
+  }
+
+  const dnaByUser = new Map<string, number>();
+  for (const c of params.dnaCards || []) {
+    dnaByUser.set(c.userId, (dnaByUser.get(c.userId) || 0) + 1);
+  }
+
   return params.users.map((u) => {
-    const userOrders = params.orders.filter((o) => o.userId === u.id);
     const userComplaints = params.complaints.filter((c) => c.userId === u.id);
     return {
       id: u.id,
@@ -438,14 +544,18 @@ export function buildAdminUserSummaries(params: {
       avatarUrl: u.avatarUrl ?? null,
       preferredLanguage: u.preferredLanguage ?? undefined,
       preferredTheme: u.preferredTheme ?? undefined,
+      ffPoints: Math.max(0, Math.round(Number(u.ffPoints ?? 0) || 0)),
+      pubgPoints: Math.max(0, Math.round(Number(u.pubgPoints ?? 0) || 0)),
+      referralCode:
+        typeof u.referralCode === 'string' && u.referralCode.trim()
+          ? u.referralCode.trim().toUpperCase()
+          : generateDeterministicReferralCode(u.id),
+      referredCount: referralsByReferrer.get(u.id) || 0,
+      dnaCardsCount: dnaByUser.get(u.id) || 0,
       emailVerified: u.emailVerified,
       status: u.status || 'active',
       authProvider: u.authProvider,
       adminRole: allowMap.get(u.email.toLowerCase()) ?? null,
-      ordersCount: userOrders.length,
-      totalSpentDzd: userOrders
-        .filter((o) => o.status === 'completed')
-        .reduce((sum, o) => sum + o.amountDzd, 0),
       complaintsCount: userComplaints.length,
       createdAt: u.createdAt,
       lastLoginAt: u.lastLoginAt ?? null,
@@ -455,8 +565,10 @@ export function buildAdminUserSummaries(params: {
 
 export function buildChartsPayload(params: {
   users: StoredUserRecord[];
-  orders: TopUpOrder[];
   checkLogs: AccountCheckLog[];
+  pubgCheckLogs: PubgCheckLog[];
+  dnaCards: DnaCardRecord[];
+  referrals: ReferralRecord[];
 }): Record<AnalyticsTimeframe, AnalyticsSeriesPoint[]> {
   return {
     daily: buildTimeframeBuckets({ timeframe: 'daily', ...params }),
@@ -468,35 +580,43 @@ export function buildChartsPayload(params: {
 
 export function computeOverviewStats(params: {
   users: StoredUserRecord[];
-  orders: TopUpOrder[];
   checkLogs: AccountCheckLog[];
+  pubgCheckLogs: PubgCheckLog[];
+  referralsCount: number;
+  dnaCardsCount: number;
   complaints: Complaint[];
   aiConversationsCount: number;
   aiRequestsTotal: number;
   providerAvailable: boolean;
+  pubgProviderAvailable: boolean;
 }): AdminOverviewData['stats'] {
   const nowMs = Date.now();
   const ms24h = 24 * 60 * 60 * 1000;
   const ms7d = 7 * ms24h;
 
-  const completedOrders = params.orders.filter((o) => o.status === 'completed');
-  const rejectedOrders = params.orders.filter((o) => o.status === 'rejected');
   const successfulChecks = params.checkLogs.filter((c) => c.success !== false);
   const failedChecks = params.checkLogs.filter((c) => c.success === false);
+  const successfulPubgChecks = params.pubgCheckLogs.filter((c) => c.success !== false);
+  const failedPubgChecks = params.pubgCheckLogs.filter((c) => c.success === false);
 
   return {
-    totalOrders: params.orders.length,
-    pendingOrders: params.orders.filter(
-      (o) => o.status === 'awaiting_verification'
-    ).length,
-    completedOrders: completedOrders.length,
-    rejectedOrders: rejectedOrders.length,
-    totalRevenueDzd: completedOrders.reduce((sum, o) => sum + o.amountDzd, 0),
     totalAccountChecks: params.checkLogs.length,
     successfulAccountChecks: successfulChecks.length,
     failedAccountChecks: failedChecks.length,
-    openComplaints: params.complaints.filter((c) => c.status !== 'closed')
-      .length,
+    totalPubgChecks: params.pubgCheckLogs.length,
+    successfulPubgChecks: successfulPubgChecks.length,
+    failedPubgChecks: failedPubgChecks.length,
+    totalFfPointsCirculating: params.users.reduce(
+      (sum, u) => sum + Math.max(0, Math.round(Number(u.ffPoints ?? 0) || 0)),
+      0
+    ),
+    totalPubgPointsCirculating: params.users.reduce(
+      (sum, u) => sum + Math.max(0, Math.round(Number(u.pubgPoints ?? 0) || 0)),
+      0
+    ),
+    totalReferrals: params.referralsCount,
+    totalDnaCards: params.dnaCardsCount,
+    openComplaints: params.complaints.filter((c) => c.status !== 'closed').length,
     totalUsers: params.users.length,
     activeUsers: params.users.filter(
       (u) => u.emailVerified && u.status !== 'suspended'
@@ -511,11 +631,6 @@ export function computeOverviewStats(params: {
     aiConversationsCount: params.aiConversationsCount,
     aiRequestsTotal: params.aiRequestsTotal,
     providerAvailable: params.providerAvailable,
+    pubgProviderAvailable: params.pubgProviderAvailable,
   };
-}
-
-export function normalizePackagesForEmpty(
-  packages: DiamondPackage[]
-): DiamondPackage[] {
-  return packages;
 }

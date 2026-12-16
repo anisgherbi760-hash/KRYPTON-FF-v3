@@ -25,9 +25,10 @@ interface ComplaintsSectionProps {
 }
 
 const CATEGORY_OPTIONS: { id: ComplaintCategory; label: string }[] = [
-  { id: 'payment_verification', label: 'تأكيد دفع Flexy Ooredoo' },
-  { id: 'diamond_delivery', label: 'تأخر أو مشكلة شحن الجواهر' },
-  { id: 'account_checker', label: 'مشكلة فحص حساب UID' },
+  { id: 'account_checker', label: 'مشكلة فحص حساب Free Fire UID' },
+  { id: 'pubg_checker', label: 'مشكلة فحص حساب PUBG Mobile' },
+  { id: 'dna_card', label: 'مشكلة بطاقة KRYPTON DNA' },
+  { id: 'points_referral', label: 'النقاط ومكافآت الإحالة' },
   { id: 'account_access', label: 'الحساب وتسجيل الدخول' },
   { id: 'other', label: 'استفسار أو شكوى أخرى' },
 ];
@@ -53,7 +54,7 @@ export function ComplaintsSection({
   const [loadingList, setLoadingList] = useState(false);
 
   const [category, setCategory] =
-    useState<ComplaintCategory>('payment_verification');
+    useState<ComplaintCategory>('account_checker');
   const [title, setTitle] = useState('');
   const [orderCode, setOrderCode] = useState('');
   const [details, setDetails] = useState('');
@@ -294,7 +295,7 @@ export function ComplaintsSection({
                       minLength={4}
                       value={title}
                       onChange={(e) => setTitle(e.target.value)}
-                      placeholder="مثال: تأخر تأكيد طلب شحن Flexy Ooredoo"
+                      placeholder="مثال: تعذّر فحص معرف PUBG Mobile أو مشكلة في بطاقة DNA"
                       className="w-full rounded-xl border border-white/15 bg-[#06090D] px-3.5 py-2.5 text-sm text-[#F8FAFC] focus:border-[#18B982] focus:outline-none"
                     />
                   </div>
@@ -304,14 +305,14 @@ export function ComplaintsSection({
                       htmlFor="cmp-order"
                       className="block text-xs text-[#94A3B8] mb-1.5"
                     >
-                      كود الطلب (اختياري)
+                      مرجع البطاقة / معرف اللاعب (اختياري)
                     </label>
                     <input
                       id="cmp-order"
                       type="text"
                       value={orderCode}
                       onChange={(e) => setOrderCode(e.target.value.toUpperCase())}
-                      placeholder="KFF-XXXXXX"
+                      placeholder="DNA-XXXXXX أو Player UID"
                       className="w-full rounded-xl border border-white/15 bg-[#06090D] px-3.5 py-2.5 text-sm font-mono-tabular text-[#F8FAFC] focus:border-[#18B982] focus:outline-none"
                     />
                   </div>
@@ -330,7 +331,7 @@ export function ComplaintsSection({
                       rows={4}
                       value={details}
                       onChange={(e) => setDetails(e.target.value)}
-                      placeholder="اشرح تفاصيل المشكلة، مرجع Flexy، أو معرف UID..."
+                      placeholder="اشرح تفاصيل المشكلة، معرف اللاعب (UID)، أو رمز شهادة DNA..."
                       className="w-full rounded-xl border border-white/15 bg-[#06090D] px-3.5 py-2.5 text-sm text-[#F8FAFC] focus:border-[#18B982] focus:outline-none"
                     />
                   </div>
@@ -385,8 +386,8 @@ export function ComplaintsSection({
 
                 {notifications.length === 0 ? (
                   <p className="text-xs text-[#94A3B8]">
-                    لا توجد إشعارات بعد. ستظهر هنا إشعارات ردود الإدارة على شكاواك أو
-                    طلبات الشحن.
+                    لا توجد إشعارات بعد. ستظهر هنا إشعارات ردود الإدارة على شكاواك
+                    وتحديثات النقاط والإحالات.
                   </p>
                 ) : (
                   <div className="space-y-2 max-h-72 overflow-y-auto">

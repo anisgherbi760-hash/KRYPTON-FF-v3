@@ -5,9 +5,16 @@ import {
   Camera,
   Check,
   CheckCircle2,
+  Coins,
+  Copy,
+  Dna,
+  Gift,
   Globe,
   LogOut,
   Moon,
+  Music,
+  Pause,
+  Play,
   RefreshCw,
   RotateCcw,
   Save,
@@ -15,22 +22,42 @@ import {
   Sparkles,
   Sun,
   User as UserIcon,
+  Volume2,
   Wand2,
 } from 'lucide-react';
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
+import {
+  MUSIC_TRACKS,
+  kryptonAudioEngine,
+  loadMusicSettings,
+  saveMusicSettings,
+} from '../lib/audioEngine.ts';
 import {
   useI18n,
   type SupportedLanguage,
   type SupportedTheme,
 } from '../lib/i18n.ts';
-import type { AuthUser, AvatarPresetItem } from '../types/krypton.ts';
+import type {
+  AuthUser,
+  AvatarPresetItem,
+  DnaCardRecord,
+  GameType,
+  MusicSettings,
+  MusicTrackId,
+  PointTransaction,
+  PublicAppConfig,
+} from '../types/krypton.ts';
 import { resolveAvatarSrc, UserAvatar } from './UserAvatar.tsx';
 
 interface AccountSettingsPageProps {
   currentUser: AuthUser | null;
   authToken: string | null;
   avatarPresets?: AvatarPresetItem[];
+  publicConfig?: PublicAppConfig | null;
+  musicSettings?: MusicSettings;
+  onMusicSettingsChange?: (next: MusicSettings) => void;
+  onUserWalletUpdated?: (ffPoints: number, pubgPoints: number) => void;
   onBackToHome: () => void;
   onOpenAuth: (mode: 'login' | 'register') => void;
   onLogout: () => void;
@@ -122,6 +149,10 @@ export function AccountSettingsPage({
   currentUser,
   authToken,
   avatarPresets,
+  publicConfig,
+  musicSettings,
+  onMusicSettingsChange,
+  onUserWalletUpdated,
   onBackToHome,
   onOpenAuth,
   onLogout,
@@ -157,6 +188,37 @@ export function AccountSettingsPage({
     currentUser?.avatarUrl || ''
   );
 
+  // Dual Wallets, Referrals & DNA Cards
+  const [walletTransactions, setWalletTransactions] = useState<PointTransaction[]>([]);
+  const [invitedCount, setInvitedCount] = useState<number>(currentUser?.referredCount ?? 0);
+  const [dnaCards, setDnaCards] = useState<DnaCardRecord[]>([]);
+  const [loadingWallet, setLoadingWallet] = useState(false);
+  const [redeemCodeInput, setRedeemCodeInput] = useState('');
+  const [redeemGameChoice, setRedeemGameChoice] = useState<GameType>('freefire');
+  const [redeemingCode, setRedeemingCode] = useState(false);
+  const [redeemError, setRedeemError] = useState<string | null>(null);
+  const [redeemSuccess, setRedeemSuccess] = useState<string | null>(null);
+  const [copiedReferral, setCopiedReferral] = useState(false);
+
+  // Background Music Settings (strictly inside Settings)
+  const [localMusicSettings, setLocalMusicSettings] = useState<MusicSettings>(() =>
+    loadMusicSettings()
+  );
+  const effectiveMusicSettings = musicSettings || localMusicSettings;
+
+  const updateMusicSettings = (patch: Partial<MusicSettings>) => {
+    const next: MusicSettings = {
+      ...effectiveMusicSettings,
+      ...patch,
+    };
+    setLocalMusicSettings(next);
+    saveMusicSettings(next);
+    kryptonAudioEngine.apply(next, publicConfig?.musicEnabled !== false);
+    if (onMusicSettingsChange) {
+      onMusicSettingsChange(next);
+    }
+  };
+
   // Status feedback
   const [saving, setSaving] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
@@ -185,6 +247,147 @@ export function AccountSettingsPage({
       setAvatarUrl(currentUser.avatarUrl || '');
     }
   }, [currentUser]);
+
+  const onUserWalletUpdatedRef = useRef(onUserWalletUpdated);
+  onUserWalletUpdatedRef.current = onUserWalletUpdated;
+
+  const currentUserId = currentUser?.id ?? null;
+
+  const loadMyWalletData = React.useCallback(async () => {
+    if (!currentUserId) return;
+    setLoadingWallet(true);
+    try {
+      const res = await fetch(apiUrl('/api/wallets/me'), {
+        credentials: 'include',
+        headers: getAuthHeaders(authToken),
+      });
+      const parsed = await readJsonSafe<{
+        ffPoints?: number;
+        pubgPoints?: number;
+        invitedCount?: number;
+        transactions?: PointTransaction[];
+        dnaCards?: DnaCardRecord[];
+      }>(res);
+      if (parsed.ok && parsed.data) {
+        if (parsed.data.transactions) setWalletTransactions(parsed.data.transactions);
+        if (typeof parsed.data.invitedCount === 'number') {
+          setInvitedCount(parsed.data.invitedCount);
+        }
+        if (parsed.data.dnaCards) setDnaCards(parsed.data.dnaCards);
+        if (
+          typeof parsed.data.ffPoints === 'number' &&
+          typeof parsed.data.pubgPoints === 'number' &&
+          onUserWalletUpdatedRef.current
+        ) {
+          onUserWalletUpdatedRef.current(
+            parsed.data.ffPoints,
+            parsed.data.pubgPoints
+          );
+        }
+      }
+    } catch {
+      // ignore offline
+    } finally {
+      setLoadingWallet(false);
+    }
+  }, [currentUserId, authToken]);
+
+  useEffect(() => {
+    if (currentUserId) {
+      void loadMyWalletData();
+    }
+  }, [currentUserId, loadMyWalletData]);
+
+  const handleCopyReferralLink = async () => {
+    if (!currentUser?.referralCode) return;
+    const shareUrl = `${window.location.origin}/?ref=${encodeURIComponent(
+      currentUser.referralCode
+    )}`;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopiedReferral(true);
+      setTimeout(() => setCopiedReferral(false), 2500);
+    } catch {
+      // ignore clipboard restriction
+    }
+  };
+
+  const handleRedeemReferral = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentUser) return;
+    const cleanCode = redeemCodeInput.trim().toUpperCase();
+    if (!cleanCode) {
+      setRedeemError(
+        lang === 'ar' ? 'أدخل رمز الدعوة أولاً.' : 'Please enter a referral code.'
+      );
+      return;
+    }
+    setRedeemingCode(true);
+    setRedeemError(null);
+    setRedeemSuccess(null);
+    try {
+      const res = await fetch(apiUrl('/api/referrals/redeem'), {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...getAuthHeaders(authToken),
+        },
+        body: JSON.stringify({
+          referralCode: cleanCode,
+          gameContext: redeemGameChoice,
+        }),
+      });
+      const parsed = await readJsonSafe<{
+        ok?: boolean;
+        game?: GameType;
+        bonusPoints?: number;
+        ffPoints?: number;
+        pubgPoints?: number;
+        error?: string;
+      }>(res);
+      if (!parsed.ok || !parsed.data) {
+        setRedeemError(
+          parsed.error ||
+            (lang === 'ar'
+              ? 'تعذر تفعيل رمز الدعوة.'
+              : 'Failed to redeem referral code.')
+        );
+        return;
+      }
+      const nextFf =
+        typeof parsed.data.ffPoints === 'number'
+          ? parsed.data.ffPoints
+          : currentUser.ffPoints ?? 0;
+      const nextPubg =
+        typeof parsed.data.pubgPoints === 'number'
+          ? parsed.data.pubgPoints
+          : currentUser.pubgPoints ?? 0;
+      onUserUpdated({
+        ...currentUser,
+        ffPoints: nextFf,
+        pubgPoints: nextPubg,
+        referredByUserId: currentUser.referredByUserId || 'redeemed',
+        referralContext: parsed.data.game ?? redeemGameChoice,
+      });
+      const bonus = parsed.data.bonusPoints ?? publicConfig?.referralBonusPoints ?? 10;
+      const targetWalletLabel =
+        (parsed.data.game ?? redeemGameChoice) === 'pubg' ? 'PUBG Mobile' : 'Free Fire';
+      setRedeemSuccess(
+        lang === 'ar'
+          ? `تم تفعيل الدعوة وإضافة +${bonus} نقطة إلى محفظة ${targetWalletLabel}!`
+          : `Referral redeemed! +${bonus} points credited to your ${targetWalletLabel} wallet.`
+      );
+      setRedeemCodeInput('');
+      void loadMyWalletData();
+    } catch {
+      setRedeemError(
+        lang === 'ar' ? 'تعذر الاتصال بالخادم.' : 'Network connection failed.'
+      );
+    } finally {
+      setRedeemingCode(false);
+    }
+  };
 
   const handleAvatarFileSelected = async (
     e: React.ChangeEvent<HTMLInputElement>
@@ -1115,6 +1318,236 @@ export function AccountSettingsPage({
             )}
           </section>
 
+          {/* Isolated Dual Wallets, Referrals & DNA Cards */}
+          {currentUser && (
+            <section className="rounded-2xl krypton-surface p-4 sm:p-6 lg:p-8 space-y-5">
+              <div className="flex items-center justify-between border-b border-white/10 pb-3">
+                <div className="flex items-center gap-3">
+                  <div className="h-9 w-9 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400">
+                    <Coins className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <h3 className="font-display font-bold text-base">
+                      {lang === 'ar'
+                        ? 'المحافظ المستقلة والدعوات وبطاقات DNA'
+                        : lang === 'fr'
+                        ? 'Portefeuilles isolés, Parrainage & DNA'
+                        : 'Isolated Wallets, Referrals & DNA'}
+                    </h3>
+                    <p className="text-[11px] text-[#94A3B8]">
+                      {lang === 'ar'
+                        ? 'رصيد Free Fire ورصيد PUBG منفصلان تماماً ولا يمكن تحويل النقاط بينهما.'
+                        : 'Free Fire and PUBG Mobile point wallets are strictly isolated and non-transferable.'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void loadMyWalletData()}
+                  disabled={loadingWallet}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 text-[11px] text-[#94A3B8] hover:text-white cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${loadingWallet ? 'animate-spin' : ''}`} />
+                  <span>{lang === 'ar' ? 'تحديث' : 'Refresh'}</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="rounded-xl border border-[#18B982]/30 bg-[#18B982]/10 p-4 space-y-1">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[#18B982]">
+                    Free Fire Wallet
+                  </span>
+                  <div className="font-mono-tabular text-2xl font-extrabold text-[#F8FAFC]">
+                    {currentUser.ffPoints ?? 0}{' '}
+                    <span className="text-xs font-semibold text-[#18B982]">pts</span>
+                  </div>
+                </div>
+                <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 space-y-1">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-amber-300">
+                    PUBG Mobile Wallet
+                  </span>
+                  <div className="font-mono-tabular text-2xl font-extrabold text-[#F8FAFC]">
+                    {currentUser.pubgPoints ?? 0}{' '}
+                    <span className="text-xs font-semibold text-amber-300">pts</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Referral Link & Stats */}
+              <div className="rounded-xl border border-white/10 bg-black/25 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-bold text-[#F8FAFC]">
+                    <Gift className="h-4 w-4 text-[#22D3EE]" />
+                    <span>
+                      {lang === 'ar'
+                        ? `رابط الدعوة الخاص بك (+${publicConfig?.referralBonusPoints ?? 10} نقاط لكل دعوة)`
+                        : `Your Referral Link (+${publicConfig?.referralBonusPoints ?? 10} pts / invite)`}
+                    </span>
+                  </div>
+                  <span className="text-[11px] font-mono-tabular text-[#94A3B8]">
+                    {lang === 'ar' ? 'المدعوون:' : 'Invited:'}{' '}
+                    <strong className="text-[#F8FAFC]">
+                      {invitedCount}
+                    </strong>
+                  </span>
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    readOnly
+                    value={`${window.location.origin}/?ref=${currentUser.referralCode || ''}`}
+                    className="flex-1 min-w-0 rounded-xl border border-white/10 bg-[#111820] px-3 py-2 text-xs font-mono-tabular text-[#22D3EE]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyReferralLink()}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#22D3EE] px-4 py-2 text-xs font-bold text-[#06090D] hover:bg-[#38e0fa] transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                    <span>
+                      {copiedReferral
+                        ? lang === 'ar'
+                          ? 'تم النسخ!'
+                          : 'Copied!'
+                        : lang === 'ar'
+                        ? 'نسخ الرابط'
+                        : 'Copy Link'}
+                    </span>
+                  </button>
+                </div>
+
+                {!currentUser.referredByUserId &&
+                  publicConfig?.referralsEnabled !== false && (
+                    <form
+                      onSubmit={handleRedeemReferral}
+                      className="pt-2 border-t border-white/10 space-y-2"
+                    >
+                      <div className="text-[11px] font-semibold text-[#94A3B8]">
+                        {lang === 'ar'
+                          ? 'هل لديك رمز دعوة من صديق؟ فعّله لمرة واحدة:'
+                          : 'Have a referral code? Redeem once:'}
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <input
+                          type="text"
+                          value={redeemCodeInput}
+                          onChange={(e) =>
+                            setRedeemCodeInput(e.target.value.toUpperCase())
+                          }
+                          placeholder="KRP-XXXXXX"
+                          className="rounded-xl border border-white/15 bg-[#111820] px-3 py-2 text-xs font-mono-tabular text-[#F8FAFC] focus:border-[#18B982] focus:outline-none"
+                        />
+                        <select
+                          value={redeemGameChoice}
+                          onChange={(e) =>
+                            setRedeemGameChoice(e.target.value as GameType)
+                          }
+                          className="rounded-xl border border-white/15 bg-[#111820] px-3 py-2 text-xs text-[#F8FAFC] focus:border-[#18B982] focus:outline-none"
+                        >
+                          <option value="freefire">Free Fire Wallet</option>
+                          <option value="pubg">PUBG Mobile Wallet</option>
+                        </select>
+                        <button
+                          type="submit"
+                          disabled={redeemingCode}
+                          className="rounded-xl bg-[#18B982] px-4 py-2 text-xs font-bold text-[#06090D] hover:bg-[#1fd195] transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          {redeemingCode
+                            ? lang === 'ar'
+                              ? 'جارٍ التفعيل...'
+                              : 'Redeeming...'
+                            : lang === 'ar'
+                            ? 'تفعيل الرمز'
+                            : 'Redeem Code'}
+                        </button>
+                      </div>
+                      {redeemError && (
+                        <p className="text-[11px] text-red-400">{redeemError}</p>
+                      )}
+                      {redeemSuccess && (
+                        <p className="text-[11px] text-[#18B982]">{redeemSuccess}</p>
+                      )}
+                    </form>
+                  )}
+              </div>
+
+              {/* Recent DNA Cards & Transactions Summary */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div className="rounded-xl border border-white/10 bg-white/5 p-3.5 space-y-2">
+                  <div className="flex items-center justify-between font-bold text-[#F8FAFC]">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Dna className="h-3.5 w-3.5 text-[#22D3EE]" />
+                      {lang === 'ar' ? 'بطاقات DNA المنشأة' : 'Generated DNA Cards'}
+                    </span>
+                    <span className="font-mono-tabular text-[#22D3EE]">
+                      {dnaCards.length}
+                    </span>
+                  </div>
+                  {dnaCards.length === 0 ? (
+                    <p className="text-[11px] text-[#94A3B8]">
+                      {lang === 'ar'
+                        ? 'افحص حساب Free Fire أو PUBG ثم أنشئ بطاقة KRYPTON DNA.'
+                        : 'Check a Free Fire or PUBG profile to mint your DNA card.'}
+                    </p>
+                  ) : (
+                    <div className="space-y-1.5 max-h-28 overflow-y-auto">
+                      {dnaCards.slice(0, 4).map((card) => (
+                        <div
+                          key={card.id}
+                          className="flex items-center justify-between rounded-lg bg-black/30 px-2.5 py-1.5 text-[11px]"
+                        >
+                          <span className="truncate font-semibold text-[#F8FAFC]">
+                            {card.nickname} ({card.game === 'pubg' ? 'PUBG' : 'FF'})
+                          </span>
+                          <span className="font-mono-tabular text-[#94A3B8]">
+                            -{card.pointsCost} pts
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="rounded-xl border border-white/10 bg-white/5 p-3.5 space-y-2">
+                  <div className="flex items-center justify-between font-bold text-[#F8FAFC]">
+                    <span>{lang === 'ar' ? 'سجل النقاط الأخير' : 'Recent Point Ledger'}</span>
+                    <span className="font-mono-tabular text-[#18B982]">
+                      {walletTransactions.length}
+                    </span>
+                  </div>
+                  {walletTransactions.length === 0 ? (
+                    <p className="text-[11px] text-[#94A3B8]">
+                      {lang === 'ar'
+                        ? 'لا توجد معاملات نقاط مسجلة بعد.'
+                        : 'No point transactions recorded yet.'}
+                    </p>
+                  ) : (
+                    <div className="space-y-1.5 max-h-28 overflow-y-auto">
+                      {walletTransactions.slice(0, 4).map((tx) => (
+                        <div
+                          key={tx.id}
+                          className="flex items-center justify-between rounded-lg bg-black/30 px-2.5 py-1.5 text-[11px]"
+                        >
+                          <span className="truncate text-[#94A3B8]">
+                            [{tx.game === 'pubg' ? 'PUBG' : 'FF'}] {tx.description}
+                          </span>
+                          <span
+                            className={`font-mono-tabular font-bold ${
+                              tx.amount >= 0 ? 'text-[#18B982]' : 'text-amber-300'
+                            }`}
+                          >
+                            {tx.amount >= 0 ? `+${tx.amount}` : tx.amount}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </section>
+          )}
+
           {/* Account Details & Badges */}
           {currentUser && (
             <section className="rounded-2xl krypton-surface p-4 sm:p-6 lg:p-8 space-y-4">
@@ -1341,6 +1774,119 @@ export function AccountSettingsPage({
                   : 'Notice: The interactive 3D animated DNA background continues animating live in both modes.'}
               </span>
             </div>
+          </section>
+
+          {/* Background Music Settings (Strictly inside Settings only) */}
+          <section className="rounded-2xl krypton-surface p-6 space-y-4">
+            <div className="flex items-center gap-3 border-b border-white/10 pb-3">
+              <div className="h-9 w-9 rounded-xl bg-[#18B982]/15 border border-[#18B982]/30 flex items-center justify-center text-[#18B982]">
+                <Music className="h-4 w-4" />
+              </div>
+              <div>
+                <h3 className="font-display font-bold text-base">
+                  {lang === 'ar'
+                    ? 'الموسيقى الخلفية'
+                    : lang === 'fr'
+                    ? 'Musique de fond'
+                    : 'Background Music'}
+                </h3>
+                <p className="text-[11px] text-[#94A3B8]">
+                  {lang === 'ar'
+                    ? 'تشغيل وإدارة موسيقى الجلسة من الإعدادات فقط.'
+                    : 'Ambient synth playback controlled from Settings only.'}
+                </p>
+              </div>
+            </div>
+
+            {publicConfig?.musicEnabled === false ? (
+              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
+                {lang === 'ar'
+                  ? 'تم إيقاف نظام الموسيقى الخلفية مؤقتاً من قبل الإدارة.'
+                  : 'Background music is currently disabled by an administrator.'}
+              </div>
+            ) : (
+              <div className="space-y-4 pt-1">
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateMusicSettings({
+                      enabled: !effectiveMusicSettings.enabled,
+                    })
+                  }
+                  className={`w-full flex items-center justify-between rounded-xl border px-4 py-3 text-xs font-bold transition-all cursor-pointer ${
+                    effectiveMusicSettings.enabled
+                      ? 'border-[#18B982] bg-[#18B982]/15 text-[#18B982]'
+                      : 'border-white/10 bg-white/5 text-[#F8FAFC] hover:bg-white/10'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-2">
+                    {effectiveMusicSettings.enabled ? (
+                      <Pause className="h-4 w-4" />
+                    ) : (
+                      <Play className="h-4 w-4" />
+                    )}
+                    <span>
+                      {effectiveMusicSettings.enabled
+                        ? lang === 'ar'
+                          ? 'إيقاف الموسيقى مؤقتاً'
+                          : 'Pause Music'
+                        : lang === 'ar'
+                        ? 'تشغيل الموسيقى الخلفية'
+                        : 'Play Background Music'}
+                    </span>
+                  </span>
+                  <span className="text-[10px] font-mono-tabular uppercase">
+                    {effectiveMusicSettings.enabled ? 'ON' : 'OFF'}
+                  </span>
+                </button>
+
+                <div className="space-y-1.5">
+                  <label className="block text-[11px] font-semibold text-[#94A3B8]">
+                    {lang === 'ar' ? 'المقطع الموسيقي' : 'Ambient Track'}
+                  </label>
+                  <select
+                    value={effectiveMusicSettings.trackId}
+                    onChange={(e) =>
+                      updateMusicSettings({
+                        trackId: e.target.value as MusicTrackId,
+                      })
+                    }
+                    className="w-full rounded-xl border border-white/15 bg-[#111820] px-3 py-2.5 text-xs text-[#F8FAFC] focus:border-[#18B982] focus:outline-none"
+                  >
+                    {MUSIC_TRACKS.map((track) => (
+                      <option key={track.id} value={track.id}>
+                        {track.label[lang]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] text-[#94A3B8]">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Volume2 className="h-3.5 w-3.5 text-[#22D3EE]" />
+                      <span>{lang === 'ar' ? 'مستوى الصوت' : 'Volume'}</span>
+                    </span>
+                    <span className="font-mono-tabular text-[#F8FAFC]">
+                      {Math.round(effectiveMusicSettings.volume * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={effectiveMusicSettings.volume}
+                    onChange={(e) =>
+                      updateMusicSettings({
+                        volume: Number(e.target.value),
+                      })
+                    }
+                    className="w-full accent-[#18B982] cursor-pointer"
+                  />
+                </div>
+              </div>
+            )}
           </section>
         </div>
       </div>

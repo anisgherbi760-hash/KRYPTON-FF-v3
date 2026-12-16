@@ -67,14 +67,26 @@ const FAQS: LocalizedFaqItem[] = [
   },
   {
     q: {
-      en: 'How does Flexy Ooredoo payment work?',
-      ar: 'كيف تعمل طريقة الدفع عبر Flexy Ooredoo؟',
-      fr: 'Comment fonctionne le paiement via Flexy Ooredoo ?',
+      en: 'How do Free Fire and PUBG Mobile point wallets & referrals work?',
+      ar: 'كيف تعمل محافظ النقاط ونظام الدعوات لكل من Free Fire وPUBG؟',
+      fr: 'Comment fonctionnent les portefeuilles et le parrainage Free Fire / PUBG ?',
     },
     a: {
-      en: 'Select your Free Fire Diamond pack (starting at 100 Diamonds for 270 DZD), transfer the exact DZD amount via Flexy Ooredoo to our merchant number, and submit your transaction reference or receipt screenshot. Our admin manually verifies every payment before approving and delivering diamonds.',
-      ar: 'اختر باقة جواهر Free Fire (ابتداءً من 100 جوهرة بسعر 270 DZD)، ثم حوّل المبلغ الدقيق عبر Flexy Ooredoo إلى رقم التاجر الرسمي، وأرسل مرجع التحويل أو لقطة الإثبات. يقوم المدير بمراجعة كل طلب يدوياً قبل التأكيد وشحن الجواهر.',
-      fr: 'Sélectionnez votre pack de diamants Free Fire (à partir de 100 Diamants pour 270 DZD), transférez le montant exact en DZD via Flexy Ooredoo vers notre ligne officielle, puis envoyez votre référence ou capture de preuve. Notre administrateur vérifie chaque transfert manuellement avant validation.',
+      en: 'Each player has two completely separate point wallets: a Free Fire wallet and a PUBG Mobile wallet. Points cannot be transferred or mixed between games. Every verified invite via your KRP-XXXXXX referral link awards +10 points to the selected game wallet.',
+      ar: 'يمتلك كل لاعب محفظتي نقاط منفصلتين تماماً: محفظة لـ Free Fire ومحفظة لـ PUBG Mobile، ولا يمكن التحويل بينهما. كل دعوة جديدة موثقة عبر رابطك الخاص KRP-XXXXXX تمنح +10 نقاط في المحفظة المختارة.',
+      fr: 'Chaque joueur dispose de deux portefeuilles séparés (Free Fire et PUBG Mobile) sans transfert croisé. Chaque parrainage vérifié via votre code KRP-XXXXXX attribue +10 points dans le portefeuille choisi.',
+    },
+  },
+  {
+    q: {
+      en: 'How do KRYPTON DNA Cards work?',
+      ar: 'كيف تعمل بطاقة الهوية الرقمية KRYPTON DNA؟',
+      fr: 'Comment fonctionnent les cartes KRYPTON DNA ?',
+    },
+    a: {
+      en: 'After inspecting any real Free Fire or PUBG Mobile account, click "Create KRYPTON DNA Card" to render a 1200×720 PNG card. Points (5 pts default) are deducted atomically from the matching game wallet only after PNG generation is verified.',
+      ar: 'بعد فحص أي حساب حقيقي في Free Fire أو PUBG Mobile، اضغط على زر إنشاء بطاقة KRYPTON DNA لتوليد بطاقة PNG احترافية بدقة 1200×720. تُخصم النقاط (5 نقاط) من محفظة نفس اللعبة فقط بعد التحقق من توليد الصورة بنجاح.',
+      fr: 'Après avoir inspecté un compte Free Fire ou PUBG Mobile réel, créez votre carte KRYPTON DNA en PNG (1200×720). Les points (5 pts) sont débités uniquement après génération réussie.',
     },
   },
   {
@@ -91,14 +103,14 @@ const FAQS: LocalizedFaqItem[] = [
   },
   {
     q: {
-      en: 'Can I compile KRYPTON FF into an Android APK?',
-      ar: 'هل يمكنني بناء تطبيق KRYPTON FF بصيغة Android APK؟',
-      fr: 'Puis-je compiler KRYPTON FF en application Android APK ?',
+      en: 'Where can I control the ambient background music?',
+      ar: 'أين أجد إعدادات الموسيقى الخلفية؟',
+      fr: 'Où puis-je contrôler la musique d’ambiance ?',
     },
     a: {
-      en: 'Yes. The repository includes Capacitor Android configuration, Gradle sync scripts, and build instructions in README.md so you can compile an installable Android APK using Android Studio.',
-      ar: 'نعم. يتضمن المشروع إعدادات Capacitor Android وسكربتات Gradle وتعليمات البناء في README.md لإنشاء ملف Android APK قابل للتثبيت عبر Android Studio.',
-      fr: 'Oui. Le projet inclut la configuration Capacitor Android, les scripts Gradle et les instructions dans README.md pour compiler un APK installable via Android Studio.',
+      en: 'Background music controls (play/pause, track selection, and volume) are located exclusively inside My Account & Settings so gameplay and DNA card generation remain distraction-free.',
+      ar: 'أزرار التحكم في الموسيقى الخلفية (تشغيل/إيقاف، اختيار المقطع، ومستوى الصوت) موجودة حصرياً داخل صفحة حسابي والإعدادات فقط.',
+      fr: 'Les contrôles de musique d’ambiance (lecture/pause, choix de piste et volume) se trouvent exclusivement dans Mon Compte & Paramètres.',
     },
   },
 ];
@@ -129,7 +141,7 @@ export function FeaturesAndFaqSection({
                     {!squadImgError ? (
                       <img
                         src="/assets/freefire/ff_esports_bg.jpg"
-                        alt="Official Garena Free Fire Esports Stage"
+                        alt="KRYPTON Dual-Game Verification Arena"
                         referrerPolicy="no-referrer"
                         onError={() => setSquadImgError(true)}
                         className="h-full w-full object-cover"
@@ -142,28 +154,28 @@ export function FeaturesAndFaqSection({
 
                   <div className="lg:col-span-5 min-w-0 p-5 sm:p-10 flex flex-col justify-center gap-4 bg-[#090D12]/95">
                     <p className="text-xs font-semibold tracking-wider text-[#9333EA]">
-                      WHY CHOOSE KRYPTON FF
+                      WHY CHOOSE KRYPTON
                     </p>
                     <h2 className="font-display text-xl sm:text-3xl font-bold text-[#F8FAFC] text-balance break-words">
-                      Built for Algerian Free Fire Players
+                      Unified Free Fire & PUBG Account Intelligence
                     </h2>
                     <p className="text-sm leading-relaxed text-[#94A3B8]">
-                      Each service has its own dedicated workspace: inspect UIDs via real API,
-                      choose DZD packs starting at 100 Diamonds for 270 DZD, pay via Flexy
-                      Ooredoo, explore official Free Fire media, or open a tracked complaint.
+                      Every service has its own dedicated workspace: inspect Free Fire and PUBG
+                      Mobile profiles via live APIs, manage isolated per-game wallets, earn +10
+                      points per referral, export 1200×720 KRYPTON DNA cards, or contact support.
                     </p>
                     <div className="pt-2 flex flex-wrap gap-3">
                       <button
                         type="button"
                         onClick={() => onSelectView('checker')}
-                        className="min-h-[42px] rounded-xl border border-white/15 bg-[#111820] px-4 py-2.5 text-xs font-semibold text-[#F8FAFC] hover:border-[#18B982] cursor-pointer"
+                        className="min-h-[42px] rounded-xl bg-[#18B982] px-4 py-2.5 text-xs font-bold text-[#06090D] hover:bg-[#1fd195] cursor-pointer"
                       >
-                        Open Account Checker
+                        Free Fire Checker
                       </button>
                       <button
                         type="button"
                         onClick={() => onSelectView('pubg')}
-                        className="min-h-[42px] rounded-xl bg-amber-400 px-4 py-2.5 text-xs font-bold text-[#06090D] hover:bg-amber-300 cursor-pointer"
+                        className="min-h-[42px] rounded-xl border border-amber-400/45 bg-[#111820] px-4 py-2.5 text-xs font-semibold text-amber-300 hover:border-amber-400 cursor-pointer"
                       >
                         PUBG Mobile Checker
                       </button>
@@ -186,30 +198,29 @@ export function FeaturesAndFaqSection({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
                     <div className="space-y-1.5">
                       <div className="text-sm font-semibold text-[#F8FAFC]">
-                        01. Real External UID Lookup
+                        01. Real External API Lookups
                       </div>
                       <p className="text-xs leading-relaxed text-[#94A3B8]">
                         Never fabricates mock player statistics. Displays verified data
-                        directly from your configured external Free Fire API provider.
+                        directly from your configured Free Fire and PUBG Mobile API providers.
                       </p>
                     </div>
                     <div className="space-y-1.5">
                       <div className="text-sm font-semibold text-[#F8FAFC]">
-                        02. Transparent Manual Verification
+                        02. Isolated Dual Point Wallets
                       </div>
                       <p className="text-xs leading-relaxed text-[#94A3B8]">
-                        Orders stay in Awaiting Verification and are approved manually by
-                        our single administrator after inspecting your Flexy proof.
+                        Separate atomic server-side ledgers for Free Fire points and PUBG
+                        points with referral bonuses (+10 pts) and idempotency protection.
                       </p>
                     </div>
                     <div className="space-y-1.5">
                       <div className="text-sm font-semibold text-[#F8FAFC]">
-                        03. Persistent Secure Sessions & OAuth
+                        03. KRYPTON DNA Card Generator
                       </div>
                       <p className="text-xs leading-relaxed text-[#94A3B8]">
-                        Email verification, password recovery, Google & TikTok OAuth, and
-                        HttpOnly cookie sessions keep signed-in players logged in across
-                        visits.
+                        Generate crisp game-themed 1200×720 PNG player identity certificates
+                        stamped with verified certificate codes after real API lookups.
                       </p>
                     </div>
                     <div className="space-y-1.5">
@@ -218,8 +229,7 @@ export function FeaturesAndFaqSection({
                       </div>
                       <p className="text-xs leading-relaxed text-[#94A3B8]">
                         Instant AI confirmation on new complaints, multi-language AI chat
-                        grounded in your own orders, and real-time notifications on admin
-                        replies.
+                        grounded in your wallets & referrals, and real-time admin reply alerts.
                       </p>
                     </div>
                   </div>
@@ -341,8 +351,8 @@ export function FeaturesAndFaqSection({
           <div className="space-y-2">
             <BrandLogo size="sm" showWordmark />
             <p className="text-xs text-[#94A3B8]">
-              UNLOCK YOUR GAMING IDENTITY · Free Fire Account Checker & Flexy
-              Ooredoo Top-Up · Algeria
+              UNLOCK YOUR GAMING IDENTITY · Free Fire & PUBG Mobile Account Checker &
+              KRYPTON DNA Platform
             </p>
             <div className="inline-flex items-center gap-2 text-[11px] text-[#94A3B8]">
               <Smartphone className="h-3.5 w-3.5 text-[#18B982]" />
@@ -363,21 +373,14 @@ export function FeaturesAndFaqSection({
               onClick={() => onSelectView('checker')}
               className="py-1.5 hover:text-[#F8FAFC] cursor-pointer"
             >
-              Account Checker
+              Free Fire Checker
             </button>
             <button
               type="button"
               onClick={() => onSelectView('pubg')}
               className="py-1.5 hover:text-[#F8FAFC] cursor-pointer"
             >
-              PUBG Checker
-            </button>
-            <button
-              type="button"
-              onClick={() => onSelectView('complaints')}
-              className="py-1.5 hover:text-[#F8FAFC] cursor-pointer"
-            >
-              Support & Tickets
+              PUBG Mobile Checker
             </button>
             <button
               type="button"
@@ -392,6 +395,13 @@ export function FeaturesAndFaqSection({
               className="py-1.5 hover:text-[#F8FAFC] cursor-pointer"
             >
               Complaints
+            </button>
+            <button
+              type="button"
+              onClick={() => onSelectView('account')}
+              className="py-1.5 hover:text-[#F8FAFC] cursor-pointer"
+            >
+              Settings & Wallets
             </button>
           </div>
         </div>

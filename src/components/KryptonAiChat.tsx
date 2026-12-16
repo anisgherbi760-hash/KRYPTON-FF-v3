@@ -15,9 +15,9 @@ interface KryptonAiChatProps {
 }
 
 const QUICK_PROMPTS = [
-  'كيفاش نشحن 100 جوهرة عبر Flexy Ooredoo؟',
-  'ما هي حالة طلباتي أو شكاوي؟',
-  'Comment vérifier mon UID Free Fire ?',
+  'كيفاش نربح نقاط الإحالة (+10 نقاط)؟',
+  'كيفاش نصنع بطاقة KRYPTON DNA لـ Free Fire أو PUBG؟',
+  'Comment vérifier mon compte PUBG Mobile (/pubg) ?',
 ];
 
 export function KryptonAiChat({
@@ -33,7 +33,7 @@ export function KryptonAiChat({
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const initialGreeting: ChatMessage = {
     role: 'assistant',
-    text: 'مرحباً بك في مساعد KRYPTON AI! أسألني بالعربية، الدارجة الجزائرية، الفرنسية أو الإنجليزية حول شحن Free Fire، دفع Flexy Ooredoo، فحص UID، أو متابعة طلباتك.',
+    text: 'مرحباً بك في مساعد KRYPTON AI! اسألني بالعربية، الدارجة الجزائرية، الفرنسية أو الإنجليزية حول فحص حسابات Free Fire وPUBG Mobile، محافظ النقاط، الدعوات (+10 نقاط)، بطاقات KRYPTON DNA، أو متابعة شكاواك.',
   };
   const [messages, setMessages] = useState<ChatMessage[]>([initialGreeting]);
 

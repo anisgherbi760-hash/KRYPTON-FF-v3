@@ -42,10 +42,10 @@ export default defineConfig(async () => {
           ],
           manifest: {
             id: '/',
-            name: 'KRYPTON FF — Gaming & Diamond Top-Up',
-            short_name: 'KRYPTON FF',
+            name: 'KRYPTON — Free Fire & PUBG Account Checker',
+            short_name: 'KRYPTON',
             description:
-              'KRYPTON FF — Free Fire Account Information Checker and Instant Diamond Top-Up Platform for Algeria.',
+              'KRYPTON — Free Fire & PUBG Mobile Account Information Checker, Points, Referrals, and KRYPTON DNA Identity Platform.',
             theme_color: '#090D12',
             background_color: '#090D12',
             display: 'standalone',

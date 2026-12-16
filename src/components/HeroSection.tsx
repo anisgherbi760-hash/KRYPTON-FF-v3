@@ -1,28 +1,32 @@
-import { ArrowRight, Gem, Search, ShieldCheck } from 'lucide-react';
+import { ArrowRight, Crosshair, Dna, Search, ShieldCheck } from 'lucide-react';
 import { useState } from 'react';
 import { useI18n } from '../lib/i18n.ts';
-import type { WebsiteContentConfig } from '../types/krypton.ts';
+import type { PublicAppConfig, WebsiteContentConfig } from '../types/krypton.ts';
 import { BrandLogo } from './BrandLogo.tsx';
 
 interface HeroSectionProps {
   onGoToChecker: () => void;
-  onGoToTopUp: () => void;
+  onGoToPubg: () => void;
   content?: WebsiteContentConfig | null;
+  publicConfig?: PublicAppConfig | null;
 }
 
 export function HeroSection({
   onGoToChecker,
-  onGoToTopUp,
+  onGoToPubg,
   content,
+  publicConfig,
 }: HeroSectionProps) {
   const [heroImgError, setHeroImgError] = useState(false);
-  const { t, dir } = useI18n();
+  const { t, dir, lang } = useI18n();
 
   const eyebrow = content?.heroEyebrow?.trim() || t.hero.eyebrow;
   const titlePrefix = content?.heroTitlePrefix?.trim() || t.hero.titlePrefix;
   const titleHighlight =
     content?.heroTitleHighlight?.trim() || t.hero.titleHighlight;
   const subtitle = content?.heroSubtitle?.trim() || t.hero.subtitle;
+  const dnaCost = publicConfig?.dnaCardCost ?? 5;
+  const referralBonus = publicConfig?.referralBonusPoints ?? 10;
 
   return (
     <section id="home" className="relative z-10 pt-8 pb-12 sm:pt-12 sm:pb-16">
@@ -39,7 +43,7 @@ export function HeroSection({
               <div className="flex items-center gap-3 sm:gap-4 min-w-0">
                 <BrandLogo size="lg" showWordmark={false} />
                 <div className="text-xs sm:text-sm text-[#94A3B8] tracking-wide min-w-0">
-                  <span>Algeria</span>
+                  <span>KRYPTON</span>
                   <span className="mx-2 text-white/25" aria-hidden="true">
                     ·
                   </span>
@@ -57,28 +61,32 @@ export function HeroSection({
               </p>
 
               <div className="flex flex-col sm:flex-row gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={onGoToChecker}
-                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 rounded-xl bg-[#18B982] px-5 sm:px-6 py-3.5 text-sm font-bold tracking-wide text-[#06090D] hover:bg-[#1fd195] transition-colors sm:whitespace-nowrap text-center min-h-[48px] cursor-pointer"
-                >
-                  <Search className="h-4 w-4 shrink-0" />
-                  <span>{t.hero.checkAccountBtn}</span>
-                </button>
+                {publicConfig?.freeFireEnabled !== false && (
+                  <button
+                    type="button"
+                    onClick={onGoToChecker}
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 rounded-xl bg-[#18B982] px-5 sm:px-6 py-3.5 text-sm font-bold tracking-wide text-[#06090D] hover:bg-[#1fd195] transition-colors sm:whitespace-nowrap text-center min-h-[48px] cursor-pointer"
+                  >
+                    <Search className="h-4 w-4 shrink-0" />
+                    <span>{t.hero.checkAccountBtn}</span>
+                  </button>
+                )}
 
-                <button
-                  type="button"
-                  onClick={onGoToTopUp}
-                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 rounded-xl border border-[#22D3EE]/40 bg-[#111820] px-5 sm:px-6 py-3.5 text-sm font-bold tracking-wide text-[#F8FAFC] hover:border-[#22D3EE] hover:bg-[#16202b] transition-colors sm:whitespace-nowrap text-center min-h-[48px] cursor-pointer"
-                >
-                  <Gem className="h-4 w-4 shrink-0 text-[#22D3EE]" />
-                  <span>{t.hero.buyDiamondsBtn}</span>
-                  <ArrowRight
-                    className={`h-4 w-4 shrink-0 text-[#94A3B8] ${
-                      dir === 'rtl' ? 'rotate-180' : ''
-                    }`}
-                  />
-                </button>
+                {publicConfig?.pubgEnabled !== false && (
+                  <button
+                    type="button"
+                    onClick={onGoToPubg}
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 rounded-xl border border-amber-400/45 bg-[#111820] px-5 sm:px-6 py-3.5 text-sm font-bold tracking-wide text-[#F8FAFC] hover:border-amber-400 hover:bg-[#16202b] transition-colors sm:whitespace-nowrap text-center min-h-[48px] cursor-pointer"
+                  >
+                    <Crosshair className="h-4 w-4 shrink-0 text-amber-300" />
+                    <span>{t.hero.checkPubgBtn}</span>
+                    <ArrowRight
+                      className={`h-4 w-4 shrink-0 text-[#94A3B8] ${
+                        dir === 'rtl' ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+                )}
               </div>
             </div>
 
@@ -88,18 +96,21 @@ export function HeroSection({
                 {t.hero.safeInstant}
               </span>
               <span aria-hidden="true">·</span>
-              <span>100 {t.common.diamonds} = 270 {t.common.dzd}</span>
+              <span className="inline-flex items-center gap-1.5">
+                <Dna className="h-3.5 w-3.5 text-[#22D3EE]" />
+                {t.hero.dnaReady}
+              </span>
               <span aria-hidden="true">·</span>
-              <span>{t.hero.flexyReady}</span>
+              <span>{t.hero.dualWalletBadge}</span>
             </div>
           </div>
 
-          {/* Right column: Official Garena Free Fire Artwork */}
+          {/* Right column: Official Free Fire & Multi-Game Key Visual */}
           <div className="lg:col-span-6 relative rounded-2xl overflow-hidden border border-white/10 bg-[#111820] min-h-[240px] sm:min-h-[300px] lg:min-h-full">
             {!heroImgError ? (
               <img
                 src="/assets/freefire/ff_event_1.jpg"
-                alt="Official Garena Free Fire Key Artwork"
+                alt="KRYPTON Gaming Identity Key Artwork"
                 referrerPolicy="no-referrer"
                 onError={() => setHeroImgError(true)}
                 className="h-full w-full object-cover object-center lg:h-full"
@@ -113,15 +124,19 @@ export function HeroSection({
             <div className="absolute bottom-0 inset-x-0 p-6 sm:p-8 flex items-end justify-between gap-4">
               <div>
                 <p className="text-xs font-medium tracking-wider text-[#22D3EE]">
-                  GARENA FREE FIRE · ALGERIA DZD
+                  KRYPTON ENGINE · FREE FIRE & PUBG MOBILE
                 </p>
                 <p className="mt-1 font-display text-lg sm:text-xl font-bold text-[#F8FAFC]">
-                  Verified Player Profiles & Direct Diamonds
+                  {lang === 'ar'
+                    ? 'بيانات حية من المزوّدين + بطاقات DNA رقمية'
+                    : lang === 'fr'
+                    ? 'Données API vérifiées + Cartes KRYPTON DNA'
+                    : 'Verified Live Account Profiles & KRYPTON DNA'}
                 </p>
               </div>
               <div className="hidden sm:block text-right font-mono-tabular text-xs text-[#94A3B8]">
-                <div>100 Diamonds</div>
-                <div className="text-[#18B982] font-semibold">270 DZD</div>
+                <div>DNA Card Export</div>
+                <div className="text-[#18B982] font-semibold">{dnaCost} Points</div>
               </div>
             </div>
           </div>
@@ -130,27 +145,35 @@ export function HeroSection({
         {/* Full-width 4-column trust strip below hero split */}
         <div className="mt-6 grid grid-cols-1 min-[380px]:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
           <div className="rounded-xl krypton-surface p-4">
-            <div className="text-xs text-[#94A3B8]">Exclusive Payment</div>
+            <div className="text-xs text-[#94A3B8]">
+              {lang === 'ar' ? 'فحص الألعاب' : 'Dual-Game Checkers'}
+            </div>
             <div className="mt-1 text-base font-semibold text-[#F8FAFC]">
-              Flexy Ooredoo
+              Free Fire · PUBG Mobile
             </div>
           </div>
           <div className="rounded-xl krypton-surface p-4">
-            <div className="text-xs text-[#94A3B8]">Verification Process</div>
+            <div className="text-xs text-[#94A3B8]">
+              {lang === 'ar' ? 'المحافظ المستقلة' : 'Isolated Wallets'}
+            </div>
             <div className="mt-1 text-base font-semibold text-[#F8FAFC]">
-              Manual Admin Approval
+              FF Points · PUBG Points
             </div>
           </div>
           <div className="rounded-xl krypton-surface p-4">
-            <div className="text-xs text-[#94A3B8]">Starter Pack Price</div>
+            <div className="text-xs text-[#94A3B8]">
+              {lang === 'ar' ? 'بطاقة الهوية الرقمية' : 'KRYPTON DNA Card'}
+            </div>
             <div className="mt-1 text-base font-semibold text-[#18B982] font-mono-tabular">
-              100 Diamonds · 270 DZD
+              {dnaCost} pts · 1200×720 PNG
             </div>
           </div>
           <div className="rounded-xl krypton-surface p-4">
-            <div className="text-xs text-[#94A3B8]">Account Security</div>
-            <div className="mt-1 text-base font-semibold text-[#F8FAFC]">
-              UID Only · No FF Password
+            <div className="text-xs text-[#94A3B8]">
+              {lang === 'ar' ? 'نظام الدعوات' : 'Referral Bonus'}
+            </div>
+            <div className="mt-1 text-base font-semibold text-[#22D3EE] font-mono-tabular">
+              +{referralBonus} pts / {lang === 'ar' ? 'إحالة' : 'Invite'}
             </div>
           </div>
         </div>

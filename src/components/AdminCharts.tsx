@@ -20,20 +20,20 @@ const TIMEFRAME_LABELS: Record<
 };
 
 const METRIC_LABELS = {
-  revenue: {
-    ar: 'الإيرادات والطلبات (DZD)',
-    en: 'Revenue & Orders (DZD)',
-    fr: 'Revenus & Commandes (DZD)',
+  dnaReferrals: {
+    ar: 'بطاقات DNA والإحالات',
+    en: 'DNA Cards & Referrals',
+    fr: 'Cartes DNA & Parrainages',
   },
   users: {
     ar: 'نمو المستخدمين الجدد',
     en: 'New User Registrations',
     fr: 'Nouvelles Inscriptions',
   },
-  uid: {
-    ar: 'فحص حسابات UID (ناجح مقابل فاشل)',
-    en: 'UID Checks (Success vs Failed)',
-    fr: 'Vérifications UID (Succès / Échec)',
+  checks: {
+    ar: 'فحص حسابات FF وPUBG (نجاح/فشل)',
+    en: 'FF & PUBG Checks (Total vs Failed)',
+    fr: 'Vérifications FF & PUBG',
   },
 };
 
@@ -42,9 +42,15 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
   const series = charts[timeframe] || [];
-  const maxRevenue = Math.max(1, ...series.map((p) => p.revenueDzd));
+  const maxDnaRef = Math.max(
+    1,
+    ...series.map((p) => (p.dnaCards || 0) + (p.referrals || 0))
+  );
   const maxUsers = Math.max(1, ...series.map((p) => p.users));
-  const maxUidChecks = Math.max(1, ...series.map((p) => p.uidChecks));
+  const maxChecks = Math.max(
+    1,
+    ...series.map((p) => p.uidChecks || (p.ffChecks || 0) + (p.pubgChecks || 0))
+  );
 
   const chartWidth = 560;
   const chartHeight = 170;
@@ -101,9 +107,9 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
           </h3>
           {hoveredPoint ? (
             <p className="text-xs text-[#22D3EE] font-mono-tabular mt-0.5">
-              {hoveredPoint.label} · {hoveredPoint.revenueDzd.toLocaleString()} DZD ·{' '}
-              {hoveredPoint.orders} orders · {hoveredPoint.users} users ·{' '}
-              {hoveredPoint.uidChecks} UID checks
+              {hoveredPoint.label} · FF {hoveredPoint.ffChecks} · PUBG{' '}
+              {hoveredPoint.pubgChecks} · DNA {hoveredPoint.dnaCards} · Ref{' '}
+              {hoveredPoint.referrals} · Users {hoveredPoint.users}
             </p>
           ) : (
             <p className="text-xs text-[#94A3B8] mt-0.5">
@@ -144,27 +150,25 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
-        {/* Revenue & Orders Area Chart */}
+        {/* DNA Cards & Referrals Area Chart */}
         <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4 space-y-3">
           <div className="flex items-center justify-between text-xs">
             <span className="font-semibold text-[#F8FAFC]">
-              {METRIC_LABELS.revenue[lang]}
+              {METRIC_LABELS.dnaReferrals[lang]}
             </span>
             <span className="font-mono-tabular text-[#18B982] font-bold">
-              {series
-                .reduce((acc, item) => acc + item.revenueDzd, 0)
-                .toLocaleString()}{' '}
-              DZD
+              {series.reduce((acc, item) => acc + (item.dnaCards || 0), 0)} DNA ·{' '}
+              {series.reduce((acc, item) => acc + (item.referrals || 0), 0)} Ref
             </span>
           </div>
           <svg
             viewBox={`0 0 ${chartWidth} ${chartHeight}`}
             className="w-full h-44 overflow-hidden"
             role="img"
-            aria-label={METRIC_LABELS.revenue[lang]}
+            aria-label={METRIC_LABELS.dnaReferrals[lang]}
           >
             <defs>
-              <linearGradient id="revGrad" x1="0" y1="0" x2="0" y2="1">
+              <linearGradient id="dnaRefGrad" x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stopColor="#18B982" stopOpacity="0.35" />
                 <stop offset="100%" stopColor="#18B982" stopOpacity="0.02" />
               </linearGradient>
@@ -185,10 +189,10 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
             })}
             <path
               d={buildAreaPath(
-                series.map((s) => s.revenueDzd),
-                maxRevenue
+                series.map((s) => (s.dnaCards || 0) + (s.referrals || 0)),
+                maxDnaRef
               )}
-              fill="url(#revGrad)"
+              fill="url(#dnaRefGrad)"
             />
             <polyline
               fill="none"
@@ -197,16 +201,17 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
               strokeLinejoin="round"
               strokeLinecap="round"
               points={buildPolyline(
-                series.map((s) => s.revenueDzd),
-                maxRevenue
+                series.map((s) => (s.dnaCards || 0) + (s.referrals || 0)),
+                maxDnaRef
               )}
             />
             {series.map((pt, idx) => {
+              const total = (pt.dnaCards || 0) + (pt.referrals || 0);
               const x =
                 series.length === 1
                   ? padX + plotW / 2
                   : padX + (idx / (series.length - 1)) * plotW;
-              const y = padY + plotH - (pt.revenueDzd / maxRevenue) * plotH;
+              const y = padY + plotH - (total / maxDnaRef) * plotH;
               const isHov = hoveredIdx === idx;
               return (
                 <g
@@ -306,13 +311,13 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
           </svg>
         </div>
 
-        {/* UID Checks Stacked Bar Chart (Success vs Failed) */}
+        {/* FF & PUBG Checks Stacked Bar Chart */}
         <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4 space-y-3">
           <div className="flex items-center justify-between text-xs">
             <span className="font-semibold text-[#F8FAFC]">
-              {METRIC_LABELS.uid[lang]}
+              {METRIC_LABELS.checks[lang]}
             </span>
-            <span className="font-mono-tabular text-[#9333EA] font-bold">
+            <span className="font-mono-tabular text-amber-300 font-bold">
               {series.reduce((acc, item) => acc + item.uidChecks, 0)} checks
             </span>
           </div>
@@ -320,7 +325,7 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
             viewBox={`0 0 ${chartWidth} ${chartHeight}`}
             className="w-full h-44 overflow-hidden"
             role="img"
-            aria-label={METRIC_LABELS.uid[lang]}
+            aria-label={METRIC_LABELS.checks[lang]}
           >
             {[0, 0.5, 1].map((t) => {
               const y = padY + plotH - t * plotH;
@@ -340,8 +345,8 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
               const slotW = plotW / Math.max(1, series.length);
               const barW = Math.min(34, slotW * 0.54);
               const x = padX + idx * slotW + (slotW - barW) / 2;
-              const successH = (pt.uidSuccess / maxUidChecks) * plotH;
-              const failH = (pt.uidFailed / maxUidChecks) * plotH;
+              const successH = (pt.uidSuccess / maxChecks) * plotH;
+              const failH = (pt.uidFailed / maxChecks) * plotH;
               const ySuccess = padY + plotH - successH;
               const yFail = ySuccess - failH;
               return (

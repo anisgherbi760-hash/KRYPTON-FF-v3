@@ -8,9 +8,11 @@ import type {
 import {
   ALL_ADMIN_PERMISSIONS,
   DEFAULT_ROLE_PERMISSIONS,
+  generateDeterministicReferralCode,
   getDb,
   getOwnerAdminEmailsFromEnv,
   isDesignatedAdminEmail,
+  normalizeAdminPermissions,
   saveDb,
   type StoredAdminAllowlistRecord,
   type StoredUserRecord,
@@ -516,11 +518,12 @@ export async function activatePendingAdminInviteForVerifiedUser(
     }
   }
 
+  const normalizedPerms = normalizeAdminPermissions(entry.permissions);
   const permissions =
     entry.adminRole === 'super_admin'
       ? [...ALL_ADMIN_PERMISSIONS]
-      : entry.permissions?.length > 0
-      ? entry.permissions
+      : normalizedPerms.length > 0
+      ? normalizedPerms
       : DEFAULT_ROLE_PERMISSIONS[entry.adminRole];
 
   return {
@@ -541,11 +544,12 @@ export async function resolveLiveAdminAccess(
   if (entry.inviteStatus !== 'active' || entry.accountStatus !== 'active') {
     return null;
   }
+  const normalizedPerms = normalizeAdminPermissions(entry.permissions);
   const permissions =
     entry.adminRole === 'super_admin'
       ? [...ALL_ADMIN_PERMISSIONS]
-      : entry.permissions?.length > 0
-      ? entry.permissions
+      : normalizedPerms.length > 0
+      ? normalizedPerms
       : DEFAULT_ROLE_PERMISSIONS[entry.adminRole];
   return {
     allowlistId: entry.id,
@@ -555,7 +559,8 @@ export async function resolveLiveAdminAccess(
 }
 
 export async function buildPublicUserWithAccess(
-  user: StoredUserRecord
+  user: StoredUserRecord,
+  referredCount = 0
 ): Promise<AuthUser> {
   const adminAccess = await resolveLiveAdminAccess(user);
   return {
@@ -569,6 +574,15 @@ export async function buildPublicUserWithAccess(
     previousAvatarUrl: user.previousAvatarUrl ?? null,
     preferredLanguage: user.preferredLanguage || 'ar',
     preferredTheme: user.preferredTheme || undefined,
+    ffPoints: Math.max(0, Math.round(Number(user.ffPoints ?? 0) || 0)),
+    pubgPoints: Math.max(0, Math.round(Number(user.pubgPoints ?? 0) || 0)),
+    referralCode:
+      typeof user.referralCode === 'string' && user.referralCode.trim()
+        ? user.referralCode.trim().toUpperCase()
+        : generateDeterministicReferralCode(user.id),
+    referredByUserId: user.referredByUserId ?? null,
+    referralContext: user.referralContext ?? null,
+    referredCount,
     emailVerified: user.emailVerified,
     status: user.status || 'active',
     role: adminAccess ? 'admin' : 'user',

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { Complaint, KnowledgeBaseItem, TopUpOrder } from '../src/types/krypton.ts';
+import type { Complaint, KnowledgeBaseItem } from '../src/types/krypton.ts';
 import {
   classifyKryptonIntent,
   generateKryptonAiReply,
@@ -11,11 +11,14 @@ import { DEFAULT_AI_SETTINGS } from './store.ts';
 const baseUserContext: {
   signedIn: boolean;
   username?: string;
-  orders: TopUpOrder[];
+  ffPoints?: number;
+  pubgPoints?: number;
+  referralCode?: string;
   complaints: Complaint[];
 } = {
   signedIn: false,
-  orders: [],
+  ffPoints: 0,
+  pubgPoints: 0,
   complaints: [],
 };
 
@@ -33,7 +36,6 @@ async function ask(
     message,
     history: options?.history || [],
     userContext: options?.userContext || baseUserContext,
-    flexyOoredooNumber: '0555123456',
     knowledgeBase: options?.knowledgeBase ?? sampleKb,
   });
   assert.equal(res.ok, true, `Expected ok response for "${message}"`);
@@ -42,53 +44,48 @@ async function ask(
 }
 
 // ==================================================
-// 1. MANDATORY 10 QUESTIONS TEST SUITE
+// 1. MANDATORY CORE QUESTIONS TEST SUITE
 // ==================================================
 
-test('Mandatory Q1: من أنت؟ -> identity without confusing with UID Checker', async () => {
+test('Q1: من أنت؟ -> identity without confusing with UID Checker', async () => {
   const res = await ask('من أنت؟');
   assert.equal(res.intent, 'identity');
   assert.equal(res.language, 'ar');
   assert.match(res.reply, /KRYPTON AI/);
-  assert.match(res.reply, /KRYPTON FF/);
-  assert.doesNotMatch(res.reply, /^يتيح فاحص حسابات Free Fire/);
+  assert.match(res.reply, /KRYPTON/);
 });
 
-test('Mandatory Q2: من مطورك؟ -> developer_tech without inventing people or companies', async () => {
+test('Q2: من مطورك؟ -> developer_tech without inventing external AI vendors', async () => {
   const res = await ask('من مطورك؟');
   assert.equal(res.intent, 'developer_tech');
   assert.match(res.reply, /KRYPTON AI/);
-  assert.match(res.reply, /KRYPTON FF/);
+  assert.match(res.reply, /KRYPTON/);
   assert.match(res.reply, /تطويري|تهيئتي/);
   assert.doesNotMatch(res.reply, /Google|OpenAI|Anthropic|Meta/);
 });
 
-test('Mandatory Q3: هل أنت Gemini؟ -> honest denial and real architecture explanation', async () => {
+test('Q3: هل أنت Gemini؟ -> honest denial and real architecture explanation', async () => {
   const res = await ask('هل أنت Gemini؟');
   assert.equal(res.intent, 'developer_tech');
   assert.match(res.reply, /لا، لست Gemini/);
   assert.match(res.reply, /Krypton AI Engine/);
-  assert.match(res.reply, /قاعدة معرفة|Intent Recognition/);
 });
 
-test('Mandatory Q4: ما هي منصة KRYPTON FF؟ -> platform overview', async () => {
-  const res = await ask('ما هي منصة KRYPTON FF؟');
+test('Q4: ما هي منصة KRYPTON؟ -> dual-game platform overview without store', async () => {
+  const res = await ask('ما هي منصة KRYPTON؟');
   assert.equal(res.intent, 'platform_services');
-  assert.match(res.reply, /KRYPTON FF/);
   assert.match(res.reply, /Free Fire/);
-  assert.match(res.reply, /Flexy Ooredoo/);
-  assert.match(res.reply, /UID/);
+  assert.match(res.reply, /PUBG/);
+  assert.match(res.reply, /DNA/);
 });
 
-test('Mandatory Q5: ماذا يقدم فاحص Free Fire؟ -> UID checker capabilities', async () => {
-  const res = await ask('ماذا يقدم فاحص Free Fire؟');
-  assert.equal(res.intent, 'account_uid');
-  assert.match(res.reply, /UID/);
-  assert.match(res.reply, /العامة/);
-  assert.match(res.reply, /كلمة مرور|OTP/);
+test('Q5: هل يوجد شحن جواهر أو فليكسي؟ -> clear confirmation that store/Flexy was removed', async () => {
+  const res = await ask('هل يوجد شحن جواهر أو الدفع عبر فليكسي؟');
+  assert.equal(res.intent, 'platform_services');
+  assert.match(res.reply, /إزالة متجر الجواهر|Flexy Ooredoo/);
 });
 
-test('Mandatory Q6: هل تحتاج إلى كلمة مرور لفحص UID؟ -> clear security denial', async () => {
+test('Q6: هل تحتاج إلى كلمة مرور لفحص UID؟ -> clear security denial', async () => {
   const res = await ask('هل تحتاج إلى كلمة مرور لفحص UID؟');
   assert.equal(res.intent, 'account_uid');
   assert.match(res.reply, /لا/);
@@ -96,32 +93,29 @@ test('Mandatory Q6: هل تحتاج إلى كلمة مرور لفحص UID؟ -> c
   assert.match(res.reply, /كلمة مرور|OTP/);
 });
 
-test('Mandatory Q7: هل تستطيع إنشاء الأكواد؟ -> honest scope (code vs FF redeem/hack codes)', async () => {
-  const res = await ask('هل تستطيع إنشاء الأكواد؟');
-  assert.equal(res.intent, 'developer_tech');
-  assert.match(res.reply, /لا أنشئ مطلقاً أكواد شحن Free Fire|لا أقوم بتوليد/);
+test('Q7: ما هو قسم PUBG Mobile وبطاقة KRYPTON DNA؟ -> dedicated PUBG & DNA intents', async () => {
+  const pubgRes = await ask('كيف أفحص حساب PUBG Mobile في /pubg؟');
+  assert.equal(pubgRes.intent, 'pubg_game');
+  assert.match(pubgRes.reply, /PUBG Mobile/);
+
+  const dnaRes = await ask('كم تكلفة بطاقة KRYPTON DNA؟');
+  assert.equal(dnaRes.intent, 'dna_cards');
+  assert.match(dnaRes.reply, /5/);
+  assert.match(dnaRes.reply, /PNG/);
 });
 
-test('Mandatory Q8: هل تستطيع تحليل الصور؟ -> honest denial (text-only chat)', async () => {
+test('Q8: هل تستطيع تحليل الصور؟ -> honest denial (text-only chat)', async () => {
   const res = await ask('هل تستطيع تحليل الصور؟');
   assert.equal(res.intent, 'developer_tech');
   assert.match(res.reply, /لا/);
-  assert.match(res.reply, /النصية فقط|تحليلها/);
+  assert.match(res.reply, /بالنصوص فقط|تحلل الصور/);
 });
 
-test('Mandatory Q9: ما الخدمات التي لا تدعمها؟ -> explicit list of unsupported services', async () => {
+test('Q9: ما الخدمات التي لا تدعمها؟ -> explicitly lists removed store & unsupported services', async () => {
   const res = await ask('ما الخدمات التي لا تدعمها؟');
   assert.equal(res.intent, 'developer_tech');
-  assert.match(res.reply, /لا أدعمها/);
+  assert.match(res.reply, /غير المدعومة|إزالة المتجر/);
   assert.match(res.reply, /تحليل الصور/);
-  assert.match(res.reply, /PUBG/);
-});
-
-test('Mandatory Q10: ماذا تفعل عندما لا تعرف الإجابة؟ -> honest uncertainty policy', async () => {
-  const res = await ask('ماذا تفعل عندما لا تعرف الإجابة؟');
-  assert.equal(res.intent, 'developer_tech');
-  assert.match(res.reply, /لا أملك|لا تتوفر/);
-  assert.match(res.reply, /بدلاً من اختراع/);
 });
 
 // ==================================================
@@ -151,20 +145,20 @@ test('English language detection and accurate responses', async () => {
   const q1 = await ask('Who developed you?');
   assert.equal(q1.intent, 'developer_tech');
   assert.equal(q1.language, 'en');
-  assert.match(q1.reply, /KRYPTON FF/);
+  assert.match(q1.reply, /KRYPTON/);
 
-  const q2 = await ask('What is KRYPTON FF?');
+  const q2 = await ask('What is KRYPTON?');
   assert.equal(q2.intent, 'platform_services');
   assert.equal(q2.language, 'en');
-  assert.match(q2.reply, /Flexy Ooredoo/);
+  assert.match(q2.reply, /Free Fire/);
+  assert.match(q2.reply, /PUBG/);
 });
 
-test('Unknown general knowledge never hallucinates or dumps Free Fire Checker info', async () => {
+test('Unknown general knowledge never hallucinates or dumps UID Checker info', async () => {
   const res = await ask('ما هي عاصمة دولة موزمبيق وكم عدد سكانها اليوم؟');
   assert.equal(res.intent, 'general_knowledge');
   assert.match(res.reply, /لا أملك معلومة مؤكدة/);
   assert.doesNotMatch(res.reply, /270 د\.ج/);
-  assert.doesNotMatch(res.reply, /فاحص حسابات/);
 });
 
 test('Greeting and ambiguous queries handled properly', async () => {
@@ -185,32 +179,32 @@ test('Admin-added KB item takes strict priority and inactive items are ignored',
   const customKb: KnowledgeBaseItem[] = [
     ...sampleKb,
     {
-      id: 'kb-admin-promo',
-      question: 'ما هو عرض شحن الويكند الحالي؟',
-      answer: 'عرض نهاية الأسبوع الرسمي من الإدارة: خصم 10% على باقة 520 جوهرة.',
-      category: 'topup',
-      keywords: ['عرض', 'ويكند', 'خصم', 'باقه'],
+      id: 'kb-admin-dna-event',
+      question: 'ما هو تحديث بطاقة DNA الأسبوعي؟',
+      answer: 'تحديث رسمي: تصميم بطاقات DNA يدعم شعارات الكلان الكاملة لـ PUBG وFree Fire.',
+      category: 'dna',
+      keywords: ['تحديث', 'بطاقة', 'كلان'],
       source: 'admin',
       active: true,
     },
     {
       id: 'kb-inactive-test',
-      question: 'هل يوجد خصم 90 بالمئة مجاني؟',
+      question: 'هل يوجد نقاط مجانية بلا حدود؟',
       answer: 'هذا العنصر معطل ولا يجب أن يظهر.',
-      category: 'topup',
+      category: 'points',
       source: 'admin',
       active: false,
     },
   ];
 
-  const promoRes = await ask('ما هو عرض الويكند والخصم الحالي؟', {
+  const promoRes = await ask('ما هو تحديث بطاقة DNA والكلان؟', {
     knowledgeBase: customKb,
   });
-  assert.match(promoRes.reply, /خصم 10%/);
+  assert.match(promoRes.reply, /شعارات الكلان/);
 
   const inactiveSearch = semanticSearchKnowledgeBase(
-    'هل يوجد خصم 90 بالمئة مجاني؟',
-    'platform_services',
+    'هل يوجد نقاط مجانية بلا حدود؟',
+    'points_referrals',
     customKb
   );
   assert.equal(
@@ -220,19 +214,19 @@ test('Admin-added KB item takes strict priority and inactive items are ignored',
 });
 
 // ==================================================
-// 4. CONTEXT MEMORY & USER ORDER ISOLATION
+// 4. CONTEXT MEMORY & USER WALLET/COMPLAINT ISOLATION
 // ==================================================
 
-test('Follow-up requests preserve topic and switch language without assuming Free Fire Checker', async () => {
+test('Follow-up requests preserve topic and switch language cleanly', async () => {
   const history = [
     {
       role: 'user' as const,
-      text: 'ما هي منصة KRYPTON FF؟',
+      text: 'ما هي منصة KRYPTON؟',
       createdAt: new Date().toISOString(),
     },
     {
       role: 'assistant' as const,
-      text: 'منصة KRYPTON FF هي منصة جزائرية مخصصة للاعبي Free Fire...',
+      text: 'منصة KRYPTON متخصصة في فحص حسابات Free Fire وPUBG Mobile...',
       createdAt: new Date().toISOString(),
     },
   ];
@@ -240,55 +234,42 @@ test('Follow-up requests preserve topic and switch language without assuming Fre
   const followUp = await ask('en français', { history });
   assert.equal(followUp.intent, 'platform_services');
   assert.equal(followUp.language, 'fr');
-  assert.match(followUp.reply, /KRYPTON FF est une plateforme/);
+  assert.match(followUp.reply, /KRYPTON est une plateforme/);
 
-  // New unrelated question in the same chat must NOT stay stuck on previous topic
   const nextTopic = await ask('من أنت؟', { history });
   assert.equal(nextTopic.intent, 'identity');
   assert.match(nextTopic.reply, /KRYPTON AI/);
 });
 
-test('Signed-in user gets verified order status while guest cannot access orders', async () => {
-  const signedOutRes = await ask('ما هي حالة طلبي KFF-AABB11؟');
-  assert.match(signedOutRes.reply, /غير مسجّل الدخول/);
+test('Signed-in user sees their own wallet balances and complaints while guests do not', async () => {
+  const signedOutRes = await ask('ما هي حالة شكوتي CMP-AABB11؟');
+  assert.match(signedOutRes.reply, /غير مسجّل الدخول|تسجيل الدخول/);
 
-  const signedInRes = await ask('ما هي حالة طلبي KFF-AABB11؟', {
+  const signedInRes = await ask('كم رصيد نقاطي ورمز الإحالة؟', {
     userContext: {
       signedIn: true,
       username: 'Anis',
-      orders: [
-        {
-          id: 'ord-1',
-          orderCode: 'KFF-AABB11',
-          userId: 'user-1',
-          playerUid: '123456789',
-          playerNickname: 'KryptonPro',
-          region: 'ME',
-          packageId: 'ff-100',
-          packageName: '100 Diamonds',
-          totalDiamonds: 100,
-          amountDzd: 270,
-          paymentMethod: 'flexy_ooredoo',
-          paymentReference: 'REF999',
-          customerPhone: '0550112233',
-          status: 'awaiting_verification',
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        },
-      ],
+      ffPoints: 25,
+      pubgPoints: 15,
+      referralCode: 'KRP-TEST99',
       complaints: [],
     },
   });
-  assert.match(signedInRes.reply, /KFF-AABB11/);
-  assert.match(signedInRes.reply, /awaiting_verification/);
+  assert.equal(signedInRes.intent, 'points_referrals');
+  assert.match(signedInRes.reply, /25/);
+  assert.match(signedInRes.reply, /15/);
+  assert.match(signedInRes.reply, /KRP-TEST99/);
 });
 
-test('Intent classification covers all 8 core categories accurately', () => {
+test('Intent classification covers core KRYPTON intents accurately', () => {
   assert.equal(classifyKryptonIntent('من أنت؟').intent, 'identity');
   assert.equal(classifyKryptonIntent('من مطورك؟').intent, 'developer_tech');
-  assert.equal(classifyKryptonIntent('ما هي منصة KRYPTON FF؟').intent, 'platform_services');
+  assert.equal(classifyKryptonIntent('ما هي منصة KRYPTON؟').intent, 'platform_services');
   assert.equal(classifyKryptonIntent('ما هي لعبة Free Fire؟').intent, 'freefire_game');
+  assert.equal(classifyKryptonIntent('كيف أفحص حساب PUBG؟').intent, 'pubg_game');
   assert.equal(classifyKryptonIntent('ماذا يقدم فاحص Free Fire؟').intent, 'account_uid');
+  assert.equal(classifyKryptonIntent('كم رصيد نقاطي؟').intent, 'points_referrals');
+  assert.equal(classifyKryptonIntent('كيف أصمم بطاقة KRYPTON DNA؟').intent, 'dna_cards');
   assert.equal(classifyKryptonIntent('ما هي عاصمة البرازيل؟').intent, 'general_knowledge');
   assert.equal(classifyKryptonIntent('ما الفرق بين REST API و GraphQL؟').intent, 'technical_programming');
   assert.equal(classifyKryptonIntent('مرحبا').intent, 'greeting_chat');

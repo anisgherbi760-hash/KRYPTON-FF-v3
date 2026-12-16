@@ -21,25 +21,27 @@ import type {
   CheckerRegion,
   CmsFaqItem,
   Complaint,
-  DiamondPackage,
+  DnaCardRecord,
   FreeFireProviderType,
   GalleryMediaItem,
+  GameType,
   HumanVerificationSettings,
   KryptonChallengeType,
   LoginAttemptRecord,
+  PointTransaction,
   PubgApiProviderPublicConfig,
   PubgCheckLog,
   PubgProviderChangeLogEntry,
   PubgRegionCode,
   PubgRequestParamsConfig,
   PubgResponseMapping,
+  ReferralRecord,
   SecurityAlertRecord,
   SecurityEventRecord,
   SecuritySelfScanResult,
   SecuritySettings,
   ServerRegion,
   SystemSettings,
-  TopUpOrder,
   UserNotification,
   WebsiteContentConfig,
 } from '../src/types/krypton.ts';
@@ -92,6 +94,12 @@ export interface StoredUserRecord {
   lastLoginAt?: string | null;
   tokenVersion?: number;
   passwordChangedAt?: string | null;
+  ffPoints: number;
+  pubgPoints: number;
+  referralCode: string;
+  referredByUserId?: string | null;
+  referralContext?: GameType | null;
+  referralRedeemedAt?: string | null;
   createdAt: string;
 }
 
@@ -126,13 +134,14 @@ export interface StoredHumanChallengeRecord {
 
 export interface KryptonDatabase {
   adminPasswordHash: string | null;
-  packages: DiamondPackage[];
   users: StoredUserRecord[];
   adminAllowlist: StoredAdminAllowlistRecord[];
   adminAuditLogs: AdminAuditLog[];
-  orders: TopUpOrder[];
   checkLogs: AccountCheckLog[];
   pubgCheckLogs: PubgCheckLog[];
+  pointTransactions: PointTransaction[];
+  referrals: ReferralRecord[];
+  dnaCards: DnaCardRecord[];
   complaints: Complaint[];
   notifications: UserNotification[];
   aiConversations: AiConversationRecord[];
@@ -159,8 +168,10 @@ export const ALL_ADMIN_PERMISSIONS: AdminPermission[] = [
   'users',
   'admins',
   'uid_checker',
-  'orders',
-  'payments',
+  'complaints',
+  'points',
+  'referrals',
+  'dna',
   'ai',
   'providers',
   'pubg_providers',
@@ -181,10 +192,13 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<AdminRole, AdminPermission[]> = {
     'overview',
     'users',
     'uid_checker',
-    'orders',
-    'payments',
+    'complaints',
+    'points',
+    'referrals',
+    'dna',
     'ai',
     'providers',
+    'pubg_providers',
     'verification',
     'gallery',
     'faqs',
@@ -195,8 +209,48 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<AdminRole, AdminPermission[]> = {
     'security',
     'settings',
   ],
-  moderator: ['overview', 'users', 'uid_checker', 'orders', 'notifications'],
+  moderator: [
+    'overview',
+    'users',
+    'uid_checker',
+    'complaints',
+    'points',
+    'referrals',
+    'dna',
+    'notifications',
+  ],
 };
+
+export function normalizeAdminPermissions(raw: unknown): AdminPermission[] {
+  const validSet = new Set<AdminPermission>(ALL_ADMIN_PERMISSIONS);
+  const input = Array.isArray(raw) ? raw : [];
+  const normalized = new Set<AdminPermission>();
+  for (const item of input) {
+    const val = String(item || '').trim();
+    if (val === 'orders') {
+      normalized.add('complaints');
+      continue;
+    }
+    if (val === 'payments') {
+      continue;
+    }
+    if (validSet.has(val as AdminPermission)) {
+      normalized.add(val as AdminPermission);
+    }
+  }
+  return Array.from(normalized);
+}
+
+export function generateDeterministicReferralCode(seedId: string): string {
+  const clean = String(seedId || '')
+    .replace(/[^a-zA-Z0-9]/g, '')
+    .toUpperCase();
+  if (clean.length >= 6) {
+    return `KRP-${clean.slice(0, 6)}`;
+  }
+  const suffix = Math.random().toString(36).slice(2, 8).toUpperCase();
+  return `KRP-${(clean + suffix).slice(0, 6)}`;
+}
 
 function isProductionRuntime(): boolean {
   return Boolean(
@@ -220,106 +274,10 @@ function resolveDataDir(): string {
 }
 
 const DATA_DIR = resolveDataDir();
-const PROOFS_DIR = path.resolve(DATA_DIR, 'proofs');
 const AVATARS_DIR = path.resolve(DATA_DIR, 'avatars');
 const DB_FILE = path.resolve(DATA_DIR, 'krypton-db.json');
 
 export const ALL_REGIONS: ServerRegion[] = ['ME', 'EU', 'BR', 'IND', 'SG', 'ID', 'TH'];
-
-export const DEFAULT_PACKAGES: DiamondPackage[] = [
-  {
-    id: 'ff-100',
-    name: '100 Diamonds',
-    category: 'diamonds',
-    diamonds: 100,
-    bonusDiamonds: 0,
-    priceDzd: 270,
-    popular: true,
-    deliveryEta: 'Manual Verification (5–15 min)',
-    active: true,
-  },
-  {
-    id: 'ff-310',
-    name: '310 + 31 Diamonds',
-    category: 'diamonds',
-    diamonds: 310,
-    bonusDiamonds: 31,
-    priceDzd: 790,
-    deliveryEta: 'Manual Verification (5–15 min)',
-    active: true,
-  },
-  {
-    id: 'ff-520',
-    name: '520 + 52 Diamonds',
-    category: 'diamonds',
-    diamonds: 520,
-    bonusDiamonds: 52,
-    priceDzd: 1290,
-    popular: true,
-    deliveryEta: 'Manual Verification (5–15 min)',
-    active: true,
-  },
-  {
-    id: 'ff-1060',
-    name: '1,060 + 106 Diamonds',
-    category: 'diamonds',
-    diamonds: 1060,
-    bonusDiamonds: 106,
-    priceDzd: 2490,
-    deliveryEta: 'Manual Verification (5–20 min)',
-    active: true,
-  },
-  {
-    id: 'ff-2180',
-    name: '2,180 + 218 Diamonds',
-    category: 'diamonds',
-    diamonds: 2180,
-    bonusDiamonds: 218,
-    priceDzd: 4890,
-    deliveryEta: 'Manual Verification (5–20 min)',
-    active: true,
-  },
-  {
-    id: 'ff-5600',
-    name: '5,600 + 560 Diamonds',
-    category: 'diamonds',
-    diamonds: 5600,
-    bonusDiamonds: 560,
-    priceDzd: 11900,
-    deliveryEta: 'Manual Verification (10–30 min)',
-    active: true,
-  },
-  {
-    id: 'ff-weekly',
-    name: 'Weekly Membership',
-    category: 'membership',
-    diamonds: 450,
-    bonusDiamonds: 0,
-    priceDzd: 430,
-    deliveryEta: 'Manual Verification (5–15 min)',
-    active: true,
-  },
-  {
-    id: 'ff-monthly',
-    name: 'Monthly Membership',
-    category: 'membership',
-    diamonds: 2600,
-    bonusDiamonds: 0,
-    priceDzd: 2050,
-    deliveryEta: 'Manual Verification (5–20 min)',
-    active: true,
-  },
-  {
-    id: 'ff-booyah',
-    name: 'Booyah Pass Card',
-    category: 'pass',
-    diamonds: 500,
-    bonusDiamonds: 0,
-    priceDzd: 1090,
-    deliveryEta: 'Manual Verification (5–15 min)',
-    active: true,
-  },
-];
 
 export const DEFAULT_AI_SETTINGS: AiSystemSettings = {
   aiEnabled: true,
@@ -329,42 +287,62 @@ export const DEFAULT_AI_SETTINGS: AiSystemSettings = {
   rateLimitPerMinute: 25,
   knowledgeBase: [
     {
-      id: 'kb-flexy',
-      question: 'كيفاش نشحن 100 جوهرة عبر Flexy Ooredoo؟ / How to pay via Flexy Ooredoo?',
+      id: 'kb-checker-ff',
+      question: 'ماذا يقدم فاحص حسابات Free Fire UID؟ / How does Free Fire UID checker work?',
       answer:
-        'اختر باقة الجواهر (مثل 100 جوهرة بـ 270 د.ج)، ثم حوّل المبلغ عبر فليكسي أوريدو إلى رقم التاجر الرسمي، وأدخل رقم التحويل أو إيصال الدفع في قسم الدفع فليكسي. يقوم المدير بمراجعة الدفع يدوياً وتأكيد الشحن.',
-      category: 'payment',
-      keywords: ['فليكسي', 'اوريدو', 'دفع', 'تحويل', 'ايصال', 'flexy', 'ooredoo', 'payment'],
-      source: 'system',
-      active: true,
-    },
-    {
-      id: 'kb-prices',
-      question: 'ما هي أسعار باقات جواهر Free Fire بالدينار الجزائري؟ / What are Free Fire prices in DZD?',
-      answer:
-        'أسعار باقات Free Fire الرسمية: 100 جوهرة = 270 د.ج، 310+31 جوهرة = 790 د.ج، 520+52 جوهرة = 1,290 د.ج، 1,060+106 جوهرة = 2,490 د.ج، 2,180+218 جوهرة = 4,890 د.ج، 5,600+560 جوهرة = 11,900 د.ج، بطاقة الأسبوع = 430 د.ج، بطاقة الشهر = 2,050 د.ج، وبويّاه باس = 1,090 د.ج.',
-      category: 'topup',
-      keywords: ['اسعار', 'سعر', 'باقات', 'جواهر', 'دينار', 'dzd', 'prices', 'packs'],
-      source: 'system',
-      active: true,
-    },
-    {
-      id: 'kb-checker',
-      question: 'ماذا يقدم فاحص حسابات Free Fire UID؟ / How does UID checker work?',
-      answer:
-        'يتيح فاحص حسابات Free Fire عرض المعلومات والإحصائيات العامة المتاحة للاعب فوراً باستخدام معرّف اللاعب (UID المكوّن من 6 إلى 12 رقماً) والسيرفر، دون طلب كلمة مرور الحساب أو رمز OTP نهائياً.',
+        'يتيح فاحص حسابات Free Fire عرض الإحصائيات والبيانات العامة الفورية للاعب (المستوى، اللايكات، الرتب، الكلان، وحالة الحظر) مجاناً (0 نقاط) باستخدام معرّف اللاعب (UID من 6 إلى 12 رقماً)، دون طلب كلمة مرور أو OTP نهائياً.',
       category: 'checker',
-      keywords: ['فاحص', 'فحص', 'uid', 'كلمه مرور', 'otp', 'checker', 'account'],
+      keywords: ['فاحص', 'فحص', 'فري فاير', 'uid', 'free fire', 'checker', 'account'],
+      source: 'system',
+      active: true,
+    },
+    {
+      id: 'kb-checker-pubg',
+      question: 'كيف أفحص حساب PUBG Mobile؟ / How does PUBG account checker work?',
+      answer:
+        'انتقل إلى قسم PUBG Mobile المستقل (/pubg)، أدخل Player ID الخاص باللاعب واختر السيرفر لعرض الاسم والمستوى والرتبة ونقاط التصنيف والكلان وإحصائيات القتال الحقيقية مباشرة من المزود المفعّل.',
+      category: 'pubg',
+      keywords: ['ببجي', 'pubg', 'فحص ببجي', 'player id', 'clan', 'kd'],
+      source: 'system',
+      active: true,
+    },
+    {
+      id: 'kb-points-referrals',
+      question: 'كيف أربح النقاط وهل محفظة Free Fire منفصلة عن PUBG؟ / How do dual wallets & referrals work?',
+      answer:
+        'يمتلك كل مستخدم محفظتين مستقلتين تماماً: محفظة Free Fire ومحفظة PUBG ولا يمكن تحويل النقاط بينهما. تحصل على +10 نقاط ترحيبية عند التسجيل أو تفعيل رمز دعوة صالح لمرة واحدة من صديق عبر رابط الإحالة الخاص به (?ref=CODE).',
+      category: 'points',
+      keywords: ['نقاط', 'محفظة', 'دعوة', 'إحالة', 'احالة', 'points', 'wallet', 'referral', 'invite'],
+      source: 'system',
+      active: true,
+    },
+    {
+      id: 'kb-dna-cards',
+      question: 'ما هي بطاقة KRYPTON DNA وكيف أنشئها؟ / What is a KRYPTON DNA Card?',
+      answer:
+        'بطاقة KRYPTON DNA هي بطاقة هوية رقمية عالية الدقة (PNG) يتم توليدها بعد فحص أي حساب حقيقي في Free Fire أو PUBG. تكلف 5 نقاط فقط من محفظة اللعبة نفسها، وتُخصم تلقائياً بعد نجاح توليد الصورة مع منع الخصم المكرر.',
+      category: 'dna',
+      keywords: ['dna', 'بطاقة', 'بطاقة هوية', 'صورة', 'توليد', 'كارد', '5 نقاط', 'card'],
+      source: 'system',
+      active: true,
+    },
+    {
+      id: 'kb-music-settings',
+      question: 'أين أجد التحكم في موسيقى الخلفية؟ / Where are background music controls?',
+      answer:
+        'توجد إعدادات موسيقى الخلفية (تشغيل/إيقاف، مستوى الصوت، واختيار المقطع) حصرياً داخل صفحة إعدادات الحساب، ولا تظهر أبداً على بطاقات DNA.',
+      category: 'platform',
+      keywords: ['موسيقى', 'صوت', 'اغنية', 'اعدادات', 'music', 'audio', 'settings'],
       source: 'system',
       active: true,
     },
     {
       id: 'kb-complaints',
-      question: 'كيف أتابع شكواي أو طلبي؟ / How to track complaints or orders?',
+      question: 'كيف أرسل وأتابع شكواي؟ / How to submit and track complaints?',
       answer:
-        'يمكنك متابعة طلباتك عبر رمز KFF-XXXXXX في قسم الدفع فليكسي، ومتابعة شكاويك برقم CMP-XXXXXX في قسم الشكاوى مع إشعارات فورية عند رد الإدارة.',
+        'يمكن للمستخدمين المسجلين إرسال الشكاوى في قسم الدعم والشكاوى واستلام رمز CMP-XXXXXX للمتابعة مع إشعار فوري عند رد الإدارة.',
       category: 'support',
-      keywords: ['شكوى', 'شكاوي', 'طلب', 'تتبع', 'kff', 'cmp', 'complaints', 'orders'],
+      keywords: ['شكوى', 'شكاوي', 'تتبع', 'cmp', 'complaints', 'support'],
       source: 'system',
       active: true,
     },
@@ -550,28 +528,42 @@ export const DEFAULT_FAQS: CmsFaqItem[] = [
     id: 'faq-password',
     active: true,
     q: {
-      en: 'Do I ever need to enter my Free Fire password or OTP?',
-      ar: 'هل أحتاج يوماً لإدخال كلمة مرور حساب Free Fire أو رمز OTP؟',
-      fr: 'Dois-je saisir mon mot de passe Free Fire ou un code OTP ?',
+      en: 'Do I ever need to enter my Free Fire or PUBG password or OTP?',
+      ar: 'هل أحتاج يوماً لإدخال كلمة مرور حساب Free Fire أو PUBG أو رمز OTP؟',
+      fr: 'Dois-je saisir mon mot de passe Free Fire / PUBG ou un code OTP ?',
     },
     a: {
-      en: 'No. KRYPTON FF never asks for your Free Fire password, Facebook/Google game login, or OTP. Only your public Free Fire Player UID (6 to 12 digits) is used.',
-      ar: 'لا أبداً. منصة KRYPTON FF لا تطلب كلمة مرور Free Fire أو حساب فيسبوك/جوجل للعبة أو رمز OTP. نستخدم فقط معرف اللاعب العام UID (من 6 إلى 12 رقماً).',
-      fr: 'Non. KRYPTON FF ne demande jamais votre mot de passe Free Fire, connexion Facebook/Google du jeu ou code OTP. Seul votre UID public Free Fire (6 à 12 chiffres) est utilisé.',
+      en: 'No. KRYPTON never asks for your game password, social login, or OTP. Only your public Player UID / ID is needed to inspect live public stats.',
+      ar: 'لا أبداً. منصة KRYPTON لا تطلب كلمة مرور اللعبة أو رمز OTP نهائياً. نستخدم فقط معرف اللاعب العام UID لعرض الإحصائيات المباشرة.',
+      fr: 'Non. KRYPTON ne demande jamais votre mot de passe ni votre code OTP. Seul votre ID public est utilisé.',
     },
   },
   {
-    id: 'faq-flexy',
+    id: 'faq-pubg',
     active: true,
     q: {
-      en: 'How does Flexy Ooredoo payment work?',
-      ar: 'كيف تعمل طريقة الدفع عبر Flexy Ooredoo؟',
-      fr: 'Comment fonctionne le paiement via Flexy Ooredoo ?',
+      en: 'Are Free Fire and PUBG Mobile checkers and point wallets completely separate?',
+      ar: 'هل فاحص Free Fire وPUBG ومحافظ النقاط منفصلان تماماً؟',
+      fr: 'Les vérificateurs Free Fire et PUBG ainsi que leurs portefeuilles sont-ils séparés ?',
     },
     a: {
-      en: 'Select your Free Fire Diamond pack (starting at 100 Diamonds for 270 DZD), transfer the exact DZD amount via Flexy Ooredoo to our merchant number, and submit your transaction reference or receipt screenshot. Our team manually verifies every payment before approving and delivering diamonds.',
-      ar: 'اختر باقة جواهر Free Fire (ابتداءً من 100 جوهرة بسعر 270 DZD)، ثم حوّل المبلغ الدقيق عبر Flexy Ooredoo إلى رقم التاجر الرسمي، وأرسل مرجع التحويل أو لقطة الإثبات. يقوم فريق الإدارة بمراجعة كل طلب يدوياً قبل التأكيد وشحن الجواهر.',
-      fr: 'Sélectionnez votre pack de diamants Free Fire (à partir de 100 Diamants pour 270 DZD), transférez le montant exact en DZD via Flexy Ooredoo vers notre ligne officielle, puis envoyez votre référence ou capture de preuve. Notre équipe vérifie chaque transfert manuellement avant validation.',
+      en: 'Yes. Free Fire and PUBG Mobile operate on independent API providers, separate check logs, and strictly isolated point wallets that cannot be mixed or transferred.',
+      ar: 'نعم. يعمل قسما Free Fire وPUBG بمزودات API مستقلة تماماً ومحفظتي نقاط منفصلتين لكل لعبة، ولا يمكن تحويل النقاط بينهما.',
+      fr: 'Oui. Free Fire et PUBG Mobile utilisent des fournisseurs API et des portefeuilles de points strictement indépendants.',
+    },
+  },
+  {
+    id: 'faq-points-dna',
+    active: true,
+    q: {
+      en: 'How do referral rewards (+10 pts) and KRYPTON DNA Cards (5 pts) work?',
+      ar: 'كيف يعمل نظام الدعوات (+10 نقاط) وبطاقة KRYPTON DNA (5 نقاط)؟',
+      fr: 'Comment fonctionnent le parrainage (+10 pts) et la carte KRYPTON DNA (5 pts) ?',
+    },
+    a: {
+      en: 'Invite friends using your personal referral link (?ref=CODE) so they earn +10 points on verified registration. Each high-resolution PNG KRYPTON DNA Card costs 5 points from the matching game wallet only after generation succeeds.',
+      ar: 'شارك رابط الإحالة الخاص بك ليحصل المدعو على +10 نقاط عند التسجيل. بعدها يمكنك توليد بطاقة KRYPTON DNA احترافية (PNG) بعد فحص أي حساب مقابل 5 نقاط من محفظة اللعبة نفسها وتُخصم فقط عند نجاح التوليد.',
+      fr: 'Partagez votre lien (?ref=CODE) pour offrir +10 points à l’inscription. Chaque carte PNG KRYPTON DNA coûte 5 points du portefeuille du jeu concerné uniquement après génération réussie.',
     },
   },
   {
@@ -583,33 +575,19 @@ export const DEFAULT_FAQS: CmsFaqItem[] = [
       fr: 'Comment fonctionnent les réclamations, réponses IA et notifications ?',
     },
     a: {
-      en: 'Registered players can submit a complaint from the Complaints section. Your complaint is saved to the database with a CMP-XXXXXX tracking code and receives an immediate KRYPTON AI receipt message while waiting for Admin review and reply with a notification to your account.',
-      ar: 'يمكن للاعبين المسجلين إرسال شكوى من قسم الشكاوى. يتم حفظ الشكوى في قاعدة البيانات برقم متابعة CMP-XXXXXX مع رد استلام فوري من KRYPTON AI، وعندما يرد المشرف يصلك إشعار مباشر داخل حسابك.',
-      fr: 'Les joueurs connectés peuvent déposer une réclamation depuis la section Réclamations. Elle est enregistrée avec un code CMP-XXXXXX et reçoit un accusé instantané de KRYPTON AI en attendant la réponse de l’équipe accompagnée d’une notification sur votre compte.',
-    },
-  },
-  {
-    id: 'faq-apk',
-    active: true,
-    q: {
-      en: 'Can I compile KRYPTON FF into an Android APK?',
-      ar: 'هل يمكنني بناء تطبيق KRYPTON FF بصيغة Android APK؟',
-      fr: 'Puis-je compiler KRYPTON FF en application Android APK ?',
-    },
-    a: {
-      en: 'Yes. The repository includes Capacitor Android configuration, Gradle sync scripts, and build instructions in README.md so you can compile an installable Android APK using Android Studio.',
-      ar: 'نعم. يتضمن المشروع إعدادات Capacitor Android وسكربتات Gradle وتعليمات البناء في README.md لإنشاء ملف Android APK قابل للتثبيت عبر Android Studio.',
-      fr: 'Oui. Le projet inclut la configuration Capacitor Android, les scripts Gradle et les instructions dans README.md pour compiler un APK installable via Android Studio.',
+      en: 'Signed-in players can submit a complaint from the Support & Complaints section with a CMP-XXXXXX tracking code and receive an immediate KRYPTON AI receipt while awaiting Admin review.',
+      ar: 'يمكن للاعبين المسجلين إرسال شكوى من قسم الشكاوى برقم متابعة CMP-XXXXXX مع رد استلام فوري من KRYPTON AI وإشعار مباشر عند رد الإدارة.',
+      fr: 'Les joueurs connectés peuvent soumettre une réclamation avec code CMP-XXXXXX et recevoir une réponse IA instantanée avant la revue de l’équipe.',
     },
   },
 ];
 
 export const DEFAULT_WEBSITE_CONTENT: WebsiteContentConfig = {
-  heroEyebrow: 'Algeria · Free Fire Account & Top-Up Hub',
+  heroEyebrow: 'Free Fire & PUBG Mobile · Account Checker & DNA Identity Hub',
   heroTitlePrefix: 'UNLOCK YOUR',
   heroTitleHighlight: 'GAMING IDENTITY',
   heroSubtitle:
-    'Your ultimate Free Fire account information and diamond top-up platform in Algeria. Inspect player stats by UID and top up diamonds in DZD with Flexy Ooredoo manual verification.',
+    'Inspect verified real-time Free Fire and PUBG Mobile player profiles by UID, earn game-scoped points through referrals, and generate official high-DPI KRYPTON DNA cards.',
   announcementBanner: '',
   announcementEnabled: false,
   supportEmail: 'support@krypton-ff.dz',
@@ -636,7 +614,7 @@ export const DEFAULT_SECURITY_SETTINGS: SecuritySettings = {
   registerRateLimitPerMinute: 10,
   bruteForceMaxFailures: 6,
   bruteForceLockoutMinutes: 15,
-  requireVerifiedEmailForOrders: false,
+  requireVerifiedEmailForActions: false,
   sessionDefaultHours: 24,
   rememberMeDays: 30,
   blockedIps: [],
@@ -647,8 +625,20 @@ export const DEFAULT_SYSTEM_SETTINGS: SystemSettings = {
   maintenanceMessage:
     'المنصة في وضع الصيانة المجدولة حالياً. سنعود خلال دقائق.',
   registrationEnabled: true,
-  topupEnabled: true,
+  freeFireEnabled: true,
+  pubgEnabled: true,
   checkerEnabled: true,
+  dnaEnabled: true,
+  referralsEnabled: true,
+  aiEnabled: true,
+  complaintsEnabled: true,
+  musicEnabled: true,
+  dnaCardCost: 5,
+  referralBonusPoints: 10,
+  startingPointsFf: 0,
+  startingPointsPubg: 0,
+  defaultMusicTrack: 'cyber_pulse',
+  defaultMusicVolume: 0.25,
 };
 
 export const NFTOKEN_PROVIDER_ID = 'nftoken-default';
@@ -1491,13 +1481,14 @@ export function createSeedAllowlistFromEnv(): StoredAdminAllowlistRecord[] {
 function createInitialDb(): KryptonDatabase {
   return {
     adminPasswordHash: null,
-    packages: DEFAULT_PACKAGES,
     users: [],
     adminAllowlist: createSeedAllowlistFromEnv(),
     adminAuditLogs: [],
-    orders: [],
     checkLogs: [],
     pubgCheckLogs: [],
+    pointTransactions: [],
+    referrals: [],
+    dnaCards: [],
     complaints: [],
     notifications: [],
     aiConversations: [],
@@ -1526,17 +1517,9 @@ export function ensureDataDirs(): void {
   if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
   }
-  if (!fs.existsSync(PROOFS_DIR)) {
-    fs.mkdirSync(PROOFS_DIR, { recursive: true });
-  }
   if (!fs.existsSync(AVATARS_DIR)) {
     fs.mkdirSync(AVATARS_DIR, { recursive: true });
   }
-}
-
-export function getProofsDir(): string {
-  ensureDataDirs();
-  return PROOFS_DIR;
 }
 
 export function getAvatarsDir(): string {
@@ -1557,12 +1540,10 @@ export function getDb(): KryptonDatabase {
   if (fs.existsSync(DB_FILE)) {
     try {
       const raw = fs.readFileSync(DB_FILE, 'utf8');
-      const parsed = JSON.parse(raw) as Partial<KryptonDatabase>;
-
-      const existingPackages =
-        Array.isArray(parsed.packages) && parsed.packages.length > 0
-          ? parsed.packages
-          : DEFAULT_PACKAGES;
+      const parsed = JSON.parse(raw) as Partial<KryptonDatabase> & {
+        systemSettings?: Partial<SystemSettings> & { topupEnabled?: boolean };
+        securitySettings?: Partial<SecuritySettings> & { requireVerifiedEmailForOrders?: boolean };
+      };
 
       const normalizedUsers: StoredUserRecord[] = Array.isArray(parsed.users)
         ? parsed.users.map((u) => ({
@@ -1580,16 +1561,27 @@ export function getDb(): KryptonDatabase {
             tokenVersion: Number(u.tokenVersion ?? 1) || 1,
             passwordChangedAt: u.passwordChangedAt ?? null,
             authProvider: u.authProvider ?? 'local',
+            ffPoints: Math.max(0, Math.round(Number(u.ffPoints ?? 0) || 0)),
+            pubgPoints: Math.max(0, Math.round(Number(u.pubgPoints ?? 0) || 0)),
+            referralCode:
+              typeof u.referralCode === 'string' && u.referralCode.trim()
+                ? u.referralCode.trim().toUpperCase()
+                : generateDeterministicReferralCode(u.id),
+            referredByUserId: u.referredByUserId ?? null,
+            referralContext: u.referralContext ?? null,
+            referralRedeemedAt: u.referralRedeemedAt ?? null,
           }))
         : [];
 
       const existingAllowlist: StoredAdminAllowlistRecord[] = Array.isArray(
         parsed.adminAllowlist
       )
-        ? parsed.adminAllowlist
+        ? parsed.adminAllowlist.map((entry) => ({
+            ...entry,
+            permissions: normalizeAdminPermissions(entry.permissions),
+          }))
         : [];
 
-      // Ensure env-configured owner admin email is always present if allowlist has no matching active super_admin
       for (const ownerEmail of getOwnerAdminEmailsFromEnv()) {
         const match = existingAllowlist.find((a) => a.email === ownerEmail);
         if (!match) {
@@ -1611,15 +1603,41 @@ export function getDb(): KryptonDatabase {
         }
       }
 
+      const rawSys = (parsed.systemSettings || {}) as Record<string, unknown>;
+      const mergedSystemSettings: SystemSettings = {
+        ...DEFAULT_SYSTEM_SETTINGS,
+        ...(rawSys as Partial<SystemSettings>),
+        freeFireEnabled:
+          typeof rawSys.freeFireEnabled === 'boolean'
+            ? rawSys.freeFireEnabled
+            : typeof rawSys.checkerEnabled === 'boolean'
+            ? rawSys.checkerEnabled
+            : DEFAULT_SYSTEM_SETTINGS.freeFireEnabled,
+        checkerEnabled:
+          typeof rawSys.freeFireEnabled === 'boolean'
+            ? rawSys.freeFireEnabled
+            : typeof rawSys.checkerEnabled === 'boolean'
+            ? rawSys.checkerEnabled
+            : DEFAULT_SYSTEM_SETTINGS.checkerEnabled,
+      };
+
+      const rawSec = (parsed.securitySettings || {}) as Record<string, unknown>;
+      const mergedSecuritySettings: SecuritySettings = {
+        ...DEFAULT_SECURITY_SETTINGS,
+        ...(rawSec as Partial<SecuritySettings>),
+        requireVerifiedEmailForActions:
+          typeof rawSec.requireVerifiedEmailForActions === 'boolean'
+            ? rawSec.requireVerifiedEmailForActions
+            : Boolean(rawSec.requireVerifiedEmailForOrders),
+      };
+
       dbCache = {
         adminPasswordHash: parsed.adminPasswordHash ?? null,
-        packages: existingPackages,
         users: normalizedUsers,
         adminAllowlist: existingAllowlist,
         adminAuditLogs: Array.isArray(parsed.adminAuditLogs)
           ? parsed.adminAuditLogs
           : [],
-        orders: Array.isArray(parsed.orders) ? parsed.orders : [],
         checkLogs: Array.isArray(parsed.checkLogs)
           ? parsed.checkLogs.map((c) => ({
               ...c,
@@ -1633,6 +1651,11 @@ export function getDb(): KryptonDatabase {
               success: c.success !== false,
             }))
           : [],
+        pointTransactions: Array.isArray(parsed.pointTransactions)
+          ? parsed.pointTransactions
+          : [],
+        referrals: Array.isArray(parsed.referrals) ? parsed.referrals : [],
+        dnaCards: Array.isArray(parsed.dnaCards) ? parsed.dnaCards : [],
         complaints: Array.isArray(parsed.complaints) ? parsed.complaints : [],
         notifications: Array.isArray(parsed.notifications)
           ? parsed.notifications
@@ -1691,14 +1714,8 @@ export function getDb(): KryptonDatabase {
               )
             : DEFAULT_VERIFICATION_SETTINGS.allowedChallengeTypes,
         },
-        securitySettings: {
-          ...DEFAULT_SECURITY_SETTINGS,
-          ...(parsed.securitySettings || {}),
-        },
-        systemSettings: {
-          ...DEFAULT_SYSTEM_SETTINGS,
-          ...(parsed.systemSettings || {}),
-        },
+        securitySettings: mergedSecuritySettings,
+        systemSettings: mergedSystemSettings,
         securityEvents: Array.isArray(parsed.securityEvents)
           ? parsed.securityEvents.slice(0, 500)
           : [],

@@ -1,6 +1,6 @@
 import { ArrowLeft, ArrowRight, Crosshair, Flame, ShieldCheck } from 'lucide-react';
 import { useState } from 'react';
-const pubgCardImg = 'https://images.unsplash.com/photo-1542751371-adc38448a05e?q=80&w=1000&auto=format&fit=crop';
+import pubgCardImg from '../assets/images/pubg_selection_card_1797436884205.jpg';
 import { useI18n } from '../lib/i18n.ts';
 import type { PublicAppConfig } from '../types/krypton.ts';
 
@@ -30,12 +30,15 @@ export function GameSelectionSection({
       ? 'Choisissez votre jeu — Services dédiés'
       : 'SELECT YOUR GAME — INDEPENDENT TOOLS';
 
+  const ffDisabled = publicConfig?.freeFireEnabled === false;
+  const pubgDisabled = publicConfig?.pubgEnabled === false;
+
   const subheading =
     lang === 'ar'
-      ? 'نظامان منفصلان تماماً: فحص وشحن Free Fire من جهة، وفحص حسابات PUBG Mobile عبر /pubg من جهة أخرى.'
+      ? 'نظامان منفصلان تماماً: فحص حسابات Free Fire من جهة، وفحص حسابات PUBG Mobile عبر /pubg من جهة أخرى، مع محفظة نقاط مستقلة لكل لعبة.'
       : lang === 'fr'
-      ? 'Deux systèmes totalement séparés : vérificateur et recharge Free Fire d’un côté, vérificateur PUBG Mobile sur /pubg de l’autre.'
-      : 'Two completely isolated checkers: Free Fire account lookup & diamond top-up, and the dedicated PUBG Mobile checker at /pubg.';
+      ? 'Deux systèmes totalement séparés : vérificateur Free Fire d’un côté et PUBG Mobile sur /pubg de l’autre, chacun avec son propre portefeuille.'
+      : 'Two completely isolated checkers: Free Fire account lookup & PUBG Mobile lookup at /pubg, each with its own independent point wallet.';
 
   return (
     <section className="relative z-10 py-6 sm:py-8">
@@ -44,10 +47,10 @@ export function GameSelectionSection({
           <div>
             <p className="text-xs font-semibold uppercase tracking-wider text-[#22D3EE]">
               {lang === 'ar'
-                ? 'بوابة الألعاب الرسمية · KRYPTON FF'
+                ? 'بوابة الألعاب الرسمية · KRYPTON'
                 : lang === 'fr'
-                ? 'HUB MULTI-JEUX · KRYPTON FF'
-                : 'GAME SELECTION HUB · KRYPTON FF'}
+                ? 'HUB MULTI-JEUX · KRYPTON'
+                : 'GAME SELECTION HUB · KRYPTON'}
             </p>
             <h2 className="mt-1 font-display text-xl sm:text-3xl font-bold text-[#F8FAFC] text-balance">
               {heading}
@@ -104,10 +107,10 @@ export function GameSelectionSection({
                 </h3>
                 <p className="text-xs sm:text-sm text-[#CBD5E1] leading-relaxed">
                   {lang === 'ar'
-                    ? 'فحص حساب Free Fire عبر UID، عرض المستوى والرتبة والكلان وشحن الجواهر بالدينار الجزائري.'
+                    ? 'فحص حساب Free Fire عبر UID، عرض المستوى والرتبة والنقابة وإنشاء بطاقة KRYPTON DNA الاحترافية.'
                     : lang === 'fr'
-                    ? 'Vérifiez votre compte Free Fire par UID (niveau, rang, guilde) et accédez à la recharge de diamants en DZD.'
-                    : 'Inspect Free Fire player profiles by UID, check rank & guild stats, and top up diamonds in DZD.'}
+                    ? 'Vérifiez votre compte Free Fire par UID (niveau, rang, guilde) et créez votre carte KRYPTON DNA.'
+                    : 'Inspect Free Fire player profiles by UID, check rank & guild stats, and generate your KRYPTON DNA card.'}
                 </p>
               </div>
 
@@ -115,7 +118,11 @@ export function GameSelectionSection({
                 <div className="inline-flex items-center gap-1.5 text-[11px] text-[#94A3B8]">
                   <ShieldCheck className="h-3.5 w-3.5 text-[#18B982]" />
                   <span>
-                    {lang === 'ar'
+                    {ffDisabled
+                      ? lang === 'ar'
+                        ? 'متوقف مؤقتاً من الإدارة'
+                        : 'Temporarily Disabled'
+                      : lang === 'ar'
                       ? 'مسار مستقل لـ Free Fire'
                       : lang === 'fr'
                       ? 'Système Free Fire dédié'
@@ -125,11 +132,16 @@ export function GameSelectionSection({
 
                 <button
                   type="button"
+                  disabled={ffDisabled}
                   onClick={onSelectFreeFire}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#18B982] px-5 py-2.5 min-h-[44px] text-xs sm:text-sm font-bold text-[#06090D] hover:bg-[#1fd195] transition-colors cursor-pointer"
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#18B982] px-5 py-2.5 min-h-[44px] text-xs sm:text-sm font-bold text-[#06090D] hover:bg-[#1fd195] disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
                 >
                   <span>
-                    {lang === 'ar'
+                    {ffDisabled
+                      ? lang === 'ar'
+                        ? 'متوقف مؤقتاً'
+                        : 'Disabled'
+                      : lang === 'ar'
                       ? 'فتح فاحص Free Fire'
                       : lang === 'fr'
                       ? 'Ouvrir Free Fire'
@@ -184,7 +196,11 @@ export function GameSelectionSection({
                 <div className="inline-flex items-center gap-1.5 text-[11px] text-[#94A3B8]">
                   <ShieldCheck className="h-3.5 w-3.5 text-amber-300" />
                   <span>
-                    {lang === 'ar'
+                    {pubgDisabled
+                      ? lang === 'ar'
+                        ? 'متوقف مؤقتاً من الإدارة'
+                        : 'Temporarily Disabled'
+                      : lang === 'ar'
                       ? 'نظام API مستقل عبر /pubg'
                       : lang === 'fr'
                       ? 'API PUBG indépendante (/pubg)'
@@ -194,11 +210,16 @@ export function GameSelectionSection({
 
                 <button
                   type="button"
+                  disabled={pubgDisabled}
                   onClick={onSelectPubg}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-amber-400 px-5 py-2.5 min-h-[44px] text-xs sm:text-sm font-bold text-[#06090D] hover:bg-amber-300 transition-colors cursor-pointer"
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-amber-400 px-5 py-2.5 min-h-[44px] text-xs sm:text-sm font-bold text-[#06090D] hover:bg-amber-300 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
                 >
                   <span>
-                    {lang === 'ar'
+                    {pubgDisabled
+                      ? lang === 'ar'
+                        ? 'متوقف مؤقتاً'
+                        : 'Disabled'
+                      : lang === 'ar'
                       ? 'فحص حساب PUBG Mobile'
                       : lang === 'fr'
                       ? 'Ouvrir PUBG Mobile'

@@ -1,3 +1,5 @@
+export type GameType = 'freefire' | 'pubg';
+
 export type ServerRegion = 'ME' | 'EU' | 'BR' | 'IND' | 'SG' | 'ID' | 'TH';
 
 export type CheckerRegion = 'AUTO' | 'IND' | 'BD';
@@ -8,23 +10,89 @@ export const NFTOKEN_SUPPORTED_REGIONS: { code: CheckerRegion; label: string }[]
   { code: 'BD', label: 'BD — Bangladesh' },
 ];
 
-export type PaymentMethodId = 'flexy_ooredoo';
-
-export type OrderStatus =
-  | 'awaiting_verification'
-  | 'completed'
-  | 'rejected';
-
 export type ComplaintCategory =
-  | 'payment_verification'
-  | 'diamond_delivery'
   | 'account_checker'
+  | 'pubg_checker'
+  | 'dna_card'
+  | 'points_referral'
   | 'account_access'
   | 'other';
 
 export type ComplaintStatus = 'new' | 'in_progress' | 'replied' | 'closed';
 
 export type BanCheckStatus = 'Banned' | 'Clean' | 'Unknown';
+
+export type PointTransactionType =
+  | 'referral_bonus'
+  | 'dna_generation'
+  | 'admin_credit'
+  | 'admin_debit'
+  | 'signup_bonus';
+
+export interface PointTransaction {
+  id: string;
+  userId: string;
+  userEmail?: string | null;
+  game: GameType;
+  amount: number;
+  balanceAfter: number;
+  type: PointTransactionType;
+  description: string;
+  referenceId?: string | null;
+  idempotencyKey: string;
+  createdBy?: string | null;
+  createdAt: string;
+}
+
+export interface ReferralRecord {
+  id: string;
+  referrerUserId: string;
+  referrerEmail?: string | null;
+  referredUserId: string;
+  referredEmail?: string | null;
+  referredName?: string | null;
+  referralCode: string;
+  gameContext: GameType;
+  bonusPoints: number;
+  createdAt: string;
+}
+
+export interface ReferralSummary {
+  referralCode: string;
+  referredByUserId: string | null;
+  referralContext: GameType | null;
+  referralRedeemedAt: string | null;
+  invitedCount: number;
+  totalBonusReceived: number;
+  referralBonusPoints: number;
+  recentReferrals: ReferralRecord[];
+}
+
+export interface DnaCardRecord {
+  id: string;
+  certificateCode: string;
+  userId: string;
+  userEmail?: string | null;
+  game: GameType;
+  uid: string;
+  nickname: string;
+  region: string;
+  level?: number | null;
+  rank?: string | null;
+  guildOrClan?: string | null;
+  pointsCost: number;
+  idempotencyKey: string;
+  profileSnapshot?: Record<string, unknown>;
+  createdAt: string;
+}
+
+export type MusicTrackId = 'cyber_pulse' | 'tactical_night' | 'obsidian_chill';
+
+export interface MusicSettings {
+  enabled: boolean;
+  trackId: MusicTrackId;
+  volume: number;
+}
 
 export interface FreeFireModeStats {
   mode: 'solo' | 'duo' | 'squad';
@@ -232,8 +300,10 @@ export type AdminPermission =
   | 'users'
   | 'admins'
   | 'uid_checker'
-  | 'orders'
-  | 'payments'
+  | 'complaints'
+  | 'points'
+  | 'referrals'
+  | 'dna'
   | 'ai'
   | 'providers'
   | 'pubg_providers'
@@ -259,48 +329,6 @@ export interface AccountCheckLog {
   success?: boolean;
   errorMessage?: string;
   checkedAt: string;
-}
-
-export interface DiamondPackage {
-  id: string;
-  name: string;
-  category: 'diamonds' | 'membership' | 'pass';
-  diamonds: number;
-  bonusDiamonds: number;
-  priceDzd: number;
-  popular?: boolean;
-  deliveryEta: string;
-  active: boolean;
-}
-
-export interface DiamondPackagesResponse {
-  packages: DiamondPackage[];
-  source: 'supabase' | 'local-store' | 'fallback';
-  fallbackUsed: boolean;
-  dbError?: string;
-}
-
-export interface TopUpOrder {
-  id: string;
-  orderCode: string;
-  userId: string | null;
-  playerUid: string;
-  playerNickname: string;
-  region: ServerRegion;
-  packageId: string;
-  packageName: string;
-  totalDiamonds: number;
-  amountDzd: number;
-  paymentMethod: PaymentMethodId;
-  paymentReference: string;
-  proofFileName?: string;
-  proofUrl?: string;
-  customerPhone: string;
-  status: OrderStatus;
-  adminNote?: string;
-  verifiedByAdminAt?: string;
-  createdAt: string;
-  updatedAt: string;
 }
 
 export interface ComplaintMessage {
@@ -333,11 +361,11 @@ export interface Complaint {
 export interface UserNotification {
   id: string;
   userId: string;
-  type: 'complaint_reply' | 'order_update' | 'system_notice';
+  type: 'complaint_reply' | 'points_update' | 'referral_bonus' | 'system_notice';
   title: string;
   body: string;
   complaintCode?: string;
-  orderCode?: string;
+  game?: GameType;
   read: boolean;
   createdAt: string;
 }
@@ -376,7 +404,10 @@ export type KryptonAiIntent =
   | 'developer_tech'
   | 'platform_services'
   | 'freefire_game'
+  | 'pubg_game'
   | 'account_uid'
+  | 'points_referrals'
+  | 'dna_cards'
   | 'general_knowledge'
   | 'technical_programming'
   | 'greeting_chat'
@@ -421,6 +452,12 @@ export interface AuthUser {
   previousAvatarUrl?: string | null;
   preferredLanguage?: 'ar' | 'en' | 'fr';
   preferredTheme?: 'dark' | 'light';
+  ffPoints: number;
+  pubgPoints: number;
+  referralCode: string;
+  referredByUserId?: string | null;
+  referralContext?: GameType | null;
+  referredCount?: number;
   emailVerified: boolean;
   status?: 'active' | 'suspended';
   role: 'user' | 'admin';
@@ -468,12 +505,15 @@ export interface AdminUserSummary {
   avatarUrl?: string | null;
   preferredLanguage?: 'ar' | 'en' | 'fr';
   preferredTheme?: 'dark' | 'light';
+  ffPoints: number;
+  pubgPoints: number;
+  referralCode: string;
+  referredCount: number;
+  dnaCardsCount: number;
   emailVerified: boolean;
   status: 'active' | 'suspended';
   authProvider: 'local' | 'supabase' | 'google' | 'tiktok' | 'firebase';
   adminRole: AdminRole | null;
-  ordersCount: number;
-  totalSpentDzd: number;
   complaintsCount: number;
   createdAt: string;
   lastLoginAt?: string | null;
@@ -481,9 +521,11 @@ export interface AdminUserSummary {
 
 export interface AdminUserDetail {
   user: AdminUserSummary;
-  orders: TopUpOrder[];
   checkLogs: AccountCheckLog[];
+  pubgCheckLogs: PubgCheckLog[];
   complaints: Complaint[];
+  pointTransactions: PointTransaction[];
+  dnaCards: DnaCardRecord[];
 }
 
 export interface SupabaseDiagnosticStatus {
@@ -507,11 +549,13 @@ export interface SupabaseDiagnosticStatus {
 export interface AnalyticsSeriesPoint {
   label: string;
   users: number;
-  orders: number;
-  revenueDzd: number;
+  ffChecks: number;
+  pubgChecks: number;
   uidChecks: number;
   uidSuccess: number;
   uidFailed: number;
+  dnaCards: number;
+  referrals: number;
 }
 
 export interface GalleryMediaItem {
@@ -565,7 +609,7 @@ export interface SecuritySettings {
   registerRateLimitPerMinute?: number;
   bruteForceMaxFailures?: number;
   bruteForceLockoutMinutes?: number;
-  requireVerifiedEmailForOrders: boolean;
+  requireVerifiedEmailForActions: boolean;
   sessionDefaultHours: number;
   rememberMeDays: number;
   blockedIps: string[];
@@ -674,8 +718,20 @@ export interface SystemSettings {
   maintenanceMode: boolean;
   maintenanceMessage: string;
   registrationEnabled: boolean;
-  topupEnabled: boolean;
+  freeFireEnabled: boolean;
+  pubgEnabled: boolean;
   checkerEnabled: boolean;
+  dnaEnabled: boolean;
+  referralsEnabled: boolean;
+  aiEnabled: boolean;
+  complaintsEnabled: boolean;
+  musicEnabled: boolean;
+  dnaCardCost: number;
+  referralBonusPoints: number;
+  startingPointsFf: number;
+  startingPointsPubg: number;
+  defaultMusicTrack: MusicTrackId;
+  defaultMusicVolume: number;
 }
 
 export interface PublicContentPayload {
@@ -688,9 +744,7 @@ export interface PublicContentPayload {
 }
 
 export interface PublicAppConfig {
-  paymentMethod: 'flexy_ooredoo';
-  flexyOoredooNumber: string;
-  verificationMode: 'manual';
+  platformMode: 'account_checker';
   turnstileMode: 'cloudflare';
   turnstileSiteKey: string | null;
   turnstileConfigured?: boolean;
@@ -709,6 +763,17 @@ export interface PublicAppConfig {
   pubgApiConfigured?: boolean;
   pubgActiveProviderName?: string | null;
   pubgSupportedRegions?: string[];
+  freeFireEnabled: boolean;
+  pubgEnabled: boolean;
+  dnaEnabled: boolean;
+  referralsEnabled: boolean;
+  aiEnabled: boolean;
+  complaintsEnabled: boolean;
+  musicEnabled: boolean;
+  dnaCardCost: number;
+  referralBonusPoints: number;
+  defaultMusicTrack?: MusicTrackId;
+  defaultMusicVolume?: number;
 }
 
 export type KryptonChallengeType =
@@ -777,14 +842,16 @@ export interface HumanChallenge {
 
 export interface AdminOverviewData {
   stats: {
-    totalOrders: number;
-    pendingOrders: number;
-    completedOrders: number;
-    rejectedOrders: number;
-    totalRevenueDzd: number;
     totalAccountChecks: number;
     successfulAccountChecks: number;
     failedAccountChecks: number;
+    totalPubgChecks: number;
+    successfulPubgChecks: number;
+    failedPubgChecks: number;
+    totalFfPointsCirculating: number;
+    totalPubgPointsCirculating: number;
+    totalReferrals: number;
+    totalDnaCards: number;
     openComplaints: number;
     totalUsers: number;
     activeUsers: number;
@@ -794,25 +861,30 @@ export interface AdminOverviewData {
     aiConversationsCount: number;
     aiRequestsTotal: number;
     providerAvailable: boolean;
+    pubgProviderAvailable: boolean;
   };
   charts: Record<AnalyticsTimeframe, AnalyticsSeriesPoint[]>;
-  orders: TopUpOrder[];
-  packages: DiamondPackage[];
   recentChecks: AccountCheckLog[];
+  pubgChecks: PubgCheckLog[];
+  pointTransactions: PointTransaction[];
+  referrals: ReferralRecord[];
+  dnaCards: DnaCardRecord[];
   complaints: Complaint[];
   aiConversations: AiConversationRecord[];
   aiSettings: AiSystemSettings;
   apiProvider?: ApiProviderPublicConfig;
+  pubgProvider?: PubgApiProviderPublicConfig | null;
+  systemSettings?: SystemSettings;
   supabaseConnected: boolean;
   recentUsers: AdminUserSummary[];
   recentAuditLogs: AdminAuditLog[];
   systemHealth: {
     freeFireApi: 'healthy' | 'untested' | 'unconfigured' | 'error';
+    pubgApi: 'healthy' | 'untested' | 'unconfigured' | 'error';
     supabase: 'healthy' | 'unconfigured' | 'error';
     resendMail: 'healthy' | 'unconfigured';
     aiAssistant: 'healthy' | 'unconfigured';
     humanVerification: 'active' | 'disabled';
-    flexyPayment: 'configured' | 'unconfigured';
   };
 }
 
@@ -1016,4 +1088,3 @@ export interface PubgCheckLog {
   errorMessage?: string;
   checkedAt: string;
 }
-

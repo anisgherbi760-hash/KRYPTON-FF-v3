@@ -51,6 +51,9 @@ function seedData() {
       tokenVersion: 1,
       avatarUrl: null,
       previousAvatarUrl: null,
+      ffPoints: 0,
+      pubgPoints: 0,
+      referralCode: 'KRP-AV01',
       createdAt: now,
     },
     {
@@ -73,6 +76,9 @@ function seedData() {
       tokenVersion: 1,
       avatarUrl: null,
       previousAvatarUrl: null,
+      ffPoints: 0,
+      pubgPoints: 0,
+      referralCode: 'KRP-AV02',
       createdAt: now,
     },
   ];
@@ -86,10 +92,13 @@ function seedData() {
         'users',
         'admins',
         'uid_checker',
-        'orders',
-        'payments',
+        'complaints',
+        'points',
+        'referrals',
+        'dna',
         'ai',
         'providers',
+        'pubg_providers',
         'verification',
         'gallery',
         'faqs',
@@ -180,12 +189,12 @@ test('1. Turnstile disabled: /api/config/public exposes false and endpoints skip
   assert.equal(pubRes.status, 200);
   const pubJson = (await pubRes.json()) as {
     humanVerificationEnabled: boolean;
-    verification: { enabled: boolean };
-    verificationConfigStatus: string;
+    turnstileConfigured: boolean;
+    turnstileTestKeyDetected: boolean;
   };
   assert.equal(pubJson.humanVerificationEnabled, false);
-  assert.equal(pubJson.verification.enabled, false);
-  assert.equal(pubJson.verificationConfigStatus, 'ok');
+  assert.equal(typeof pubJson.turnstileConfigured, 'boolean');
+  assert.equal(pubJson.turnstileTestKeyDetected, false);
   // Never expose secret key
   assert.equal('turnstileSecretKey' in pubJson, false);
 
@@ -408,7 +417,7 @@ test('4. Admin Avatar CMS: requires admin (403 for user), rejects unsafe URLs, u
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        avatars: [{ id: 'bad', label: 'Bad', url: unsafeUrl, category: 'custom', active: true }],
+        avatars: [{ id: 'bad', name: 'Bad', url: unsafeUrl, category: '3d_cartoon', active: true }],
       }),
     });
     assert.equal(badRes.status, 400, `Expected 400 for unsafe avatar URL: ${unsafeUrl}`);
@@ -424,16 +433,18 @@ test('4. Admin Avatar CMS: requires admin (403 for user), rejects unsafe URLs, u
       avatars: [
         {
           id: 'av-ninja-custom',
-          label: 'Cyber Ninja Test',
+          name: 'Cyber Ninja Test',
           url: '/assets/cartoon/anime_ninja_avatar.jpg',
           category: 'anime',
+          badge: 'Anime',
           active: true,
         },
         {
           id: 'av-hidden',
-          label: 'Hidden Avatar',
+          name: 'Hidden Avatar',
           url: '/assets/cartoon/gaming_mecha_avatar.jpg',
           category: 'gaming',
+          badge: 'Gaming',
           active: false,
         },
       ],
@@ -444,7 +455,7 @@ test('4. Admin Avatar CMS: requires admin (403 for user), rejects unsafe URLs, u
   const presetsRes = await fetch(`${baseUrl}/api/avatars/presets`);
   assert.equal(presetsRes.status, 200);
   const presetsJson = (await presetsRes.json()) as {
-    avatars: { id: string; label: string; url: string }[];
+    avatars: { id: string; name: string; url: string }[];
   };
   assert.equal(presetsJson.avatars.length, 1);
   assert.equal(presetsJson.avatars[0].id, 'av-ninja-custom');
@@ -452,8 +463,8 @@ test('4. Admin Avatar CMS: requires admin (403 for user), rejects unsafe URLs, u
   const contentRes = await fetch(`${baseUrl}/api/content/public`);
   assert.equal(contentRes.status, 200);
   const contentJson = (await contentRes.json()) as {
-    avatars: { id: string }[];
+    avatarPresets: { id: string }[];
   };
-  assert.equal(contentJson.avatars.some((a) => a.id === 'av-ninja-custom'), true);
-  assert.equal(contentJson.avatars.some((a) => a.id === 'av-hidden'), false);
+  assert.equal(contentJson.avatarPresets.some((a) => a.id === 'av-ninja-custom'), true);
+  assert.equal(contentJson.avatarPresets.some((a) => a.id === 'av-hidden'), false);
 });

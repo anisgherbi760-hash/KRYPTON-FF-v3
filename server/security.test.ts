@@ -53,6 +53,9 @@ function seedUsers() {
       termsAcceptedAt: now,
       lastLoginAt: now,
       tokenVersion: 1,
+      ffPoints: 0,
+      pubgPoints: 0,
+      referralCode: 'KRP-SEC01',
       createdAt: now,
     },
     {
@@ -73,6 +76,9 @@ function seedUsers() {
       termsAcceptedAt: now,
       lastLoginAt: now,
       tokenVersion: 1,
+      ffPoints: 0,
+      pubgPoints: 0,
+      referralCode: 'KRP-SEC02',
       createdAt: now,
     },
     {
@@ -93,6 +99,9 @@ function seedUsers() {
       termsAcceptedAt: now,
       lastLoginAt: now,
       tokenVersion: 1,
+      ffPoints: 0,
+      pubgPoints: 0,
+      referralCode: 'KRP-SEC03',
       createdAt: now,
     },
   ];
@@ -106,10 +115,13 @@ function seedUsers() {
         'users',
         'admins',
         'uid_checker',
-        'orders',
-        'payments',
+        'complaints',
+        'points',
+        'referrals',
+        'dna',
         'ai',
         'providers',
+        'pubg_providers',
         'verification',
         'gallery',
         'faqs',
@@ -155,7 +167,7 @@ function seedUsers() {
     registerRateLimitPerMinute: 10,
     bruteForceMaxFailures: 4,
     bruteForceLockoutMinutes: 5,
-    requireVerifiedEmailForOrders: true,
+    requireVerifiedEmailForActions: true,
     sessionDefaultHours: 24,
     rememberMeDays: 30,
     blockedIps: [],
@@ -326,14 +338,17 @@ test('5. Rejects SQLi-like inputs, XSS URLs, path traversal, and SSRF URLs', asy
   });
   assert.equal(xssRes.status, 400);
 
-  // Path traversal blocked
+  // Path traversal blocked & legacy store endpoints removed
   const trav1 = await fetch(`${baseUrl}/api/avatars/..%2f..%2fpackage.json`);
   assert.ok(trav1.status === 400 || trav1.status === 404);
 
-  const trav2 = await fetch(`${baseUrl}/api/proofs/..%2fserver.ts`, {
-    headers: { Authorization: `Bearer ${adminToken}` },
+  const removedOrders = await fetch(`${baseUrl}/api/orders/my`, {
+    headers: { Authorization: `Bearer ${user1Token}` },
   });
-  assert.ok(trav2.status === 400 || trav2.status === 404);
+  assert.equal(removedOrders.status, 404);
+
+  const removedPackages = await fetch(`${baseUrl}/api/packages`);
+  assert.equal(removedPackages.status, 404);
 
   // SSRF in Admin AI provider update rejected
   for (const dangerousUrl of [
@@ -477,7 +492,7 @@ test('7. CSRF cross-origin cookie mutation blocked and logged-out/revoked tokens
   });
   assert.equal(revokeRes.status, 200);
 
-  const replayAfterVersionBump = await fetch(`${baseUrl}/api/orders/my`, {
+  const replayAfterVersionBump = await fetch(`${baseUrl}/api/wallets/me`, {
     headers: { Authorization: `Bearer ${user2Token}` },
   });
   assert.equal(replayAfterVersionBump.status, 401);

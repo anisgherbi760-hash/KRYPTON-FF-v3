@@ -11,7 +11,7 @@ import {
 import { useState } from 'react';
 import { apiUrl, getAuthHeaders, getStoredAuthToken } from '../lib/api.ts';
 import { useI18n } from '../lib/i18n.ts';
-import type { AuthUser } from '../types/krypton.ts';
+import type { AuthUser, PublicAppConfig } from '../types/krypton.ts';
 import { BrandLogo } from './BrandLogo.tsx';
 import { PWAInstallButton } from './PwaManager.tsx';
 import { UserAvatar } from './UserAvatar.tsx';
@@ -28,6 +28,7 @@ interface NavbarProps {
   activeView: ActiveAppView;
   currentUser: AuthUser | null;
   unreadNotifications: number;
+  publicConfig?: PublicAppConfig | null;
   onOpenAuth: (mode: 'login' | 'register' | 'account') => void;
   onSelectView: (view: ActiveAppView) => void;
   onOpenAdminDashboard?: () => void;
@@ -37,6 +38,7 @@ export function Navbar({
   activeView,
   currentUser,
   unreadNotifications,
+  publicConfig,
   onOpenAuth,
   onSelectView,
   onOpenAdminDashboard,
@@ -72,10 +74,16 @@ export function Navbar({
 
   const navItems: { id: ActiveAppView; label: string }[] = [
     { id: 'home', label: t.nav.home },
-    { id: 'checker', label: t.nav.checker },
-    { id: 'pubg', label: t.nav.pubg },
+    ...(publicConfig?.freeFireEnabled !== false
+      ? [{ id: 'checker' as const, label: t.nav.checker }]
+      : []),
+    ...(publicConfig?.pubgEnabled !== false
+      ? [{ id: 'pubg' as const, label: t.nav.pubg }]
+      : []),
     { id: 'gallery', label: t.nav.gallery },
-    { id: 'complaints', label: t.nav.complaints },
+    ...(publicConfig?.complaintsEnabled !== false
+      ? [{ id: 'complaints' as const, label: t.nav.complaints }]
+      : []),
   ];
 
   return (

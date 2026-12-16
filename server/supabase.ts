@@ -2,27 +2,28 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type {
   AccountCheckLog,
   AdminAuditLog,
-  AdminPermission,
   AdminRole,
   AiConversationRecord,
   AiSystemSettings,
   Complaint,
-  DiamondPackage,
+  DnaCardRecord,
+  GameType,
   KryptonChallengeType,
+  PointTransaction,
   PubgCheckLog,
+  ReferralRecord,
   ServerRegion,
   SupabaseDiagnosticStatus,
-  TopUpOrder,
   UserNotification,
 } from '../src/types/krypton.ts';
 import {
-  ALL_ADMIN_PERMISSIONS,
   createDefaultProvidersRegistry,
   createDefaultPubgProvidersRegistry,
   createSeedAllowlistFromEnv,
   DEFAULT_AI_SETTINGS,
-  DEFAULT_PACKAGES,
+  generateDeterministicReferralCode,
   getEnvProviderConfig,
+  normalizeAdminPermissions,
   normalizeStoredProviderConfig,
   normalizeStoredProvidersRegistry,
   normalizeStoredPubgProvidersRegistry,
@@ -80,9 +81,11 @@ export function getSupabasePublic(): SupabaseClient | null {
 
 const REQUIRED_CORE_TABLES = [
   'users',
-  'diamond_packages',
-  'topup_orders',
   'account_check_logs',
+  'pubg_check_logs',
+  'point_transactions',
+  'referrals',
+  'dna_cards',
   'complaints',
   'user_notifications',
   'app_settings',
@@ -195,7 +198,7 @@ export async function getSupabaseDiagnostics(): Promise<SupabaseDiagnosticStatus
     try {
       const { data: buckets, error: bucketErr } = await client.storage.listBuckets();
       if (!bucketErr && Array.isArray(buckets)) {
-        storageBucketOk = buckets.some((b) => b.id === 'payment-proofs' || b.name === 'payment-proofs');
+        storageBucketOk = buckets.some((b) => b.id === 'user-avatars' || b.name === 'user-avatars');
       }
     } catch {
       storageBucketOk = false;
@@ -262,7 +265,7 @@ export async function getSupabaseDiagnostics(): Promise<SupabaseDiagnosticStatus
       storageBucketOk,
       error: null,
       details: storageBucketOk === false
-        ? 'All core tables reachable; storage bucket "payment-proofs" not found yet.'
+        ? 'All core tables reachable; storage bucket "user-avatars" not created yet (auto-creates on first avatar upload).'
         : 'All core tables and schema checks passed.',
       timestamp,
     };
@@ -307,36 +310,10 @@ export async function checkSupabaseHealth(): Promise<{
   };
 }
 
-function sortPackages(mapped: DiamondPackage[]): DiamondPackage[] {
-  const orderIndex = new Map(DEFAULT_PACKAGES.map((p, idx) => [p.id, idx]));
-  mapped.sort((a, b) => {
-    const idxA = orderIndex.get(a.id);
-    const idxB = orderIndex.get(b.id);
-    if (idxA !== undefined && idxB !== undefined) return idxA - idxB;
-    if (idxA !== undefined) return -1;
-    if (idxB !== undefined) return 1;
-    return a.priceDzd - b.priceDzd;
-  });
-  return mapped;
-}
-
-function mapPackageRow(row: Record<string, unknown>): DiamondPackage {
-  return {
-    id: String(row.id),
-    name: String(row.name),
-    category: row.category as DiamondPackage['category'],
-    diamonds: Number(row.diamonds),
-    bonusDiamonds: Number(row.bonus_diamonds ?? 0),
-    priceDzd: Number(row.price_dzd),
-    deliveryEta: String(row.delivery_eta),
-    popular: Boolean(row.popular),
-    active: Boolean(row.active),
-  };
-}
-
 function mapUserRow(row: Record<string, unknown>): StoredUserRecord {
+  const id = String(row.id);
   return {
-    id: String(row.id),
+    id,
     username: String(row.username),
     fullName: row.full_name ? String(row.full_name) : String(row.username),
     email: String(row.email).toLowerCase(),
@@ -371,39 +348,19 @@ function mapUserRow(row: Record<string, unknown>): StoredUserRecord {
     passwordChangedAt: row.password_changed_at
       ? String(row.password_changed_at)
       : null,
+    ffPoints: Math.max(0, Math.round(Number(row.ff_points ?? 0) || 0)),
+    pubgPoints: Math.max(0, Math.round(Number(row.pubg_points ?? 0) || 0)),
+    referralCode:
+      typeof row.referral_code === 'string' && row.referral_code.trim()
+        ? row.referral_code.trim().toUpperCase()
+        : generateDeterministicReferralCode(id),
+    referredByUserId: row.referred_by_user_id ? String(row.referred_by_user_id) : null,
+    referralContext:
+      row.referral_context === 'pubg' || row.referral_context === 'freefire'
+        ? (row.referral_context as GameType)
+        : null,
+    referralRedeemedAt: row.referral_redeemed_at ? String(row.referral_redeemed_at) : null,
     createdAt: String(row.created_at),
-  };
-}
-
-function mapOrderRow(
-  row: Record<string, unknown>,
-  pkgMap?: Map<string, DiamondPackage>
-): TopUpOrder {
-  const pkgId = String(row.package_id);
-  const pkg =
-    pkgMap?.get(pkgId) || DEFAULT_PACKAGES.find((p) => p.id === pkgId);
-  return {
-    id: String(row.id),
-    orderCode: String(row.order_code),
-    userId: row.user_id ? String(row.user_id) : null,
-    playerUid: String(row.player_uid),
-    playerNickname: String(row.player_nickname),
-    region: String(row.region) as ServerRegion,
-    packageId: pkgId,
-    packageName: pkg?.name || pkgId,
-    totalDiamonds: Number(row.total_diamonds),
-    amountDzd: Number(row.amount_dzd),
-    paymentMethod: 'flexy_ooredoo',
-    paymentReference: String(row.payment_reference),
-    proofUrl: row.proof_url ? String(row.proof_url) : undefined,
-    customerPhone: String(row.customer_phone),
-    status: row.status as TopUpOrder['status'],
-    adminNote: row.admin_note ? String(row.admin_note) : undefined,
-    verifiedByAdminAt: row.verified_by_admin_at
-      ? String(row.verified_by_admin_at)
-      : undefined,
-    createdAt: String(row.created_at),
-    updatedAt: String(row.updated_at),
   };
 }
 
@@ -431,16 +388,27 @@ function mapComplaintRow(row: Record<string, unknown>): Complaint {
 }
 
 function mapNotificationRow(row: Record<string, unknown>): UserNotification {
+  const rawType = String(row.type || 'system_notice');
+  const type: UserNotification['type'] =
+    rawType === 'complaint_reply' ||
+    rawType === 'points_update' ||
+    rawType === 'referral_bonus' ||
+    rawType === 'system_notice'
+      ? rawType
+      : 'system_notice';
   return {
     id: String(row.id),
     userId: String(row.user_id),
-    type: row.type as UserNotification['type'],
+    type,
     title: String(row.title),
     body: String(row.body),
     complaintCode: row.complaint_code
       ? String(row.complaint_code)
       : undefined,
-    orderCode: row.order_code ? String(row.order_code) : undefined,
+    game:
+      row.order_code === 'pubg' || row.order_code === 'freefire'
+        ? (row.order_code as GameType)
+        : undefined,
     read: Boolean(row.read),
     createdAt: String(row.created_at),
   };
@@ -613,6 +581,14 @@ export async function createUserInSupabase(
         previous_avatar_url: user.previousAvatarUrl ?? null,
         token_version: user.tokenVersion ?? 1,
         password_changed_at: user.passwordChangedAt ?? null,
+        ff_points: Math.max(0, Math.round(Number(user.ffPoints ?? 0) || 0)),
+        pubg_points: Math.max(0, Math.round(Number(user.pubgPoints ?? 0) || 0)),
+        referral_code:
+          user.referralCode?.trim().toUpperCase() ||
+          generateDeterministicReferralCode(user.id),
+        referred_by_user_id: user.referredByUserId ?? null,
+        referral_context: user.referralContext ?? null,
+        referral_redeemed_at: user.referralRedeemedAt ?? null,
       })
       .select('*')
       .single();
@@ -622,7 +598,10 @@ export async function createUserInSupabase(
       !isSupabaseMissingTableError(error) &&
       (error.message?.includes('token_version') ||
         error.message?.includes('password_changed_at') ||
-        error.message?.includes('previous_avatar_url'))
+        error.message?.includes('previous_avatar_url') ||
+        error.message?.includes('ff_points') ||
+        error.message?.includes('pubg_points') ||
+        error.message?.includes('referral_code'))
     ) {
       const fallback = await client
         .from('users')
@@ -871,9 +850,15 @@ export async function upsertOAuthUserInSupabase(params: {
     verificationExpiresAt: null,
     resetToken: null,
     resetExpiresAt: null,
-    authProvider: params.authProvider,
-    termsAcceptedAt: now,
-    lastLoginAt: now,
+    authProvider: 'local',
+    avatarUrl: null,
+    previousAvatarUrl: null,
+    ffPoints: 0,
+    pubgPoints: 0,
+    referralCode: generateDeterministicReferralCode(params.id),
+    referredByUserId: null,
+    referralContext: null,
+    referralRedeemedAt: null,
     createdAt: now,
   };
   const created = await createUserInSupabase(newUser);
@@ -909,283 +894,267 @@ export async function listAllUsersFromSupabase(
 }
 
 // ==================================================
-// PACKAGES
+// DUAL WALLETS, POINTS, REFERRALS & DNA CARDS (SUPABASE)
 // ==================================================
 
-export async function seedMissingPackagesInSupabase(
-  packages: DiamondPackage[]
-): Promise<void> {
-  const client = getSupabaseAdmin();
-  if (!client) return;
-  await client.from('diamond_packages').upsert(
-    packages.map((p) => ({
-      id: p.id,
-      name: p.name,
-      category: p.category,
-      diamonds: p.diamonds,
-      bonus_diamonds: p.bonusDiamonds,
-      price_dzd: p.priceDzd,
-      delivery_eta: p.deliveryEta,
-      popular: Boolean(p.popular),
-      active: p.active,
-    })),
-    { onConflict: 'id', ignoreDuplicates: true }
-  );
-}
-
-export async function syncPackagesToSupabase(
-  packages: DiamondPackage[]
-): Promise<{ ok: boolean; error?: string }> {
-  const client = getSupabaseAdmin();
-  if (!client) return { ok: false, error: 'Supabase not configured.' };
-  const { error } = await client.from('diamond_packages').upsert(
-    packages.map((p) => ({
-      id: p.id,
-      name: p.name,
-      category: p.category,
-      diamonds: p.diamonds,
-      bonus_diamonds: p.bonusDiamonds,
-      price_dzd: p.priceDzd,
-      delivery_eta: p.deliveryEta,
-      popular: Boolean(p.popular),
-      active: p.active,
-    })),
-    { onConflict: 'id' }
-  );
-  if (error) {
-    console.error('[Supabase] syncPackagesToSupabase failed:', error.message);
-    return { ok: false, error: error.message };
-  }
-  return { ok: true };
-}
-
-export async function upsertPackageInSupabase(
-  pkg: DiamondPackage
-): Promise<{ ok: boolean; error?: string }> {
-  return syncPackagesToSupabase([pkg]);
-}
-
-export async function fetchActivePackagesFromSupabase(): Promise<
-  | { ok: true; packages: DiamondPackage[] }
-  | { ok: false; error: string }
-> {
-  const client = getSupabaseAdmin();
-  if (!client) {
-    return { ok: false, error: 'Supabase not configured.' };
-  }
-  try {
-    const { data, error } = await client
-      .from('diamond_packages')
-      .select('*')
-      .eq('active', true);
-
-    if (error) {
-      return { ok: false, error: error.message };
-    }
-
-    const mapped = (data || []).map((row) =>
-      mapPackageRow(row as Record<string, unknown>)
-    );
-    return { ok: true, packages: sortPackages(mapped) };
-  } catch (err) {
-    return {
-      ok: false,
-      error:
-        err instanceof Error ? err.message : 'Failed to query diamond_packages.',
-    };
-  }
-}
-
-export async function fetchAllPackagesFromSupabase(): Promise<
-  | { ok: true; packages: DiamondPackage[] }
-  | { ok: false; error: string }
-> {
-  const client = getSupabaseAdmin();
-  if (!client) {
-    return { ok: false, error: 'Supabase not configured.' };
-  }
-  try {
-    const { data, error } = await client.from('diamond_packages').select('*');
-    if (error) {
-      return { ok: false, error: error.message };
-    }
-    const mapped = (data || []).map((row) =>
-      mapPackageRow(row as Record<string, unknown>)
-    );
-    return { ok: true, packages: sortPackages(mapped) };
-  } catch (err) {
-    return {
-      ok: false,
-      error:
-        err instanceof Error ? err.message : 'Failed to query diamond_packages.',
-    };
-  }
-}
-
-// ==================================================
-// ORDERS
-// ==================================================
-
-export async function persistOrderToSupabase(order: TopUpOrder): Promise<void> {
-  const client = getSupabaseAdmin();
-  if (!client) return;
-  const { error } = await client.from('topup_orders').upsert(
-    {
-      id: order.id,
-      order_code: order.orderCode,
-      user_id: order.userId,
-      player_uid: order.playerUid,
-      player_nickname: order.playerNickname,
-      region: order.region,
-      package_id: order.packageId,
-      total_diamonds: order.totalDiamonds,
-      amount_dzd: order.amountDzd,
-      payment_method: order.paymentMethod,
-      payment_reference: order.paymentReference,
-      proof_url: order.proofUrl ?? null,
-      customer_phone: order.customerPhone,
-      status: order.status,
-      admin_note: order.adminNote ?? null,
-      verified_by_admin_at: order.verifiedByAdminAt ?? null,
-      created_at: order.createdAt,
-      updated_at: order.updatedAt,
-    },
-    { onConflict: 'id' }
-  );
-  if (error) {
-    console.error('[Supabase] persistOrderToSupabase failed:', error.message);
-  }
-}
-
-export async function createOrderInSupabase(order: TopUpOrder): Promise<
-  | { ok: true; order: TopUpOrder }
-  | { ok: false; conflict?: boolean; error: string }
-> {
-  const client = getSupabaseAdmin();
-  if (!client) return { ok: false, error: 'Supabase not configured.' };
-  const { error } = await client.from('topup_orders').insert({
-    id: order.id,
-    order_code: order.orderCode,
-    user_id: order.userId,
-    player_uid: order.playerUid,
-    player_nickname: order.playerNickname,
-    region: order.region,
-    package_id: order.packageId,
-    total_diamonds: order.totalDiamonds,
-    amount_dzd: order.amountDzd,
-    payment_method: order.paymentMethod,
-    payment_reference: order.paymentReference,
-    proof_url: order.proofUrl ?? null,
-    customer_phone: order.customerPhone,
-    status: order.status,
-    admin_note: order.adminNote ?? null,
-    verified_by_admin_at: order.verifiedByAdminAt ?? null,
-    created_at: order.createdAt,
-    updated_at: order.updatedAt,
-  });
-
-  if (error) {
-    if (error.code === '23505') {
-      return {
-        ok: false,
-        conflict: true,
-        error: `مرجع الدفع "${order.paymentReference}" مستخدم مسبقاً في طلب آخر.`,
-      };
-    }
-    return { ok: false, error: error.message };
-  }
-  return { ok: true, order };
-}
-
-export async function findActiveOrderByReferenceInSupabase(
-  paymentReference: string
-): Promise<TopUpOrder | null> {
+export async function findUserByReferralCodeInSupabase(
+  code: string
+): Promise<StoredUserRecord | null> {
   const client = getSupabaseAdmin();
   if (!client) return null;
+  const clean = code.trim().toUpperCase();
+  if (!clean) return null;
   const { data, error } = await client
-    .from('topup_orders')
+    .from('users')
     .select('*')
-    .neq('status', 'rejected')
-    .ilike('payment_reference', paymentReference.trim())
+    .ilike('referral_code', clean)
     .limit(1)
     .maybeSingle();
   if (error || !data) return null;
-  return mapOrderRow(data as Record<string, unknown>);
+  return mapUserRow(data as Record<string, unknown>);
 }
 
-export async function findOrderByCodeInSupabase(
-  orderCode: string
-): Promise<TopUpOrder | null> {
+export async function applyPointTransactionInSupabase(params: {
+  userId: string;
+  game: GameType;
+  amount: number;
+  type: PointTransaction['type'];
+  description: string;
+  referenceId?: string | null;
+  idempotencyKey: string;
+  createdBy?: string | null;
+}): Promise<{
+  ok: boolean;
+  error?: string;
+  idempotentReplay?: boolean;
+  transactionId?: string;
+  balanceAfter?: number;
+  ffPoints?: number;
+  pubgPoints?: number;
+}> {
+  const client = getSupabaseAdmin();
+  if (!client) return { ok: false, error: 'Supabase not configured.' };
+  const { data, error } = await client.rpc('krypton_apply_point_tx', {
+    p_user_id: params.userId,
+    p_game: params.game,
+    p_amount: Math.round(params.amount),
+    p_tx_type: params.type,
+    p_description: params.description,
+    p_reference_id: params.referenceId ?? null,
+    p_idempotency_key: params.idempotencyKey,
+    p_created_by: params.createdBy ?? null,
+  });
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+  const payload = (data || {}) as Record<string, unknown>;
+  if (!payload.ok) {
+    return {
+      ok: false,
+      error: String(payload.error || 'TRANSACTION_FAILED'),
+      ffPoints: typeof payload.ff_points === 'number' ? payload.ff_points : undefined,
+      pubgPoints: typeof payload.pubg_points === 'number' ? payload.pubg_points : undefined,
+    };
+  }
+  return {
+    ok: true,
+    idempotentReplay: Boolean(payload.idempotent_replay),
+    transactionId: payload.transaction_id ? String(payload.transaction_id) : undefined,
+    balanceAfter: typeof payload.balance_after === 'number' ? payload.balance_after : undefined,
+    ffPoints: typeof payload.ff_points === 'number' ? payload.ff_points : 0,
+    pubgPoints: typeof payload.pubg_points === 'number' ? payload.pubg_points : 0,
+  };
+}
+
+export async function redeemReferralInSupabase(params: {
+  referredUserId: string;
+  referralCode: string;
+  gameContext: GameType;
+  bonusPoints: number;
+}): Promise<{
+  ok: boolean;
+  error?: string;
+  referralId?: string;
+  referrerUserId?: string;
+  game?: GameType;
+  bonusPoints?: number;
+  ffPoints?: number;
+  pubgPoints?: number;
+}> {
+  const client = getSupabaseAdmin();
+  if (!client) return { ok: false, error: 'Supabase not configured.' };
+  const { data, error } = await client.rpc('krypton_redeem_referral', {
+    p_referred_user_id: params.referredUserId,
+    p_referral_code: params.referralCode.trim().toUpperCase(),
+    p_game_context: params.gameContext,
+    p_bonus_points: Math.max(1, Math.round(params.bonusPoints)),
+  });
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+  const payload = (data || {}) as Record<string, unknown>;
+  if (!payload.ok) {
+    return { ok: false, error: String(payload.error || 'REFERRAL_FAILED') };
+  }
+  return {
+    ok: true,
+    referralId: payload.referral_id ? String(payload.referral_id) : undefined,
+    referrerUserId: payload.referrer_user_id ? String(payload.referrer_user_id) : undefined,
+    game: payload.game === 'pubg' ? 'pubg' : 'freefire',
+    bonusPoints: typeof payload.bonus_points === 'number' ? payload.bonus_points : params.bonusPoints,
+    ffPoints: typeof payload.ff_points === 'number' ? payload.ff_points : 0,
+    pubgPoints: typeof payload.pubg_points === 'number' ? payload.pubg_points : 0,
+  };
+}
+
+export async function listPointTransactionsInSupabase(params?: {
+  userId?: string;
+  game?: GameType;
+  limit?: number;
+}): Promise<PointTransaction[]> {
+  const client = getSupabaseAdmin();
+  if (!client) return [];
+  let q = client
+    .from('point_transactions')
+    .select('*')
+    .order('created_at', { ascending: false })
+    .limit(params?.limit ?? 200);
+  if (params?.userId) q = q.eq('user_id', params.userId);
+  if (params?.game) q = q.eq('game', params.game);
+  const { data, error } = await q;
+  if (error || !data) return [];
+  return data.map((row) => ({
+    id: String(row.id),
+    userId: String(row.user_id),
+    game: row.game === 'pubg' ? 'pubg' : 'freefire',
+    amount: Number(row.amount),
+    balanceAfter: Number(row.balance_after),
+    type: row.tx_type as PointTransaction['type'],
+    description: String(row.description),
+    referenceId: row.reference_id ? String(row.reference_id) : null,
+    idempotencyKey: String(row.idempotency_key),
+    createdBy: row.created_by ? String(row.created_by) : null,
+    createdAt: String(row.created_at),
+  }));
+}
+
+export async function listReferralsInSupabase(params?: {
+  referrerUserId?: string;
+  limit?: number;
+}): Promise<ReferralRecord[]> {
+  const client = getSupabaseAdmin();
+  if (!client) return [];
+  let q = client
+    .from('referrals')
+    .select('*')
+    .order('created_at', { ascending: false })
+    .limit(params?.limit ?? 200);
+  if (params?.referrerUserId) q = q.eq('referrer_user_id', params.referrerUserId);
+  const { data, error } = await q;
+  if (error || !data) return [];
+  return data.map((row) => ({
+    id: String(row.id),
+    referrerUserId: String(row.referrer_user_id),
+    referredUserId: String(row.referred_user_id),
+    referralCode: String(row.referral_code),
+    gameContext: row.game_context === 'pubg' ? 'pubg' : 'freefire',
+    bonusPoints: Number(row.bonus_points ?? 10),
+    createdAt: String(row.created_at),
+  }));
+}
+
+export async function findDnaCardByIdempotencyInSupabase(
+  idempotencyKey: string
+): Promise<DnaCardRecord | null> {
   const client = getSupabaseAdmin();
   if (!client) return null;
   const { data, error } = await client
-    .from('topup_orders')
+    .from('dna_cards')
     .select('*')
-    .eq('order_code', orderCode)
+    .eq('idempotency_key', idempotencyKey)
     .maybeSingle();
   if (error || !data) return null;
-  return mapOrderRow(data as Record<string, unknown>);
+  return {
+    id: String(data.id),
+    certificateCode: String(data.certificate_code),
+    userId: String(data.user_id),
+    game: data.game === 'pubg' ? 'pubg' : 'freefire',
+    uid: String(data.uid),
+    nickname: String(data.nickname),
+    region: String(data.region),
+    level: data.level !== null && data.level !== undefined ? Number(data.level) : null,
+    rank: data.rank ? String(data.rank) : null,
+    guildOrClan: data.guild_or_clan ? String(data.guild_or_clan) : null,
+    pointsCost: Number(data.points_cost ?? 5),
+    idempotencyKey: String(data.idempotency_key),
+    profileSnapshot:
+      data.profile_snapshot && typeof data.profile_snapshot === 'object'
+        ? (data.profile_snapshot as Record<string, unknown>)
+        : undefined,
+    createdAt: String(data.created_at),
+  };
 }
 
-export async function findOrderByIdInSupabase(
-  id: string
-): Promise<TopUpOrder | null> {
-  const client = getSupabaseAdmin();
-  if (!client) return null;
-  const { data, error } = await client
-    .from('topup_orders')
-    .select('*')
-    .eq('id', id)
-    .maybeSingle();
-  if (error || !data) return null;
-  return mapOrderRow(data as Record<string, unknown>);
-}
-
-export async function listOrdersByUserInSupabase(
-  userId: string
-): Promise<TopUpOrder[]> {
-  const client = getSupabaseAdmin();
-  if (!client) return [];
-  const { data, error } = await client
-    .from('topup_orders')
-    .select('*')
-    .eq('user_id', userId)
-    .order('created_at', { ascending: false })
-    .limit(50);
-  if (error || !data) return [];
-  return data.map((r) => mapOrderRow(r as Record<string, unknown>));
-}
-
-export async function listAllOrdersInSupabase(
-  pkgMap?: Map<string, DiamondPackage>
-): Promise<TopUpOrder[]> {
-  const client = getSupabaseAdmin();
-  if (!client) return [];
-  const { data, error } = await client
-    .from('topup_orders')
-    .select('*')
-    .order('created_at', { ascending: false })
-    .limit(200);
-  if (error || !data) return [];
-  return data.map((r) => mapOrderRow(r as Record<string, unknown>, pkgMap));
-}
-
-export async function updateOrderStatusInSupabase(
-  order: TopUpOrder
+export async function createDnaCardInSupabase(
+  card: DnaCardRecord
 ): Promise<{ ok: boolean; error?: string }> {
   const client = getSupabaseAdmin();
   if (!client) return { ok: false, error: 'Supabase not configured.' };
-  const { error } = await client
-    .from('topup_orders')
-    .update({
-      status: order.status,
-      admin_note: order.adminNote ?? null,
-      verified_by_admin_at: order.verifiedByAdminAt ?? null,
-      updated_at: order.updatedAt,
-    })
-    .eq('id', order.id);
+  const { error } = await client.from('dna_cards').insert({
+    id: card.id,
+    certificate_code: card.certificateCode,
+    user_id: card.userId,
+    game: card.game,
+    uid: card.uid,
+    nickname: card.nickname,
+    region: card.region,
+    level: card.level ?? null,
+    rank: card.rank ?? null,
+    guild_or_clan: card.guildOrClan ?? null,
+    points_cost: card.pointsCost,
+    idempotency_key: card.idempotencyKey,
+    profile_snapshot: card.profileSnapshot ?? {},
+    created_at: card.createdAt,
+  });
   if (error) return { ok: false, error: error.message };
   return { ok: true };
+}
+
+export async function listDnaCardsInSupabase(params?: {
+  userId?: string;
+  game?: GameType;
+  limit?: number;
+}): Promise<DnaCardRecord[]> {
+  const client = getSupabaseAdmin();
+  if (!client) return [];
+  let q = client
+    .from('dna_cards')
+    .select('*')
+    .order('created_at', { ascending: false })
+    .limit(params?.limit ?? 200);
+  if (params?.userId) q = q.eq('user_id', params.userId);
+  if (params?.game) q = q.eq('game', params.game);
+  const { data, error } = await q;
+  if (error || !data) return [];
+  return data.map((row) => ({
+    id: String(row.id),
+    certificateCode: String(row.certificate_code),
+    userId: String(row.user_id),
+    game: row.game === 'pubg' ? 'pubg' : 'freefire',
+    uid: String(row.uid),
+    nickname: String(row.nickname),
+    region: String(row.region),
+    level: row.level !== null && row.level !== undefined ? Number(row.level) : null,
+    rank: row.rank ? String(row.rank) : null,
+    guildOrClan: row.guild_or_clan ? String(row.guild_or_clan) : null,
+    pointsCost: Number(row.points_cost ?? 5),
+    idempotencyKey: String(row.idempotency_key),
+    profileSnapshot:
+      row.profile_snapshot && typeof row.profile_snapshot === 'object'
+        ? (row.profile_snapshot as Record<string, unknown>)
+        : undefined,
+    createdAt: String(row.created_at),
+  }));
 }
 
 export async function getPubgProvidersRegistryFromSupabase(): Promise<StoredPubgProvidersRegistry> {
@@ -1438,7 +1407,7 @@ export async function persistNotificationToSupabase(
       title: notification.title,
       body: notification.body,
       complaint_code: notification.complaintCode ?? null,
-      order_code: notification.orderCode ?? null,
+      order_code: notification.game ?? null,
       read: notification.read,
       created_at: notification.createdAt,
     },
@@ -1919,41 +1888,7 @@ export async function consumeVerifiedChallengeInSupabase(
   return Boolean(!error && data?.id);
 }
 
-export async function uploadProofToSupabaseStorage(
-  fileName: string,
-  buffer: Buffer,
-  contentType: string
-): Promise<string | null> {
-  const client = getSupabaseAdmin();
-  if (!client) return null;
-  const { error } = await client.storage
-    .from('payment-proofs')
-    .upload(fileName, buffer, {
-      contentType,
-      upsert: true,
-    });
-  if (error) {
-    console.error('[Supabase Storage] uploadProof failed:', error.message);
-    return null;
-  }
-  return `/api/proofs/${fileName}`;
-}
-
-export async function downloadProofFromSupabaseStorage(
-  fileName: string
-): Promise<{ buffer: Buffer; contentType: string } | null> {
-  const client = getSupabaseAdmin();
-  if (!client) return null;
-  const { data, error } = await client.storage
-    .from('payment-proofs')
-    .download(fileName);
-  if (error || !data) return null;
-  const arrayBuf = await data.arrayBuffer();
-  return {
-    buffer: Buffer.from(arrayBuf),
-    contentType: data.type || 'image/jpeg',
-  };
-}
+// Legacy payment-proofs storage removed in KRYPTON v4.
 
 export async function uploadAvatarToSupabaseStorage(
   fileName: string,
@@ -2028,11 +1963,7 @@ export async function getAppSettingFromSupabase<T>(
 function mapAllowlistRow(
   row: Record<string, unknown>
 ): StoredAdminAllowlistRecord {
-  const validPerms = new Set(ALL_ADMIN_PERMISSIONS);
-  const rawPerms = Array.isArray(row.permissions) ? row.permissions : [];
-  const permissions = rawPerms
-    .map((p) => String(p) as AdminPermission)
-    .filter((p) => validPerms.has(p));
+  const permissions = normalizeAdminPermissions(row.permissions);
 
   return {
     id: String(row.id),
@@ -2200,36 +2131,4 @@ export async function listAuditLogsFromSupabase(
   }));
 }
 
-let hydratedOnce = false;
-
-export async function hydrateDatabaseFromSupabase(db: {
-  packages: DiamondPackage[];
-  orders: TopUpOrder[];
-  checkLogs: AccountCheckLog[];
-  complaints: Complaint[];
-  notifications: UserNotification[];
-  aiConversations: AiConversationRecord[];
-  aiSettings?: AiSystemSettings;
-  apiProvider?: StoredApiProviderConfig;
-}): Promise<void> {
-  if (hydratedOnce) return;
-  const client = getSupabaseAdmin();
-  if (!client) return;
-
-  try {
-    const pkgRes = await client.from('diamond_packages').select('*');
-    if (pkgRes.error) return;
-    hydratedOnce = true;
-
-    if (pkgRes.data && pkgRes.data.length > 0) {
-      const pkgMap = new Map(db.packages.map((p) => [p.id, p]));
-      for (const row of pkgRes.data) {
-        const mapped = mapPackageRow(row as Record<string, unknown>);
-        pkgMap.set(mapped.id, mapped);
-      }
-      db.packages = sortPackages(Array.from(pkgMap.values()));
-    }
-  } catch {
-    hydratedOnce = false;
-  }
-}
+// Store hydration removed in KRYPTON v4.

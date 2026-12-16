@@ -3,7 +3,8 @@ import {
   Award,
   Calendar,
   CheckCircle2,
-  Gem,
+  Coins,
+  Dna,
   Heart,
   Loader2,
   Search,
@@ -18,10 +19,10 @@ import {
   NFTOKEN_SUPPORTED_REGIONS,
   type AccountCheckLog,
   type ApiRegionCode,
+  type AuthUser,
   type CheckerRegion,
   type FreeFireAccountProfile,
   type PublicAppConfig,
-  type ServerRegion,
 } from '../types/krypton.ts';
 import {
   TurnstileWidget,
@@ -33,7 +34,10 @@ interface AccountCheckerSectionProps {
   initialUid?: string;
   apiConfigured: boolean;
   publicConfig?: PublicAppConfig | null;
-  onTopUpWithAccount: (uid: string, region: ServerRegion, nickname: string) => void;
+  currentUser?: AuthUser | null;
+  dnaEnabled?: boolean;
+  dnaCardCost?: number;
+  onOpenDnaCard?: (profile: FreeFireAccountProfile) => void;
 }
 
 const REGION_LABELS: Record<ApiRegionCode, string> = {
@@ -63,13 +67,17 @@ export function AccountCheckerSection({
   initialUid,
   apiConfigured,
   publicConfig,
-  onTopUpWithAccount,
+  currentUser,
+  dnaEnabled = true,
+  dnaCardCost = 5,
+  onOpenDnaCard,
 }: AccountCheckerSectionProps) {
   const activeRegions: ApiRegionCode[] =
     publicConfig?.activeCheckerRegions && publicConfig.activeCheckerRegions.length > 0
       ? publicConfig.activeCheckerRegions
       : NFTOKEN_SUPPORTED_REGIONS.map((r) => r.code);
   const activeProviderLabel = publicConfig?.activeProviderName || 'NFTOKEN API';
+  const sectionDisabled = publicConfig?.freeFireEnabled === false;
 
   const [uid, setUid] = useState(initialUid || '');
   const [region, setRegion] = useState<ApiRegionCode>(activeRegions[0] || 'AUTO');
@@ -200,14 +208,39 @@ export function AccountCheckerSection({
               Free Fire Account Information Checker
             </h2>
           </div>
-          <p className="max-w-md text-sm text-[#94A3B8]">
-            Connected via <span className="text-[#F8FAFC] font-semibold">{activeProviderLabel}</span> on our secure backend with intelligent caching. No password or OTP is required, and no data is ever fabricated.
-          </p>
+          <div className="flex flex-col items-start md:items-end gap-2">
+            <p className="max-w-md text-sm text-[#94A3B8]">
+              Connected via <span className="text-[#F8FAFC] font-semibold">{activeProviderLabel}</span> on our secure backend with intelligent caching. No password or OTP is required, and no data is ever fabricated.
+            </p>
+            <div className="inline-flex items-center gap-2 rounded-xl border border-[#18B982]/35 bg-[#18B982]/10 px-3.5 py-2 text-xs font-mono-tabular text-[#18B982]">
+              <Coins className="h-3.5 w-3.5 shrink-0" />
+              <span>
+                Free Fire Wallet:{' '}
+                <strong>
+                  {currentUser ? `${currentUser.ffPoints ?? 0} pts` : 'Sign in'}
+                </strong>
+              </span>
+            </div>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
           <div className="lg:col-span-8 min-w-0 rounded-2xl krypton-surface p-4 sm:p-8 flex flex-col justify-between gap-6">
-            {!apiConfigured && (
+            {sectionDisabled && (
+              <div className="rounded-xl border border-amber-400/35 bg-amber-500/10 p-4 text-xs text-amber-100 flex items-start gap-3">
+                <AlertTriangle className="h-4 w-4 text-amber-300 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <div className="font-bold">
+                    قسم فحص Free Fire متوقف مؤقتاً من الإدارة
+                  </div>
+                  <p className="text-amber-100/85">
+                    تم إيقاف هذا القسم مؤقتاً من إعدادات المشرف.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {!apiConfigured && !sectionDisabled && (
               <div className="rounded-xl border border-amber-400/35 bg-amber-500/10 p-4 text-xs text-amber-100 flex items-start gap-3">
                 <AlertTriangle className="h-4 w-4 text-amber-300 shrink-0 mt-0.5" />
                 <div className="space-y-1">
@@ -271,7 +304,7 @@ export function AccountCheckerSection({
                 <div className="sm:col-span-3 flex items-end">
                   <button
                     type="submit"
-                    disabled={loading}
+                    disabled={loading || sectionDisabled}
                     className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#18B982] px-4 py-3 text-sm font-bold text-[#06090D] hover:bg-[#1fd195] disabled:opacity-60 transition-colors min-h-[46px] cursor-pointer whitespace-nowrap"
                   >
                     {loading ? (
@@ -350,20 +383,16 @@ export function AccountCheckerSection({
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onTopUpWithAccount(
-                          profile.uid,
-                          profile.accountRegion === 'IND' ? 'IND' : 'ME',
-                          profile.nickname
-                        )
-                      }
-                      className="w-full sm:w-auto min-h-[42px] inline-flex items-center justify-center gap-2 rounded-xl border border-[#18B982]/50 bg-[#18B982]/15 px-3.5 py-2 text-xs font-semibold text-[#18B982] hover:bg-[#18B982] hover:text-[#06090D] transition-colors whitespace-nowrap shrink-0 cursor-pointer backdrop-blur-sm"
-                    >
-                      <Gem className="h-3.5 w-3.5" />
-                      <span>Top-Up This Account</span>
-                    </button>
+                    {onOpenDnaCard && dnaEnabled && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenDnaCard(profile)}
+                        className="w-full sm:w-auto min-h-[42px] inline-flex items-center justify-center gap-2 rounded-xl border border-amber-400/50 bg-amber-500/15 px-3.5 py-2 text-xs font-bold text-amber-300 hover:bg-amber-400 hover:text-[#06090D] transition-colors whitespace-nowrap shrink-0 cursor-pointer backdrop-blur-sm"
+                      >
+                        <Dna className="h-3.5 w-3.5" />
+                        <span>إنشاء بطاقة KRYPTON DNA ({dnaCardCost} نقاط)</span>
+                      </button>
+                    )}
                   </div>
                 </div>
 

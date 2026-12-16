@@ -4,7 +4,9 @@ import {
   ArrowRight,
   Award,
   CheckCircle2,
+  Coins,
   Crosshair,
+  Dna,
   Globe,
   Loader2,
   Search,
@@ -15,11 +17,12 @@ import {
   Users,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-const pubgHeroImg = 'https://images.unsplash.com/photo-1511512578047-dfb367046420?q=80&w=1600&auto=format&fit=crop';
+import pubgHeroImg from '../assets/images/pubg_tactical_hero_1797436884102.jpg';
 import { apiUrl, readJsonSafe } from '../lib/api.ts';
 import { useI18n } from '../lib/i18n.ts';
 import {
   PUBG_SUPPORTED_REGIONS,
+  type AuthUser,
   type PubgAccountProfile,
   type PubgCheckLog,
   type PubgRegionCode,
@@ -32,6 +35,10 @@ import {
 
 interface PubgAccountCheckerPageProps {
   publicConfig?: PublicAppConfig | null;
+  currentUser?: AuthUser | null;
+  dnaEnabled?: boolean;
+  dnaCardCost?: number;
+  onOpenDnaCard?: (profile: PubgAccountProfile) => void;
   onBackToHome: () => void;
 }
 
@@ -50,6 +57,10 @@ const PUBG_REGION_LABELS: Record<PubgRegionCode, string> = {
 
 export function PubgAccountCheckerPage({
   publicConfig,
+  currentUser,
+  dnaEnabled = true,
+  dnaCardCost = 5,
+  onOpenDnaCard,
   onBackToHome,
 }: PubgAccountCheckerPageProps) {
   const { lang } = useI18n();
@@ -62,6 +73,7 @@ export function PubgAccountCheckerPage({
       : PUBG_SUPPORTED_REGIONS.map((r) => r.code);
 
   const apiConfigured = Boolean(publicConfig?.pubgApiConfigured);
+  const sectionDisabled = publicConfig?.pubgEnabled === false;
   const activeProviderLabel = publicConfig?.pubgActiveProviderName || null;
 
   const [playerId, setPlayerId] = useState('');
@@ -288,15 +300,27 @@ export function PubgAccountCheckerPage({
               </span>
             </button>
 
-            <div className="inline-flex items-center gap-2 rounded-lg border border-amber-400/35 bg-amber-500/10 px-3 py-1.5 text-xs font-mono-tabular text-amber-200">
-              <Crosshair className="h-3.5 w-3.5 text-amber-300 shrink-0" />
-              <span>
-                {activeProviderLabel
-                  ? `API: ${activeProviderLabel}`
-                  : lang === 'ar'
-                  ? 'مسار مستقل: /pubg'
-                  : 'INDEPENDENT ROUTE: /pubg'}
-              </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center gap-2 rounded-lg border border-amber-400/35 bg-amber-500/10 px-3 py-1.5 text-xs font-mono-tabular text-amber-200">
+                <Coins className="h-3.5 w-3.5 text-amber-300 shrink-0" />
+                <span>
+                  {lang === 'ar' ? 'محفظة PUBG:' : 'PUBG Wallet:'}{' '}
+                  <strong>
+                    {currentUser ? `${currentUser.pubgPoints ?? 0} pts` : lang === 'ar' ? 'سجّل الدخول' : 'Sign in'}
+                  </strong>
+                </span>
+              </div>
+
+              <div className="inline-flex items-center gap-2 rounded-lg border border-amber-400/35 bg-amber-500/10 px-3 py-1.5 text-xs font-mono-tabular text-amber-200">
+                <Crosshair className="h-3.5 w-3.5 text-amber-300 shrink-0" />
+                <span>
+                  {activeProviderLabel
+                    ? `API: ${activeProviderLabel}`
+                    : lang === 'ar'
+                    ? 'مسار مستقل: /pubg'
+                    : 'INDEPENDENT ROUTE: /pubg'}
+                </span>
+              </div>
             </div>
           </div>
 
@@ -323,7 +347,25 @@ export function PubgAccountCheckerPage({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Left Column: Input Form & Status */}
           <div className="lg:col-span-7 min-w-0 rounded-2xl krypton-surface p-5 sm:p-7 space-y-5">
-            {!apiConfigured && (
+            {sectionDisabled && (
+              <div className="rounded-xl border border-amber-400/40 bg-amber-500/10 p-4 text-xs text-amber-100 flex items-start gap-3">
+                <AlertTriangle className="h-4 w-4 text-amber-300 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <div className="font-bold">
+                    {lang === 'ar'
+                      ? 'قسم PUBG Mobile متوقف مؤقتاً من الإدارة'
+                      : 'PUBG Mobile Checker Temporarily Disabled'}
+                  </div>
+                  <p className="text-amber-100/85">
+                    {lang === 'ar'
+                      ? 'تم تعطيل فحص PUBG Mobile مؤقتاً من إعدادات المنصة.'
+                      : 'This section has been paused from Admin Settings.'}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {!apiConfigured && !sectionDisabled && (
               <div className="rounded-xl border border-amber-400/40 bg-amber-500/10 p-4 text-xs text-amber-100 flex items-start gap-3">
                 <AlertTriangle className="h-4 w-4 text-amber-300 shrink-0 mt-0.5" />
                 <div className="space-y-1">
@@ -411,7 +453,7 @@ export function PubgAccountCheckerPage({
 
               <button
                 type="submit"
-                disabled={loading}
+                disabled={loading || sectionDisabled}
                 className="w-full min-h-[48px] rounded-xl bg-amber-400 px-6 py-3 text-sm font-extrabold text-[#06090D] hover:bg-amber-300 disabled:opacity-60 transition-colors flex items-center justify-center gap-2 cursor-pointer"
               >
                 {loading ? (
@@ -641,6 +683,23 @@ export function PubgAccountCheckerPage({
                       ))}
                     </div>
                   </div>
+                )}
+
+                {onOpenDnaCard && dnaEnabled && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenDnaCard(profile)}
+                    className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-amber-400/50 bg-amber-500/15 px-4 py-2.5 text-xs sm:text-sm font-bold text-amber-300 hover:bg-amber-400 hover:text-[#06090D] transition-colors cursor-pointer"
+                  >
+                    <Dna className="h-4 w-4" />
+                    <span>
+                      {lang === 'ar'
+                        ? `إنشاء بطاقة KRYPTON DNA (${dnaCardCost} نقاط)`
+                        : lang === 'fr'
+                        ? `Créer carte KRYPTON DNA (${dnaCardCost} pts)`
+                        : `Create KRYPTON DNA Card (${dnaCardCost} pts)`}
+                    </span>
+                  </button>
                 )}
 
                 {/* Integrity Footer */}

@@ -14,8 +14,6 @@ export interface Translations {
     home: string;
     checker: string;
     pubg: string;
-    topup: string;
-    payment: string;
     gallery: string;
     complaints: string;
     account: string;
@@ -30,9 +28,9 @@ export interface Translations {
     titleHighlight: string;
     subtitle: string;
     checkAccountBtn: string;
-    buyDiamondsBtn: string;
-    algeriaService: string;
-    flexyReady: string;
+    checkPubgBtn: string;
+    dualWalletBadge: string;
+    dnaReady: string;
     safeInstant: string;
   };
   settings: {
@@ -82,8 +80,8 @@ export interface Translations {
     cancel: string;
     confirm: string;
     close: string;
-    dzd: string;
-    diamonds: string;
+    points: string;
+    dnaCards: string;
   };
 }
 
@@ -91,10 +89,8 @@ export const DICTIONARY: Record<SupportedLanguage, Translations> = {
   ar: {
     nav: {
       home: 'الرئيسية',
-      checker: 'فحص الحساب',
-      pubg: 'PUBG Mobile',
-      topup: 'شحن الجواهر',
-      payment: 'الدفع فليكسي',
+      checker: 'فحص Free Fire',
+      pubg: 'فحص PUBG',
       gallery: 'المعرض',
       complaints: 'الشكاوى والدعم',
       account: 'حسابي والإعدادات',
@@ -104,23 +100,23 @@ export const DICTIONARY: Record<SupportedLanguage, Translations> = {
       installApp: 'تثبيت التطبيق',
     },
     hero: {
-      eyebrow: 'منصة Free Fire المعتمدة في الجزائر',
-      titlePrefix: 'طوّر حسابك وأشحن',
-      titleHighlight: 'جواهر Free Fire فوراً',
+      eyebrow: 'منصة فحص حسابات الألعاب والهوية الرقمية',
+      titlePrefix: 'افحص حسابك وأصدر',
+      titleHighlight: 'بطاقة KRYPTON DNA فوراً',
       subtitle:
-        'المنصة الجزائرية الأولى لفحص إحصائيات حسابات Free Fire بالـ UID وشحن الجواهر بالدينار الجزائري عبر فليكسي أوريدو (Flexy Ooredoo) مع معالجة آمنة وسريعة.',
-      checkAccountBtn: 'فحص الحساب بالـ UID',
-      buyDiamondsBtn: 'شحن الجواهر بالدينار',
-      algeriaService: 'دفع محلي بالدينار الجزائري (DZD)',
-      flexyReady: 'شحن فليكسي أوريدو اليدوي الموثوق',
+        'منصة متكاملة لفحص حسابات Free Fire وPUBG Mobile مباشرة عبر مزودي API حقيقيين، مع محافظ نقاط مستقلة لكل لعبة، ونظام دعوات بمكافآت فورية (+10 نقاط) وتوليد بطاقات DNA احترافية.',
+      checkAccountBtn: 'فحص حساب Free Fire',
+      checkPubgBtn: 'فحص حساب PUBG',
+      dualWalletBadge: 'محفظتان مستقلتان لـ Free Fire وPUBG',
+      dnaReady: 'توليد بطاقة DNA (PNG) بتكلفة 5 نقاط',
       safeInstant: 'فحص فوري بدون طلب كلمة سر الحساب',
     },
     settings: {
       pageTitle: 'حسابي والإعدادات',
-      pageSubtitle: 'إدارة ملفك الشخصي، تفضيلات العرض، اللغة والسطوع',
+      pageSubtitle: 'إدارة ملفك الشخصي، المحافظ، الدعوات، الموسيقى، اللغة والمظهر',
       backToHome: 'العودة إلى الصفحة الرئيسية',
       profileTab: 'الملف الشخصي',
-      profileDesc: 'صورتك واسمك الظاهر في منصة KRYPTON FF',
+      profileDesc: 'صورتك واسمك الظاهر في منصة KRYPTON',
       changeAvatar: 'تغيير الصورة الشخصية',
       uploadingAvatar: 'جاري رفع ومعالجة الصورة...',
       uploadHint: 'الصيغ المدعومة: PNG, JPG, WEBP, GIF (الحد الأقصى 3 ميجابايت)',
@@ -147,7 +143,7 @@ export const DICTIONARY: Record<SupportedLanguage, Translations> = {
       appearanceDesc:
         'اختر بين الوضع الأسود والأبيض. الخلفية ثلاثية الأبعاد التفاعلية تظل نشطة ومتحركة دائماً في كلا الوضعين.',
       darkMode: 'الوضع الأسود (Dark Mode)',
-      darkModeDesc: 'الهوية الداكنة الكلاسيكية لـ KRYPTON FF مع لمسات النيون والكربون.',
+      darkModeDesc: 'الهوية الداكنة الكلاسيكية لـ KRYPTON مع لمسات النيون والكربون.',
       lightMode: 'الوضع الأبيض (Light Mode)',
       lightModeDesc: 'مظهر نهاري مشرق وعالي التباين للبطاقات والنصوص مع استمرار الخلفية المتحركة.',
       saveChanges: 'حفظ التغييرات',
@@ -163,17 +159,15 @@ export const DICTIONARY: Record<SupportedLanguage, Translations> = {
       cancel: 'إلغاء',
       confirm: 'تأكيد',
       close: 'إغلاق',
-      dzd: 'د.ج',
-      diamonds: 'جوهرة',
+      points: 'نقطة',
+      dnaCards: 'بطاقات DNA',
     },
   },
   en: {
     nav: {
       home: 'Home',
-      checker: 'Account Checker',
+      checker: 'Free Fire',
       pubg: 'PUBG Mobile',
-      topup: 'Diamond Top-Up',
-      payment: 'Flexy Payment',
       gallery: 'Gallery',
       complaints: 'Support & Tickets',
       account: 'My Account & Settings',
@@ -183,23 +177,23 @@ export const DICTIONARY: Record<SupportedLanguage, Translations> = {
       installApp: 'Install App',
     },
     hero: {
-      eyebrow: 'Authorized Free Fire Hub in Algeria',
-      titlePrefix: 'POWER UP YOUR GAME WITH',
-      titleHighlight: 'INSTANT DIAMONDS',
+      eyebrow: 'Dual-Game Account Verification & Digital DNA Hub',
+      titlePrefix: 'INSPECT YOUR ACCOUNT & MINT YOUR',
+      titleHighlight: 'KRYPTON DNA CARD',
       subtitle:
-        'The premier Algerian platform for checking Free Fire account statistics by UID and topping up diamonds in Algerian Dinars with manual Flexy Ooredoo verification.',
-      checkAccountBtn: 'INSPECT ACCOUNT UID',
-      buyDiamondsBtn: 'BUY DIAMONDS (DZD)',
-      algeriaService: 'Local Algerian DZD Payment',
-      flexyReady: 'Flexy Ooredoo Fast Manual Verification',
+        'A unified platform for live Free Fire & PUBG Mobile account inspection powered by real APIs, featuring isolated per-game point wallets, instant referral rewards (+10 pts), and exportable KRYPTON DNA PNG cards.',
+      checkAccountBtn: 'INSPECT FREE FIRE UID',
+      checkPubgBtn: 'CHECK PUBG ACCOUNT',
+      dualWalletBadge: 'Isolated Free Fire & PUBG Point Wallets',
+      dnaReady: 'Export KRYPTON DNA Card (5 pts)',
       safeInstant: '100% Safe — Never Asks For Game Passwords',
     },
     settings: {
       pageTitle: 'My Account & Settings',
-      pageSubtitle: 'Manage your profile, display preferences, language, and theme',
+      pageSubtitle: 'Manage your profile, wallets, referrals, music, language, and theme',
       backToHome: 'Back to Home',
       profileTab: 'Personal Profile',
-      profileDesc: 'Your avatar and display name on KRYPTON FF',
+      profileDesc: 'Your avatar and display name on KRYPTON',
       changeAvatar: 'Change Profile Picture',
       uploadingAvatar: 'Uploading & processing image...',
       uploadHint: 'Supported formats: PNG, JPG, WEBP, GIF (Max file size 3MB)',
@@ -226,7 +220,7 @@ export const DICTIONARY: Record<SupportedLanguage, Translations> = {
       appearanceDesc:
         'Choose Dark or Light mode. The interactive 3D background stays active and animating smoothly in both modes.',
       darkMode: 'Dark Mode (Night)',
-      darkModeDesc: 'Classic KRYPTON FF deep carbon background with vibrant neon accents.',
+      darkModeDesc: 'Classic KRYPTON deep carbon background with vibrant neon accents.',
       lightMode: 'Light Mode (Bright)',
       lightModeDesc: 'Bright, high-contrast cards and typography while preserving the live 3D animation.',
       saveChanges: 'Save Changes',
@@ -242,17 +236,15 @@ export const DICTIONARY: Record<SupportedLanguage, Translations> = {
       cancel: 'Cancel',
       confirm: 'Confirm',
       close: 'Close',
-      dzd: 'DZD',
-      diamonds: 'Diamonds',
+      points: 'pts',
+      dnaCards: 'DNA Cards',
     },
   },
   fr: {
     nav: {
       home: 'Accueil',
-      checker: 'Vérificateur UID',
+      checker: 'Free Fire',
       pubg: 'PUBG Mobile',
-      topup: 'Recharge Diamants',
-      payment: 'Paiement Flexy',
       gallery: 'Galerie',
       complaints: 'Support & Réclamations',
       account: 'Mon Compte & Paramètres',
@@ -262,23 +254,23 @@ export const DICTIONARY: Record<SupportedLanguage, Translations> = {
       installApp: 'Installer l’application',
     },
     hero: {
-      eyebrow: 'Plateforme Free Fire officielle en Algérie',
-      titlePrefix: 'BOOSTEZ VOTRE JEU AVEC DES',
-      titleHighlight: 'DIAMANTS INSTANTANÉS',
+      eyebrow: 'Plateforme d’inspection Free Fire & PUBG + Identité DNA',
+      titlePrefix: 'VÉRIFIEZ VOTRE COMPTE ET CRÉEZ VOTRE',
+      titleHighlight: 'CARTE KRYPTON DNA',
       subtitle:
-        'La première plateforme algérienne pour vérifier les statistiques de compte Free Fire par UID et recharger des diamants en Dinars Algériens via Flexy Ooredoo.',
-      checkAccountBtn: 'VÉRIFIER LE COMPTE UID',
-      buyDiamondsBtn: 'ACHETER DES DIAMANTS (DZD)',
-      algeriaService: 'Paiement local en DZD',
-      flexyReady: 'Recharge vérifiée Flexy Ooredoo',
+        'Vérifiez vos comptes Free Fire et PUBG Mobile en direct via nos API officielles, profitez de portefeuilles de points séparés, du parrainage (+10 pts) et de cartes KRYPTON DNA exportables en PNG.',
+      checkAccountBtn: 'VÉRIFIER FREE FIRE UID',
+      checkPubgBtn: 'VÉRIFIER PUBG MOBILE',
+      dualWalletBadge: 'Portefeuilles séparés Free Fire & PUBG',
+      dnaReady: 'Carte KRYPTON DNA PNG (5 pts)',
       safeInstant: '100% Sécurisé — Aucun mot de passe demandé',
     },
     settings: {
       pageTitle: 'Mon Compte & Paramètres',
-      pageSubtitle: 'Gérez votre profil, vos préférences d’affichage, langue et thème',
+      pageSubtitle: 'Gérez votre profil, portefeuilles, parrainage, musique, langue et thème',
       backToHome: 'Retour à l’accueil',
       profileTab: 'Profil Personnel',
-      profileDesc: 'Votre avatar et nom d’affichage sur KRYPTON FF',
+      profileDesc: 'Votre avatar et nom d’affichage sur KRYPTON',
       changeAvatar: 'Changer la photo de profil',
       uploadingAvatar: 'Téléversement et traitement en cours...',
       uploadHint: 'Formats acceptés : PNG, JPG, WEBP, GIF (Max 3 Mo)',
@@ -305,7 +297,7 @@ export const DICTIONARY: Record<SupportedLanguage, Translations> = {
       appearanceDesc:
         'Choisissez le mode Sombre ou Clair. L’arrière-plan 3D animé reste toujours actif et fluide dans les deux modes.',
       darkMode: 'Mode Sombre (Dark)',
-      darkModeDesc: 'Identité sombre KRYPTON FF originale avec des accents néons cyberpunk.',
+      darkModeDesc: 'Identité sombre KRYPTON originale avec des accents néons cyberpunk.',
       lightMode: 'Mode Clair (Light)',
       lightModeDesc: 'Cartes lumineuses à contraste élevé avec arrière-plan 3D en direct préservé.',
       saveChanges: 'Enregistrer les modifications',
@@ -321,8 +313,8 @@ export const DICTIONARY: Record<SupportedLanguage, Translations> = {
       cancel: 'Annuler',
       confirm: 'Confirmer',
       close: 'Fermer',
-      dzd: 'DZD',
-      diamonds: 'Diamants',
+      points: 'pts',
+      dnaCards: 'Cartes DNA',
     },
   },
 };

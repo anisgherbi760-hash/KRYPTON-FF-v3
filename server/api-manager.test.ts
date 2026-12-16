@@ -65,6 +65,9 @@ before(async () => {
       resetExpiresAt: null,
       authProvider: 'local',
       tokenVersion: 1,
+      ffPoints: 0,
+      pubgPoints: 0,
+      referralCode: 'KRP-AM01',
       createdAt: now,
     },
     {
@@ -83,6 +86,9 @@ before(async () => {
       resetExpiresAt: null,
       authProvider: 'local',
       tokenVersion: 1,
+      ffPoints: 0,
+      pubgPoints: 0,
+      referralCode: 'KRP-AM02',
       createdAt: now,
     },
     {
@@ -101,6 +107,9 @@ before(async () => {
       resetExpiresAt: null,
       authProvider: 'local',
       tokenVersion: 1,
+      ffPoints: 0,
+      pubgPoints: 0,
+      referralCode: 'KRP-AM03',
       createdAt: now,
     },
   ];
@@ -109,7 +118,7 @@ before(async () => {
     id: 'adm-sub-1',
     email: 'subadmin@krypton-ff.test',
     adminRole: 'admin',
-    permissions: ['overview', 'providers', 'orders'],
+    permissions: ['overview', 'providers', 'complaints'],
     inviteStatus: 'active',
     accountStatus: 'active',
     invitedByEmail: 'superadmin@krypton-ff.test',

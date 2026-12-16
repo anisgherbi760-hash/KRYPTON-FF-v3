@@ -11,9 +11,14 @@ import {
   type User,
 } from 'firebase/auth';
 import {
+  Check,
   CheckCircle2,
+  Coins,
+  Copy,
+  Dna,
   Eye,
   EyeOff,
+  Gift,
   KeyRound,
   LayoutDashboard,
   Loader2,
@@ -26,7 +31,7 @@ import {
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { apiUrl, getApiBaseUrl, readJsonSafe } from '../lib/api.ts';
+import { apiUrl, getApiBaseUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
 import {
   auth,
   mapFirebaseAuthError,
@@ -35,9 +40,11 @@ import {
 } from '../lib/firebase.ts';
 import type {
   AuthUser,
+  DnaCardRecord,
+  GameType,
   HumanVerificationSettings,
+  PointTransaction,
   PublicAppConfig,
-  TopUpOrder,
 } from '../types/krypton.ts';
 import { BrandLogo } from './BrandLogo.tsx';
 import { TurnstileWidget, type CaptchaPayload } from './TurnstileWidget.tsx';
@@ -65,6 +72,8 @@ interface PendingProfileMeta {
   fullName?: string;
   phone?: string;
   favoriteUid?: string;
+  referralCode?: string;
+  referralContext?: GameType;
 }
 
 function readPendingProfileMeta(email: string): PendingProfileMeta | null {
@@ -137,6 +146,7 @@ function persistResendCooldown(email: string, seconds = RESEND_COOLDOWN_SECONDS)
 interface AuthModalProps {
   open: boolean;
   initialTab: PublicAuthTab;
+  initialReferralCode?: string;
   deepLink?: AuthDeepLinkPayload | null;
   onDeepLinkConsumed?: () => void;
   publicConfig: PublicAppConfig | null;
@@ -145,6 +155,7 @@ interface AuthModalProps {
   authToken: string | null;
   onClose: () => void;
   onAuthSuccess: (user: AuthUser, token: string | null) => void;
+  onReferralConsumed?: () => void;
   onLogout: () => void;
   onQuickCheckUid: (uid: string) => void;
   onOpenComplaints?: () => void;
@@ -195,7 +206,7 @@ const COPY: Record<
     password: 'كلمة المرور',
     confirmPassword: 'تأكيد كلمة المرور',
     rememberMe: 'تذكرني',
-    acceptTerms: 'أوافق على شروط الاستخدام وسياسة الخصوصية في KRYPTON FF',
+    acceptTerms: 'أوافق على شروط الاستخدام وسياسة الخصوصية في KRYPTON',
     forgotPasswordLink: 'نسيت كلمة المرور؟',
     haveAccount: 'لديك حساب بالفعل؟ تسجيل الدخول',
     noAccount: 'ليس لديك حساب؟ إنشاء حساب جديد',
@@ -222,7 +233,7 @@ const COPY: Record<
     password: 'Password',
     confirmPassword: 'Confirm Password',
     rememberMe: 'Remember me',
-    acceptTerms: 'I accept the KRYPTON FF Terms & Conditions and Privacy Policy',
+    acceptTerms: 'I accept the KRYPTON Terms & Conditions and Privacy Policy',
     forgotPasswordLink: 'Forgot password?',
     haveAccount: 'Already have an account? Sign In',
     noAccount: "Don't have an account? Create Account",
@@ -249,7 +260,7 @@ const COPY: Record<
     password: 'Mot de passe',
     confirmPassword: 'Confirmer le mot de passe',
     rememberMe: 'Se souvenir de moi',
-    acceptTerms: "J'accepte les conditions d'utilisation et la confidentialité KRYPTON FF",
+    acceptTerms: "J'accepte les conditions d'utilisation et la confidentialité KRYPTON",
     forgotPasswordLink: 'Mot de passe oublié ?',
     haveAccount: 'Déjà un compte ? Connexion',
     noAccount: 'Pas encore de compte ? Créer un compte',
@@ -268,6 +279,7 @@ const COPY: Record<
 export function AuthModal({
   open,
   initialTab,
+  initialReferralCode,
   deepLink,
   onDeepLinkConsumed,
   publicConfig,
@@ -276,6 +288,7 @@ export function AuthModal({
   authToken,
   onClose,
   onAuthSuccess,
+  onReferralConsumed,
   onLogout,
   onQuickCheckUid,
   onOpenComplaints,
@@ -302,6 +315,8 @@ export function AuthModal({
   const [regEmail, setRegEmail] = useState('');
   const [regPhone, setRegPhone] = useState('');
   const [regUid, setRegUid] = useState('');
+  const [regReferralCode, setRegReferralCode] = useState(initialReferralCode || '');
+  const [regReferralContext, setRegReferralContext] = useState<GameType>('freefire');
   const [regPassword, setRegPassword] = useState('');
   const [regConfirmPassword, setRegConfirmPassword] = useState('');
   const [showRegPass, setShowRegPass] = useState(false);
@@ -327,8 +342,15 @@ export function AuthModal({
   const [showResetConfirmPass, setShowResetConfirmPass] = useState(false);
   const [resetStage, setResetStage] = useState<'request' | 'confirm'>('request');
 
-  // My Account Orders
-  const [myOrders, setMyOrders] = useState<TopUpOrder[]>([]);
+  // My Account Wallets, Referrals & DNA Cards
+  const [walletLoading, setWalletLoading] = useState(false);
+  const [invitedCount, setInvitedCount] = useState(0);
+  const [myTransactions, setMyTransactions] = useState<PointTransaction[]>([]);
+  const [myDnaCards, setMyDnaCards] = useState<DnaCardRecord[]>([]);
+  const [redeemCodeInput, setRedeemCodeInput] = useState('');
+  const [redeemGameContext, setRedeemGameContext] = useState<GameType>('freefire');
+  const [redeemBusy, setRedeemBusy] = useState(false);
+  const [copiedRef, setCopiedRef] = useState(false);
 
   const wasOpenRef = useRef(false);
   const consumedDeepLinkRef = useRef<string | null>(null);
@@ -349,15 +371,25 @@ export function AuthModal({
     humanCheckEnabled && verificationSettings?.requireOnForgotPassword !== false;
 
   useEffect(() => {
+    if (initialReferralCode && !regReferralCode) {
+      setRegReferralCode(initialReferralCode);
+    }
+  }, [initialReferralCode, regReferralCode]);
+
+  useEffect(() => {
     if (open && !wasOpenRef.current) {
       setTab(currentUser && initialTab === 'login' ? 'account' : initialTab);
+      if (initialReferralCode) {
+        setRegReferralCode((prev) => prev || initialReferralCode);
+        setRedeemCodeInput((prev) => prev || initialReferralCode);
+      }
       setError(null);
       setNotice(null);
       setCaptcha({});
       setCaptchaRefresh((n) => n + 1);
     }
     wasOpenRef.current = open;
-  }, [open, initialTab, currentUser]);
+  }, [open, initialTab, currentUser, initialReferralCode]);
 
   useEffect(() => {
     setCaptcha({});
@@ -411,6 +443,13 @@ export function AuthModal({
         options?.favoriteUid?.trim() ||
         pendingMeta?.favoriteUid?.trim() ||
         undefined;
+      const resolvedRefCode =
+        pendingMeta?.referralCode?.trim().toUpperCase() ||
+        regReferralCode.trim().toUpperCase() ||
+        initialReferralCode?.trim().toUpperCase() ||
+        undefined;
+      const resolvedRefContext =
+        pendingMeta?.referralContext || regReferralContext || 'freefire';
 
       const sessionRes = await fetch(apiUrl('/api/auth/firebase/session'), {
         method: 'POST',
@@ -421,6 +460,8 @@ export function AuthModal({
           fullName: resolvedName,
           phone: resolvedPhone,
           favoriteUid: resolvedUid,
+          referralCode: resolvedRefCode,
+          referralContext: resolvedRefContext,
           rememberMe: options?.rememberMe,
           acceptTerms: true,
         }),
@@ -463,6 +504,7 @@ export function AuthModal({
       }
 
       clearPendingProfileMeta();
+      if (resolvedRefCode) onReferralConsumed?.();
       setEmailVerifiedStandalone(false);
       onAuthSuccess(parsed.data.user, parsed.data.token ?? null);
       setTab('account');
@@ -476,7 +518,7 @@ export function AuthModal({
       );
       return true;
     },
-    [lang, onAuthSuccess]
+    [lang, onAuthSuccess, regReferralCode, regReferralContext, initialReferralCode, onReferralConsumed]
   );
 
   const handleCheckVerification = useCallback(
@@ -685,19 +727,40 @@ export function AuthModal({
     return () => window.removeEventListener('message', handleOAuthMessage);
   }, [onAuthSuccess, lang]);
 
+  const loadWalletOverview = useCallback(async () => {
+    if (!currentUser) return;
+    setWalletLoading(true);
+    try {
+      const res = await fetch(apiUrl('/api/wallets/me'), {
+        credentials: 'include',
+        headers: getAuthHeaders(authToken),
+      });
+      const parsed = await readJsonSafe<{
+        ffPoints?: number;
+        pubgPoints?: number;
+        referralCode?: string;
+        referredByUserId?: string | null;
+        referralContext?: GameType | null;
+        invitedCount?: number;
+        transactions?: PointTransaction[];
+        dnaCards?: DnaCardRecord[];
+      }>(res);
+      if (parsed.ok && parsed.data) {
+        setInvitedCount(parsed.data.invitedCount ?? 0);
+        setMyTransactions(parsed.data.transactions || []);
+        setMyDnaCards(parsed.data.dnaCards || []);
+      }
+    } catch {
+      // ignore
+    } finally {
+      setWalletLoading(false);
+    }
+  }, [currentUser, authToken]);
+
   useEffect(() => {
     if (!open || tab !== 'account' || !currentUser) return;
-    const headers: Record<string, string> = {};
-    if (authToken) headers.Authorization = `Bearer ${authToken}`;
-    fetch(apiUrl('/api/orders/my'), { credentials: 'include', headers })
-      .then((res) => readJsonSafe<{ orders?: TopUpOrder[] }>(res))
-      .then((parsed) => {
-        if (parsed.ok && parsed.data?.orders) {
-          setMyOrders(parsed.data.orders);
-        }
-      })
-      .catch(() => {});
-  }, [open, tab, currentUser, authToken]);
+    void loadWalletOverview();
+  }, [open, tab, currentUser, loadWalletOverview]);
 
   if (!open) return null;
 
@@ -939,6 +1002,8 @@ export function AuthModal({
         fullName: fullNameTrimmed,
         phone: regPhone.trim() || undefined,
         favoriteUid: regUid.trim() || undefined,
+        referralCode: regReferralCode.trim().toUpperCase() || undefined,
+        referralContext: regReferralContext,
       });
 
       await sendFirebaseVerificationEmailWithFallback(cred.user);
@@ -1525,6 +1590,48 @@ export function AuthModal({
                   </div>
                 </div>
 
+                {publicConfig?.referralsEnabled !== false && (
+                  <div className="rounded-xl border border-[#22D3EE]/25 bg-[#111820]/70 p-3 space-y-2.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-[#22D3EE]">
+                        <Gift className="h-3.5 w-3.5" />
+                        <span>
+                          {lang === 'ar'
+                            ? `رمز الدعوة (اختياري · +${publicConfig?.referralBonusPoints ?? 10} نقاط)`
+                            : `Referral Code (Optional · +${publicConfig?.referralBonusPoints ?? 10} pts)`}
+                        </span>
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <input
+                        type="text"
+                        value={regReferralCode}
+                        onChange={(e) =>
+                          setRegReferralCode(
+                            e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 16)
+                          )
+                        }
+                        placeholder="KRP-XXXXXX"
+                        className="w-full rounded-xl border border-white/15 bg-[#06090D] px-3 py-2 text-xs font-mono-tabular text-[#F8FAFC] focus:border-[#22D3EE] focus:outline-none"
+                      />
+                      <select
+                        value={regReferralContext}
+                        onChange={(e) =>
+                          setRegReferralContext(e.target.value as GameType)
+                        }
+                        className="w-full rounded-xl border border-white/15 bg-[#06090D] px-3 py-2 text-xs text-[#F8FAFC] focus:border-[#22D3EE] focus:outline-none"
+                      >
+                        <option value="freefire">
+                          {lang === 'ar' ? 'محفظة Free Fire' : 'Free Fire Wallet'}
+                        </option>
+                        <option value="pubg">
+                          {lang === 'ar' ? 'محفظة PUBG Mobile' : 'PUBG Wallet'}
+                        </option>
+                      </select>
+                    </div>
+                  </div>
+                )}
+
                 <label className="flex items-start gap-2.5 text-xs text-[#94A3B8] cursor-pointer select-none pt-1">
                   <input
                     type="checkbox"
@@ -1943,39 +2050,196 @@ export function AuthModal({
                 </div>
               </div>
 
-              <div>
-                <h4 className="text-xs font-semibold tracking-wider text-[#94A3B8] mb-2">
-                  طلباتي ({myOrders.length})
-                </h4>
-                {myOrders.length === 0 ? (
+              {/* Dual Isolated Wallets */}
+              <div className="grid grid-cols-2 gap-3">
+                <div className="rounded-xl border border-[#18B982]/35 bg-[#18B982]/10 p-3.5">
+                  <div className="text-[11px] text-[#94A3B8] flex items-center gap-1.5">
+                    <Coins className="h-3.5 w-3.5 text-[#18B982]" />
+                    <span>Free Fire Wallet</span>
+                  </div>
+                  <div className="mt-1 font-mono-tabular text-xl font-bold text-[#18B982]">
+                    {currentUser.ffPoints ?? 0} pts
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-amber-400/35 bg-amber-500/10 p-3.5">
+                  <div className="text-[11px] text-[#94A3B8] flex items-center gap-1.5">
+                    <Coins className="h-3.5 w-3.5 text-amber-300" />
+                    <span>PUBG Wallet</span>
+                  </div>
+                  <div className="mt-1 font-mono-tabular text-xl font-bold text-amber-300">
+                    {currentUser.pubgPoints ?? 0} pts
+                  </div>
+                </div>
+              </div>
+
+              {/* Referral Link & One-Time Redeem */}
+              {publicConfig?.referralsEnabled !== false && (
+                <div className="rounded-xl border border-white/10 bg-[#06090D] p-3.5 space-y-3 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-bold text-[#22D3EE]">
+                      <Gift className="h-3.5 w-3.5" />
+                      <span>
+                        {lang === 'ar'
+                          ? `رابط الدعوة الخاص بك (${invitedCount} مدعوين)`
+                          : `Your Referral Link (${invitedCount} invited)`}
+                      </span>
+                    </span>
+                    <span className="font-mono-tabular font-bold text-[#18B982]">
+                      {currentUser.referralCode}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      readOnly
+                      value={
+                        typeof window !== 'undefined'
+                          ? `${window.location.origin}/?ref=${currentUser.referralCode}`
+                          : `?ref=${currentUser.referralCode}`
+                      }
+                      className="flex-1 min-w-0 rounded-lg border border-white/10 bg-[#111820] px-2.5 py-1.5 text-[11px] font-mono-tabular text-[#CBD5E1]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const shareUrl = `${window.location.origin}/?ref=${currentUser.referralCode}`;
+                        void navigator.clipboard?.writeText(shareUrl);
+                        setCopiedRef(true);
+                        setTimeout(() => setCopiedRef(false), 1800);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#22D3EE]/15 border border-[#22D3EE]/35 px-3 py-1.5 text-[11px] font-semibold text-[#22D3EE] hover:bg-[#22D3EE]/25 cursor-pointer"
+                    >
+                      {copiedRef ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                      <span>{copiedRef ? 'تم النسخ' : 'نسخ'}</span>
+                    </button>
+                  </div>
+
+                  {!currentUser.referredByUserId && (
+                    <div className="pt-2 border-t border-white/10 space-y-2">
+                      <div className="text-[11px] text-[#94A3B8]">
+                        {lang === 'ar'
+                          ? 'تفعيل كود دعوة (مرة واحدة لكل حساب):'
+                          : 'Redeem an invite code (once per account):'}
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <input
+                          type="text"
+                          value={redeemCodeInput}
+                          onChange={(e) =>
+                            setRedeemCodeInput(
+                              e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 16)
+                            )
+                          }
+                          placeholder="KRP-XXXXXX"
+                          className="flex-1 min-w-[120px] rounded-lg border border-white/15 bg-[#111820] px-2.5 py-1.5 text-xs font-mono-tabular text-[#F8FAFC]"
+                        />
+                        <select
+                          value={redeemGameContext}
+                          onChange={(e) =>
+                            setRedeemGameContext(e.target.value as GameType)
+                          }
+                          className="rounded-lg border border-white/15 bg-[#111820] px-2.5 py-1.5 text-xs text-[#F8FAFC]"
+                        >
+                          <option value="freefire">Free Fire</option>
+                          <option value="pubg">PUBG</option>
+                        </select>
+                        <button
+                          type="button"
+                          disabled={redeemBusy || !redeemCodeInput.trim()}
+                          onClick={async () => {
+                            setRedeemBusy(true);
+                            setError(null);
+                            setNotice(null);
+                            try {
+                              const res = await fetch(apiUrl('/api/referrals/redeem'), {
+                                method: 'POST',
+                                credentials: 'include',
+                                headers: getAuthHeaders(authToken, {
+                                  'Content-Type': 'application/json',
+                                }),
+                                body: JSON.stringify({
+                                  referralCode: redeemCodeInput.trim(),
+                                  gameContext: redeemGameContext,
+                                }),
+                              });
+                              const parsed = await readJsonSafe<{
+                                ffPoints?: number;
+                                pubgPoints?: number;
+                                error?: string;
+                              }>(res);
+                              if (!parsed.ok) {
+                                setError(parsed.error || 'تعذّر تفعيل رمز الإحالة.');
+                              } else {
+                                onReferralConsumed?.();
+                                onAuthSuccess(
+                                  {
+                                    ...currentUser,
+                                    ffPoints: parsed.data?.ffPoints ?? currentUser.ffPoints,
+                                    pubgPoints: parsed.data?.pubgPoints ?? currentUser.pubgPoints,
+                                    referredByUserId: 'redeemed',
+                                    referralContext: redeemGameContext,
+                                  },
+                                  authToken
+                                );
+                                setNotice('تم تفعيل رمز الإحالة وإضافة النقاط إلى محفظتك!');
+                                void loadWalletOverview();
+                              }
+                            } finally {
+                              setRedeemBusy(false);
+                            }
+                          }}
+                          className="rounded-lg bg-[#18B982] px-3 py-1.5 text-xs font-bold text-[#06090D] hover:bg-[#1fd195] disabled:opacity-50 cursor-pointer"
+                        >
+                          {redeemBusy ? '...' : 'تفعيل'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* DNA Cards & Wallet Ledger */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <h4 className="font-semibold tracking-wider text-[#94A3B8] inline-flex items-center gap-1.5">
+                    <Dna className="h-3.5 w-3.5 text-amber-300" />
+                    <span>
+                      {lang === 'ar'
+                        ? `بطاقات DNA (${myDnaCards.length}) · الحركات (${myTransactions.length})`
+                        : `DNA Cards (${myDnaCards.length}) · Ledger (${myTransactions.length})`}
+                    </span>
+                  </h4>
+                  {walletLoading && <Loader2 className="h-3.5 w-3.5 animate-spin text-[#18B982]" />}
+                </div>
+                {myTransactions.length === 0 && myDnaCards.length === 0 ? (
                   <p className="text-xs text-[#94A3B8] rounded-xl border border-white/10 bg-[#06090D] p-4">
-                    لم تقم بإرسال أي طلب شحن حتى الآن.
+                    {lang === 'ar'
+                      ? 'لا توجد حركات نقاط أو بطاقات DNA بعد.'
+                      : 'No point transactions or DNA cards yet.'}
                   </p>
                 ) : (
-                  <div className="space-y-2 max-h-60 overflow-y-auto">
-                    {myOrders.map((ord) => (
+                  <div className="space-y-2 max-h-48 overflow-y-auto">
+                    {myTransactions.slice(0, 6).map((tx) => (
                       <div
-                        key={ord.id}
-                        className="rounded-xl border border-white/10 bg-[#06090D] px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs"
+                        key={tx.id}
+                        className="rounded-xl border border-white/10 bg-[#06090D] px-3.5 py-2 flex items-center justify-between gap-2 text-xs"
                       >
-                        <div>
-                          <div className="font-mono-tabular font-bold text-[#F8FAFC]">
-                            {ord.orderCode} · {ord.packageName}
+                        <div className="min-w-0">
+                          <div className="font-semibold text-[#F8FAFC] truncate">
+                            {tx.description}
                           </div>
-                          <div className="text-[#94A3B8]">
-                            UID {ord.playerUid} ({ord.region}) · {ord.amountDzd} DZD
+                          <div className="text-[11px] text-[#94A3B8] uppercase font-mono-tabular">
+                            {tx.game} · {new Date(tx.createdAt).toLocaleDateString()}
                           </div>
                         </div>
                         <span
-                          className={`rounded-md px-2 py-0.5 text-[10px] font-bold uppercase ${
-                            ord.status === 'completed'
-                              ? 'bg-[#18B982]/15 text-[#18B982]'
-                              : ord.status === 'rejected'
-                              ? 'bg-red-500/15 text-red-300'
-                              : 'bg-amber-400/15 text-amber-200'
+                          className={`font-mono-tabular font-bold shrink-0 ${
+                            tx.amount >= 0 ? 'text-[#18B982]' : 'text-amber-300'
                           }`}
                         >
-                          {ord.status}
+                          {tx.amount >= 0 ? `+${tx.amount}` : tx.amount} pts
                         </span>
                       </div>
                     ))}

@@ -5,7 +5,6 @@ import type {
   KnowledgeBaseItem,
   KryptonAiIntent,
   OpenAiCompatibleProviderConfig,
-  TopUpOrder,
 } from '../src/types/krypton.ts';
 import { assertSafeExternalHttpsUrl } from './security.ts';
 import { KRYPTON_KNOWLEDGE_BASE } from './knowledgeBase.ts';
@@ -24,7 +23,17 @@ export type DeveloperTechSubIntent =
 
 export interface IntentClassificationResult {
   intent: KryptonAiIntent;
-  subIntent?: DeveloperTechSubIntent | 'orders_status' | 'complaints_status' | 'packages_prices' | 'payment_flexy' | 'platform_overview' | 'uid_password_safety' | 'uid_checker_overview';
+  subIntent?:
+    | DeveloperTechSubIntent
+    | 'complaints_status'
+    | 'store_removed'
+    | 'platform_overview'
+    | 'uid_password_safety'
+    | 'uid_checker_overview'
+    | 'pubg_checker_overview'
+    | 'wallets_referrals'
+    | 'dna_generator'
+    | 'music_settings';
   language: SupportedAiLanguage;
   normalizedQuery: string;
   confidence: number;
@@ -101,37 +110,33 @@ export function buildComplaintAutoReply(
           .replace(/\{title\}/g, complaint.title)
       : `تم استلام شكواك بنجاح وتسجيلها في قاعدة البيانات برقم المتابعة ${complaint.complaintCode}.`;
 
-  return `${baseLine}\n\nالحالة الحالية: جديدة (قيد انتظار مراجعة ورد الإدارة).\nملاحظة: لم يتم حل الشكوى بعد؛ سيقوم المدير بمراجعة رسالتك والرد عليك مباشرة هنا مع إرسال إشعار لحسابك فور الرد.`;
+  return `${baseLine}\n\nالحالة الحالية: جديدة (قيد انتظار مراجعة ورد الإدارة).\nملاحظة: لم يتم حل الشكوى بعد؛ سيقوم المشرف بمراجعة رسالتك والرد عليك مباشرة هنا مع إرسال إشعار لحسابك فور الرد.`;
 }
-
-// ==================================================
-// TEXT NORMALIZATION, DARJA/TYPO HANDLING & LANGUAGE
-// ==================================================
 
 const STOP_WORDS = new Set([
   'ما', 'ماذا', 'من', 'هل', 'كيف', 'كم', 'متى', 'اين', 'لماذا', 'ماهي', 'ماهو',
-  'في', 'على', 'عن', 'الى', 'من', 'مع', 'او', 'و', 'ثم', 'ان', 'أن', 'لا', 'لم', 'لن',
+  'في', 'على', 'عن', 'الى', 'مع', 'او', 'و', 'ثم', 'ان', 'أن', 'لا', 'لم', 'لن',
   'هذا', 'هذه', 'ذلك', 'تلك', 'التي', 'الذي', 'هو', 'هي', 'هم', 'انت', 'انا',
-  'لي', 'لك', 'لنا', 'ب', 'ك', 'ل', 'عند', 'عندما', 'اذا', 'لو', 'فقط',
+  'لي', 'لك', 'لنا', 'عند', 'عندما', 'اذا', 'لو', 'فقط',
   'واش', 'علاه', 'علاش', 'وين', 'تاع', 'ديال', 'برك', 'راه', 'راهم',
   'the', 'is', 'are', 'am', 'be', 'do', 'does', 'did', 'can', 'could', 'would',
   'what', 'who', 'how', 'when', 'where', 'why', 'which', 'a', 'an', 'in', 'on',
   'at', 'to', 'for', 'of', 'with', 'by', 'and', 'or', 'not', 'you', 'your', 'i', 'me', 'my',
   'le', 'la', 'les', 'un', 'une', 'des', 'de', 'du', 'et', 'ou', 'est', 'sont',
-  'qui', 'que', 'quoi', 'comment', 'combien', 'pourquoi', 'quand', 'ou', 'pour',
+  'qui', 'que', 'quoi', 'comment', 'combien', 'pourquoi', 'quand', 'pour',
   'avec', 'sans', 'dans', 'sur', 'par', 'je', 'tu', 'il', 'elle', 'nous', 'vous',
   'ce', 'cette', 'ces', 'mon', 'ma', 'mes', 'ton', 'ta', 'tes', 'pas', 'ne',
 ]);
 
 const SYNONYM_GROUPS: string[][] = [
-  ['سعر', 'اسعار', 'ثمن', 'تكلفه', 'شحال', 'قيمة', 'price', 'prices', 'cost', 'prix', 'tarif'],
   ['فحص', 'فاحص', 'تحقق', 'تفتيش', 'تشييك', 'تشيكر', 'يفحص', 'تفحص', 'checker', 'check', 'verify', 'verifier', 'inspect'],
-  ['شحن', 'تشحن', 'نشحن', 'تعبئه', 'توب', 'topup', 'top-up', 'recharge', 'recharger'],
-  ['دفع', 'تسديد', 'تحويل', 'فليكسي', 'فلكسي', 'اوريدو', 'اريدو', 'flexy', 'ooredoo', 'payment', 'pay', 'paiement'],
-  ['جواهر', 'الماس', 'ديامون', 'دياموند', 'diamond', 'diamonds', 'diamant', 'diamants'],
+  ['ببجي', 'بابجي', 'pubg', 'bgmi'],
+  ['نقاط', 'نقطه', 'رصيد', 'محفظه', 'محفظتي', 'points', 'wallet', 'wallets', 'balance', 'solde', 'portefeuille'],
+  ['دعوه', 'دعوات', 'احاله', 'احالات', 'رابط', 'referral', 'referrals', 'invite', 'parrainage'],
+  ['dna', 'بطاقه', 'بطاقات', 'هويه', 'توليد', 'شهاده', 'card', 'cards', 'carte'],
+  ['موسيقي', 'صوت', 'اغنيه', 'اعدادات', 'music', 'audio', 'sound', 'musique'],
   ['كلمه مرور', 'باسورد', 'باسوورد', 'مودباس', 'سر', 'password', 'pass', 'mot de passe', 'otp'],
   ['شكوى', 'شكاوي', 'تذكره', 'مشكل', 'مشكله', 'دعم', 'complaint', 'complaints', 'support', 'ticket', 'reclamation'],
-  ['طلب', 'طلبات', 'طلبي', 'اوردر', 'order', 'orders', 'commande', 'commandes'],
   ['منصه', 'موقع', 'تطبيق', 'سيت', 'platform', 'website', 'site', 'plateforme'],
   ['اكواد', 'كود', 'كودات', 'برمجه', 'برمجي', 'سكريبت', 'code', 'codes', 'programming', 'coding'],
   ['صور', 'صوره', 'تصاور', 'تصويره', 'فوطو', 'image', 'images', 'photo', 'photos', 'picture', 'screenshot'],
@@ -153,7 +158,6 @@ export function normalizeText(input: string): string {
     .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
     .toLowerCase();
 
-  // Arabic normalization
   s = s
     .replace(/[أإآٱ]/g, 'ا')
     .replace(/ى/g, 'ي')
@@ -161,7 +165,6 @@ export function normalizeText(input: string): string {
     .replace(/ؤ/g, 'و')
     .replace(/ئ/g, 'ي');
 
-  // Common Darja & typo normalization
   s = s
     .replace(/\bكيفاش\b|\bكفاش\b|\bكفاه\b|\bكيفاه\b/g, 'كيف')
     .replace(/\bعلاش\b|\bعلاه\b/g, 'لماذا')
@@ -174,14 +177,13 @@ export function normalizeText(input: string): string {
     .replace(/\bباسورد\b|\bباسوورد\b|\bمودباس\b|\bمود باس\b/g, 'كلمه مرور')
     .replace(/\bتصاور\b|\bتصويره\b|\bفوطو\b/g, 'صور')
     .replace(/\bفلكسي\b|\bفليكسي\b/g, 'فليكسي')
-    .replace(/\bاريدو\b|\bاوريدو\b/g, 'اوريدو')
     .replace(/\bجيمني\b|\bجيميني\b|\bجيمناي\b|\bجيماني\b/g, 'gemini')
     .replace(/\bكريبتون\b/g, 'krypton')
     .replace(/\bفري فاير\b|\bفريفاير\b/g, 'free fire')
+    .replace(/\bبابجي\b|\bببجي\b/g, 'pubg')
     .replace(/\bتشيكر\b|\bشيكر\b/g, 'فاحص')
     .replace(/\bاي دي\b|\bايدي\b|\bالايدي\b/g, 'uid');
 
-  // Strip punctuation except hyphens in order/complaint codes
   s = s
     .replace(/[^\p{L}\p{N}\s-]/gu, ' ')
     .replace(/\s+/g, ' ')
@@ -222,7 +224,7 @@ export function detectLanguage(
 
   if (latinCount > 0) {
     const frenchSignals =
-      /\b(qui|es-tu|es|tu|vous|comment|combien|quoi|quel|quelle|pourquoi|avec|sans|mot|passe|analyser|images?|developpe|developpeur|plateforme|diamants?|recharger|bonjour|salut|bonsoir|merci|je|mon|ma|mes|peux|fais|soutiens|supportes|quand|sais|aide|c'est|est-ce|qu'est)\b/i;
+      /\b(qui|es-tu|es|tu|vous|comment|combien|quoi|quel|quelle|pourquoi|avec|sans|mot|passe|analyser|images?|developpe|developpeur|plateforme|points?|parrainage|carte|bonjour|salut|bonsoir|merci|je|mon|ma|mes|peux|fais|soutiens|supportes|quand|sais|aide|c'est|est-ce|qu'est)\b/i;
     const rawFrenchAccents = /[éèêëàâçîïôùûü]/i;
     if (frenchSignals.test(norm) || rawFrenchAccents.test(rawText)) {
       return 'fr';
@@ -230,7 +232,6 @@ export function detectLanguage(
     return 'en';
   }
 
-  // Fallback to previous user turn language if message has no letters (e.g., "؟")
   for (let i = history.length - 1; i >= 0; i--) {
     if (history[i].role === 'user') {
       const prevLetters = history[i].text.match(/[\u0600-\u06FFa-zA-Z]/g);
@@ -242,10 +243,6 @@ export function detectLanguage(
 
   return 'ar';
 }
-
-// ==================================================
-// INTENT RECOGNITION ENGINE
-// ==================================================
 
 function stripLeadingGreeting(norm: string): string {
   return norm
@@ -278,7 +275,6 @@ export function classifyKryptonIntent(
   const language = detectLanguage(rawQuery, history);
   const fullNorm = normalizeText(rawQuery);
 
-  // Ambiguous empty/punctuation-only input
   if (!fullNorm || fullNorm.length <= 1) {
     return {
       intent: 'ambiguous',
@@ -297,7 +293,6 @@ export function classifyKryptonIntent(
     };
   }
 
-  // Handle pure follow-up ("اشرح أكثر" / "en français") by inheriting previous user query's intent
   if (isFollowUpRequest(fullNorm) && history.length > 0) {
     for (let i = history.length - 1; i >= 0; i--) {
       if (history[i].role === 'user') {
@@ -316,9 +311,6 @@ export function classifyKryptonIntent(
 
   const norm = stripLeadingGreeting(fullNorm) || fullNorm;
 
-  // --------------------------------------------------
-  // 1. DEVELOPER & TECHNICAL ARCHITECTURE / CAPABILITIES
-  // --------------------------------------------------
   if (
     /\b(gemini|chatgpt|gpt-?4|openai|claude|llama)\b/i.test(norm) &&
     /(هل انت|انت|تستخدم|تعتمد|مبني|are you|do you use|es[- ]tu|tu es|utilises)/i.test(norm)
@@ -430,14 +422,11 @@ export function classifyKryptonIntent(
     };
   }
 
-  // --------------------------------------------------
-  // 2. IDENTITY
-  // --------------------------------------------------
   if (
     /(^من انت$|من انت(?=\s|$)|انت من(?=\s|$)|انت مين|عرف بنفسك|عرفني بنفسك|ما اسمك|هل انت انسان|هل انت بشر|هل انت روبوت|هل انت بوت|who are you|what is your name|introduce yourself|are you human|are you a bot|qui es[- ]tu|quel est ton nom|presente[- ]toi|es[- ]tu humain)/i.test(
       norm
     ) &&
-    !/(منصه|موقع|platform|plateforme|website|site|krypton ff)/i.test(norm)
+    !/(منصه|موقع|platform|plateforme|website|site|krypton)/i.test(norm)
   ) {
     return {
       intent: 'identity',
@@ -447,7 +436,6 @@ export function classifyKryptonIntent(
     };
   }
 
-  // Also catch "من هو krypton ai" / "ما هو krypton ai"
   if (
     /\bkrypton ai\b/i.test(norm) &&
     /(من هو|ما هو|ما هي|عرف|what is|who is|c est quoi|qui est)/i.test(norm)
@@ -460,49 +448,59 @@ export function classifyKryptonIntent(
     };
   }
 
-  // --------------------------------------------------
-  // 3. ACCOUNT & UID CHECKER (distinct from identity!)
-  // --------------------------------------------------
-  const mentionsUidOrChecker =
-    /(?:^|\s)(uid|فاحص|فحص|checker|check|inspect|verifier|verification)(?=\s|$)/i.test(norm);
-  const mentionsPasswordOrOtp =
-    /(كلمه مرور|كلمه سر|otp|رمز تحقق|باسورد|password|mot de passe)/i.test(norm);
-
-  if (
-    (mentionsUidOrChecker &&
-      (mentionsPasswordOrOtp ||
-        /(ماذا يقدم|ماذا يفعل|كيف|حساب|لاعب|سيرفر|free fire|معلومات|what does|how to|comment|need|besoin)/i.test(
-          norm
-        ))) ||
-    (mentionsPasswordOrOtp && /(فحص|uid|حساب|check|free fire)/i.test(norm))
-  ) {
+  // DNA Cards intent
+  if (/(dna|بطاقه.*dna|بطاقه الهويه|توليد بطاقه|dna card|carte dna)/i.test(norm)) {
     return {
-      intent: 'account_uid',
-      subIntent: mentionsPasswordOrOtp ? 'uid_password_safety' : 'uid_checker_overview',
-      language,
-      normalizedQuery: norm,
-      confidence: 0.96,
-    };
-  }
-
-  // --------------------------------------------------
-  // 4. PLATFORM & SERVICES (KRYPTON FF)
-  // --------------------------------------------------
-  if (
-    /\bkff-[a-f0-9]{4,8}\b/i.test(norm) ||
-    /(طلبي|طلباتي|حاله الطلب|تتبع الطلب|my order|my orders|track order|ma commande|mes commandes)/i.test(
-      norm
-    )
-  ) {
-    return {
-      intent: 'platform_services',
-      subIntent: 'orders_status',
+      intent: 'dna_cards',
+      subIntent: 'dna_generator',
       language,
       normalizedQuery: norm,
       confidence: 0.97,
     };
   }
 
+  // Points & Referrals intent
+  if (
+    /(نقاط|نقطه|محفظه|دعوه|دعوات|احاله|احالات|كود الدعوه|points?|wallet|referral|invite|parrainage)/i.test(
+      norm
+    )
+  ) {
+    return {
+      intent: 'points_referrals',
+      subIntent: 'wallets_referrals',
+      language,
+      normalizedQuery: norm,
+      confidence: 0.96,
+    };
+  }
+
+  // Music / Settings intent
+  if (/(موسيقي|اغنيه|صوت الخلفيه|background music|musique)/i.test(norm)) {
+    return {
+      intent: 'platform_services',
+      subIntent: 'music_settings',
+      language,
+      normalizedQuery: norm,
+      confidence: 0.95,
+    };
+  }
+
+  // Store / Flexy / Diamond queries -> clearly explain store removal
+  if (
+    /(فليكسي|اوريدو|شحن جواهر|شراء جواهر|باقات الجواهر|اسعار الجواهر|شحن شدات|flexy|ooredoo|buy diamonds|top ?up|diamond pack|recharge)/i.test(
+      norm
+    )
+  ) {
+    return {
+      intent: 'platform_services',
+      subIntent: 'store_removed',
+      language,
+      normalizedQuery: norm,
+      confidence: 0.96,
+    };
+  }
+
+  // Complaints
   if (
     /\bcmp-[a-f0-9]{4,8}\b/i.test(norm) ||
     /(شكوى|شكاوي|شكوتي|بلاغ|تذكره دعم|complaint|complaints|reclamation|reclamations)/i.test(
@@ -518,37 +516,36 @@ export function classifyKryptonIntent(
     };
   }
 
-  if (
-    /(فليكسي|اوريدو|دفع|وسيله الدفع|طريقه الدفع|رقم التاجر|ايصال|flexy|ooredoo|payment|pay|paiement|payer)/i.test(
-      norm
-    )
-  ) {
+  // PUBG Mobile section
+  if (/\bpubg\b/i.test(norm)) {
     return {
-      intent: 'platform_services',
-      subIntent: 'payment_flexy',
+      intent: 'pubg_game',
+      subIntent: 'pubg_checker_overview',
       language,
       normalizedQuery: norm,
       confidence: 0.95,
     };
   }
 
-  if (
-    /(اسعار|سعر|باقات|باقه|كم سعر|شحال|دينار|dzd|price|prices|package|packages|pack|packs|prix|tarif)/i.test(
-      norm
-    )
-  ) {
+  // Account & UID Checker
+  const mentionsUidOrChecker =
+    /(?:^|\s)(uid|فاحص|فحص|checker|check|inspect|verifier|verification)(?=\s|$)/i.test(norm);
+  const mentionsPasswordOrOtp =
+    /(كلمه مرور|كلمه سر|otp|رمز تحقق|باسورد|password|mot de passe)/i.test(norm);
+
+  if (mentionsUidOrChecker || (mentionsPasswordOrOtp && /(حساب|uid|free fire|pubg)/i.test(norm))) {
     return {
-      intent: 'platform_services',
-      subIntent: 'packages_prices',
+      intent: 'account_uid',
+      subIntent: mentionsPasswordOrOtp ? 'uid_password_safety' : 'uid_checker_overview',
       language,
       normalizedQuery: norm,
-      confidence: 0.94,
+      confidence: 0.96,
     };
   }
 
   if (
-    /\bkrypton ff\b/i.test(norm) ||
-    /(ما هي المنصه|ما هي هذه المنصه|عن الموقع|خدمات الموقع|خدمات المنصه|شحن جواهر|topup|top-up|recharger|what is krypton ff|platform|plateforme|معرض الصور|تسجيل الدخول|انشاء حساب)/i.test(
+    /\bkrypton\b/i.test(norm) ||
+    /(ما هي المنصه|ما هي هذه المنصه|عن الموقع|خدمات الموقع|خدمات المنصه|what is krypton|platform|plateforme|معرض الصور|تسجيل الدخول|انشاء حساب)/i.test(
       norm
     )
   ) {
@@ -561,14 +558,7 @@ export function classifyKryptonIntent(
     };
   }
 
-  // --------------------------------------------------
-  // 5. FREE FIRE GAME
-  // --------------------------------------------------
-  if (
-    /(?:^|\s)(free fire|booyah pass|بوياه|بويا باس|عضويه اسبوعيه|عضويه شهريه|weekly membership|monthly membership|جواهر|دياموند|diamant|diamond|pubg|ببجي)(?=\s|$)/i.test(
-      norm
-    )
-  ) {
+  if (/(?:^|\s)(free fire|booyah pass|بوياه)(?=\s|$)/i.test(norm)) {
     return {
       intent: 'freefire_game',
       language,
@@ -577,9 +567,6 @@ export function classifyKryptonIntent(
     };
   }
 
-  // --------------------------------------------------
-  // 6. TECHNICAL & PROGRAMMING
-  // --------------------------------------------------
   if (
     /(?:^|\s)(javascript|typescript|python|react|node|nodejs|html|css|sql|postgres|supabase|firebase|api|rest|graphql|json|http|https|git|docker|linux|jwt|oauth|cors|backend|frontend|bug|error|برمجه|برمجي|مصفوفه|داله|متغير|خوارزميه|قاعده بيانات|واجهه برمجيه|مكتبه|كود برمجي)(?=\s|$)/i.test(
       norm
@@ -593,9 +580,6 @@ export function classifyKryptonIntent(
     };
   }
 
-  // --------------------------------------------------
-  // 7. AMBIGUOUS / VAGUE QUERIES
-  // --------------------------------------------------
   if (
     /^(مساعده|ساعدني|سؤال|عندي سؤال|عندي مشكل|مشكله|استفسار|اريد مساعده|help|help me|i have a question|question|aide|aidez moi|probleme)$/i.test(
       norm
@@ -609,7 +593,6 @@ export function classifyKryptonIntent(
     };
   }
 
-  // Check if follow-up pronoun references previous topic in history
   if (
     history.length > 0 &&
     norm.split(/\s+/).length <= 5 &&
@@ -623,6 +606,9 @@ export function classifyKryptonIntent(
         if (
           prevClass.intent === 'platform_services' ||
           prevClass.intent === 'freefire_game' ||
+          prevClass.intent === 'pubg_game' ||
+          prevClass.intent === 'points_referrals' ||
+          prevClass.intent === 'dna_cards' ||
           prevClass.intent === 'technical_programming'
         ) {
           return {
@@ -639,9 +625,6 @@ export function classifyKryptonIntent(
     }
   }
 
-  // --------------------------------------------------
-  // 8. GENERAL KNOWLEDGE
-  // --------------------------------------------------
   return {
     intent: 'general_knowledge',
     language,
@@ -650,28 +633,25 @@ export function classifyKryptonIntent(
   };
 }
 
-// ==================================================
-// SEMANTIC KNOWLEDGE BASE SEARCH
-// ==================================================
-
 const CATEGORY_TO_INTENTS: Record<string, KryptonAiIntent[]> = {
   identity: ['identity'],
   developer_tech: ['developer_tech'],
   ai: ['developer_tech', 'identity'],
   capabilities: ['developer_tech'],
-  checker: ['account_uid'],
+  checker: ['account_uid', 'freefire_game'],
   uid: ['account_uid'],
-  payment: ['platform_services'],
-  topup: ['platform_services', 'freefire_game'],
+  pubg: ['pubg_game', 'account_uid'],
+  points: ['points_referrals'],
+  referrals: ['points_referrals'],
+  dna: ['dna_cards'],
   platform: ['platform_services'],
-  orders: ['platform_services'],
   complaints: ['platform_services'],
   support: ['platform_services'],
   freefire: ['freefire_game', 'platform_services'],
-  game: ['freefire_game'],
+  game: ['freefire_game', 'pubg_game'],
   technical: ['technical_programming'],
   programming: ['technical_programming'],
-  general: ['general_knowledge', 'platform_services', 'freefire_game', 'technical_programming'],
+  general: ['general_knowledge', 'platform_services', 'freefire_game', 'pubg_game', 'technical_programming'],
 };
 
 function isCategoryCompatibleWithIntent(
@@ -707,7 +687,6 @@ export function semanticSearchKnowledgeBase(
     const questionTokens = tokenizeMeaningful(`${normQuestion} ${normKeywords}`);
     const answerTokens = tokenizeMeaningful(normAnswer);
 
-    // Direct token overlap against question + keywords (highest precision)
     let questionOverlap = 0;
     for (const qt of queryTokens) {
       if (questionTokens.includes(qt)) {
@@ -720,7 +699,6 @@ export function semanticSearchKnowledgeBase(
       }
     }
 
-    // Secondary overlap against answer tokens
     let answerOverlap = 0;
     for (const qt of queryTokens) {
       if (answerTokens.includes(qt)) {
@@ -733,13 +711,10 @@ export function semanticSearchKnowledgeBase(
     const answerCoverage = answerOverlap / tokenCount;
 
     const categoryMatch = isCategoryCompatibleWithIntent(item.category, intent);
-
-    // Strict isolation: do NOT let incompatible categories match on weak overlap
     if (!categoryMatch && questionCoverage < 0.75) {
       continue;
     }
 
-    // For identity/developer_tech/greeting/ambiguous, only match KB if admin explicitly created a matching item
     if (
       (intent === 'identity' ||
         intent === 'developer_tech' ||
@@ -751,13 +726,9 @@ export function semanticSearchKnowledgeBase(
     }
 
     let score = questionCoverage * 6 + answerCoverage * 1.5;
-
-    // Exact or substring phrase match boost
     if (normQuestion.includes(normQuery) || normQuery.includes(normQuestion)) {
       score += 5;
     }
-
-    // Admin-created items always take priority over built-in/system items
     if (item.source !== 'system') {
       score *= 1.35;
     }
@@ -773,82 +744,27 @@ export function semanticSearchKnowledgeBase(
   return matches;
 }
 
-// ==================================================
-// LOCAL INTENT-AWARE RESPONSE BUILDER
-// ==================================================
-
-function buildUserOrderOrComplaintReply(params: {
-  subIntent: 'orders_status' | 'complaints_status';
+function buildUserComplaintsReply(params: {
   query: string;
   language: SupportedAiLanguage;
   userContext: {
     signedIn: boolean;
-    username?: string;
-    orders: TopUpOrder[];
     complaints: Complaint[];
   };
 }): string {
-  const { subIntent, query, language, userContext } = params;
-  const orderCodeMatch = query.toUpperCase().match(/\bKFF-[A-F0-9]{4,8}\b/);
+  const { query, language, userContext } = params;
   const cmpCodeMatch = query.toUpperCase().match(/\bCMP-[A-F0-9]{4,8}\b/);
 
   if (!userContext.signedIn) {
     if (language === 'fr') {
-      return orderCodeMatch
-        ? `Vous n'êtes pas connecté actuellement. Pour suivre votre commande ${orderCodeMatch[0]}, utilisez l'outil de suivi des commandes dans la section Paiement Flexy ou connectez-vous à votre compte.`
-        : "Pour consulter vos commandes ou réclamations en temps réel, veuillez d'abord vous connecter à votre compte KRYPTON FF ou utiliser votre code de suivi KFF-XXXXXX.";
+      return "Pour consulter vos réclamations en temps réel, veuillez d'abord vous connecter à votre compte KRYPTON.";
     }
     if (language === 'en') {
-      return orderCodeMatch
-        ? `You are not signed in right now. You can track order ${orderCodeMatch[0]} in the Flexy Payment tracker or sign in to view all your orders.`
-        : 'Please sign in to your KRYPTON FF account to view your orders and complaints, or track an order directly using its KFF-XXXXXX code.';
+      return 'Please sign in to your KRYPTON account to view and submit support complaints (CMP-XXXXXX).';
     }
-    return orderCodeMatch
-      ? `أنت غير مسجّل الدخول حالياً. يمكنك تتبع الطلب ${orderCodeMatch[0]} من أداة تتبع الطلبات في قسم الدفع فليكسي، أو تسجيل الدخول لعرض كامل سجل طلباتك.`
-      : 'لعرض حالة طلباتك أو شكاويك المسجّلة بدقة، يرجى تسجيل الدخول إلى حسابك في KRYPTON FF أولاً، كما يمكنك تتبع أي طلب عبر رمزه KFF-XXXXXX من قسم الدفع.';
+    return 'لعرض حالة شكاويك المسجّلة أو إرسال شكوى جديدة، يرجى تسجيل الدخول إلى حسابك في KRYPTON أولاً.';
   }
 
-  if (subIntent === 'orders_status' || orderCodeMatch) {
-    if (orderCodeMatch) {
-      const found = userContext.orders.find((o) => o.orderCode === orderCodeMatch[0]);
-      if (!found) {
-        if (language === 'fr') {
-          return `Aucune commande avec le code ${orderCodeMatch[0]} n'a été trouvée sur votre compte connecté.`;
-        }
-        if (language === 'en') {
-          return `No order with code ${orderCodeMatch[0]} was found in your signed-in account.`;
-        }
-        return `لم أجد طلباً بالرمز ${orderCodeMatch[0]} في سجل حسابك الحالي. تأكد من صحة الرمز أو من تسجيل الدخول بالحساب الصحيح.`;
-      }
-      if (language === 'fr') {
-        return `Commande ${found.orderCode} : ${found.packageName} (${found.amountDzd} DZD) pour UID ${found.playerUid} — Statut actuel : ${found.status}.`;
-      }
-      if (language === 'en') {
-        return `Order ${found.orderCode}: ${found.packageName} (${found.amountDzd} DZD) for UID ${found.playerUid} — Current status: ${found.status}.`;
-      }
-      return `تفاصيل طلبك ${found.orderCode}:\n- الباقة: ${found.packageName} (${found.amountDzd} د.ج)\n- معرف اللاعب: ${found.playerUid}\n- الحالة الحالية: ${found.status}`;
-    }
-
-    if (userContext.orders.length === 0) {
-      if (language === 'fr') return "Vous n'avez aucune commande de recharge enregistrée sur votre compte pour le moment.";
-      if (language === 'en') return 'You currently have no top-up orders recorded on your account.';
-      return 'لا توجد حالياً أي طلبات شحن مسجّلة على حسابك.';
-    }
-
-    const latest = userContext.orders.slice(0, 5);
-    const lines = latest.map(
-      (o) => `- ${o.orderCode}: ${o.packageName} (${o.amountDzd} د.ج) — ${o.status}`
-    );
-    if (language === 'fr') {
-      return `Voici vos dernières commandes (${userContext.orders.length} au total) :\n${lines.join('\n')}`;
-    }
-    if (language === 'en') {
-      return `Here are your latest orders (${userContext.orders.length} total):\n${lines.join('\n')}`;
-    }
-    return `هذه أحدث طلباتك المسجّلة (${userContext.orders.length} إجمالاً):\n${lines.join('\n')}`;
-  }
-
-  // Complaints
   if (cmpCodeMatch) {
     const found = userContext.complaints.find((c) => c.complaintCode === cmpCodeMatch[0]);
     if (!found) {
@@ -880,49 +796,46 @@ function buildUserOrderOrComplaintReply(params: {
 function buildLocalStructuredAnswer(params: {
   classification: IntentClassificationResult;
   rawQuery: string;
-  flexyOoredooNumber: string;
   providerConfig?: OpenAiCompatibleProviderConfig;
   userContext: {
     signedIn: boolean;
     username?: string;
-    orders: TopUpOrder[];
+    ffPoints?: number;
+    pubgPoints?: number;
+    referralCode?: string;
     complaints: Complaint[];
   };
   kbMatches: KnowledgeBaseMatch[];
 }): { reply: string; escalateSuggested: boolean } {
-  const { classification, rawQuery, flexyOoredooNumber, providerConfig, userContext, kbMatches } =
-    params;
+  const { classification, rawQuery, providerConfig, userContext, kbMatches } = params;
   const { intent, subIntent, language } = classification;
   const externalProviderActive = Boolean(
     providerConfig?.enabled && providerConfig.apiKey?.trim() && providerConfig.baseUrl?.trim()
   );
 
-  // If an explicit Admin-created KB item matched cleanly for non-identity/non-dev intents, return it directly
   if (
     kbMatches.length > 0 &&
     intent !== 'identity' &&
     intent !== 'developer_tech' &&
-    subIntent !== 'orders_status' &&
-    subIntent !== 'complaints_status'
+    subIntent !== 'complaints_status' &&
+    subIntent !== 'store_removed' &&
+    !(intent === 'points_referrals' && userContext.signedIn && kbMatches[0].item.source === 'system')
   ) {
     return {
       reply: kbMatches[0].item.answer,
-      escalateSuggested:
-        subIntent === 'payment_flexy' ||
-        /شكوى|مشكله|دفع|لم يصل|complaint|probl/i.test(classification.normalizedQuery),
+      escalateSuggested: /شكوى|مشكله|complaint|probl/i.test(classification.normalizedQuery),
     };
   }
 
-  // 1. GREETING / CHAT
   if (intent === 'greeting_chat') {
     if (/شكرا|يعطيك الصحه|بارك الله|merci|thanks|thank you/i.test(classification.normalizedQuery)) {
       return {
         reply:
           language === 'fr'
-            ? 'Avec plaisir ! Je suis KRYPTON AI, disponible à tout moment pour vous aider sur KRYPTON FF.'
+            ? 'Avec plaisir ! Je suis KRYPTON AI, disponible à tout moment pour vous aider sur KRYPTON.'
             : language === 'en'
-            ? "You're welcome! I'm KRYPTON AI, always here to help you on KRYPTON FF."
-            : 'على الرحب والسعة! أنا KRYPTON AI، ويسعدني دائماً مساعدتك في أي استفسار حول منصة KRYPTON FF.',
+            ? "You're welcome! I'm KRYPTON AI, always here to help you on KRYPTON."
+            : 'على الرحب والسعة! أنا KRYPTON AI، ويسعدني دائماً مساعدتك في أي استفسار حول منصة KRYPTON.',
         escalateSuggested: false,
       };
     }
@@ -940,292 +853,258 @@ function buildLocalStructuredAnswer(params: {
     return {
       reply:
         language === 'fr'
-          ? 'Bonjour ! Je suis KRYPTON AI, l’assistant officiel de la plateforme KRYPTON FF. Comment puis-je vous aider aujourd’hui ?'
+          ? 'Bonjour ! Je suis KRYPTON AI, l’assistant officiel de la plateforme KRYPTON (Free Fire & PUBG Mobile). Comment puis-je vous aider aujourd’hui ?'
           : language === 'en'
-          ? "Hello! I'm KRYPTON AI, the official assistant of KRYPTON FF. How can I help you today?"
-          : 'مرحباً بك! أنا KRYPTON AI، المساعد الذكي الرسمي لمنصة KRYPTON FF. كيف يمكنني مساعدتك اليوم؟',
+          ? "Hello! I'm KRYPTON AI, the official assistant of KRYPTON (Free Fire & PUBG Mobile). How can I help you today?"
+          : 'مرحباً بك! أنا KRYPTON AI، المساعد الذكي الرسمي لمنصة KRYPTON لفحص حسابات Free Fire وPUBG وبطاقات DNA. كيف يمكنني مساعدتك اليوم؟',
       escalateSuggested: false,
     };
   }
 
-  // 2. IDENTITY
   if (intent === 'identity') {
     if (/هل انت انسان|هل انت بشر|are you human|es tu humain/i.test(classification.normalizedQuery)) {
       return {
         reply:
           language === 'fr'
-            ? 'Non, je ne suis pas un être humain. Je suis KRYPTON AI, l’assistant intelligent officiel de la plateforme KRYPTON FF, conçu pour répondre à vos questions avec précision dans la limite de mes capacités réelles.'
+            ? 'Non, je ne suis pas un être humain. Je suis KRYPTON AI, l’assistant intelligent officiel de la plateforme KRYPTON.'
             : language === 'en'
-            ? 'No, I am not a human. I am KRYPTON AI, the official smart assistant for the KRYPTON FF platform, built to answer questions accurately within my real capabilities.'
-            : 'لا، لست إنساناً. أنا KRYPTON AI، المساعد الذكي الرسمي لمنصة KRYPTON FF، ومهمتي هي الإجابة عن أسئلتك بدقة ومساعدتك في خدمات المنصة ضمن قدراتي الفعلية.',
+            ? 'No, I am not a human. I am KRYPTON AI, the official smart assistant for KRYPTON.'
+            : 'لا، لست إنساناً. أنا KRYPTON AI، المساعد الذكي الرسمي لمنصة KRYPTON.',
         escalateSuggested: false,
       };
     }
-
     return {
       reply:
         language === 'fr'
-          ? 'Je suis KRYPTON AI, l’assistant intelligent officiel de la plateforme KRYPTON FF.\nMon rôle est de vous guider sur les services de la plateforme (rechargement Free Fire par Flexy Ooredoo, explication du vérificateur UID, suivi de vos commandes et réclamations) et de répondre à vos questions selon ma base de connaissances et mes capacités réelles.'
+          ? 'Je suis KRYPTON AI, l’assistant officiel de KRYPTON. Je vous guide sur la vérification des comptes Free Fire et PUBG (/pubg), vos deux portefeuilles de points, le parrainage (+10 pts), les cartes KRYPTON DNA (5 pts) et vos réclamations.'
           : language === 'en'
-          ? 'I am KRYPTON AI, the official smart assistant for the KRYPTON FF platform.\nMy role is to guide you across platform services (Free Fire diamond top-ups via Flexy Ooredoo, explaining how the UID checker works, and tracking your orders or complaints when signed in) and answer questions within my verified knowledge and real capabilities.'
-          : 'أنا KRYPTON AI، المساعد الذكي الرسمي لمنصة KRYPTON FF.\nدوري هو مساعدتك في التعرف على خدمات المنصة (مثل شحن جواهر Free Fire عبر Flexy Ooredoo، وشرح طريقة استخدام فاحص حسابات UID، ومتابعة طلباتك وشكاويك عند تسجيل الدخول)، بالإضافة إلى الإجابة بدقة عن الأسئلة ضمن قاعدة معرفتي وقدراتي الفعلية.',
+          ? 'I am KRYPTON AI, the official assistant for KRYPTON. I help you with Free Fire & PUBG (/pubg) account checks, dual isolated point wallets, +10 pt referrals, 5 pt KRYPTON DNA cards, and support tickets.'
+          : 'أنا KRYPTON AI، المساعد الذكي الرسمي لمنصة KRYPTON.\nأساعدك في التعرف على فحص حسابات Free Fire وPUBG Mobile (/pubg)، نظام النقاط المنفصل لكل لعبة، مكافآت الدعوات (+10 نقاط)، إنشاء بطاقات KRYPTON DNA (5 نقاط)، ومتابعة الشكاوى.',
       escalateSuggested: false,
     };
   }
 
-  // 3. DEVELOPER & TECHNICAL ARCHITECTURE / CAPABILITIES
   if (intent === 'developer_tech') {
     switch (subIntent) {
       case 'developer':
         return {
           reply:
             language === 'fr'
-              ? 'Je suis KRYPTON AI, l’assistant intelligent de la plateforme KRYPTON FF. J’ai été développé et configuré spécifiquement pour fonctionner au sein du projet KRYPTON FF.'
+              ? 'Je suis KRYPTON AI, l’assistant intelligent développé et configuré spécialement pour la plateforme KRYPTON.'
               : language === 'en'
-              ? 'I am KRYPTON AI, the smart assistant of KRYPTON FF. I was developed and configured specifically to operate within the KRYPTON FF platform.'
-              : 'أنا KRYPTON AI، المساعد الذكي الخاص بمنصة KRYPTON FF، وقد تم تطويري وتهيئتي للعمل ضمن مشروع ومنصة KRYPTON FF لخدمة مستخدميها ومساعدتهم بدقة.',
+              ? 'I am KRYPTON AI, developed and configured specifically for the KRYPTON platform.'
+              : 'أنا KRYPTON AI، المساعد الذكي الخاص بمنصة KRYPTON، وقد تم تطويري وتهيئتي للعمل ضمن منصة KRYPTON.',
           escalateSuggested: false,
         };
-
       case 'is_gemini': {
         const providerNoteAr = externalProviderActive
-          ? `وحالياً يوجد مزود خارجي متوافق مع OpenAI (${providerConfig?.model || 'مضبوط'}) مفعّل من لوحة الإدارة لدعم الصياغة، لكنني لا أستخدم Gemini ولا أدّعي أنني نموذج مدرّب من الصفر.`
-          : 'وأعمل حالياً بالكامل محلياً داخل خادم المنصة دون أي مزود خارجي ودون استخدام Gemini، ولا أدّعي أنني نموذج لغوي مدرّب من الصفر.';
-        const providerNoteFr = externalProviderActive
-          ? `Un fournisseur externe compatible OpenAI (${providerConfig?.model || 'configuré'}) est actuellement activé, sans utiliser Gemini ni prétendre être un modèle entraîné de zéro.`
-          : "Je fonctionne actuellement 100% localement sur le serveur de la plateforme sans Gemini et sans prétendre être un modèle entraîné de zéro.";
-        const providerNoteEn = externalProviderActive
-          ? `An optional OpenAI-compatible provider (${providerConfig?.model || 'configured'}) is currently enabled by the admin, without using Gemini and without claiming to be a model trained from scratch.`
-          : 'I am currently running 100% locally on the platform server without Gemini and without claiming to be a model trained from scratch.';
-
+          ? `وحالياً يوجد مزود خارجي متوافق مع OpenAI (${providerConfig?.model || 'مضبوط'}) مفعّل من لوحة الإدارة.`
+          : 'وأعمل حالياً بالكامل محلياً داخل خادم المنصة دون استخدام Gemini.';
         return {
           reply:
             language === 'fr'
-              ? `Non, je ne suis pas Gemini. Je suis KRYPTON AI, l’assistant de KRYPTON FF.\nJe fonctionne via le moteur Krypton AI Engine (reconnaissance d’intentions + base de connaissances gérée par l’administration, avec prise en charge optionnelle d’une API compatible OpenAI). ${providerNoteFr}`
+              ? 'Non, je ne suis pas Gemini. Je suis KRYPTON AI, alimenté par le moteur interne Krypton AI Engine.'
               : language === 'en'
-              ? `No, I am not Gemini. I am KRYPTON AI, the assistant for KRYPTON FF.\nI run on the Krypton AI Engine inside the server (Intent Recognition + structured Admin Knowledge Base, with optional support for an OpenAI-compatible API). ${providerNoteEn}`
-              : `لا، لست Gemini. أنا KRYPTON AI، المساعد الذكي الخاص بمنصة KRYPTON FF.\nأعمل عبر محرك Krypton AI Engine داخل خادم المنصة، وهو يعتمد على نظام فهم النوايا (Intent Recognition) وقاعدة معرفة منظمة يديرها المشرف، مع دعم اختياري لمزود API متوافق مع OpenAI. ${providerNoteAr}`,
+              ? 'No, I am not Gemini. I am KRYPTON AI powered by the server-side Krypton AI Engine.'
+              : `لا، لست Gemini. أنا KRYPTON AI، وأعمل عبر محرك Krypton AI Engine داخل خادم المنصة. ${providerNoteAr}`,
           escalateSuggested: false,
         };
       }
-
-      case 'capabilities_code':
-        return {
-          reply:
-            language === 'fr'
-              ? externalProviderActive
-                ? 'Oui, sur le plan logiciel, grâce au fournisseur compatible OpenAI activé, je peux aider à écrire et expliquer des extraits de code. En revanche, je ne génère jamais de codes de recharge Free Fire gratuits ni de scripts de triche.'
-                : "En mode local actuel (sans modèle externe OpenAI-compatible connecté), je ne génère pas de logiciels complexes dynamiquement, mais je peux partager des explications et exemples documentés de ma base de connaissances. Et je ne génère jamais de codes cadeaux Free Fire ou de triche."
-              : language === 'en'
-              ? externalProviderActive
-                ? 'Yes, for software programming, with the OpenAI-compatible provider active I can help write and explain code snippets. However, I never generate Free Fire redeem/gift codes or cheat scripts.'
-                : 'In the current local Knowledge Base mode (without an external OpenAI-compatible model connected), I cannot dynamically synthesize arbitrary software programs, though I can share documented technical guidance. I also never generate Free Fire diamond/redeem codes or hacks.'
-              : externalProviderActive
-              ? 'نعم، في الجانب البرمجي أستطيع المساعدة في كتابة الأكواد وشرحها بفضل تفعيل المزود المتوافق مع OpenAI في لوحة الإدارة. أما بخصوص الألعاب، فلا أنشئ أبداً أكواد شحن Free Fire مجانية أو أكواد هدايا أو أي سكربتات غش.'
-              : 'بصراحة: في الوضع المحلي الحالي (من دون ربط مزود لغوي خارجي متوافق مع OpenAI)، لا أقوم بتوليد برامج برمجية كاملة ديناميكياً، لكن يمكنني تقديم إرشادات وأمثلة تقنية موثقة موجودة في قاعدة المعرفة. كما أنني لا أنشئ مطلقاً أكواد شحن Free Fire مجانية أو أكواد غش.',
-          escalateSuggested: false,
-        };
-
       case 'capabilities_images':
         return {
           reply:
             language === 'fr'
-              ? 'Non, le chat KRYPTON AI fonctionne uniquement par texte : je ne peux ni recevoir ni analyser d’images dans cette conversation. Pour vos reçus Flexy Ooredoo, joignez la capture dans le formulaire de paiement afin que l’administrateur la vérifie manuellement.'
+              ? 'Non, le chat KRYPTON AI fonctionne uniquement par texte et ne peut pas analyser d’images.'
               : language === 'en'
-              ? 'No, KRYPTON AI chat is text-only and cannot receive, view, or analyze images. If you have a Flexy Ooredoo payment receipt, please upload it in the Flexy Payment form so the platform admin can review it manually.'
-              : 'لا، في محادثة KRYPTON AI الحالية لا أستطيع استقبال الصور أو قراءتها أو تحليلها، لأنني أعمل بالرسائل النصية فقط.\nملاحظة: إذا كانت لديك صورة إيصال دفع Flexy Ooredoo، يمكنك إرفاقها مباشرة في نموذج الدفع ليقوم المشرف بمراجعتها يدوياً.',
+              ? 'No, KRYPTON AI chat is text-only and cannot view or analyze images.'
+              : 'لا، محادثة KRYPTON AI تعمل بالنصوص فقط ولا تستقبل أو تحلل الصور.',
           escalateSuggested: false,
         };
-
+      case 'capabilities_code':
+        return {
+          reply:
+            language === 'fr'
+              ? 'Je peux expliquer des concepts documentés, mais je ne génère jamais de codes cadeaux gratuits ni de scripts de triche.'
+              : language === 'en'
+              ? 'I can share documented technical guidance, and I never generate game redeem codes or cheat scripts.'
+              : 'يمكنني تقديم إرشادات تقنية موثقة، ولا أنشئ أبداً أكواد ألعاب مجانية أو سكربتات غش.',
+          escalateSuggested: false,
+        };
       case 'unsupported_services':
         return {
           reply:
             language === 'fr'
-              ? 'Voici les services que je ne prends pas en charge :\n1) L’analyse ou la lecture d’images et de fichiers dans le chat.\n2) La validation automatique des paiements Flexy Ooredoo ou l’envoi automatique de diamants (vérification manuelle par l’admin).\n3) L’exécution directe d’une vérification UID dans le chat (utilisez la section Vérificateur UID).\n4) La demande de mots de passe Free Fire ou de codes OTP, ainsi que les codes gratuits ou hacks.\n5) L’accès aux comptes, commandes ou conversations d’autres utilisateurs.\n6) Les jeux autres que Garena Free Fire (comme PUBG).'
+              ? 'Services non pris en charge : vente de diamants/UC ou paiement Flexy Ooredoo (la boutique a été supprimée), analyse d’images, demande de mots de passe ou OTP.'
               : language === 'en'
-              ? 'Services and actions I do NOT support:\n1) Analyzing or reading images/files in chat.\n2) Auto-verifying Flexy Ooredoo payments or auto-delivering diamonds (always manually verified by the admin).\n3) Running live Free Fire UID lookups directly inside chat (use the dedicated UID Checker section).\n4) Asking for Free Fire passwords/OTP, or generating free diamond codes or hacks.\n5) Accessing other users’ orders, complaints, or private chats.\n6) Games other than Garena Free Fire (such as PUBG).'
-              : 'الخدمات والمهام التي لا أدعمها هي:\n1) تحليل الصور أو قراءة الملفات داخل نافذة المحادثة.\n2) تأكيد دفعات Flexy Ooredoo أو شحن الجواهر تلقائياً (كل طلب يمر بمراجعة يدوية من الإدارة).\n3) إجراء فحص مباشر لحسابات UID من داخل الدردشة (يُستخدم قسم فاحص الحسابات المخصص في الموقع).\n4) طلب كلمة مرور حساب Free Fire أو رمز OTP، أو توليد أكواد شحن مجانية أو أدوات اختراق.\n5) الاطلاع على طلبات أو بيانات أو محادثات مستخدمين آخرين.\n6) دعم ألعاب أخرى غير Garena Free Fire (مثل PUBG).',
+              ? 'Unsupported actions: selling diamonds/UC or Flexy payments (store removed), analyzing images in chat, or asking for passwords/OTP.'
+              : 'المهام غير المدعومة: بيع الجواهر أو الشدات أو الدفع عبر فليكسي (تمت إزالة المتجر بالكامل)، تحليل الصور في المحادثة، أو طلب كلمات المرور ورموز OTP.',
           escalateSuggested: false,
         };
-
-      case 'unknown_behavior':
-        return {
-          reply:
-            language === 'fr'
-              ? 'Lorsque je ne connais pas la réponse avec certitude dans ma base de connaissances ou dans vos données vérifiées, je vous le dis clairement au lieu d’inventer des informations, des prix ou des liens. Si la question est ambiguë, je demande une précision, ou je vous oriente vers la section Réclamations.'
-              : language === 'en'
-              ? 'When I do not have confirmed information in my Knowledge Base or your verified account records, I clearly tell you that I do not know instead of inventing answers, links, or prices. If needed, I ask a brief clarifying question or direct you to the Complaints section for admin help.'
-              : 'عندما لا تتوفر لدي إجابة مؤكدة في قاعدة المعرفة الرسمية أو في بيانات حسابك الموثقة، أخبرك بوضوح أنني لا أملك هذه المعلومة بدلاً من اختراع جواب أو روابط أو أسعار غير حقيقية. وإذا كان سؤالك غير واضح أطلب توضيحاً قصيراً، أو أوجّهك إلى قسم الشكاوى للتواصل مع الإدارة.',
-          escalateSuggested: false,
-        };
-
-      case 'capabilities_general':
-      case 'architecture':
       default:
         return {
           reply:
             language === 'fr'
-              ? 'Mes capacités réelles sont :\n- Expliquer les services de KRYPTON FF (packs diamants en DZD, paiement manuel Flexy Ooredoo, vérificateur UID).\n- Consulter l’état de vos propres commandes (KFF-XXXXXX) et réclamations (CMP-XXXXXX) si vous êtes connecté.\n- Répondre aux questions documentées dans ma base de connaissances en arabe, darija, français et anglais.\nJe fonctionne via Krypton AI Engine (reconnaissance d’intentions + base de connaissances, avec connexion OpenAI-compatible optionnelle).'
+              ? 'Je peux vous aider sur les vérifications Free Fire & PUBG (/pubg), les portefeuilles de points, le parrainage, les cartes KRYPTON DNA et les réclamations.'
               : language === 'en'
-              ? 'My real capabilities are:\n- Explaining KRYPTON FF services (diamond packs in DZD, manual Flexy Ooredoo payment, Free Fire UID checker).\n- Checking your own orders (KFF-XXXXXX) and complaints (CMP-XXXXXX) when signed in.\n- Answering questions from the structured Knowledge Base in Arabic, Algerian Darja, French, and English.\nTechnically, I run on Krypton AI Engine (Intent Recognition + Knowledge Base, with optional OpenAI-compatible provider support).'
-              : 'قدراتي الفعلية هي:\n1) شرح خدمات منصة KRYPTON FF بدقة (باقات الجواهر بالدينار الجزائري، الدفع اليدوي عبر Flexy Ooredoo، وآلية عمل فاحص UID).\n2) متابعة حالة طلباتك (KFF-XXXXXX) وشكاويك (CMP-XXXXXX) عند تسجيل الدخول من قاعدة البيانات الموثقة.\n3) الإجابة عن الاستفسارات الموجودة في قاعدة المعرفة المنظمة باللغة العربية والدارجة الجزائرية والفرنسية والإنجليزية.\nتقنياً، أعمل عبر محرك Krypton AI Engine (فهم النوايا + قاعدة معرفة منظمة يديرها المشرف، مع دعم اختياري لمزود متوافق مع OpenAI).',
+              ? 'I can assist with Free Fire & PUBG (/pubg) UID lookups, dual point wallets, referral rewards, KRYPTON DNA cards, and support complaints.'
+              : 'أستطيع مساعدتك في شرح فحص حسابات Free Fire وPUBG (/pubg)، نظام النقاط المنفصل، الإحالات (+10 نقاط)، بطاقات KRYPTON DNA (5 نقاط)، ومتابعة شكاويك.',
           escalateSuggested: false,
         };
     }
   }
 
-  // 4. ACCOUNT & UID CHECKER
+  if (intent === 'dna_cards') {
+    return {
+      reply:
+        language === 'fr'
+          ? 'La carte KRYPTON DNA est une carte d’identité gaming haute résolution (PNG) générée après une vérification réussie d’un compte Free Fire ou PUBG réel. Elle coûte 5 points du portefeuille du jeu concerné, déduits uniquement une fois le PNG généré.'
+          : language === 'en'
+          ? 'A KRYPTON DNA Card is a high-resolution PNG gaming identity card generated directly from a verified Free Fire or PUBG lookup. Each new card costs 5 points from that specific game wallet, deducted atomically only after generation succeeds.'
+          : 'بطاقة KRYPTON DNA هي بطاقة هوية رقمية احترافية (PNG) يتم إنشاؤها مباشرة بعد فحص حساب حقيقي في Free Fire أو PUBG. تكلفة البطاقة 5 نقاط تُخصم ذرياً من محفظة اللعبة نفسها فقط بعد نجاح توليد الصورة دون تكرار خصم.',
+      escalateSuggested: false,
+    };
+  }
+
+  if (intent === 'points_referrals') {
+    const balanceLineAr = userContext.signedIn
+      ? `\n\nرصيدك الحالي:\n- محفظة Free Fire: ${userContext.ffPoints ?? 0} نقطة\n- محفظة PUBG: ${userContext.pubgPoints ?? 0} نقطة${userContext.referralCode ? `\n- رمز الإحالة الخاص بك: ${userContext.referralCode}` : ''}`
+      : '';
+    return {
+      reply:
+        language === 'fr'
+          ? 'Chaque compte dispose de deux portefeuilles séparés (Free Fire et PUBG, non transférables). Les nouveaux utilisateurs qui s’inscrivent avec un code de parrainage valide reçoivent +10 points (1 seule fois par compte).'
+          : language === 'en'
+          ? 'Every user has two strictly separate wallets (Free Fire and PUBG — non-transferable). New users who register with or redeem a valid referral code once receive +10 bonus points in their selected game wallet.'
+          : `يمتلك كل حساب محفظتين منفصلتين تماماً: محفظة Free Fire ومحفظة PUBG (لا يمكن تحويل النقاط بينهما).\nعند التسجيل أو تفعيل رمز دعوة صالح لمرة واحدة يحصل الحساب الجديد على +10 نقاط في محفظة اللعبة المختارة.${balanceLineAr}`,
+      escalateSuggested: false,
+    };
+  }
+
+  if (intent === 'pubg_game') {
+    return {
+      reply:
+        language === 'fr'
+          ? 'Le vérificateur PUBG Mobile (/pubg) est totalement indépendant de Free Fire. Il affiche les vraies données du joueur (nom, niveau, rang, points, clan et statistiques) via un fournisseur API configuré et actif, sans aucune donnée fictive.'
+          : language === 'en'
+          ? 'The PUBG Mobile checker (/pubg) is completely isolated from Free Fire. It queries real live player telemetry (nickname, level, rank, ranking points, clan, and stats) from a configured real provider with zero mock data.'
+          : 'قسم PUBG Mobile (/pubg) مستقل تماماً عن Free Fire في المزودات والسجلات ومحفظة النقاط. يعرض الاسم والمستوى والرتبة ونقاط التصنيف والكلان وإحصائيات اللعب الحقيقية مباشرة من المزود المفعّل في لوحة الإدارة.',
+      escalateSuggested: false,
+    };
+  }
+
   if (intent === 'account_uid') {
     if (subIntent === 'uid_password_safety') {
       return {
         reply:
           language === 'fr'
-            ? 'Non, jamais. La vérification de compte par UID (et même la recharge de diamants) sur KRYPTON FF ne demande jamais votre mot de passe Free Fire, connexion Facebook/Google ni code OTP. Seul l’UID public du joueur (6 à 12 chiffres) est utilisé.'
+            ? 'Non, jamais. KRYPTON ne demande jamais votre mot de passe Free Fire ou PUBG ni votre code OTP. Seul l’ID public du joueur est utilisé.'
             : language === 'en'
-            ? 'No, never. Checking a Free Fire account (or topping up diamonds) on KRYPTON FF never requires your Free Fire password, Facebook/Google login, or OTP code. Only your public Player UID (6 to 12 digits) is needed.'
-            : 'لا، إطلاقاً. لا يتطلب فحص الحساب بالـ UID أو حتى شحن الجواهر في منصة KRYPTON FF إدخال كلمة مرور حساب Free Fire أو بيانات فيسبوك/جوجل أو رمز OTP نهائياً. يتم استخدام معرّف اللاعب العام (UID) المكوّن من 6 إلى 12 رقماً فقط.',
+            ? 'No, never. KRYPTON never asks for your Free Fire or PUBG password or OTP code. Only your public Player UID/ID is used.'
+            : 'لا أبداً. منصة KRYPTON لا تطلب كلمة مرور حساب Free Fire أو PUBG أو رمز OTP نهائياً. نستخدم فقط معرّف اللاعب العام (UID).',
         escalateSuggested: false,
       };
     }
-
     return {
       reply:
         language === 'fr'
-          ? 'Le vérificateur Free Fire de KRYPTON FF permet de consulter les informations publiques disponibles d’un joueur (pseudo, niveau, statistiques publiques) en saisissant uniquement son UID public (6 à 12 chiffres) et la région, sans jamais demander de mot de passe ni de code OTP.'
+          ? 'Saisissez simplement l’UID public Free Fire (#checker) ou PUBG (/pubg) pour consulter gratuitement (0 point) les statistiques publiques réelles du joueur.'
           : language === 'en'
-          ? 'The Free Fire Account Checker on KRYPTON FF lets you look up publicly available player stats (nickname, level, public profile details) using only the public Player UID (6 to 12 digits) and server region—without asking for any password or OTP.'
-          : 'يتيح فاحص حسابات Free Fire في منصة KRYPTON FF الاستعلام عن المعلومات والإحصائيات العامة المتاحة للاعب (مثل الاسم والمستوى وبيانات الحساب العامة) باستخدام معرّف اللاعب العام (UID المكوّن من 6 إلى 12 رقماً) والمنطقة، وذلك دون طلب كلمة مرور الحساب أو رمز OTP.',
+          ? 'Enter a public Free Fire UID (#checker) or PUBG Player ID (/pubg) to inspect live player stats for free (0 points), then optionally generate a KRYPTON DNA Card (5 points).'
+          : 'أدخل معرّف اللاعب العام (UID) في قسم Free Fire أو انتقل إلى قسم PUBG (/pubg) لفحص إحصائيات الحساب الحقيقية مجاناً (0 نقطة)، ويمكنك بعدها إنشاء بطاقة KRYPTON DNA مقابل 5 نقاط.',
       escalateSuggested: false,
     };
   }
 
-  // 5. PLATFORM SERVICES (KRYPTON FF)
   if (intent === 'platform_services') {
-    if (subIntent === 'orders_status' || subIntent === 'complaints_status') {
+    if (subIntent === 'store_removed') {
       return {
-        reply: buildUserOrderOrComplaintReply({
-          subIntent,
+        reply:
+          language === 'fr'
+            ? 'La boutique de diamants et le paiement Flexy Ooredoo ont été définitivement supprimés. KRYPTON est désormais une plateforme dédiée à la vérification des comptes Free Fire & PUBG, aux points/parrainage et aux cartes KRYPTON DNA.'
+            : language === 'en'
+            ? 'The diamond store and Flexy Ooredoo payments have been permanently removed. KRYPTON is now exclusively focused on Free Fire & PUBG account checking, dual point wallets, referrals, and KRYPTON DNA cards.'
+            : 'تمت إزالة متجر الجواهر والدفع عبر Flexy Ooredoo والشحن بالكامل من المنصة.\nمنصة KRYPTON متخصصة الآن في فحص حسابات Free Fire وPUBG Mobile، نظام النقاط والدعوات، وبطاقات الهوية KRYPTON DNA فقط.',
+        escalateSuggested: false,
+      };
+    }
+    if (subIntent === 'music_settings') {
+      return {
+        reply:
+          language === 'fr'
+            ? 'Les contrôles de musique d’ambiance (lecture/pause, volume et piste) sont disponibles uniquement dans les Paramètres du compte.'
+            : language === 'en'
+            ? 'Background music controls (play/pause, volume, and track selector) are located exclusively inside Account Settings.'
+            : 'توجد إعدادات موسيقى الخلفية (التشغيل والإيقاف ومستوى الصوت واختيار المقطع) حصرياً داخل صفحة إعدادات الحساب، ولا تظهر على بطاقات DNA.',
+        escalateSuggested: false,
+      };
+    }
+    if (subIntent === 'complaints_status') {
+      return {
+        reply: buildUserComplaintsReply({
           query: rawQuery,
           language,
           userContext,
         }),
-        escalateSuggested: subIntent === 'complaints_status',
+        escalateSuggested: true,
       };
     }
-
-    if (subIntent === 'payment_flexy') {
-      const merchantInfo = flexyOoredooNumber
-        ? language === 'fr'
-          ? `Numéro marchand Ooredoo officiel : ${flexyOoredooNumber}`
-          : language === 'en'
-          ? `Official Ooredoo merchant number: ${flexyOoredooNumber}`
-          : `رقم التاجر الرسمي (Ooredoo): ${flexyOoredooNumber}`
-        : language === 'fr'
-        ? 'le numéro marchand Ooredoo affiché dans la section Paiement Flexy'
-        : language === 'en'
-        ? 'the official Ooredoo merchant number displayed in the Flexy Payment section'
-        : 'رقم التاجر الرسمي الظاهر في قسم الدفع فليكسي';
-
-      return {
-        reply:
-          language === 'fr'
-            ? `Paiement exclusif par Flexy Ooredoo (vérification manuelle) :\n1) Choisissez votre pack dans « Recharge Diamants ».\n2) Transférez le montant exact en DZD vers ${merchantInfo}.\n3) Saisissez votre UID, référence Flexy, téléphone et capture de preuve (optionnelle).\n4) La commande reste « awaiting_verification » jusqu’à validation manuelle par l’administrateur.`
-            : language === 'en'
-            ? `How Flexy Ooredoo payment works (manual verification):\n1) Choose your Diamond pack.\n2) Send the exact DZD amount via Flexy Ooredoo to ${merchantInfo}.\n3) Submit your Player UID, Flexy reference, Algerian phone number, and optional receipt screenshot.\n4) Your order is manually verified by the Admin before diamonds are delivered.`
-            : `خطوات الدفع عبر Flexy Ooredoo (مراجعة يدوية):\n1) اختر باقة الجواهر من قسم «شحن الجواهر».\n2) حوّل المبلغ الدقيق بالدينار الجزائري عبر فليكسي أوريدو إلى ${merchantInfo}.\n3) أدخل معرّف اللاعب UID ومرجع التحويل ورقم هاتفك (مع إرفاق صورة الإيصال اختيارياً).\n4) يبقى الطلب في انتظار التحقق اليدوي من الإدارة، ويمكنك متابعته برمز KFF-XXXXXX.`,
-        escalateSuggested: /مشكله|لم يصل|تاخر|probl|late/i.test(classification.normalizedQuery),
-      };
-    }
-
-    if (subIntent === 'packages_prices') {
-      return {
-        reply:
-          language === 'fr'
-            ? 'Packs Free Fire officiels en DZD sur KRYPTON FF :\n- 100 Diamants = 270 DZD\n- 310 + 31 Diamants = 790 DZD\n- 520 + 52 Diamants = 1 290 DZD\n- 1 060 + 106 Diamants = 2 490 DZD\n- 2 180 + 218 Diamants = 4 890 DZD\n- 5 600 + 560 Diamants = 11 900 DZD\n- Adhésion Hebdomadaire = 430 DZD | Mensuelle = 2 050 DZD | Booyah Pass = 1 090 DZD'
-            : language === 'en'
-            ? 'Official Free Fire Packs in DZD on KRYPTON FF:\n- 100 Diamonds = 270 DZD\n- 310 + 31 Diamonds = 790 DZD\n- 520 + 52 Diamonds = 1,290 DZD\n- 1,060 + 106 Diamonds = 2,490 DZD\n- 2,180 + 218 Diamonds = 4,890 DZD\n- 5,600 + 560 Diamonds = 11,900 DZD\n- Weekly Membership = 430 DZD | Monthly Membership = 2,050 DZD | Booyah Pass = 1,090 DZD'
-            : 'أسعار باقات Free Fire الرسمية بالدينار الجزائري في KRYPTON FF:\n- 100 جوهرة = 270 د.ج\n- 310 + 31 جوهرة = 790 د.ج\n- 520 + 52 جوهرة = 1,290 د.ج\n- 1,060 + 106 جوهرة = 2,490 د.ج\n- 2,180 + 218 جوهرة = 4,890 د.ج\n- 5,600 + 560 جوهرة = 11,900 د.ج\n- العضوية الأسبوعية = 430 د.ج | الشهرية = 2,050 د.ج | Booyah Pass = 1,090 د.ج',
-        escalateSuggested: false,
-      };
-    }
-
-    // platform_overview
     return {
       reply:
         language === 'fr'
-          ? 'KRYPTON FF est une plateforme algérienne dédiée exclusivement à Garena Free Fire. Elle propose :\n1) La vérification publique des comptes Free Fire via UID (sans mot de passe).\n2) Une boutique de diamants et abonnements en DZD avec paiement manuel par Flexy Ooredoo.\n3) Le suivi des commandes (KFF-XXXXXX) et un système de réclamations (CMP-XXXXXX) avec notifications.'
+          ? 'KRYPTON est une plateforme multi-jeux dédiée à Free Fire et PUBG Mobile (/pubg) :\n1) Vérification réelle par UID (gratuite).\n2) Deux portefeuilles de points isolés.\n3) Parrainage (+10 pts) & Cartes KRYPTON DNA (5 pts).\n4) Support par réclamations (CMP-XXXXXX).'
           : language === 'en'
-          ? 'KRYPTON FF is an Algerian platform dedicated exclusively to Garena Free Fire. It provides:\n1) Public Free Fire UID account lookup (no password or OTP).\n2) A Diamond & Membership top-up store in DZD paid via Flexy Ooredoo with manual admin verification.\n3) Order tracking (KFF-XXXXXX) and a support complaints desk (CMP-XXXXXX) with user notifications.'
-          : 'منصة KRYPTON FF هي منصة جزائرية مخصصة للاعبي Garena Free Fire، وتقدم الخدمات التالية:\n1) فحص المعلومات العامة لحسابات Free Fire عبر معرّف اللاعب UID (دون كلمة مرور أو OTP).\n2) متجر لشحن الجواهر والعضويات (الأسبوعية، الشهرية، وBooyah Pass) بالدينار الجزائري.\n3) الدفع عبر Flexy Ooredoo مع مراجعة يدوية من الإدارة وتتبع الطلبات برمز KFF-XXXXXX.\n4) نظام شكاوى ودعم فني برمز CMP-XXXXXX وإشعارات مباشرة.',
+          ? 'KRYPTON is a dual-game platform for Free Fire and PUBG Mobile (/pubg):\n1) Free real-time UID account inspection (0 pts).\n2) Strictly isolated Free Fire & PUBG point wallets.\n3) +10 pt referrals & 5 pt PNG KRYPTON DNA cards.\n4) Complaint desk (CMP-XXXXXX) with notifications.'
+          : 'منصة KRYPTON متخصصة في فحص حسابات Free Fire وPUBG Mobile (/pubg) والهوية الرقمية للاعبين:\n1) فحص حسابات Free Fire وPUBG ببيانات حقيقية مجاناً (0 نقطة).\n2) محفظتا نقاط منفصلتان تماماً لكل لعبة.\n3) مكافآت الدعوات (+10 نقاط) وإنشاء بطاقات KRYPTON DNA عالية الدقة (5 نقاط).\n4) نظام الشكاوى والدعم (CMP-XXXXXX) وإعدادات الموسيقى داخل إعدادات الحساب.',
       escalateSuggested: false,
     };
   }
 
-  // 6. FREE FIRE GAME
   if (intent === 'freefire_game') {
-    if (/\b(pubg|ببجي)\b/i.test(classification.normalizedQuery)) {
-      return {
-        reply:
-          language === 'fr'
-            ? 'KRYPTON FF est dédiée exclusivement à Garena Free Fire. Nous ne prenons pas en charge PUBG ni d’autres jeux.'
-            : language === 'en'
-            ? 'KRYPTON FF is dedicated exclusively to Garena Free Fire. PUBG and other unrelated games are not supported.'
-            : 'منصة KRYPTON FF مخصصة حصرياً للعبة Garena Free Fire، ولا تدعم PUBG أو ألعاباً أخرى.',
-        escalateSuggested: false,
-      };
-    }
     return {
       reply:
         language === 'fr'
-          ? 'Sur KRYPTON FF, tous les produits concernent Garena Free Fire : packs de diamants (à partir de 100 diamants = 270 DZD), Adhésion Hebdomadaire (430 DZD), Mensuelle (2 050 DZD) et Booyah Pass (1 090 DZD), livrés par UID après vérification manuelle Flexy Ooredoo.'
+          ? 'La section Free Fire de KRYPTON permet la vérification gratuite de tout UID public et la création de cartes KRYPTON DNA (5 points du portefeuille Free Fire).'
           : language === 'en'
-          ? 'On KRYPTON FF, all items are for Garena Free Fire: diamond packs (starting at 100 Diamonds = 270 DZD), Weekly Membership (430 DZD), Monthly Membership (2,050 DZD), and Booyah Pass (1,090 DZD), delivered via Player UID after manual Flexy Ooredoo verification.'
-          : 'تختص منصة KRYPTON FF بلعبة Garena Free Fire، وتشمل باقات الجواهر (ابتداءً من 100 جوهرة بـ 270 د.ج)، والعضوية الأسبوعية (430 د.ج)، والعضوية الشهرية (2,050 د.ج)، وبطاقة Booyah Pass (1,090 د.ج) عبر معرّف اللاعب UID.',
+          ? 'KRYPTON’s Free Fire section lets you inspect real player UIDs for free (0 pts) and generate Free Fire KRYPTON DNA cards for 5 Free Fire points.'
+          : 'في قسم Free Fire يمكنك فحص أي حساب عبر الـ UID مجاناً ببيانات حقيقية، وإنشاء بطاقة KRYPTON DNA خاصة بحساب Free Fire مقابل 5 نقاط من محفظة Free Fire فقط.',
       escalateSuggested: false,
     };
   }
 
-  // 7. TECHNICAL & PROGRAMMING
   if (intent === 'technical_programming') {
     return {
       reply:
         language === 'fr'
-          ? 'Votre question concerne la technique ou la programmation. En mode local (sans modèle externe connecté), je ne peux répondre qu’aux sujets documentés dans ma base de connaissances ; je ne génère pas de code complet hors de cette base afin de ne pas inventer de réponses inexactes.'
+          ? 'Votre question concerne la programmation. En mode local sans modèle externe connecté, je ne réponds qu’aux sujets documentés dans ma base de connaissances.'
           : language === 'en'
-          ? 'This is a technical/programming question. In the current local Knowledge Base mode (with no external OpenAI-compatible model enabled), I only answer topics documented in the Knowledge Base and do not fabricate unverified code or technical claims.'
-          : 'سؤالك يتعلق بالمجال التقني أو البرمجي. في الوضع المحلي الحالي لـ KRYPTON AI (من دون ربط مزود لغوي خارجي)، أعتمد على المعلومات الموثقة في قاعدة المعرفة ولا أخترع حلولاً أو أكواداً غير متأكد منها. إذا أردت، يمكنك توضيح سؤالك البرمجي بدقة أو تفعيل مزود API خارجي من لوحة الإدارة.',
+          ? 'This is a programming question. In local Knowledge Base mode, I only answer verified topics documented in the Knowledge Base.'
+          : 'سؤالك يتعلق بالبرمجة أو الجانب التقني. في الوضع المحلي الحالي أعتمد على قاعدة المعرفة الموثقة فقط.',
       escalateSuggested: false,
     };
   }
 
-  // 8. AMBIGUOUS
   if (intent === 'ambiguous') {
     return {
       reply:
         language === 'fr'
-          ? 'Votre message est un peu vague. Pouvez-vous préciser votre question (ex. : tarifs des diamants, paiement Flexy Ooredoo, vérificateur UID ou suivi de commande) ?'
+          ? 'Pouvez-vous préciser votre question (ex. : vérificateur Free Fire, section PUBG /pubg, points et parrainage, carte KRYPTON DNA ou réclamations) ?'
           : language === 'en'
-          ? 'Your question is a bit brief or unclear. Could you specify what you need help with (e.g. Diamond prices, Flexy Ooredoo payment, UID checker, or order tracking)?'
-          : 'سؤالك غير واضح أو مختصر جداً. هل يمكنك توضيح ما تحتاج إليه باختصار (مثل: أسعار الشحن، الدفع فليكسي، فحص UID، أو متابعة طلب/شكوى)؟',
+          ? 'Could you clarify what you need help with (e.g. Free Fire checker, PUBG /pubg section, point wallets & referrals, KRYPTON DNA cards, or complaints)?'
+          : 'سؤالك مختصر جداً. هل يمكنك التوضيح (مثلاً: فحص Free Fire، قسم PUBG /pubg، النقاط والدعوات، بطاقة KRYPTON DNA، أو متابعة شكوى)؟',
       escalateSuggested: false,
     };
   }
 
-  // 9. GENERAL KNOWLEDGE / UNKNOWN (Honest refusal — NEVER dump Free Fire Checker or random site info!)
   return {
     reply:
       language === 'fr'
-        ? "Je ne dispose pas d'une information confirmée pour répondre avec certitude à cette question dans ma base de connaissances actuelle, et je préfère vous le dire clairement plutôt que d'inventer une réponse."
+        ? "Je ne dispose pas d'une information confirmée pour répondre avec certitude à cette question dans ma base de connaissances actuelle."
         : language === 'en'
-        ? 'I do not have confirmed information in my current Knowledge Base to answer this question accurately, so I prefer to be honest rather than guess or invent an answer.'
-        : 'لا أملك معلومة مؤكدة حول هذا السؤال في قاعدة المعرفة الحالية، وأفضل إخبارك بذلك بصراحة بدلاً من اختراع إجابة غير دقيقة. إذا كان استفسارك يخص منصة KRYPTON FF أو حسابك، يسعدني توضيحه ومساعدتك.',
+        ? 'I do not have confirmed information in my current Knowledge Base to answer this question accurately.'
+        : 'لا أملك معلومة مؤكدة حول هذا السؤال في قاعدة المعرفة الحالية. إذا كان استفسارك يخص Free Fire أو PUBG أو النقاط أو بطاقات DNA، أخبرني وسأساعدك فوراً.',
     escalateSuggested: false,
   };
 }
-
-// ==================================================
-// CONNECTION HEALTH TEST (NO GEMINI)
-// ==================================================
 
 export async function testKryptonAiConnection(
   providerConfig?: OpenAiCompatibleProviderConfig
@@ -1286,12 +1165,7 @@ export async function testKryptonAiConnection(
         };
       } else {
         const errText = await res.text();
-        recordAiOutcome({
-          ok: false,
-          latencyMs,
-          error: errText,
-          isHealthTest: true,
-        });
+        recordAiOutcome({ ok: false, latencyMs, error: errText, isHealthTest: true });
         return {
           ok: true,
           status: res.status,
@@ -1326,20 +1200,17 @@ export async function testKryptonAiConnection(
   }
 }
 
-// ==================================================
-// MAIN CHAT ENTRYPOINT
-// ==================================================
-
 export async function generateKryptonAiReply(params: {
   message: string;
   history: AiConversationTurn[];
   userContext: {
     signedIn: boolean;
     username?: string;
-    orders: TopUpOrder[];
+    ffPoints?: number;
+    pubgPoints?: number;
+    referralCode?: string;
     complaints: Complaint[];
   };
-  flexyOoredooNumber: string;
   knowledgeBase?: KnowledgeBaseItem[];
   providerConfig?: OpenAiCompatibleProviderConfig;
 }): Promise<
@@ -1357,25 +1228,21 @@ export async function generateKryptonAiReply(params: {
   const query = params.message.trim();
   const classification = classifyKryptonIntent(query, params.history);
 
-  // 1. Search Admin & Structured Knowledge Base FIRST (with Intent isolation)
   const kbMatches = semanticSearchKnowledgeBase(
     query,
     classification.intent,
     params.knowledgeBase
   );
 
-  // 2. Identity, Developer/Capabilities, Account-Specific Order/Complaint Tracking,
-  //    or direct Admin KB hits are ALWAYS handled with 100% deterministic accuracy
   const isDeterministicProtected =
     classification.intent === 'identity' ||
     classification.intent === 'developer_tech' ||
     classification.intent === 'greeting_chat' ||
     classification.intent === 'ambiguous' ||
-    classification.subIntent === 'orders_status' ||
     classification.subIntent === 'complaints_status' ||
+    classification.subIntent === 'store_removed' ||
     (kbMatches.length > 0 && kbMatches[0].item.source !== 'system' && kbMatches[0].score >= 5.5);
 
-  // 3. Optional External OpenAI-Compatible Provider (only when enabled AND not overriding protected identity/verified rules)
   if (
     !isDeterministicProtected &&
     params.providerConfig?.enabled &&
@@ -1383,18 +1250,6 @@ export async function generateKryptonAiReply(params: {
     params.providerConfig.baseUrl?.trim()
   ) {
     try {
-      const userOrdersSummary = params.userContext.signedIn
-        ? params.userContext.orders.length > 0
-          ? params.userContext.orders
-              .slice(0, 6)
-              .map(
-                (o) =>
-                  `- ${o.orderCode}: ${o.packageName} (${o.amountDzd} DZD), UID ${o.playerUid}, Status: ${o.status}`
-              )
-              .join('\n')
-          : 'No top-up orders found.'
-        : 'User is NOT signed in.';
-
       const userComplaintsSummary = params.userContext.signedIn
         ? params.userContext.complaints.length > 0
           ? params.userContext.complaints
@@ -1412,26 +1267,25 @@ export async function generateKryptonAiReply(params: {
               .join('\n\n')}`
           : `PLATFORM REFERENCE:\n${KRYPTON_KNOWLEDGE_BASE}`;
 
-      const systemInstruction = `You are KRYPTON AI, the official smart assistant for the KRYPTON FF platform.
+      const systemInstruction = `You are KRYPTON AI, the official smart assistant for KRYPTON (Free Fire & PUBG Mobile Account Checker + Digital Identity platform).
 DETECTED INTENT: ${classification.intent}
 RESPONSE LANGUAGE: ${classification.language === 'ar' ? 'Arabic' : classification.language === 'fr' ? 'French' : 'English'}
-Official Flexy Ooredoo Merchant Number: ${params.flexyOoredooNumber || 'Displayed in Flexy Payment section'}
 
 ${kbContextText}
 
 VERIFIED USER CONTEXT:
 Signed In: ${params.userContext.signedIn ? `Yes (${params.userContext.username})` : 'No'}
-Orders:
-${userOrdersSummary}
+Free Fire Wallet: ${params.userContext.ffPoints ?? 0} pts
+PUBG Wallet: ${params.userContext.pubgPoints ?? 0} pts
+Referral Code: ${params.userContext.referralCode || 'N/A'}
 Complaints:
 ${userComplaintsSummary}
 
 STRICT RULES:
-1. You are KRYPTON AI (NEVER say you are Gemini, ChatGPT, or human; never invent developer names).
-2. Answer ONLY the user's actual question matching intent "${classification.intent}". Do NOT mix topics.
-3. Prioritize Knowledge Base answers above all else.
-4. Never invent links, prices, order statuses, or unsupported capabilities (you cannot analyze images in chat).
-5. If you do not know the answer with certainty, say so clearly instead of guessing.`;
+1. You are KRYPTON AI (NEVER say you are Gemini, ChatGPT, or human).
+2. KRYPTON has NO store, NO diamond packages, NO UC shop, and NO Flexy Ooredoo payments.
+3. Never invent links, balances, complaint statuses, or player profiles not in context.
+4. Never ask for game passwords or OTP codes.`;
 
       const safeUrl = await assertSafeExternalHttpsUrl(params.providerConfig.baseUrl);
       if (!safeUrl.valid) {
@@ -1469,8 +1323,7 @@ STRICT RULES:
         const text = data?.choices?.[0]?.message?.content?.trim();
         if (text) {
           const latencyMs = Math.max(1, Date.now() - startedAt);
-          const escalateSuggested =
-            /شكوى|مشكله|دفع|لم يصل|admin|complaint|probl[eè]me|escalat/i.test(query);
+          const escalateSuggested = /شكوى|مشكله|admin|complaint|probl[eè]me/i.test(query);
           recordAiOutcome({ ok: true, latencyMs });
           return {
             ok: true,
@@ -1483,15 +1336,13 @@ STRICT RULES:
         }
       }
     } catch {
-      // Seamless fallback to local Krypton AI Engine
+      // Fallback to local engine
     }
   }
 
-  // 4. Local Krypton AI Engine (Intent-aware + Semantic KB + Verified Context)
   const local = buildLocalStructuredAnswer({
     classification,
     rawQuery: query,
-    flexyOoredooNumber: params.flexyOoredooNumber,
     providerConfig: params.providerConfig,
     userContext: params.userContext,
     kbMatches,
