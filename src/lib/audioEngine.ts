@@ -229,6 +229,14 @@ class KryptonAudioEngine {
     }
   }
 
+  getSettings(): MusicSettings {
+    return { ...this.currentSettings };
+  }
+
+  updateSettings(settings: MusicSettings): void {
+    this.apply(settings, true);
+  }
+
   stop(): void {
     this.stopSoundNodes();
   }
