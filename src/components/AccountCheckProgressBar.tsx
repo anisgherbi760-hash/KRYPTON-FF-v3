@@ -57,22 +57,22 @@ export function AccountCheckProgressBar({
 
   const isPubg = game === 'pubg';
   const accentText = isComplete
-    ? 'text-[#18B982]'
+    ? 'text-[#D4AF37]'
     : isPubg
     ? 'text-amber-300'
-    : 'text-[#22D3EE]';
+    : 'text-[#F5F1E6]';
 
   const borderTone = isComplete
-    ? 'border-[#18B982]/45'
+    ? 'border-[#D4AF37]/45'
     : isPubg
     ? 'border-amber-400/40'
-    : 'border-[#18B982]/40';
+    : 'border-[#D4AF37]/40';
 
   const barGradient = isComplete
-    ? 'bg-gradient-to-r from-[#18B982] to-[#22D3EE]'
+    ? 'bg-gradient-to-r from-[#D4AF37] to-[#F5F1E6]'
     : isPubg
-    ? 'bg-gradient-to-r from-amber-500 via-amber-400 to-[#22D3EE]'
-    : 'bg-gradient-to-r from-[#18B982] via-[#22D3EE] to-[#18B982]';
+    ? 'bg-gradient-to-r from-amber-500 via-amber-400 to-[#F5F1E6]'
+    : 'bg-gradient-to-r from-[#D4AF37] via-[#F5F1E6] to-[#D4AF37]';
 
   const currentStageLabel =
     stage === 'connecting'
@@ -95,13 +95,13 @@ export function AccountCheckProgressBar({
       role="status"
       aria-live="polite"
       data-testid="account-check-progress"
-      className={`rounded-xl border ${borderTone} bg-[#06090D]/95 p-4 sm:p-5 space-y-3.5 transition-colors`}
+      className={`rounded-xl border ${borderTone} bg-[#171717]/95 p-4 sm:p-5 space-y-3.5 transition-colors`}
     >
       {/* Top Status & Exact Percentage Row */}
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
           {isComplete ? (
-            <CheckCircle2 className="h-4 w-4 text-[#18B982] shrink-0" />
+            <CheckCircle2 className="h-4 w-4 text-[#D4AF37] shrink-0" />
           ) : (
             <Loader2 className={`h-4 w-4 animate-spin shrink-0 ${accentText}`} />
           )}
@@ -130,7 +130,7 @@ export function AccountCheckProgressBar({
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={clampedPercent}
-        className="relative h-3 w-full overflow-hidden rounded-full border border-white/10 bg-[#0B1117]"
+        className="relative h-3 w-full overflow-hidden rounded-full border border-white/10 bg-[#1F1F1F]"
       >
         <div
           style={{ width: `${clampedPercent}%` }}
@@ -150,19 +150,19 @@ export function AccountCheckProgressBar({
           const stepActive = !isComplete && idx === activeIdx;
 
           const cardStyle = stepDone
-            ? 'border-[#18B982]/40 bg-[#18B982]/10 text-[#F8FAFC]'
+            ? 'border-[#D4AF37]/40 bg-[#D4AF37]/10 text-[#F8FAFC]'
             : stepActive
             ? isPubg
               ? 'border-amber-400/55 bg-amber-500/12 text-[#F8FAFC]'
-              : 'border-[#22D3EE]/55 bg-[#22D3EE]/12 text-[#F8FAFC]'
-            : 'border-white/5 bg-[#0B1117]/70 text-[#94A3B8]/70';
+              : 'border-[#F5F1E6]/55 bg-[#F5F1E6]/12 text-[#F8FAFC]'
+            : 'border-white/5 bg-[#1F1F1F]/70 text-[#94A3B8]/70';
 
           const iconColor = stepDone
-            ? 'text-[#18B982]'
+            ? 'text-[#D4AF37]'
             : stepActive
             ? isPubg
               ? 'text-amber-300'
-              : 'text-[#22D3EE]'
+              : 'text-[#F5F1E6]'
             : 'text-[#94A3B8]/50';
 
           return (

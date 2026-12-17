@@ -82,16 +82,16 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
 
   return (
     <div
-      className={`relative overflow-hidden shrink-0 border border-[#18B982]/45 bg-[#111820] flex items-center justify-center select-none ${SIZE_CLASSES[size]} ${radiusClass} ${className}`}
+      className={`relative overflow-hidden shrink-0 border border-[#D4AF37]/45 bg-[#1F1F1F] flex items-center justify-center select-none ${SIZE_CLASSES[size]} ${radiusClass} ${className}`}
     >
       {activeSrc && !failed ? (
         <>
           {loading && showLoadingSpinner && (
             <div
               aria-hidden="true"
-              className="absolute inset-0 z-10 flex items-center justify-center bg-[#0B1117]/80"
+              className="absolute inset-0 z-10 flex items-center justify-center bg-[#1F1F1F]/80"
             >
-              <div className="h-3.5 w-3.5 rounded-full border-2 border-[#18B982]/30 border-t-[#18B982] animate-spin" />
+              <div className="h-3.5 w-3.5 rounded-full border-2 border-[#D4AF37]/30 border-t-[#D4AF37] animate-spin" />
             </div>
           )}
           <img
@@ -106,7 +106,7 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
           />
         </>
       ) : (
-        <div className="h-full w-full flex flex-col items-center justify-center bg-gradient-to-br from-[#111820] to-[#1a2431] text-[#18B982]">
+        <div className="h-full w-full flex flex-col items-center justify-center bg-gradient-to-br from-[#1F1F1F] to-[#1a2431] text-[#D4AF37]">
           {size === 'xl' ? (
             <>
               <UserIcon className={ICON_SIZES[size]} />

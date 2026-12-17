@@ -106,7 +106,7 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
               : 'Interactive Growth & Activity Charts'}
           </h3>
           {hoveredPoint ? (
-            <p className="text-xs text-[#22D3EE] font-mono-tabular mt-0.5">
+            <p className="text-xs text-[#F5F1E6] font-mono-tabular mt-0.5">
               {hoveredPoint.label} · FF {hoveredPoint.ffChecks} · PUBG{' '}
               {hoveredPoint.pubgChecks} · DNA {hoveredPoint.dnaCards} · Ref{' '}
               {hoveredPoint.referrals} · Users {hoveredPoint.users}
@@ -125,7 +125,7 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
         <div
           role="group"
           aria-label="Chart timeframe"
-          className="flex flex-wrap sm:inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#06090D] p-1 w-full sm:w-auto"
+          className="flex flex-wrap sm:inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#171717] p-1 w-full sm:w-auto"
         >
           {(['daily', 'weekly', 'monthly', 'yearly'] as AnalyticsTimeframe[]).map(
             (tf) => (
@@ -138,7 +138,7 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
                 }}
                 className={`flex-1 sm:flex-none min-h-[38px] rounded-md px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
                   timeframe === tf
-                    ? 'bg-[#18B982] text-[#06090D]'
+                    ? 'bg-[#D4AF37] text-[#171717]'
                     : 'text-[#94A3B8] hover:text-[#F8FAFC]'
                 }`}
               >
@@ -151,12 +151,12 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
         {/* DNA Cards & Referrals Area Chart */}
-        <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4 space-y-3">
+        <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 space-y-3">
           <div className="flex items-center justify-between text-xs">
             <span className="font-semibold text-[#F8FAFC]">
               {METRIC_LABELS.dnaReferrals[lang]}
             </span>
-            <span className="font-mono-tabular text-[#18B982] font-bold">
+            <span className="font-mono-tabular text-[#D4AF37] font-bold">
               {series.reduce((acc, item) => acc + (item.dnaCards || 0), 0)} DNA ·{' '}
               {series.reduce((acc, item) => acc + (item.referrals || 0), 0)} Ref
             </span>
@@ -169,8 +169,8 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
           >
             <defs>
               <linearGradient id="dnaRefGrad" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#18B982" stopOpacity="0.35" />
-                <stop offset="100%" stopColor="#18B982" stopOpacity="0.02" />
+                <stop offset="0%" stopColor="#D4AF37" stopOpacity="0.35" />
+                <stop offset="100%" stopColor="#D4AF37" stopOpacity="0.02" />
               </linearGradient>
             </defs>
             {[0, 0.5, 1].map((t) => {
@@ -196,7 +196,7 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
             />
             <polyline
               fill="none"
-              stroke="#18B982"
+              stroke="#D4AF37"
               strokeWidth="2.5"
               strokeLinejoin="round"
               strokeLinecap="round"
@@ -225,7 +225,7 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
                     cx={x}
                     cy={y}
                     r={isHov ? 5.5 : 3.2}
-                    fill={isHov ? '#22D3EE' : '#18B982'}
+                    fill={isHov ? '#F5F1E6' : '#D4AF37'}
                   />
                   <text
                     x={x}
@@ -243,12 +243,12 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
         </div>
 
         {/* User Growth Bar Chart */}
-        <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4 space-y-3">
+        <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 space-y-3">
           <div className="flex items-center justify-between text-xs">
             <span className="font-semibold text-[#F8FAFC]">
               {METRIC_LABELS.users[lang]}
             </span>
-            <span className="font-mono-tabular text-[#22D3EE] font-bold">
+            <span className="font-mono-tabular text-[#F5F1E6] font-bold">
               +{series.reduce((acc, item) => acc + item.users, 0)}
             </span>
           </div>
@@ -293,7 +293,7 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
                     width={barW}
                     height={h}
                     rx={4}
-                    fill={isHov ? '#18B982' : '#22D3EE'}
+                    fill={isHov ? '#D4AF37' : '#F5F1E6'}
                     opacity={isHov ? 1 : 0.85}
                   />
                   <text
@@ -312,7 +312,7 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
         </div>
 
         {/* FF & PUBG Checks Stacked Bar Chart */}
-        <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4 space-y-3">
+        <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 space-y-3">
           <div className="flex items-center justify-between text-xs">
             <span className="font-semibold text-[#F8FAFC]">
               {METRIC_LABELS.checks[lang]}
@@ -363,7 +363,7 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
                     width={barW}
                     height={Math.max(1, successH)}
                     rx={3}
-                    fill="#18B982"
+                    fill="#D4AF37"
                   />
                   {pt.uidFailed > 0 && (
                     <rect

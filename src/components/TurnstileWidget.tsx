@@ -331,17 +331,17 @@ export function TurnstileWidget({
   return (
     <div
       dir={lang === 'ar' ? 'rtl' : 'ltr'}
-      className="rounded-2xl border border-white/10 bg-[#06090D] p-3.5 sm:p-4 space-y-2.5 shadow-inner transition-colors"
+      className="rounded-2xl border border-white/10 bg-[#171717] p-3.5 sm:p-4 space-y-2.5 shadow-inner transition-colors"
     >
       <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
         <div className="flex items-center gap-2">
           <div
             className={`flex h-7 w-7 items-center justify-center rounded-lg border transition-colors ${
               status === 'success'
-                ? 'bg-[#18B982]/15 border-[#18B982]/45 text-[#18B982]'
+                ? 'bg-[#D4AF37]/15 border-[#D4AF37]/45 text-[#D4AF37]'
                 : status === 'error' || status === 'expired'
                 ? 'bg-red-500/15 border-red-400/40 text-red-300'
-                : 'bg-[#111820] border-white/10 text-[#22D3EE]'
+                : 'bg-[#1F1F1F] border-white/10 text-[#F5F1E6]'
             }`}
           >
             {status === 'success' ? (
@@ -356,7 +356,7 @@ export function TurnstileWidget({
             <div className="font-display text-xs font-bold text-[#F8FAFC] tracking-wide flex items-center gap-1.5">
               <span>{c.title}</span>
               {status === 'success' && (
-                <span className="inline-flex items-center gap-1 rounded-md bg-[#18B982]/20 px-1.5 py-0.5 text-[10px] font-semibold text-[#18B982]">
+                <span className="inline-flex items-center gap-1 rounded-md bg-[#D4AF37]/20 px-1.5 py-0.5 text-[10px] font-semibold text-[#D4AF37]">
                   <span>{c.success}</span>
                 </span>
               )}
@@ -369,7 +369,7 @@ export function TurnstileWidget({
           <button
             type="button"
             onClick={() => renderWidget()}
-            className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-[#111820] px-2.5 py-1 text-[11px] font-semibold text-[#F8FAFC] hover:border-[#18B982] hover:text-[#18B982] transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-[#1F1F1F] px-2.5 py-1 text-[11px] font-semibold text-[#F8FAFC] hover:border-[#D4AF37] hover:text-[#D4AF37] transition-colors cursor-pointer"
           >
             <RefreshCw className="h-3 w-3" />
             <span>{c.retry}</span>
@@ -380,7 +380,7 @@ export function TurnstileWidget({
       <div className="min-h-[68px] flex items-center justify-center py-1 overflow-x-auto max-w-full">
         {!scriptLoaded && !errorMsg && (
           <div className="flex items-center gap-2 text-xs text-[#94A3B8]">
-            <Loader2 className="h-4 w-4 animate-spin text-[#18B982]" />
+            <Loader2 className="h-4 w-4 animate-spin text-[#D4AF37]" />
             <span>{c.loading}</span>
           </div>
         )}

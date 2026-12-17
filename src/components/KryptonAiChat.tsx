@@ -109,9 +109,9 @@ export function KryptonAiChat({
           type="button"
           onClick={() => setOpen(true)}
           aria-label="Open KRYPTON AI Assistant"
-          className="min-h-[48px] inline-flex items-center gap-2.5 rounded-2xl border border-[#18B982]/50 bg-[#111820] px-4 py-3 text-sm font-bold text-[#F8FAFC] shadow-2xl hover:border-[#18B982] hover:bg-[#16202b] transition-colors cursor-pointer"
+          className="min-h-[48px] inline-flex items-center gap-2.5 rounded-2xl border border-[#D4AF37]/50 bg-[#1F1F1F] px-4 py-3 text-sm font-bold text-[#F8FAFC] shadow-2xl hover:border-[#D4AF37] hover:bg-[#16202b] transition-colors cursor-pointer"
         >
-          <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#18B982] text-[#06090D]">
+          <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#D4AF37] text-[#171717]">
             <Bot className="h-4 w-4" />
           </span>
           <span className="hidden sm:inline">KRYPTON AI</span>
@@ -119,11 +119,11 @@ export function KryptonAiChat({
       ) : (
         <div
           dir="rtl"
-          className="w-[calc(100vw-1.5rem)] sm:w-96 rounded-2xl border border-white/15 bg-[#090D12] shadow-2xl overflow-hidden flex flex-col max-h-[min(80dvh,560px)]"
+          className="w-[calc(100vw-1.5rem)] sm:w-96 rounded-2xl border border-white/15 bg-[#171717] shadow-2xl overflow-hidden flex flex-col max-h-[min(80dvh,560px)]"
         >
-          <div className="flex items-center justify-between gap-2 border-b border-white/10 bg-[#111820] px-4 py-3">
+          <div className="flex items-center justify-between gap-2 border-b border-white/10 bg-[#1F1F1F] px-4 py-3">
             <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#18B982]/15 text-[#18B982]">
+              <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#D4AF37]/15 text-[#D4AF37]">
                 <Sparkles className="h-4 w-4" />
               </div>
               <div>
@@ -160,8 +160,8 @@ export function KryptonAiChat({
                 key={idx}
                 className={`rounded-xl p-3 text-xs leading-relaxed space-y-2 ${
                   m.role === 'user'
-                    ? 'bg-[#18B982]/15 border border-[#18B982]/30 text-[#F8FAFC] mr-6'
-                    : 'bg-[#111820] border border-white/10 text-[#F8FAFC] ml-4'
+                    ? 'bg-[#D4AF37]/15 border border-[#D4AF37]/30 text-[#F8FAFC] mr-6'
+                    : 'bg-[#1F1F1F] border border-white/10 text-[#F8FAFC] ml-4'
                 }`}
               >
                 <div className="whitespace-pre-wrap">{m.text}</div>
@@ -172,7 +172,7 @@ export function KryptonAiChat({
                       setOpen(false);
                       onGoToComplaints();
                     }}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#22D3EE]/40 bg-[#22D3EE]/10 px-2.5 py-1.5 text-[11px] font-semibold text-[#22D3EE] hover:bg-[#22D3EE]/20 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#F5F1E6]/40 bg-[#F5F1E6]/10 px-2.5 py-1.5 text-[11px] font-semibold text-[#F5F1E6] hover:bg-[#F5F1E6]/20 cursor-pointer"
                   >
                     <span>فتح قسم الشكاوى للتواصل مع الإدارة</span>
                   </button>
@@ -181,7 +181,7 @@ export function KryptonAiChat({
             ))}
 
             {loading && (
-              <div className="inline-flex items-center gap-2 text-xs text-[#22D3EE] px-2">
+              <div className="inline-flex items-center gap-2 text-xs text-[#F5F1E6] px-2">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 <span>جاري التفكير...</span>
               </div>
@@ -202,7 +202,7 @@ export function KryptonAiChat({
                 key={q}
                 type="button"
                 onClick={() => void sendMessage(q)}
-                className="min-h-[36px] rounded-lg border border-white/10 bg-[#111820] px-2.5 py-1.5 text-[11px] text-[#94A3B8] hover:border-[#18B982] hover:text-[#F8FAFC] cursor-pointer text-start"
+                className="min-h-[36px] rounded-lg border border-white/10 bg-[#1F1F1F] px-2.5 py-1.5 text-[11px] text-[#94A3B8] hover:border-[#D4AF37] hover:text-[#F8FAFC] cursor-pointer text-start"
               >
                 {q}
               </button>
@@ -214,20 +214,20 @@ export function KryptonAiChat({
               e.preventDefault();
               void sendMessage(input);
             }}
-            className="border-t border-white/10 p-3 flex gap-2 bg-[#06090D]"
+            className="border-t border-white/10 p-3 flex gap-2 bg-[#171717]"
           >
             <input
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
               placeholder="اكتب رسالتك هنا..."
-              className="flex-1 min-w-0 min-h-[42px] rounded-xl border border-white/15 bg-[#111820] px-3 py-2 text-xs text-[#F8FAFC] focus:border-[#18B982] focus:outline-none"
+              className="flex-1 min-w-0 min-h-[42px] rounded-xl border border-white/15 bg-[#1F1F1F] px-3 py-2 text-xs text-[#F8FAFC] focus:border-[#D4AF37] focus:outline-none"
             />
             <button
               type="submit"
               disabled={loading || !input.trim()}
               aria-label="Send message"
-              className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl bg-[#18B982] px-3.5 py-2 text-[#06090D] font-bold hover:bg-[#1fd195] disabled:opacity-50 cursor-pointer shrink-0"
+              className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl bg-[#D4AF37] px-3.5 py-2 text-[#171717] font-bold hover:bg-[#E5C158] disabled:opacity-50 cursor-pointer shrink-0"
             >
               <Send className="h-4 w-4" />
             </button>

@@ -567,7 +567,7 @@ export function AdminPubgProvidersPanel({
   return (
     <div className="space-y-6 text-xs">
       {/* Header Bar */}
-      <div className="rounded-xl border border-amber-400/25 bg-[#0B1117] p-5 flex flex-wrap items-center justify-between gap-4">
+      <div className="rounded-xl border border-amber-400/25 bg-[#1F1F1F] p-5 flex flex-wrap items-center justify-between gap-4">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
             <Crosshair className="h-4 w-4 text-amber-300" />
@@ -588,7 +588,7 @@ export function AdminPubgProvidersPanel({
             type="button"
             onClick={() => void loadManager()}
             disabled={loading}
-            className="min-h-[38px] rounded-lg border border-white/15 bg-[#111820] px-3 py-1.5 text-xs text-[#E2E8F0] hover:border-amber-400/60 inline-flex items-center gap-1.5 cursor-pointer"
+            className="min-h-[38px] rounded-lg border border-white/15 bg-[#1F1F1F] px-3 py-1.5 text-xs text-[#E2E8F0] hover:border-amber-400/60 inline-flex items-center gap-1.5 cursor-pointer"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
@@ -597,7 +597,7 @@ export function AdminPubgProvidersPanel({
           <button
             type="button"
             onClick={() => setEditorDraft(emptyPubgDraft())}
-            className="min-h-[38px] rounded-lg bg-amber-400 px-3.5 py-1.5 text-xs font-bold text-[#06090D] hover:bg-amber-300 inline-flex items-center gap-1.5 cursor-pointer"
+            className="min-h-[38px] rounded-lg bg-amber-400 px-3.5 py-1.5 text-xs font-bold text-[#171717] hover:bg-amber-300 inline-flex items-center gap-1.5 cursor-pointer"
           >
             <Plus className="h-3.5 w-3.5" />
             <span>Add PUBG Provider</span>
@@ -607,7 +607,7 @@ export function AdminPubgProvidersPanel({
 
       {/* Active Provider Summary Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-        <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4 space-y-1">
+        <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 space-y-1">
           <div className="text-[11px] text-[#94A3B8]">Active PUBG Provider</div>
           <div className="font-display text-sm font-bold text-[#F8FAFC]">
             {activeProvider ? activeProvider.name : 'Not Configured'}
@@ -619,7 +619,7 @@ export function AdminPubgProvidersPanel({
           </div>
         </div>
 
-        <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4 space-y-1">
+        <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 space-y-1">
           <div className="text-[11px] text-[#94A3B8]">Configured Providers</div>
           <div className="font-mono-tabular text-xl font-bold text-amber-300">
             {manager?.providers.length ?? 0}
@@ -629,9 +629,9 @@ export function AdminPubgProvidersPanel({
           </div>
         </div>
 
-        <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4 space-y-1">
+        <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 space-y-1">
           <div className="text-[11px] text-[#94A3B8]">Key Encryption Status</div>
-          <div className="flex items-center gap-1.5 font-mono-tabular text-sm font-bold text-[#18B982]">
+          <div className="flex items-center gap-1.5 font-mono-tabular text-sm font-bold text-[#D4AF37]">
             <ShieldCheck className="h-4 w-4 shrink-0" />
             <span>
               {manager?.encryptionConfigured
@@ -650,14 +650,14 @@ export function AdminPubgProvidersPanel({
         <div
           className={`rounded-xl border p-4 space-y-2 ${
             diagResult.ok
-              ? 'border-[#18B982]/40 bg-[#18B982]/10'
+              ? 'border-[#D4AF37]/40 bg-[#D4AF37]/10'
               : 'border-red-400/40 bg-red-500/10'
           }`}
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 font-bold text-[#F8FAFC]">
               {diagResult.ok ? (
-                <CheckCircle2 className="h-4 w-4 text-[#18B982]" />
+                <CheckCircle2 className="h-4 w-4 text-[#D4AF37]" />
               ) : (
                 <XCircle className="h-4 w-4 text-red-400" />
               )}
@@ -694,7 +694,7 @@ export function AdminPubgProvidersPanel({
       {editorDraft && (
         <form
           onSubmit={handleSaveDraft}
-          className="rounded-xl border border-amber-400/40 bg-[#0B1117] p-5 space-y-5"
+          className="rounded-xl border border-amber-400/40 bg-[#1F1F1F] p-5 space-y-5"
         >
           <div className="flex items-center justify-between gap-3 border-b border-white/10 pb-3">
             <h3 className="font-display text-sm font-bold text-[#F8FAFC]">
@@ -724,7 +724,7 @@ export function AdminPubgProvidersPanel({
                   setEditorDraft({ ...editorDraft, name: e.target.value })
                 }
                 placeholder="e.g. PUBG Official Stats API"
-                className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 text-xs text-[#F8FAFC]"
+                className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#171717] px-3 py-2 text-xs text-[#F8FAFC]"
               />
             </div>
 
@@ -740,7 +740,7 @@ export function AdminPubgProvidersPanel({
                   setEditorDraft({ ...editorDraft, baseUrl: e.target.value })
                 }
                 placeholder="https://api.example.com"
-                className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 text-xs font-mono text-[#F8FAFC]"
+                className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#171717] px-3 py-2 text-xs font-mono text-[#F8FAFC]"
               />
             </div>
 
@@ -755,7 +755,7 @@ export function AdminPubgProvidersPanel({
                   setEditorDraft({ ...editorDraft, endpoint: e.target.value })
                 }
                 placeholder="/v1/player/{uid}"
-                className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 text-xs font-mono text-[#F8FAFC]"
+                className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#171717] px-3 py-2 text-xs font-mono text-[#F8FAFC]"
               />
             </div>
           </div>
@@ -773,7 +773,7 @@ export function AdminPubgProvidersPanel({
                     httpMethod: e.target.value === 'POST' ? 'POST' : 'GET',
                   })
                 }
-                className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 text-xs text-[#F8FAFC]"
+                className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#171717] px-3 py-2 text-xs text-[#F8FAFC]"
               >
                 <option value="GET">GET</option>
                 <option value="POST">POST</option>
@@ -792,7 +792,7 @@ export function AdminPubgProvidersPanel({
                     authType: e.target.value as ApiAuthType,
                   })
                 }
-                className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 text-xs text-[#F8FAFC]"
+                className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#171717] px-3 py-2 text-xs text-[#F8FAFC]"
               >
                 <option value="none">None</option>
                 <option value="bearer">Bearer Token</option>
@@ -813,7 +813,7 @@ export function AdminPubgProvidersPanel({
                   setEditorDraft({ ...editorDraft, authParamName: e.target.value })
                 }
                 placeholder="X-API-Key"
-                className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 text-xs font-mono text-[#F8FAFC] disabled:opacity-50"
+                className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#171717] px-3 py-2 text-xs font-mono text-[#F8FAFC] disabled:opacity-50"
               />
             </div>
 
@@ -837,7 +837,7 @@ export function AdminPubgProvidersPanel({
                     ? `Stored (••••${editorDraft.existingKeyLast4 || '****'}) — leave blank to keep`
                     : 'Enter secret API key'
                 }
-                className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 text-xs font-mono text-[#F8FAFC]"
+                className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#171717] px-3 py-2 text-xs font-mono text-[#F8FAFC]"
               />
               {editorDraft.hasExistingKey && (
                 <label className="mt-1 inline-flex items-center gap-1.5 text-[11px] text-[#94A3B8] cursor-pointer">
@@ -870,7 +870,7 @@ export function AdminPubgProvidersPanel({
                   setEditorDraft({ ...editorDraft, uidParam: e.target.value })
                 }
                 placeholder="uid"
-                className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 text-xs font-mono text-[#F8FAFC]"
+                className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#171717] px-3 py-2 text-xs font-mono text-[#F8FAFC]"
               />
             </div>
 
@@ -885,7 +885,7 @@ export function AdminPubgProvidersPanel({
                   setEditorDraft({ ...editorDraft, regionParam: e.target.value })
                 }
                 placeholder="region (optional)"
-                className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 text-xs font-mono text-[#F8FAFC]"
+                className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#171717] px-3 py-2 text-xs font-mono text-[#F8FAFC]"
               />
             </div>
 
@@ -904,7 +904,7 @@ export function AdminPubgProvidersPanel({
                     timeoutMs: Number(e.target.value) || 8000,
                   })
                 }
-                className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 text-xs font-mono-tabular text-[#F8FAFC]"
+                className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#171717] px-3 py-2 text-xs font-mono-tabular text-[#F8FAFC]"
               />
             </div>
 
@@ -925,7 +925,7 @@ export function AdminPubgProvidersPanel({
                     })
                   }
                   title="Cache TTL Seconds"
-                  className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#06090D] px-2.5 py-2 text-xs font-mono-tabular text-[#F8FAFC]"
+                  className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#171717] px-2.5 py-2 text-xs font-mono-tabular text-[#F8FAFC]"
                 />
                 <input
                   type="number"
@@ -939,7 +939,7 @@ export function AdminPubgProvidersPanel({
                     })
                   }
                   title="Rate Limit Per Minute"
-                  className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#06090D] px-2.5 py-2 text-xs font-mono-tabular text-[#F8FAFC]"
+                  className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#171717] px-2.5 py-2 text-xs font-mono-tabular text-[#F8FAFC]"
                 />
               </div>
             </div>
@@ -956,7 +956,7 @@ export function AdminPubgProvidersPanel({
                 onChange={(e) =>
                   setEditorDraft({ ...editorDraft, headersJson: e.target.value })
                 }
-                className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 text-xs font-mono text-[#F8FAFC]"
+                className="w-full rounded-lg border border-white/15 bg-[#171717] px-3 py-2 text-xs font-mono text-[#F8FAFC]"
               />
             </div>
 
@@ -973,7 +973,7 @@ export function AdminPubgProvidersPanel({
                     extraParamsJson: e.target.value,
                   })
                 }
-                className="w-full rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 text-xs font-mono text-[#F8FAFC]"
+                className="w-full rounded-lg border border-white/15 bg-[#171717] px-3 py-2 text-xs font-mono text-[#F8FAFC]"
               />
             </div>
 
@@ -991,7 +991,7 @@ export function AdminPubgProvidersPanel({
                       testUid: e.target.value.replace(/[^\d]/g, '').slice(0, 15),
                     })
                   }
-                  className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 text-xs font-mono-tabular text-[#F8FAFC]"
+                  className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#171717] px-3 py-2 text-xs font-mono-tabular text-[#F8FAFC]"
                 />
               </div>
               <div>
@@ -1006,7 +1006,7 @@ export function AdminPubgProvidersPanel({
                       status: e.target.value === 'disabled' ? 'disabled' : 'active',
                     })
                   }
-                  className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 text-xs text-[#F8FAFC]"
+                  className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#171717] px-3 py-2 text-xs text-[#F8FAFC]"
                 >
                   <option value="active">Enabled</option>
                   <option value="disabled">Disabled</option>
@@ -1031,7 +1031,7 @@ export function AdminPubgProvidersPanel({
                     className={`rounded-lg border px-2.5 py-1 text-[11px] font-mono font-semibold cursor-pointer ${
                       selected
                         ? 'border-amber-400 bg-amber-400/20 text-amber-200'
-                        : 'border-white/15 bg-[#06090D] text-[#94A3B8]'
+                        : 'border-white/15 bg-[#171717] text-[#94A3B8]'
                     }`}
                   >
                     {code}
@@ -1042,7 +1042,7 @@ export function AdminPubgProvidersPanel({
           </div>
 
           {/* Response Mapping */}
-          <div className="rounded-xl border border-white/10 bg-[#06090D] p-4 space-y-3">
+          <div className="rounded-xl border border-white/10 bg-[#171717] p-4 space-y-3">
             <div className="text-xs font-bold text-[#F8FAFC]">
               PUBG Response Field Mapping (Dot-Notation JSON Paths)
             </div>
@@ -1065,7 +1065,7 @@ export function AdminPubgProvidersPanel({
                       })
                     }
                     placeholder={field.placeholder}
-                    className="w-full min-h-[34px] rounded-lg border border-white/10 bg-[#0B1117] px-2.5 py-1 text-[11px] font-mono text-[#F8FAFC]"
+                    className="w-full min-h-[34px] rounded-lg border border-white/10 bg-[#1F1F1F] px-2.5 py-1 text-[11px] font-mono text-[#F8FAFC]"
                   />
                 </div>
               ))}
@@ -1094,7 +1094,7 @@ export function AdminPubgProvidersPanel({
             <button
               type="submit"
               disabled={busyAction === 'save-draft'}
-              className="min-h-[40px] rounded-lg bg-amber-400 px-5 py-2 text-xs font-bold text-[#06090D] hover:bg-amber-300 inline-flex items-center gap-1.5 cursor-pointer"
+              className="min-h-[40px] rounded-lg bg-amber-400 px-5 py-2 text-xs font-bold text-[#171717] hover:bg-amber-300 inline-flex items-center gap-1.5 cursor-pointer"
             >
               {busyAction === 'save-draft' && (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1108,7 +1108,7 @@ export function AdminPubgProvidersPanel({
       {/* Providers List */}
       <div className="space-y-3">
         {(manager?.providers || []).length === 0 ? (
-          <div className="rounded-xl border border-white/10 bg-[#0B1117] p-8 text-center space-y-2">
+          <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-8 text-center space-y-2">
             <Server className="h-8 w-8 mx-auto text-amber-300/70" />
             <div className="text-sm font-bold text-[#F8FAFC]">
               No PUBG API Providers Configured
@@ -1127,7 +1127,7 @@ export function AdminPubgProvidersPanel({
                 className={`rounded-xl border p-4 space-y-3 ${
                   isActive
                     ? 'border-amber-400/60 bg-[#0D141C]'
-                    : 'border-white/10 bg-[#0B1117]'
+                    : 'border-white/10 bg-[#1F1F1F]'
                 }`}
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1137,14 +1137,14 @@ export function AdminPubgProvidersPanel({
                         {p.name}
                       </span>
                       {isActive && (
-                        <span className="rounded-md bg-amber-400 px-2 py-0.5 text-[10px] font-extrabold text-[#06090D]">
+                        <span className="rounded-md bg-amber-400 px-2 py-0.5 text-[10px] font-extrabold text-[#171717]">
                           ACTIVE
                         </span>
                       )}
                       <span
                         className={`rounded-md px-2 py-0.5 text-[10px] font-semibold ${
                           p.status === 'active'
-                            ? 'bg-[#18B982]/15 text-[#18B982]'
+                            ? 'bg-[#D4AF37]/15 text-[#D4AF37]'
                             : 'bg-red-500/15 text-red-300'
                         }`}
                       >
@@ -1204,7 +1204,7 @@ export function AdminPubgProvidersPanel({
                             : 'Activate as primary PUBG API provider'
                         }
                         onClick={() => void handleActivateProvider(p)}
-                        className="min-h-[36px] rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-bold text-[#06090D] hover:bg-amber-300 disabled:opacity-45 cursor-pointer"
+                        className="min-h-[36px] rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-bold text-[#171717] hover:bg-amber-300 disabled:opacity-45 cursor-pointer"
                       >
                         Activate
                       </button>
@@ -1214,7 +1214,7 @@ export function AdminPubgProvidersPanel({
                       type="button"
                       disabled={isBusy}
                       onClick={() => void handleToggleStatus(p)}
-                      className="min-h-[36px] rounded-lg border border-white/15 bg-[#111820] px-2.5 py-1.5 text-xs text-[#E2E8F0] hover:border-white/30 inline-flex items-center gap-1 cursor-pointer"
+                      className="min-h-[36px] rounded-lg border border-white/15 bg-[#1F1F1F] px-2.5 py-1.5 text-xs text-[#E2E8F0] hover:border-white/30 inline-flex items-center gap-1 cursor-pointer"
                     >
                       <Power className="h-3.5 w-3.5" />
                       <span>{p.status === 'active' ? 'Disable' : 'Enable'}</span>
@@ -1223,7 +1223,7 @@ export function AdminPubgProvidersPanel({
                     <button
                       type="button"
                       onClick={() => setEditorDraft(draftFromPubgProvider(p))}
-                      className="min-h-[36px] rounded-lg border border-white/15 bg-[#111820] px-2.5 py-1.5 text-xs text-[#E2E8F0] hover:border-amber-400/60 inline-flex items-center gap-1 cursor-pointer"
+                      className="min-h-[36px] rounded-lg border border-white/15 bg-[#1F1F1F] px-2.5 py-1.5 text-xs text-[#E2E8F0] hover:border-amber-400/60 inline-flex items-center gap-1 cursor-pointer"
                     >
                       <Edit3 className="h-3.5 w-3.5" />
                       <span>Edit</span>
@@ -1273,7 +1273,7 @@ export function AdminPubgProvidersPanel({
 
       {/* Live PUBG Account Lookup Test Console */}
       {(manager?.providers.length || 0) > 0 && (
-        <div className="rounded-xl border border-white/10 bg-[#0B1117] p-5 space-y-4">
+        <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-5 space-y-4">
           <div className="flex items-center gap-2 font-display text-sm font-bold text-[#F8FAFC]">
             <Activity className="h-4 w-4 text-amber-300" />
             <span>Live PUBG Mobile Player Lookup Console</span>
@@ -1290,7 +1290,7 @@ export function AdminPubgProvidersPanel({
               <select
                 value={selectedTestProviderId}
                 onChange={(e) => setSelectedTestProviderId(e.target.value)}
-                className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 text-xs text-[#F8FAFC]"
+                className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#171717] px-3 py-2 text-xs text-[#F8FAFC]"
               >
                 {(manager?.providers || []).map((p) => (
                   <option key={p.id} value={p.id}>
@@ -1312,7 +1312,7 @@ export function AdminPubgProvidersPanel({
                     e.target.value.replace(/[^\d]/g, '').slice(0, 15)
                   )
                 }
-                className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 text-xs font-mono-tabular text-[#F8FAFC]"
+                className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#171717] px-3 py-2 text-xs font-mono-tabular text-[#F8FAFC]"
               />
             </div>
 
@@ -1325,7 +1325,7 @@ export function AdminPubgProvidersPanel({
                 onChange={(e) =>
                   setAccountTestRegion(e.target.value as PubgRegionCode)
                 }
-                className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#06090D] px-3 py-2 text-xs text-[#F8FAFC]"
+                className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#171717] px-3 py-2 text-xs text-[#F8FAFC]"
               >
                 {PUBG_REGIONS.map((code) => (
                   <option key={code} value={code}>
@@ -1339,7 +1339,7 @@ export function AdminPubgProvidersPanel({
               <button
                 type="submit"
                 disabled={accountTestLoading}
-                className="w-full min-h-[40px] rounded-lg bg-amber-400 px-4 py-2 text-xs font-bold text-[#06090D] hover:bg-amber-300 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                className="w-full min-h-[40px] rounded-lg bg-amber-400 px-4 py-2 text-xs font-bold text-[#171717] hover:bg-amber-300 inline-flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 {accountTestLoading && (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1363,7 +1363,7 @@ export function AdminPubgProvidersPanel({
           )}
 
           {accountTestProfile && (
-            <div className="rounded-lg border border-[#18B982]/35 bg-[#06090D] p-4 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs font-mono-tabular">
+            <div className="rounded-lg border border-[#D4AF37]/35 bg-[#171717] p-4 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs font-mono-tabular">
               <div>
                 <div className="text-[10px] text-[#94A3B8]">Nickname</div>
                 <div className="font-bold text-[#F8FAFC]">
@@ -1385,7 +1385,7 @@ export function AdminPubgProvidersPanel({
               </div>
               <div>
                 <div className="text-[10px] text-[#94A3B8]">Clan / Region</div>
-                <div className="font-bold text-[#18B982]">
+                <div className="font-bold text-[#D4AF37]">
                   {accountTestProfile.clan?.name ?? 'N/A'} /{' '}
                   {accountTestProfile.region ?? 'N/A'}
                 </div>
@@ -1397,7 +1397,7 @@ export function AdminPubgProvidersPanel({
 
       {/* Provider Change Logs */}
       {(manager?.changeLogs.length || 0) > 0 && (
-        <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4 space-y-2.5">
+        <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 space-y-2.5">
           <div className="text-xs font-bold text-[#F8FAFC]">
             PUBG Provider Activity Log
           </div>
@@ -1405,7 +1405,7 @@ export function AdminPubgProvidersPanel({
             {(manager?.changeLogs || []).slice(0, 15).map((entry) => (
               <div
                 key={entry.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/5 bg-[#06090D] px-3 py-2 text-[11px]"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/5 bg-[#171717] px-3 py-2 text-[11px]"
               >
                 <div className="min-w-0">
                   <span className="font-mono font-bold text-amber-300">

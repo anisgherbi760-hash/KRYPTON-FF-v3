@@ -75,7 +75,7 @@ const SERVICE_CARDS: ServiceCardItem[] = [
     title: 'فحص حسابات Free Fire',
     desc: 'فحص مباشر وموثوق لمعرف اللاعب UID عبر API خارجي حقيقي دون أي بيانات وهمية.',
     icon: Search,
-    accent: 'text-[#18B982]',
+    accent: 'text-[#D4AF37]',
   },
   {
     view: 'pubg',
@@ -91,7 +91,7 @@ const SERVICE_CARDS: ServiceCardItem[] = [
     title: 'المحافظ المستقلة والدعوات',
     desc: 'رصيد مستقل لكل لعبة، رابط دعوة يمنح +10 نقاط عند التسجيل أو التفعيل، وسجل معاملات موثق.',
     icon: Gift,
-    accent: 'text-[#22D3EE]',
+    accent: 'text-[#F5F1E6]',
   },
   {
     view: 'checker',
@@ -107,7 +107,7 @@ const SERVICE_CARDS: ServiceCardItem[] = [
     title: 'معرض بنرات Free Fire',
     desc: 'صور وشخصيات وبنرات Free Fire الأصلية والمرخصة فقط بجودة عالية.',
     icon: Image,
-    accent: 'text-[#18B982]',
+    accent: 'text-[#D4AF37]',
   },
   {
     view: 'complaints',
@@ -115,7 +115,7 @@ const SERVICE_CARDS: ServiceCardItem[] = [
     title: 'الشكاوى والإشعارات',
     desc: 'تقديم شكوى برقم متابعة CMP، رد استلام تلقائي، وإشعارات عند رد الإدارة.',
     icon: MessageSquare,
-    accent: 'text-[#22D3EE]',
+    accent: 'text-[#F5F1E6]',
   },
 ];
 
@@ -549,8 +549,8 @@ function KryptonApp() {
   if (isAdminRoute) {
     if (!authChecked) {
       return (
-        <div className="min-h-dvh bg-[#090D12] text-[#F8FAFC] flex items-center justify-center gap-3 text-sm px-4">
-          <Loader2 className="h-5 w-5 animate-spin text-[#18B982]" />
+        <div className="min-h-dvh bg-[#171717] text-[#F8FAFC] flex items-center justify-center gap-3 text-sm px-4">
+          <Loader2 className="h-5 w-5 animate-spin text-[#D4AF37]" />
           <span>Verifying session...</span>
         </div>
       );
@@ -578,7 +578,7 @@ function KryptonApp() {
       className={`relative min-h-dvh w-full overflow-x-clip transition-colors duration-200 ${
         theme === 'light'
           ? 'bg-[#F8FAFC]/50 text-[#0F172A]'
-          : 'bg-[#090D12] text-[#F8FAFC]'
+          : 'bg-[#171717] text-[#F8FAFC]'
       }`}
     >
       {/* 3D Animated Background: Stays 100% active and unpaused in both Dark and Light themes */}
@@ -632,7 +632,7 @@ function KryptonApp() {
                           key={`${card.view}-${card.code}`}
                           type="button"
                           onClick={() => navigateView(card.view)}
-                          className="min-w-0 text-right rounded-2xl krypton-surface p-4 sm:p-5 hover:border-[#18B982]/60 transition-colors flex flex-col justify-between gap-4 cursor-pointer"
+                          className="min-w-0 text-right rounded-2xl krypton-surface p-4 sm:p-5 hover:border-[#D4AF37]/60 transition-colors flex flex-col justify-between gap-4 cursor-pointer"
                         >
                           <div className="flex items-center justify-between gap-2">
                             <Icon className={`h-5 w-5 ${card.accent}`} />

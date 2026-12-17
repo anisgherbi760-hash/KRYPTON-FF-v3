@@ -188,7 +188,7 @@ export function AccountCheckerSection({
       <div className="mx-auto max-w-7xl px-4 sm:px-6">
         <div className="mb-8 flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div>
-            <p className="text-xs font-semibold tracking-wider text-[#18B982]">
+            <p className="text-xs font-semibold tracking-wider text-[#D4AF37]">
               01. LIVE ACCOUNT CHECKER · {activeProviderLabel.toUpperCase()}
             </p>
             <h2 className="mt-1 font-display text-2xl sm:text-4xl font-bold text-[#F8FAFC] text-balance">
@@ -199,7 +199,7 @@ export function AccountCheckerSection({
             <p className="max-w-md text-sm text-[#94A3B8]">
               Connected via <span className="text-[#F8FAFC] font-semibold">{activeProviderLabel}</span> on our secure backend with intelligent caching. No password or OTP is required, and no data is ever fabricated.
             </p>
-            <div className="inline-flex items-center gap-2 rounded-xl border border-[#18B982]/35 bg-[#18B982]/10 px-3.5 py-2 text-xs font-mono-tabular text-[#18B982]">
+            <div className="inline-flex items-center gap-2 rounded-xl border border-[#D4AF37]/35 bg-[#D4AF37]/10 px-3.5 py-2 text-xs font-mono-tabular text-[#D4AF37]">
               <Coins className="h-3.5 w-3.5 shrink-0" />
               <span>
                 Free Fire Wallet:{' '}
@@ -263,7 +263,7 @@ export function AccountCheckerSection({
                     value={uid}
                     onChange={(e) => setUid(e.target.value.replace(/[^\d]/g, ''))}
                     placeholder="Enter 6-12 digit UID"
-                    className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#06090D] px-4 py-2.5 text-sm font-mono-tabular text-[#F8FAFC] placeholder:text-[#94A3B8]/50 focus:border-[#18B982] focus:outline-none"
+                    className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#171717] px-4 py-2.5 text-sm font-mono-tabular text-[#F8FAFC] placeholder:text-[#94A3B8]/50 focus:border-[#D4AF37] focus:outline-none"
                   />
                 </div>
 
@@ -278,7 +278,7 @@ export function AccountCheckerSection({
                     id="ff-region-select"
                     value={region}
                     onChange={(e) => setRegion(e.target.value as CheckerRegion)}
-                    className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#06090D] px-3.5 py-2.5 text-sm text-[#F8FAFC] focus:border-[#18B982] focus:outline-none"
+                    className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#171717] px-3.5 py-2.5 text-sm text-[#F8FAFC] focus:border-[#D4AF37] focus:outline-none"
                   >
                     {activeRegions.map((code) => (
                       <option key={code} value={code}>
@@ -292,7 +292,7 @@ export function AccountCheckerSection({
                   <button
                     type="submit"
                     disabled={loading || sectionDisabled}
-                    className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#18B982] px-4 py-3 text-sm font-bold text-[#06090D] hover:bg-[#1fd195] disabled:opacity-60 transition-colors min-h-[46px] cursor-pointer whitespace-nowrap"
+                    className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#D4AF37] px-4 py-3 text-sm font-bold text-[#171717] hover:bg-[#E5C158] disabled:opacity-60 transition-colors min-h-[46px] cursor-pointer whitespace-nowrap"
                   >
                     {loading ? (
                       <Loader2 className="h-4 w-4 animate-spin" />
@@ -326,10 +326,10 @@ export function AccountCheckerSection({
             {profile ? (
               <div
                 data-testid="account-checker-result"
-                className="rounded-xl border border-white/10 bg-[#06090D]/90 overflow-hidden"
+                className="rounded-xl border border-white/10 bg-[#171717]/90 overflow-hidden"
               >
                 {/* Banner + Player Identity (flex layout avoids mobile absolute overlap) */}
-                <div className="relative min-h-[176px] sm:min-h-[196px] w-full overflow-hidden border-b border-white/10 bg-[#0B1117] flex flex-col justify-between gap-4 p-4 sm:p-6">
+                <div className="relative min-h-[176px] sm:min-h-[196px] w-full overflow-hidden border-b border-white/10 bg-[#1F1F1F] flex flex-col justify-between gap-4 p-4 sm:p-6">
                   <img
                     src={resolvedBannerSrc}
                     alt={`${profile.nickname} banner`}
@@ -337,16 +337,16 @@ export function AccountCheckerSection({
                     onError={() => setBannerImgError(true)}
                     className="absolute inset-0 h-full w-full object-cover"
                   />
-                  <div className="absolute inset-0 bg-gradient-to-t from-[#06090D] via-[#06090D]/55 to-[#06090D]/25" />
+                  <div className="absolute inset-0 bg-gradient-to-t from-[#171717] via-[#171717]/55 to-[#171717]/25" />
 
                   <div className="relative z-10 flex flex-wrap items-center justify-end gap-2">
                     {profile.accountRegion && (
-                      <span className="rounded-lg border border-white/15 bg-[#06090D]/80 px-2.5 py-1 text-[11px] font-mono-tabular font-semibold text-[#22D3EE] backdrop-blur-sm">
+                      <span className="rounded-lg border border-white/15 bg-[#171717]/80 px-2.5 py-1 text-[11px] font-mono-tabular font-semibold text-[#F5F1E6] backdrop-blur-sm">
                         Region: {profile.accountRegion}
                       </span>
                     )}
                     {profile.cached && (
-                      <span className="rounded-lg border border-[#18B982]/35 bg-[#06090D]/80 px-2.5 py-1 text-[11px] font-mono-tabular text-[#18B982] backdrop-blur-sm">
+                      <span className="rounded-lg border border-[#D4AF37]/35 bg-[#171717]/80 px-2.5 py-1 text-[11px] font-mono-tabular text-[#D4AF37] backdrop-blur-sm">
                         Cached (5m)
                       </span>
                     )}
@@ -359,7 +359,7 @@ export function AccountCheckerSection({
                         name={profile.nickname}
                         size="lg"
                         shape="rounded"
-                        className="border-white/20 bg-[#0B1117]"
+                        className="border-white/20 bg-[#1F1F1F]"
                       />
                       <div className="min-w-0">
                         <div className="text-[11px] font-medium uppercase tracking-wider text-[#94A3B8] truncate">
@@ -375,7 +375,7 @@ export function AccountCheckerSection({
                       <button
                         type="button"
                         onClick={() => onOpenDnaCard(profile)}
-                        className="w-full sm:w-auto min-h-[42px] inline-flex items-center justify-center gap-2 rounded-xl border border-amber-400/50 bg-amber-500/15 px-3.5 py-2 text-xs font-bold text-amber-300 hover:bg-amber-400 hover:text-[#06090D] transition-colors whitespace-nowrap shrink-0 cursor-pointer backdrop-blur-sm"
+                        className="w-full sm:w-auto min-h-[42px] inline-flex items-center justify-center gap-2 rounded-xl border border-amber-400/50 bg-amber-500/15 px-3.5 py-2 text-xs font-bold text-amber-300 hover:bg-amber-400 hover:text-[#171717] transition-colors whitespace-nowrap shrink-0 cursor-pointer backdrop-blur-sm"
                       >
                         <Dna className="h-3.5 w-3.5" />
                         <span>إنشاء بطاقة KRYPTON DNA ({dnaCardCost} نقاط)</span>
@@ -387,9 +387,9 @@ export function AccountCheckerSection({
                 {/* Real Account Details Grid */}
                 <div className="p-4 sm:p-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
                   {/* Level */}
-                  <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4 space-y-1">
+                  <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 space-y-1">
                     <div className="text-xs text-[#94A3B8] inline-flex items-center gap-1.5">
-                      <Sparkles className="h-3.5 w-3.5 text-[#18B982]" />
+                      <Sparkles className="h-3.5 w-3.5 text-[#D4AF37]" />
                       <span>المستوى / Level</span>
                     </div>
                     <div className="font-mono-tabular text-lg font-bold text-[#F8FAFC]">
@@ -405,7 +405,7 @@ export function AccountCheckerSection({
                   </div>
 
                   {/* Likes */}
-                  <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4 space-y-1">
+                  <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 space-y-1">
                     <div className="text-xs text-[#94A3B8] inline-flex items-center gap-1.5">
                       <Heart className="h-3.5 w-3.5 text-[#9333EA]" />
                       <span>الإعجابات / Likes</span>
@@ -418,7 +418,7 @@ export function AccountCheckerSection({
                   </div>
 
                   {/* Ranks (BR & CS) */}
-                  <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4 space-y-1">
+                  <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 space-y-1">
                     <div className="text-xs text-[#94A3B8] inline-flex items-center gap-1.5">
                       <Award className="h-3.5 w-3.5 text-amber-300" />
                       <span>الرتبة / Rank</span>
@@ -448,9 +448,9 @@ export function AccountCheckerSection({
                   </div>
 
                   {/* Guild / Clan */}
-                  <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4 space-y-1">
+                  <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 space-y-1">
                     <div className="text-xs text-[#94A3B8] inline-flex items-center gap-1.5">
-                      <Users className="h-3.5 w-3.5 text-[#22D3EE]" />
+                      <Users className="h-3.5 w-3.5 text-[#F5F1E6]" />
                       <span>النقابة / Guild</span>
                     </div>
                     <div className="text-sm font-bold text-[#F8FAFC] truncate">
@@ -470,9 +470,9 @@ export function AccountCheckerSection({
                   </div>
 
                   {/* Account Created Date */}
-                  <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4 space-y-1">
+                  <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 space-y-1">
                     <div className="text-xs text-[#94A3B8] inline-flex items-center gap-1.5">
-                      <Calendar className="h-3.5 w-3.5 text-[#18B982]" />
+                      <Calendar className="h-3.5 w-3.5 text-[#D4AF37]" />
                       <span>تاريخ الإنشاء / Created</span>
                     </div>
                     <div className="font-mono-tabular text-sm font-bold text-[#F8FAFC]">
@@ -486,9 +486,9 @@ export function AccountCheckerSection({
                   </div>
 
                   {/* Ban Status */}
-                  <div className="rounded-xl border border-white/10 bg-[#0B1117] p-4 space-y-1">
+                  <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 space-y-1">
                     <div className="text-xs text-[#94A3B8] inline-flex items-center gap-1.5">
-                      <UserCheck className="h-3.5 w-3.5 text-[#22D3EE]" />
+                      <UserCheck className="h-3.5 w-3.5 text-[#F5F1E6]" />
                       <span>حالة الحظر / Ban Status</span>
                     </div>
                     <div
@@ -496,7 +496,7 @@ export function AccountCheckerSection({
                         profile.banStatus === 'Banned'
                           ? 'text-red-400'
                           : profile.banStatus === 'Clean'
-                          ? 'text-[#18B982]'
+                          ? 'text-[#D4AF37]'
                           : 'text-amber-300'
                       }`}
                     >
@@ -533,19 +533,19 @@ export function AccountCheckerSection({
                 )}
               </div>
             ) : (
-              <div className="rounded-xl border border-white/10 bg-[#06090D]/70 p-6 text-xs sm:text-sm text-[#94A3B8] text-center">
+              <div className="rounded-xl border border-white/10 bg-[#171717]/70 p-6 text-xs sm:text-sm text-[#94A3B8] text-center">
                 أدخل معرف حساب Free Fire واضغط على{' '}
                 <strong className="text-[#F8FAFC]">Inspect UID</strong> لجلب
-                البيانات الحقيقية مباشرة من <strong className="text-[#18B982]">NFTOKEN API</strong>.
+                البيانات الحقيقية مباشرة من <strong className="text-[#D4AF37]">NFTOKEN API</strong>.
               </div>
             )}
           </div>
 
           {/* Right: Official Free Fire Character Artwork + Real Recent Lookups */}
           <div className="lg:col-span-4 flex flex-col gap-6">
-            <div className="relative rounded-2xl overflow-hidden border border-white/10 bg-[#111820] min-h-[300px] lg:flex-1">
+            <div className="relative rounded-2xl overflow-hidden border border-white/10 bg-[#1F1F1F] min-h-[300px] lg:flex-1">
               {!charImgError ? (
-                <div className="relative h-full w-full min-h-[300px] flex items-end justify-center bg-[#06090D]">
+                <div className="relative h-full w-full min-h-[300px] flex items-end justify-center bg-[#171717]">
                   <img
                     src="/assets/freefire/ff_chars_bg.jpg"
                     alt="Official Garena Free Fire Backdrop"
@@ -561,19 +561,19 @@ export function AccountCheckerSection({
                   />
                 </div>
               ) : (
-                <div className="h-full w-full bg-gradient-to-br from-[#111820] to-[#06090D] flex items-center justify-center p-6 text-center text-sm text-[#94A3B8]">
+                <div className="h-full w-full bg-gradient-to-br from-[#1F1F1F] to-[#171717] flex items-center justify-center p-6 text-center text-sm text-[#94A3B8]">
                   Free Fire Operative Profile
                 </div>
               )}
-              <div className="absolute inset-0 z-20 bg-gradient-to-t from-[#06090D] via-transparent to-transparent pointer-events-none" />
+              <div className="absolute inset-0 z-20 bg-gradient-to-t from-[#171717] via-transparent to-transparent pointer-events-none" />
               <div className="absolute bottom-0 inset-x-0 z-30 p-5 flex items-center gap-3">
                 <img
                   src="/assets/freefire/ff_app_icon.png"
                   alt="Garena Free Fire official icon"
-                  className="h-11 w-11 rounded-xl border border-[#18B982]/45 object-cover shrink-0 shadow-lg"
+                  className="h-11 w-11 rounded-xl border border-[#D4AF37]/45 object-cover shrink-0 shadow-lg"
                 />
                 <div className="min-w-0">
-                  <div className="text-xs text-[#22D3EE]">
+                  <div className="text-xs text-[#F5F1E6]">
                     NFTOKEN API · REAL-TIME DIAGNOSTICS
                   </div>
                   <div className="mt-0.5 text-base font-bold text-[#F8FAFC] truncate">
@@ -603,7 +603,7 @@ export function AccountCheckerSection({
                           setRegion(resolvedRegion);
                           void runCheck(item.uid, resolvedRegion);
                         }}
-                        className="w-full py-2.5 flex items-center justify-between text-left hover:text-[#18B982] transition-colors cursor-pointer"
+                        className="w-full py-2.5 flex items-center justify-between text-left hover:text-[#D4AF37] transition-colors cursor-pointer"
                       >
                         <div>
                           <div className="text-sm font-medium text-[#F8FAFC]">
@@ -613,7 +613,7 @@ export function AccountCheckerSection({
                             {item.uid} · {resolvedRegion}
                           </div>
                         </div>
-                        <span className="text-xs font-mono-tabular text-[#18B982]">
+                        <span className="text-xs font-mono-tabular text-[#D4AF37]">
                           {item.level > 0 ? `Lv.${item.level}` : 'غير متاح'}
                         </span>
                       </button>

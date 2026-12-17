@@ -44,7 +44,7 @@ export function GameSelectionSection({
       <div className="mx-auto max-w-7xl px-4 sm:px-6">
         <div className="mb-5 flex flex-col md:flex-row md:items-end justify-between gap-3">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-wider text-[#22D3EE]">
+            <p className="text-xs font-semibold uppercase tracking-wider text-[#F5F1E6]">
               {lang === 'ar'
                 ? 'بوابة الألعاب الرسمية · KRYPTON'
                 : lang === 'fr'
@@ -62,7 +62,7 @@ export function GameSelectionSection({
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
           {/* Card 1: FREE FIRE */}
-          <article className="group relative overflow-hidden rounded-2xl border border-[#18B982]/35 bg-[#0D1219] flex flex-col justify-between min-h-[280px] sm:min-h-[320px] transition-colors hover:border-[#18B982]/75">
+          <article className="group relative overflow-hidden rounded-2xl border border-[#D4AF37]/35 bg-[#0D1219] flex flex-col justify-between min-h-[280px] sm:min-h-[320px] transition-colors hover:border-[#D4AF37]/75">
             {!ffBgError && (
               <img
                 src="/assets/freefire/ff_event_1.jpg"
@@ -81,11 +81,11 @@ export function GameSelectionSection({
                 className="pointer-events-none absolute bottom-0 ltr:right-2 rtl:left-2 h-44 sm:h-52 w-auto object-contain opacity-45 sm:opacity-75 transition-transform duration-500 group-hover:scale-105"
               />
             )}
-            <div className="absolute inset-0 bg-gradient-to-t from-[#06090D] via-[#090D12]/80 to-[#090D12]/50" />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#171717] via-[#171717]/80 to-[#171717]/50" />
 
             <div className="relative z-10 p-5 sm:p-7 flex flex-col justify-between flex-1 gap-5">
               <div className="flex items-start justify-between gap-3">
-                <div className="inline-flex items-center gap-2 rounded-lg border border-[#18B982]/40 bg-[#18B982]/15 px-2.5 py-1 text-xs font-bold text-[#18B982]">
+                <div className="inline-flex items-center gap-2 rounded-lg border border-[#D4AF37]/40 bg-[#D4AF37]/15 px-2.5 py-1 text-xs font-bold text-[#D4AF37]">
                   <img
                     src="/assets/freefire/ff_app_icon.png"
                     alt="Free Fire official icon"
@@ -119,7 +119,7 @@ export function GameSelectionSection({
 
               <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/10">
                 <div className="inline-flex items-center gap-1.5 text-[11px] text-[#94A3B8]">
-                  <ShieldCheck className="h-3.5 w-3.5 text-[#18B982]" />
+                  <ShieldCheck className="h-3.5 w-3.5 text-[#D4AF37]" />
                   <span>
                     {ffDisabled
                       ? lang === 'ar'
@@ -137,7 +137,7 @@ export function GameSelectionSection({
                   type="button"
                   disabled={ffDisabled}
                   onClick={onSelectFreeFire}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#18B982] px-5 py-2.5 min-h-[44px] text-xs sm:text-sm font-bold text-[#06090D] hover:bg-[#1fd195] disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#D4AF37] px-5 py-2.5 min-h-[44px] text-xs sm:text-sm font-bold text-[#171717] hover:bg-[#E5C158] disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
                 >
                   <span>
                     {ffDisabled
@@ -167,7 +167,7 @@ export function GameSelectionSection({
                 className="absolute inset-0 h-full w-full object-cover object-top opacity-45 transition-transform duration-500 group-hover:scale-105"
               />
             )}
-            <div className="absolute inset-0 bg-gradient-to-t from-[#06090D] via-[#090D12]/75 to-[#090D12]/45" />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#171717] via-[#171717]/75 to-[#171717]/45" />
 
             <div className="relative z-10 p-5 sm:p-7 flex flex-col justify-between flex-1 gap-5">
               <div className="flex items-start justify-between gap-3">
@@ -219,7 +219,7 @@ export function GameSelectionSection({
                   type="button"
                   disabled={pubgDisabled}
                   onClick={onSelectPubg}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-amber-400 px-5 py-2.5 min-h-[44px] text-xs sm:text-sm font-bold text-[#06090D] hover:bg-amber-300 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-amber-400 px-5 py-2.5 min-h-[44px] text-xs sm:text-sm font-bold text-[#171717] hover:bg-amber-300 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
                 >
                   <span>
                     {pubgDisabled

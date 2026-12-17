@@ -34,10 +34,10 @@ export class ErrorBoundary extends Component<
       return (
         <div
           dir="rtl"
-          className="min-h-screen bg-[#06090D] text-[#F8FAFC] flex items-center justify-center p-6"
+          className="min-h-screen bg-[#171717] text-[#F8FAFC] flex items-center justify-center p-6"
         >
-          <div className="max-w-md w-full rounded-2xl border border-white/15 bg-[#111820] p-6 text-center space-y-4">
-            <h1 className="font-display text-xl font-bold text-[#18B982]">
+          <div className="max-w-md w-full rounded-2xl border border-white/15 bg-[#1F1F1F] p-6 text-center space-y-4">
+            <h1 className="font-display text-xl font-bold text-[#D4AF37]">
               KRYPTON FF
             </h1>
             <p className="text-sm text-[#94A3B8]">
@@ -51,7 +51,7 @@ export class ErrorBoundary extends Component<
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="rounded-xl bg-[#18B982] px-6 py-2.5 text-sm font-bold text-[#06090D] cursor-pointer"
+              className="rounded-xl bg-[#D4AF37] px-6 py-2.5 text-sm font-bold text-[#171717] cursor-pointer"
             >
               إعادة التحميل
             </button>

@@ -147,7 +147,7 @@ function drawFreeFireDnaCanvas(
   }
   ctx.restore();
 
-  drawDnaHelixAccent(ctx, 1085, 110, 500, '#F59E0B', '#22D3EE');
+  drawDnaHelixAccent(ctx, 1085, 110, 500, '#F59E0B', '#F5F1E6');
 
   // Main frame
   drawRoundedRect(ctx, 28, 28, W - 56, H - 56, 24);
@@ -196,7 +196,7 @@ function drawFreeFireDnaCanvas(
   ctx.font = 'bold 20px monospace';
   ctx.fillText(`UID: ${profile.uid}`, 92, 296);
 
-  ctx.fillStyle = '#22D3EE';
+  ctx.fillStyle = '#F5F1E6';
   ctx.font = 'bold 16px monospace';
   ctx.fillText(
     `SERVER: ${(profile.accountRegion || profile.region || 'AUTO').toUpperCase()}`,
@@ -243,7 +243,7 @@ function drawFreeFireDnaCanvas(
         typeof profile.csStars === 'number'
           ? `${profile.csStars} Stars`
           : 'Clash Squad',
-      accent: '#22D3EE',
+      accent: '#F5F1E6',
     },
     {
       label: 'LIKES / SCORE',

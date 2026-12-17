@@ -149,7 +149,7 @@ export function FreeFireGallerySection({
       <div className="mx-auto max-w-7xl px-4 sm:px-6 space-y-8">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div>
-            <p className="text-xs font-semibold tracking-wider text-[#18B982]">
+            <p className="text-xs font-semibold tracking-wider text-[#D4AF37]">
               04. OFFICIAL FREE FIRE GALLERY
             </p>
             <h2 className="mt-1 font-display text-2xl sm:text-4xl font-bold text-[#F8FAFC] text-balance">
@@ -157,7 +157,7 @@ export function FreeFireGallerySection({
             </h2>
           </div>
 
-          <div className="flex flex-wrap sm:inline-flex items-center gap-1 rounded-xl bg-[#111820] p-1 border border-white/10 w-full sm:w-auto self-start">
+          <div className="flex flex-wrap sm:inline-flex items-center gap-1 rounded-xl bg-[#1F1F1F] p-1 border border-white/10 w-full sm:w-auto self-start">
             {(
               [
                 { id: 'all', label: 'All Media' },
@@ -171,7 +171,7 @@ export function FreeFireGallerySection({
                 onClick={() => setFilter(tab.id)}
                 className={`flex-1 sm:flex-none justify-center rounded-lg px-3 sm:px-3.5 py-2 min-h-[40px] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   filter === tab.id
-                    ? 'bg-[#18B982] text-[#06090D]'
+                    ? 'bg-[#D4AF37] text-[#171717]'
                     : 'text-[#94A3B8] hover:text-[#F8FAFC]'
                 }`}
               >
@@ -192,10 +192,10 @@ export function FreeFireGallerySection({
                 key={item.id}
                 type="button"
                 onClick={() => setLightboxItem(item)}
-                className="group relative rounded-2xl overflow-hidden border border-white/10 bg-[#111820] text-left cursor-pointer hover:border-[#18B982]/60 transition-colors"
+                className="group relative rounded-2xl overflow-hidden border border-white/10 bg-[#1F1F1F] text-left cursor-pointer hover:border-[#D4AF37]/60 transition-colors"
               >
                 <div
-                  className={`relative w-full overflow-hidden bg-[#06090D] ${
+                  className={`relative w-full overflow-hidden bg-[#171717] ${
                     item.category === 'characters'
                       ? 'aspect-[4/3] flex items-center justify-center p-4'
                       : 'aspect-video'
@@ -212,9 +212,9 @@ export function FreeFireGallerySection({
                   {!isLoaded && !isUnavailable && (
                     <div
                       aria-hidden="true"
-                      className="absolute inset-0 z-20 flex items-center justify-center bg-[#06090D]/70"
+                      className="absolute inset-0 z-20 flex items-center justify-center bg-[#171717]/70"
                     >
-                      <Loader2 className="h-5 w-5 animate-spin text-[#18B982]" />
+                      <Loader2 className="h-5 w-5 animate-spin text-[#D4AF37]" />
                     </div>
                   )}
                   {isUnavailable ? (
@@ -239,10 +239,10 @@ export function FreeFireGallerySection({
                       }
                     />
                   )}
-                  <div className="pointer-events-none absolute inset-0 z-10 bg-gradient-to-t from-[#06090D] via-transparent to-transparent" />
+                  <div className="pointer-events-none absolute inset-0 z-10 bg-gradient-to-t from-[#171717] via-transparent to-transparent" />
                 </div>
                 <div className="p-4">
-                  <div className="text-[11px] text-[#22D3EE]">
+                  <div className="text-[11px] text-[#F5F1E6]">
                     {item.subtitle}
                   </div>
                   <div className="mt-1 font-display text-sm font-bold text-[#F8FAFC]">
@@ -265,7 +265,7 @@ export function FreeFireGallerySection({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="relative max-w-4xl w-full max-h-[92dvh] flex flex-col rounded-2xl border border-white/15 bg-[#090D12] overflow-hidden"
+            className="relative max-w-4xl w-full max-h-[92dvh] flex flex-col rounded-2xl border border-white/15 bg-[#171717] overflow-hidden"
           >
             <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3 border-b border-white/10">
               <div className="min-w-0">
@@ -285,13 +285,13 @@ export function FreeFireGallerySection({
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="relative bg-[#06090D] flex items-center justify-center p-3 sm:p-4 min-h-[220px] max-h-[75dvh] overflow-hidden">
+            <div className="relative bg-[#171717] flex items-center justify-center p-3 sm:p-4 min-h-[220px] max-h-[75dvh] overflow-hidden">
               {!lightboxLoaded && !lightboxUnavailable && (
                 <div
                   aria-hidden="true"
                   className="absolute inset-0 flex items-center justify-center"
                 >
-                  <Loader2 className="h-6 w-6 animate-spin text-[#18B982]" />
+                  <Loader2 className="h-6 w-6 animate-spin text-[#D4AF37]" />
                 </div>
               )}
               {lightboxUnavailable ? (

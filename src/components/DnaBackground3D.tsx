@@ -385,7 +385,7 @@ export function DnaBackground3D() {
     return (
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 z-0 bg-[radial-gradient(ellipse_at_75%_25%,rgba(24,185,130,0.16),transparent_55%),radial-gradient(ellipse_at_20%_80%,rgba(147,51,234,0.12),transparent_50%),linear-gradient(180deg,#06090D_0%,#090D12_100%)]"
+        className="pointer-events-none fixed inset-0 z-0 bg-[radial-gradient(ellipse_at_75%_25%,rgba(24,185,130,0.16),transparent_55%),radial-gradient(ellipse_at_20%_80%,rgba(147,51,234,0.12),transparent_50%),linear-gradient(180deg,#171717_0%,#171717_100%)]"
       />
     );
   }

@@ -37,9 +37,9 @@ const STATUS_LABELS: Record<
   Complaint['status'],
   { label: string; colorClass: string }
 > = {
-  new: { label: 'جديدة — قيد انتظار رد الإدارة', colorClass: 'text-[#22D3EE]' },
+  new: { label: 'جديدة — قيد انتظار رد الإدارة', colorClass: 'text-[#F5F1E6]' },
   in_progress: { label: 'قيد المعالجة', colorClass: 'text-amber-300' },
-  replied: { label: 'تم رد الإدارة', colorClass: 'text-[#18B982]' },
+  replied: { label: 'تم رد الإدارة', colorClass: 'text-[#D4AF37]' },
   closed: { label: 'مغلقة', colorClass: 'text-[#94A3B8]' },
 };
 
@@ -201,7 +201,7 @@ export function ComplaintsSection({
       <div className="mx-auto max-w-7xl px-4 sm:px-6 space-y-8">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div>
-            <p className="text-xs font-semibold tracking-wider text-[#18B982]">
+            <p className="text-xs font-semibold tracking-wider text-[#D4AF37]">
               SUPPORT & COMPLAINTS CENTER
             </p>
             <h2 className="mt-1 font-display text-2xl sm:text-4xl font-bold text-[#F8FAFC] text-balance">
@@ -216,7 +216,7 @@ export function ComplaintsSection({
 
         {!currentUser ? (
           <div className="rounded-2xl krypton-surface-elevated p-5 sm:p-10 text-center space-y-5 max-w-2xl mx-auto">
-            <div className="mx-auto w-12 h-12 rounded-2xl bg-[#18B982]/15 text-[#18B982] flex items-center justify-center">
+            <div className="mx-auto w-12 h-12 rounded-2xl bg-[#D4AF37]/15 text-[#D4AF37] flex items-center justify-center">
               <Lock className="h-6 w-6" />
             </div>
             <div className="space-y-2">
@@ -232,14 +232,14 @@ export function ComplaintsSection({
               <button
                 type="button"
                 onClick={() => onOpenAuth('login')}
-                className="min-h-[44px] rounded-xl bg-[#18B982] px-6 py-3 text-sm font-bold text-[#06090D] hover:bg-[#1fd195] cursor-pointer"
+                className="min-h-[44px] rounded-xl bg-[#D4AF37] px-6 py-3 text-sm font-bold text-[#171717] hover:bg-[#E5C158] cursor-pointer"
               >
                 تسجيل الدخول
               </button>
               <button
                 type="button"
                 onClick={() => onOpenAuth('register')}
-                className="min-h-[44px] rounded-xl border border-white/15 bg-[#111820] px-6 py-3 text-sm font-semibold text-[#F8FAFC] hover:border-[#22D3EE] cursor-pointer"
+                className="min-h-[44px] rounded-xl border border-white/15 bg-[#1F1F1F] px-6 py-3 text-sm font-semibold text-[#F8FAFC] hover:border-[#F5F1E6] cursor-pointer"
               >
                 إنشاء حساب جديد
               </button>
@@ -251,7 +251,7 @@ export function ComplaintsSection({
             <div className="lg:col-span-5 min-w-0 space-y-6">
               <div className="rounded-2xl krypton-surface-elevated p-4 sm:p-6 space-y-4">
                 <div className="flex items-center gap-2.5">
-                  <MessageSquarePlus className="h-5 w-5 text-[#18B982]" />
+                  <MessageSquarePlus className="h-5 w-5 text-[#D4AF37]" />
                   <h3 className="font-display text-lg font-bold text-[#F8FAFC]">
                     إرسال شكوى جديدة
                   </h3>
@@ -271,7 +271,7 @@ export function ComplaintsSection({
                       onChange={(e) =>
                         setCategory(e.target.value as ComplaintCategory)
                       }
-                      className="w-full rounded-xl border border-white/15 bg-[#06090D] px-3.5 py-2.5 text-sm text-[#F8FAFC] focus:border-[#18B982] focus:outline-none"
+                      className="w-full rounded-xl border border-white/15 bg-[#171717] px-3.5 py-2.5 text-sm text-[#F8FAFC] focus:border-[#D4AF37] focus:outline-none"
                     >
                       {CATEGORY_OPTIONS.map((opt) => (
                         <option key={opt.id} value={opt.id}>
@@ -296,7 +296,7 @@ export function ComplaintsSection({
                       value={title}
                       onChange={(e) => setTitle(e.target.value)}
                       placeholder="مثال: تعذّر فحص معرف PUBG Mobile أو مشكلة في بطاقة DNA"
-                      className="w-full rounded-xl border border-white/15 bg-[#06090D] px-3.5 py-2.5 text-sm text-[#F8FAFC] focus:border-[#18B982] focus:outline-none"
+                      className="w-full rounded-xl border border-white/15 bg-[#171717] px-3.5 py-2.5 text-sm text-[#F8FAFC] focus:border-[#D4AF37] focus:outline-none"
                     />
                   </div>
 
@@ -313,7 +313,7 @@ export function ComplaintsSection({
                       value={orderCode}
                       onChange={(e) => setOrderCode(e.target.value.toUpperCase())}
                       placeholder="DNA-XXXXXX أو Player UID"
-                      className="w-full rounded-xl border border-white/15 bg-[#06090D] px-3.5 py-2.5 text-sm font-mono-tabular text-[#F8FAFC] focus:border-[#18B982] focus:outline-none"
+                      className="w-full rounded-xl border border-white/15 bg-[#171717] px-3.5 py-2.5 text-sm font-mono-tabular text-[#F8FAFC] focus:border-[#D4AF37] focus:outline-none"
                     />
                   </div>
 
@@ -332,7 +332,7 @@ export function ComplaintsSection({
                       value={details}
                       onChange={(e) => setDetails(e.target.value)}
                       placeholder="اشرح تفاصيل المشكلة، معرف اللاعب (UID)، أو رمز شهادة DNA..."
-                      className="w-full rounded-xl border border-white/15 bg-[#06090D] px-3.5 py-2.5 text-sm text-[#F8FAFC] focus:border-[#18B982] focus:outline-none"
+                      className="w-full rounded-xl border border-white/15 bg-[#171717] px-3.5 py-2.5 text-sm text-[#F8FAFC] focus:border-[#D4AF37] focus:outline-none"
                     />
                   </div>
 
@@ -343,7 +343,7 @@ export function ComplaintsSection({
                   )}
 
                   {successMsg && (
-                    <div className="rounded-xl border border-[#18B982]/40 bg-[#18B982]/10 px-3.5 py-2.5 text-xs text-[#18B982] flex items-center gap-2">
+                    <div className="rounded-xl border border-[#D4AF37]/40 bg-[#D4AF37]/10 px-3.5 py-2.5 text-xs text-[#D4AF37] flex items-center gap-2">
                       <CheckCircle2 className="h-4 w-4 shrink-0" />
                       <span>{successMsg}</span>
                     </div>
@@ -352,7 +352,7 @@ export function ComplaintsSection({
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#18B982] py-3 text-sm font-bold text-[#06090D] hover:bg-[#1fd195] disabled:opacity-60 cursor-pointer"
+                    className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#D4AF37] py-3 text-sm font-bold text-[#171717] hover:bg-[#E5C158] disabled:opacity-60 cursor-pointer"
                   >
                     {submitting ? (
                       <Loader2 className="h-4 w-4 animate-spin" />
@@ -368,7 +368,7 @@ export function ComplaintsSection({
               <div className="rounded-2xl krypton-surface p-4 sm:p-6 space-y-4">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <Bell className="h-4 w-4 text-[#22D3EE]" />
+                    <Bell className="h-4 w-4 text-[#F5F1E6]" />
                     <h3 className="font-display text-base font-bold text-[#F8FAFC]">
                       الإشعارات ({unreadNotesCount} غير مقروءة)
                     </h3>
@@ -377,7 +377,7 @@ export function ComplaintsSection({
                     <button
                       type="button"
                       onClick={() => void handleMarkAllRead()}
-                      className="text-xs text-[#18B982] hover:underline cursor-pointer"
+                      className="text-xs text-[#D4AF37] hover:underline cursor-pointer"
                     >
                       تحديد الكل كمقروء
                     </button>
@@ -396,8 +396,8 @@ export function ComplaintsSection({
                         key={note.id}
                         className={`rounded-xl border p-3 text-xs space-y-1 ${
                           note.read
-                            ? 'border-white/10 bg-[#06090D]/60'
-                            : 'border-[#18B982]/50 bg-[#18B982]/10'
+                            ? 'border-white/10 bg-[#171717]/60'
+                            : 'border-[#D4AF37]/50 bg-[#D4AF37]/10'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
@@ -405,7 +405,7 @@ export function ComplaintsSection({
                             {note.title}
                           </span>
                           {!note.read && (
-                            <span className="text-[10px] font-semibold text-[#18B982]">
+                            <span className="text-[10px] font-semibold text-[#D4AF37]">
                               جديد
                             </span>
                           )}
@@ -425,7 +425,7 @@ export function ComplaintsSection({
                   شكاواي ومتابعة الردود ({complaints.length})
                 </h3>
                 {loadingList && (
-                  <Loader2 className="h-4 w-4 animate-spin text-[#18B982]" />
+                  <Loader2 className="h-4 w-4 animate-spin text-[#D4AF37]" />
                 )}
               </div>
 
@@ -446,16 +446,16 @@ export function ComplaintsSection({
                         <div className="flex flex-wrap items-start justify-between gap-2 border-b border-white/10 pb-3">
                           <div>
                             <div className="flex flex-wrap items-center gap-2 text-xs">
-                              <span className="font-mono-tabular font-bold text-[#18B982]">
+                              <span className="font-mono-tabular font-bold text-[#D4AF37]">
                                 {c.complaintCode}
                               </span>
                               {c.orderCode && (
-                                <span className="font-mono-tabular text-[#22D3EE]">
+                                <span className="font-mono-tabular text-[#F5F1E6]">
                                   · {c.orderCode}
                                 </span>
                               )}
                               {c.unreadByUser && (
-                                <span className="text-[#18B982] font-bold">
+                                <span className="text-[#D4AF37] font-bold">
                                   · رد جديد من الإدارة
                                 </span>
                               )}
@@ -479,8 +479,8 @@ export function ComplaintsSection({
                                 m.senderRole === 'admin'
                                   ? 'border-[#9333EA]/40 bg-[#9333EA]/10'
                                   : m.senderRole === 'ai'
-                                  ? 'border-[#22D3EE]/35 bg-[#22D3EE]/10'
-                                  : 'border-white/10 bg-[#06090D]'
+                                  ? 'border-[#F5F1E6]/35 bg-[#F5F1E6]/10'
+                                  : 'border-white/10 bg-[#171717]'
                               }`}
                             >
                               <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
@@ -489,7 +489,7 @@ export function ComplaintsSection({
                                     <ShieldCheck className="h-3.5 w-3.5 text-[#9333EA]" />
                                   )}
                                   {m.senderRole === 'ai' && (
-                                    <Bot className="h-3.5 w-3.5 text-[#22D3EE]" />
+                                    <Bot className="h-3.5 w-3.5 text-[#F5F1E6]" />
                                   )}
                                   <span>{m.senderName}</span>
                                 </span>
@@ -516,13 +516,13 @@ export function ComplaintsSection({
                                 }))
                               }
                               placeholder="أضف متابعة أو توضيحاً للإدارة..."
-                              className="flex-1 min-w-0 min-h-[44px] rounded-xl border border-white/15 bg-[#06090D] px-3.5 py-2 text-xs text-[#F8FAFC] focus:border-[#18B982] focus:outline-none"
+                              className="flex-1 min-w-0 min-h-[44px] rounded-xl border border-white/15 bg-[#171717] px-3.5 py-2 text-xs text-[#F8FAFC] focus:border-[#D4AF37] focus:outline-none"
                             />
                             <button
                               type="button"
                               disabled={sendingFollowUpId === c.id}
                               onClick={() => void handleSendFollowUp(c.id)}
-                              className="min-h-[44px] rounded-xl bg-[#111820] border border-white/15 px-4 py-2 text-xs font-semibold text-[#F8FAFC] hover:border-[#18B982] cursor-pointer"
+                              className="min-h-[44px] rounded-xl bg-[#1F1F1F] border border-white/15 px-4 py-2 text-xs font-semibold text-[#F8FAFC] hover:border-[#D4AF37] cursor-pointer"
                             >
                               إرسال
                             </button>

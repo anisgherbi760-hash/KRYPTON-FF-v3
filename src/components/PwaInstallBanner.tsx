@@ -102,15 +102,15 @@ export function PwaInstallBanner() {
     <div
       role="region"
       aria-label="PWA Installation"
-      className="relative z-40 border-b border-[#18B982]/30 bg-gradient-to-r from-[#06090D] via-[#0B1016] to-[#06090D] px-3 sm:px-4 py-2.5 text-xs text-[#F8FAFC] shadow-lg"
+      className="relative z-40 border-b border-[#D4AF37]/30 bg-gradient-to-r from-[#171717] via-[#0B1016] to-[#171717] px-3 sm:px-4 py-2.5 text-xs text-[#F8FAFC] shadow-lg"
     >
       <div className="mx-auto max-w-7xl flex flex-wrap items-center justify-between gap-2 sm:gap-3">
         <div className="flex items-center gap-2.5 min-w-0 flex-1">
-          <div className="rounded-lg bg-[#18B982]/20 border border-[#18B982]/40 p-1.5 text-[#18B982] shrink-0">
+          <div className="rounded-lg bg-[#D4AF37]/20 border border-[#D4AF37]/40 p-1.5 text-[#D4AF37] shrink-0">
             <Sparkles className="h-4 w-4" />
           </div>
           <div className="min-w-0">
-            <span className="font-display font-bold text-[#18B982]">
+            <span className="font-display font-bold text-[#D4AF37]">
               KRYPTON FF App
             </span>
             <span className="text-[#94A3B8] ms-2 break-words">
@@ -127,7 +127,7 @@ export function PwaInstallBanner() {
               type="button"
               disabled={installing}
               onClick={() => void handleInstallClick()}
-              className="min-h-[38px] rounded-lg bg-[#18B982] px-3.5 py-1.5 font-bold text-[#06090D] hover:bg-[#1fd195] disabled:opacity-60 flex items-center gap-1.5 cursor-pointer shadow-sm"
+              className="min-h-[38px] rounded-lg bg-[#D4AF37] px-3.5 py-1.5 font-bold text-[#171717] hover:bg-[#E5C158] disabled:opacity-60 flex items-center gap-1.5 cursor-pointer shadow-sm"
             >
               <Download className="h-3.5 w-3.5" />
               <span>{installing ? 'Installing...' : 'Install App'}</span>

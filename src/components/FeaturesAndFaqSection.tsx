@@ -135,7 +135,7 @@ export function FeaturesAndFaqSection({
         <>
           <section id="features" className="relative z-10 py-12 sm:py-16">
             <div className="mx-auto max-w-7xl px-4 sm:px-6 space-y-10">
-              <div className="relative rounded-2xl overflow-hidden border border-white/10 bg-[#111820]">
+              <div className="relative rounded-2xl overflow-hidden border border-white/10 bg-[#1F1F1F]">
                 <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch">
                   <div className="lg:col-span-7 relative min-h-[240px]">
                     {!squadImgError ? (
@@ -147,12 +147,12 @@ export function FeaturesAndFaqSection({
                         className="h-full w-full object-cover"
                       />
                     ) : (
-                      <div className="h-full w-full bg-[#111820] min-h-[240px]" />
+                      <div className="h-full w-full bg-[#1F1F1F] min-h-[240px]" />
                     )}
-                    <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-transparent via-transparent to-[#090D12]/90 hidden lg:block" />
+                    <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-transparent via-transparent to-[#171717]/90 hidden lg:block" />
                   </div>
 
-                  <div className="lg:col-span-5 min-w-0 p-5 sm:p-10 flex flex-col justify-center gap-4 bg-[#090D12]/95">
+                  <div className="lg:col-span-5 min-w-0 p-5 sm:p-10 flex flex-col justify-center gap-4 bg-[#171717]/95">
                     <p className="text-xs font-semibold tracking-wider text-[#9333EA]">
                       WHY CHOOSE KRYPTON
                     </p>
@@ -168,14 +168,14 @@ export function FeaturesAndFaqSection({
                       <button
                         type="button"
                         onClick={() => onSelectView('checker')}
-                        className="min-h-[42px] rounded-xl bg-[#18B982] px-4 py-2.5 text-xs font-bold text-[#06090D] hover:bg-[#1fd195] cursor-pointer"
+                        className="min-h-[42px] rounded-xl bg-[#D4AF37] px-4 py-2.5 text-xs font-bold text-[#171717] hover:bg-[#E5C158] cursor-pointer"
                       >
                         Free Fire Checker
                       </button>
                       <button
                         type="button"
                         onClick={() => onSelectView('pubg')}
-                        className="min-h-[42px] rounded-xl border border-amber-400/45 bg-[#111820] px-4 py-2.5 text-xs font-semibold text-amber-300 hover:border-amber-400 cursor-pointer"
+                        className="min-h-[42px] rounded-xl border border-amber-400/45 bg-[#1F1F1F] px-4 py-2.5 text-xs font-semibold text-amber-300 hover:border-amber-400 cursor-pointer"
                       >
                         PUBG Mobile Checker
                       </button>
@@ -187,7 +187,7 @@ export function FeaturesAndFaqSection({
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
                 <div className="lg:col-span-7 min-w-0 rounded-2xl krypton-surface p-5 sm:p-8 space-y-6">
                   <div>
-                    <p className="text-xs font-semibold tracking-wider text-[#18B982]">
+                    <p className="text-xs font-semibold tracking-wider text-[#D4AF37]">
                       INDEPENDENT PLATFORM SECTIONS
                     </p>
                     <h3 className="mt-1 font-display text-2xl font-bold text-[#F8FAFC]">
@@ -241,7 +241,7 @@ export function FeaturesAndFaqSection({
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <p className="text-xs font-semibold tracking-wider text-[#22D3EE]">
+                      <p className="text-xs font-semibold tracking-wider text-[#F5F1E6]">
                         {faqCopy.eyebrow}
                       </p>
                       <h3 className="mt-1 font-display text-xl sm:text-2xl font-bold text-[#F8FAFC] break-words">
@@ -252,7 +252,7 @@ export function FeaturesAndFaqSection({
                     <div
                       role="group"
                       aria-label="FAQ Language"
-                      className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#06090D] p-1"
+                      className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#171717] p-1"
                     >
                       {(['ar', 'en', 'fr'] as const).map((langOpt) => (
                         <button
@@ -262,7 +262,7 @@ export function FeaturesAndFaqSection({
                           aria-pressed={faqLang === langOpt}
                           className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase transition-colors cursor-pointer ${
                             faqLang === langOpt
-                              ? 'bg-[#18B982] text-[#06090D]'
+                              ? 'bg-[#D4AF37] text-[#171717]'
                               : 'text-[#94A3B8] hover:text-[#F8FAFC]'
                           }`}
                         >
@@ -280,7 +280,7 @@ export function FeaturesAndFaqSection({
                       return (
                         <div
                           key={idx}
-                          className="rounded-xl border border-white/10 bg-[#06090D] overflow-hidden"
+                          className="rounded-xl border border-white/10 bg-[#171717] overflow-hidden"
                         >
                           <button
                             id={buttonId}
@@ -290,7 +290,7 @@ export function FeaturesAndFaqSection({
                             onClick={() =>
                               setOpenFaqIdx((prev) => (prev === idx ? null : idx))
                             }
-                            className={`w-full min-h-[44px] px-4 py-3 flex items-center justify-between gap-3 text-xs font-semibold text-[#F8FAFC] hover:text-[#18B982] cursor-pointer ${
+                            className={`w-full min-h-[44px] px-4 py-3 flex items-center justify-between gap-3 text-xs font-semibold text-[#F8FAFC] hover:text-[#D4AF37] cursor-pointer ${
                               faqLang === 'ar' ? 'text-right' : 'text-left'
                             }`}
                           >
@@ -298,7 +298,7 @@ export function FeaturesAndFaqSection({
                             <ChevronDown
                               aria-hidden="true"
                               className={`h-4 w-4 shrink-0 text-[#94A3B8] transition-transform duration-200 ${
-                                isOpen ? 'rotate-180 text-[#18B982]' : ''
+                                isOpen ? 'rotate-180 text-[#D4AF37]' : ''
                               }`}
                             />
                           </button>
@@ -326,13 +326,13 @@ export function FeaturesAndFaqSection({
 
                   <div className="pt-2 flex flex-wrap items-center justify-between gap-3 border-t border-white/10">
                     <span className="inline-flex items-center gap-2 text-xs text-[#94A3B8]">
-                      <ShieldCheck className="h-4 w-4 text-[#18B982]" />
+                      <ShieldCheck className="h-4 w-4 text-[#D4AF37]" />
                       <span>{faqCopy.supportPrompt}</span>
                     </span>
                     <button
                       type="button"
                       onClick={() => onSelectView('complaints')}
-                      className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#18B982] px-4 py-2 text-xs font-bold text-[#06090D] hover:bg-[#1fd195] cursor-pointer"
+                      className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#D4AF37] px-4 py-2 text-xs font-bold text-[#171717] hover:bg-[#E5C158] cursor-pointer"
                     >
                       <MessageSquare className="h-3.5 w-3.5" />
                       <span>{faqCopy.ctaLabel}</span>
@@ -346,7 +346,7 @@ export function FeaturesAndFaqSection({
         </>
       )}
 
-      <footer className="relative z-10 border-t border-white/10 bg-[#06090D]/95 pt-10 pb-[max(6rem,calc(4.5rem+env(safe-area-inset-bottom)))] sm:pb-10 mt-auto">
+      <footer className="relative z-10 border-t border-white/10 bg-[#171717]/95 pt-10 pb-[max(6rem,calc(4.5rem+env(safe-area-inset-bottom)))] sm:pb-10 mt-auto">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
           <div className="space-y-2">
             <BrandLogo size="sm" showWordmark />
@@ -355,7 +355,7 @@ export function FeaturesAndFaqSection({
               KRYPTON DNA Platform
             </p>
             <div className="inline-flex items-center gap-2 text-[11px] text-[#94A3B8]">
-              <Smartphone className="h-3.5 w-3.5 text-[#18B982]" />
+              <Smartphone className="h-3.5 w-3.5 text-[#D4AF37]" />
               <span>Capacitor Android APK Ready (capacitor.config.json)</span>
             </div>
           </div>
