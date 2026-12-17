@@ -653,24 +653,6 @@ export const NFTOKEN_CONFIRMED_CHECKER_REGIONS: CheckerRegion[] = [
   'BD',
 ];
 
-export const NEXFF_PROVIDER_ID = 'nexff-default';
-export const NEXFF_PROVIDER_NAME = 'NexFF API';
-export const NEXFF_BASE_URL = 'https://nexff.vercel.app';
-export const NEXFF_ENDPOINT = '/api/freefire/get';
-export const NEXFF_USER_AGENT =
-  'KRYPTON-FF-Client/1.0 (+https://krypton-ff.dz)';
-export const NEXFF_CONFIRMED_REGIONS: ApiRegionCode[] = [
-  'AUTO',
-  'ME',
-  'BR',
-  'EU',
-  'IND',
-  'BD',
-  'SG',
-  'ID',
-  'TH',
-];
-
 export const ALL_PROVIDER_REGIONS: ApiRegionCode[] = [
   'AUTO',
   'IND',
@@ -761,12 +743,6 @@ export function inferProviderTypeAndEndpoint(
     host = '';
   }
   const cleanEp = (rawEndpoint || '').trim();
-  if (host === 'nexff.vercel.app' && (!cleanEp || cleanEp === NEXFF_ENDPOINT)) {
-    return {
-      providerType: 'nexff',
-      endpoint: NEXFF_ENDPOINT,
-    };
-  }
   if (host === 'api2.nftoken.info' && (!cleanEp || cleanEp === NFTOKEN_ENDPOINT)) {
     return {
       providerType: 'nftoken',
@@ -776,67 +752,6 @@ export function inferProviderTypeAndEndpoint(
   return {
     providerType: 'custom_json',
     endpoint: cleanEp ? (cleanEp.startsWith('/') ? cleanEp : `/${cleanEp}`) : '/player-info',
-  };
-}
-
-export function getNexffProviderConfig(): StoredApiProviderConfig {
-  const now = new Date().toISOString();
-  return {
-    id: NEXFF_PROVIDER_ID,
-    isDefault: true,
-    providerType: 'nexff',
-    name: NEXFF_PROVIDER_NAME,
-    baseUrl: NEXFF_BASE_URL,
-    endpoint: NEXFF_ENDPOINT,
-    status: 'active',
-    enabled: true,
-    httpMethod: 'GET',
-    authType: 'none',
-    authParamName: '',
-    headers: {},
-    requestParams: {
-      uidParam: 'uid',
-      regionParam: 'region',
-      extraParams: {},
-    },
-    responseMapping: { ...DEFAULT_NFTOKEN_RESPONSE_MAPPING },
-    testUid: '123456789',
-    apiKey: null,
-    encryptedApiKey: null,
-    useEnvApiKeyFallback: false,
-    hasApiKey: false,
-    apiKeyLast4: null,
-    apiKeyUpdatedAt: null,
-    apiKeyDisabled: true,
-    apiKeySource: 'none',
-    userAgent: NEXFF_USER_AGENT,
-    supportedRegions: [...NEXFF_CONFIRMED_REGIONS],
-    timeoutMs: 9000,
-    cacheTtlSeconds: 300,
-    rateLimitPerMinute: 60,
-    lastStatus: 'ok',
-    lastError: null,
-    lastTestedAt: now,
-    lastSuccessAt: now,
-    lastHttpStatus: 200,
-    lastContentType: 'application/json',
-    lastDiagnosticDetail: 'NexFF Live API verified with authentic CDN avatars and banners.',
-    requestsTotal: 0,
-    errorsTotal: 0,
-    successCount: 0,
-    failedCount: 0,
-    lastLatencyMs: 250,
-    avgLatencyMs: 250,
-    capabilities: [
-      'playerInfo',
-      'realBanners',
-      'realAvatars',
-      'equippedOutfits',
-      'liveCatalog',
-      'keyless',
-    ],
-    createdAt: now,
-    updatedAt: now,
   };
 }
 
@@ -904,18 +819,13 @@ export function normalizeStoredProviderConfig(
       ? raw.id.trim().slice(0, 64)
       : envDefault.id;
   const isDefaultNftoken = safeId === NFTOKEN_PROVIDER_ID;
-  const isDefaultNexff = safeId === NEXFF_PROVIDER_ID;
   const rawBaseUrl =
     typeof raw?.baseUrl === 'string' && raw.baseUrl.trim()
       ? raw.baseUrl.trim().replace(/\/+$/, '')
-      : isDefaultNexff
-      ? NEXFF_BASE_URL
       : envDefault.baseUrl;
   const rawEndpoint =
     typeof raw?.endpoint === 'string' && raw.endpoint.trim()
       ? raw.endpoint.trim()
-      : isDefaultNexff
-      ? NEXFF_ENDPOINT
       : envDefault.endpoint || NFTOKEN_ENDPOINT;
   const normalizedEndpoint = rawEndpoint.startsWith('/')
     ? rawEndpoint
@@ -925,8 +835,6 @@ export function normalizeStoredProviderConfig(
   const providerType: FreeFireProviderType =
     raw?.providerType === 'nftoken' && rawBaseUrl === NFTOKEN_BASE_URL
       ? 'nftoken'
-      : (raw?.providerType === 'nexff' || rawBaseUrl === NEXFF_BASE_URL || inferred.providerType === 'nexff')
-      ? 'nexff'
       : raw?.providerType === 'custom_json'
       ? 'custom_json'
       : inferred.providerType;
@@ -1137,15 +1045,6 @@ export function normalizeStoredProviderConfig(
     avgLatencyMs: Number(raw?.avgLatencyMs ?? 0) || 0,
     capabilities: Array.isArray(raw?.capabilities)
       ? raw.capabilities.map((c) => String(c))
-      : providerType === 'nexff'
-      ? [
-          'playerInfo',
-          'realBanners',
-          'realAvatars',
-          'equippedOutfits',
-          'liveCatalog',
-          'keyless',
-        ]
       : providerType === 'nftoken'
       ? ['playerInfo', 'bannerImage', 'avatarImage', 'keyless']
       : ['playerInfo', 'customJson'],
@@ -1157,15 +1056,14 @@ export function normalizeStoredProviderConfig(
 export function createDefaultProvidersRegistry(
   seedProvider?: Partial<StoredApiProviderConfig>
 ): StoredApiProvidersRegistry {
-  const nexffProv = getNexffProviderConfig();
   const nftokenProv = normalizeStoredProviderConfig(
-    seedProvider ? { ...seedProvider, id: NFTOKEN_PROVIDER_ID, isDefault: false } : undefined,
+    seedProvider ? { ...seedProvider, id: NFTOKEN_PROVIDER_ID, isDefault: true } : undefined,
     getEnvProviderConfig()
   );
   return {
-    activeProviderId: nexffProv.id,
-    fallbackProviderId: nftokenProv.id,
-    providers: [nexffProv, nftokenProv],
+    activeProviderId: nftokenProv.id,
+    fallbackProviderId: null,
+    providers: [nftokenProv],
     changeLogs: [],
   };
 }
@@ -1187,31 +1085,22 @@ export function normalizeStoredProvidersRegistry(
     }
   }
 
-  // Ensure NexFF provider is available in registry
-  if (!seenIds.has(NEXFF_PROVIDER_ID)) {
-    const nexffProv = getNexffProviderConfig();
-    seenIds.add(nexffProv.id);
-    providers.unshift(nexffProv);
-  }
-
   if (providers.length === 0) {
     return createDefaultProvidersRegistry(legacySingleProvider);
   }
 
   const rawActive = typeof raw?.activeProviderId === 'string' ? raw.activeProviderId : '';
   const activeProviderId =
-    rawActive && seenIds.has(rawActive) && rawActive !== NFTOKEN_PROVIDER_ID
+    rawActive && seenIds.has(rawActive)
       ? rawActive
-      : seenIds.has(NEXFF_PROVIDER_ID)
-      ? NEXFF_PROVIDER_ID
+      : seenIds.has(NFTOKEN_PROVIDER_ID)
+      ? NFTOKEN_PROVIDER_ID
       : providers[0].id;
 
   const rawFallback = typeof raw?.fallbackProviderId === 'string' ? raw.fallbackProviderId : '';
   const fallbackProviderId =
     rawFallback && rawFallback !== activeProviderId && seenIds.has(rawFallback)
       ? rawFallback
-      : seenIds.has(NFTOKEN_PROVIDER_ID) && activeProviderId !== NFTOKEN_PROVIDER_ID
-      ? NFTOKEN_PROVIDER_ID
       : null;
 
   const changeLogs = Array.isArray(raw?.changeLogs)

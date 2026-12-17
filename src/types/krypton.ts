@@ -164,7 +164,7 @@ export interface FreeFireAccountProfile {
 
 export type ApiRegionCode = CheckerRegion | ServerRegion;
 
-export type FreeFireProviderType = 'nftoken' | 'nexff' | 'custom_json';
+export type FreeFireProviderType = 'nftoken' | 'custom_json';
 
 export type ApiHttpMethod = 'GET' | 'POST';
 
