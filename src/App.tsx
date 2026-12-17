@@ -12,7 +12,6 @@ import {
 import { ComplaintsSection } from './components/ComplaintsSection.tsx';
 import { DnaBackground3D } from './components/DnaBackground3D.tsx';
 import { FeaturesAndFaqSection } from './components/FeaturesAndFaqSection.tsx';
-import { FreeFireGallerySection } from './components/FreeFireGallerySection.tsx';
 import { GameSelectionSection } from './components/GameSelectionSection.tsx';
 import { HeroSection } from './components/HeroSection.tsx';
 import { KryptonAiChat } from './components/KryptonAiChat.tsx';
@@ -492,9 +491,8 @@ function KryptonApp() {
               <HeroSection
                 content={publicContent?.websiteContent}
                 publicConfig={publicConfig}
-                onGoToChecker={() => scrollToElementById('ff-uid-input', true)}
+                onGoToChecker={() => navigateView('checker')}
                 onGoToPubg={() => navigateView('pubg')}
-                onGoToGallery={() => navigateView('gallery')}
               />
 
               <GameSelectionSection
@@ -502,18 +500,6 @@ function KryptonApp() {
                 onSelectFreeFire={() => navigateView('checker')}
                 onSelectPubg={() => navigateView('pubg')}
               />
-
-              <AccountCheckerSection
-                initialUid={quickCheckUid}
-                apiConfigured={publicConfig ? Boolean(publicConfig.freeFireApiConfigured) : true}
-                publicConfig={publicConfig}
-                currentUser={currentUser}
-                dnaEnabled={dnaEnabled}
-                dnaCardCost={dnaCardCost}
-                onOpenDnaCard={(p) => openDnaCardModal('freefire', p)}
-              />
-
-              <FreeFireGallerySection items={publicContent?.gallery} />
 
               <FeaturesAndFaqSection
                 showMainFeatures={true}
@@ -553,18 +539,6 @@ function KryptonApp() {
                 onOpenDnaCard={(p) => openDnaCardModal('pubg', p)}
                 onBackToHome={() => navigateView('home')}
               />
-
-              <FeaturesAndFaqSection
-                showMainFeatures={false}
-                faqs={publicContent?.faqs}
-                onSelectView={navigateView}
-              />
-            </>
-          )}
-
-          {activeView === 'gallery' && (
-            <>
-              <FreeFireGallerySection items={publicContent?.gallery} />
 
               <FeaturesAndFaqSection
                 showMainFeatures={false}

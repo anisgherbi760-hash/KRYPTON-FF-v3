@@ -19,8 +19,11 @@ export function GameSelectionSection({
   const DirectionArrow = isRtl ? ArrowLeft : ArrowRight;
 
   const [ffBgError, setFfBgError] = useState(false);
+  const [ffBgLoaded, setFfBgLoaded] = useState(false);
   const [ffCharError, setFfCharError] = useState(false);
+  const [ffCharLoaded, setFfCharLoaded] = useState(false);
   const [pubgBgError, setPubgBgError] = useState(false);
+  const [pubgBgLoaded, setPubgBgLoaded] = useState(false);
 
   const heading =
     lang === 'ar'
@@ -67,18 +70,28 @@ export function GameSelectionSection({
               <img
                 src="/assets/freefire/ff_event_1.jpg"
                 alt="Free Fire battleground visual"
+                loading="lazy"
+                decoding="async"
                 referrerPolicy="no-referrer"
+                onLoad={() => setFfBgLoaded(true)}
                 onError={() => setFfBgError(true)}
-                className="absolute inset-0 h-full w-full object-cover opacity-35 transition-transform duration-500 group-hover:scale-105"
+                className={`absolute inset-0 h-full w-full object-cover transition-[opacity,transform] duration-500 group-hover:scale-105 ${
+                  ffBgLoaded ? 'opacity-35' : 'opacity-0'
+                }`}
               />
             )}
             {!ffCharError && (
               <img
                 src="/assets/freefire/ff_char_1.png"
                 alt="Free Fire character artwork"
+                loading="lazy"
+                decoding="async"
                 referrerPolicy="no-referrer"
+                onLoad={() => setFfCharLoaded(true)}
                 onError={() => setFfCharError(true)}
-                className="pointer-events-none absolute bottom-0 ltr:right-2 rtl:left-2 h-44 sm:h-52 w-auto object-contain opacity-45 sm:opacity-75 transition-transform duration-500 group-hover:scale-105"
+                className={`pointer-events-none absolute bottom-0 ltr:right-2 rtl:left-2 h-44 sm:h-52 w-auto object-contain transition-[opacity,transform] duration-500 group-hover:scale-105 ${
+                  ffCharLoaded ? 'opacity-45 sm:opacity-75' : 'opacity-0'
+                }`}
               />
             )}
             <div className="absolute inset-0 bg-gradient-to-t from-[#171717] via-[#171717]/80 to-[#171717]/50" />
@@ -89,6 +102,7 @@ export function GameSelectionSection({
                   <img
                     src="/assets/freefire/ff_app_icon.png"
                     alt="Free Fire official icon"
+                    decoding="async"
                     className="h-5 w-5 rounded object-cover shrink-0"
                   />
                   <span>FREE FIRE</span>
@@ -162,9 +176,14 @@ export function GameSelectionSection({
               <img
                 src="/assets/pubg/pubg_official_3.jpg"
                 alt="PUBG Mobile official artwork"
+                loading="lazy"
+                decoding="async"
                 referrerPolicy="no-referrer"
+                onLoad={() => setPubgBgLoaded(true)}
                 onError={() => setPubgBgError(true)}
-                className="absolute inset-0 h-full w-full object-cover object-top opacity-45 transition-transform duration-500 group-hover:scale-105"
+                className={`absolute inset-0 h-full w-full object-cover object-top transition-[opacity,transform] duration-500 group-hover:scale-105 ${
+                  pubgBgLoaded ? 'opacity-45' : 'opacity-0'
+                }`}
               />
             )}
             <div className="absolute inset-0 bg-gradient-to-t from-[#171717] via-[#171717]/75 to-[#171717]/45" />
@@ -175,6 +194,7 @@ export function GameSelectionSection({
                   <img
                     src="/assets/pubg/pubg_app_icon.png"
                     alt="PUBG Mobile official icon"
+                    decoding="async"
                     className="h-5 w-5 rounded object-cover shrink-0"
                   />
                   <span>PUBG MOBILE</span>

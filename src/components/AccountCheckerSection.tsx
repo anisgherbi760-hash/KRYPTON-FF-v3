@@ -1004,12 +1004,16 @@ export function AccountCheckerSection({
                   <img
                     src="/assets/freefire/ff_chars_bg.jpg"
                     alt="Official Garena Free Fire Backdrop"
+                    loading="lazy"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     className="absolute inset-0 h-full w-full object-cover opacity-55"
                   />
                   <img
                     src="/assets/freefire/ff_char_1.png"
                     alt="Official Garena Free Fire Character"
+                    loading="lazy"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     onError={() => setCharImgError(true)}
                     className="relative z-10 h-72 sm:h-80 w-auto object-contain drop-shadow-2xl"
@@ -1025,6 +1029,7 @@ export function AccountCheckerSection({
                 <img
                   src="/assets/freefire/ff_app_icon.png"
                   alt="Garena Free Fire official icon"
+                  decoding="async"
                   className="h-11 w-11 rounded-xl border border-[#D4AF37]/45 object-cover shrink-0 shadow-lg"
                 />
                 <div className="min-w-0">

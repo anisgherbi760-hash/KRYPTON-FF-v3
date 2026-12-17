@@ -309,6 +309,7 @@ export type AdminPermission =
   | 'ai'
   | 'providers'
   | 'pubg_providers'
+  | 'likes_provider'
   | 'verification'
   | 'gallery'
   | 'faqs'

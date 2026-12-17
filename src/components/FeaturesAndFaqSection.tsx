@@ -111,6 +111,7 @@ export function FeaturesAndFaqSection({
 }: FeaturesAndFaqSectionProps) {
   const { lang, dir } = useI18n();
   const [squadImgError, setSquadImgError] = useState(false);
+  const [squadImgLoaded, setSquadImgLoaded] = useState(false);
   const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
   const [faqLang, setFaqLang] = useState<FaqLang>(lang);
 
@@ -129,17 +130,22 @@ export function FeaturesAndFaqSection({
           <div className="mx-auto max-w-7xl px-4 sm:px-6 space-y-8">
             <div className="relative rounded-2xl overflow-hidden border border-[#D4AF37]/25 bg-[#1F1F1F]">
               <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch">
-                <div className="lg:col-span-7 relative min-h-[220px]">
+                <div className="lg:col-span-7 relative aspect-[16/9] lg:aspect-auto min-h-[220px] sm:min-h-[280px] bg-[#171717] overflow-hidden">
                   {!squadImgError ? (
                     <img
-                      src="/assets/freefire/ff_esports_bg.jpg"
-                      alt="KRYPTON FF Esports Visual"
+                      src="/src/assets/images/ff_pubg_duo_squad_1797514448522.jpg"
+                      alt="Free Fire & PUBG Mobile Unified Duo Squad"
+                      loading="lazy"
+                      decoding="async"
                       referrerPolicy="no-referrer"
+                      onLoad={() => setSquadImgLoaded(true)}
                       onError={() => setSquadImgError(true)}
-                      className="h-full w-full object-cover"
+                      className={`h-full w-full object-cover object-center transition-opacity duration-300 ${
+                        squadImgLoaded ? 'opacity-100' : 'opacity-0'
+                      }`}
                     />
                   ) : (
-                    <div className="h-full w-full bg-[#1F1F1F] min-h-[220px]" />
+                    <div className="h-full w-full bg-[radial-gradient(circle_at_45%_45%,rgba(212,175,55,0.2),transparent_60%),#1F1F1F] min-h-[220px]" />
                   )}
                   <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-transparent via-transparent to-[#171717]/90 hidden lg:block" />
                 </div>
@@ -383,13 +389,6 @@ export function FeaturesAndFaqSection({
               className="py-1.5 hover:text-[#D4AF37] cursor-pointer"
             >
               {lang === 'ar' ? 'فاحص PUBG' : 'PUBG (/pubg)'}
-            </button>
-            <button
-              type="button"
-              onClick={() => onSelectView('gallery')}
-              className="py-1.5 hover:text-[#D4AF37] cursor-pointer"
-            >
-              {lang === 'ar' ? 'معرض الصور' : 'Gallery'}
             </button>
             <button
               type="button"

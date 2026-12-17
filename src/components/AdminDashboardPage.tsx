@@ -14,6 +14,7 @@ import {
   FileText,
   Gift,
   Globe,
+  Heart,
   HelpCircle,
   Image as ImageIcon,
   LayoutDashboard,
@@ -98,6 +99,7 @@ const SIDEBAR_ITEMS: {
   { id: 'ai', label: { ar: 'الذكاء الاصطناعي', en: 'AI Management', fr: 'Gestion IA' }, icon: Bot },
   { id: 'providers', label: { ar: 'إدارة مزودي API', en: 'API Manager', fr: 'Gestionnaire API' }, icon: Server },
   { id: 'pubg_providers', label: { ar: 'مزودو PUBG API', en: 'PUBG API PROVIDERS', fr: 'Fournisseurs PUBG API' }, icon: Crosshair },
+  { id: 'likes_provider', label: { ar: 'مفتاح ومزود الإعجابات', en: 'Likes API Key', fr: 'Clé API Likes' }, icon: Heart },
   { id: 'verification', label: { ar: 'التحقق البشري', en: 'Human Verification', fr: 'Vérif. Humaine' }, icon: ShieldAlert },
   { id: 'gallery', label: { ar: 'إدارة المعرض', en: 'Gallery Management', fr: 'Galerie' }, icon: ImageIcon },
   { id: 'faqs', label: { ar: 'الأسئلة الشائعة', en: 'FAQ Management', fr: 'FAQ' }, icon: HelpCircle },
@@ -125,7 +127,7 @@ export function AdminDashboardPage({
   );
 
   const visibleSections = SIDEBAR_ITEMS.filter((item) =>
-    item.id === 'providers' || item.id === 'pubg_providers'
+    item.id === 'providers' || item.id === 'pubg_providers' || item.id === 'likes_provider'
       ? isSuperAdmin
       : hasPerm(item.id)
   );
@@ -2784,28 +2786,17 @@ export function AdminDashboardPage({
             </div>
           )}
 
-          {/* 8. FREE FIRE LIKES & ADVANCED API MANAGER (SUPER ADMIN ONLY) */}
+          {/* 8. FREE FIRE ADVANCED API MANAGER (SUPER ADMIN ONLY) */}
           {activeSection === 'providers' && isSuperAdmin && (
-            <div className="space-y-6">
-              <AdminLikesProviderCard
-                authToken={authToken}
-                onUpdated={() => {
-                  onCatalogUpdated();
-                  void loadOverview();
-                }}
-                onNotice={showNotice}
-                onError={setError}
-              />
-              <AdminApiManagerPanel
-                authToken={authToken}
-                onProviderChanged={() => {
-                  onCatalogUpdated();
-                  void loadOverview();
-                }}
-                onNotice={showNotice}
-                onError={setError}
-              />
-            </div>
+            <AdminApiManagerPanel
+              authToken={authToken}
+              onProviderChanged={() => {
+                onCatalogUpdated();
+                void loadOverview();
+              }}
+              onNotice={showNotice}
+              onError={setError}
+            />
           )}
 
           {/* 8B. PUBG API PROVIDERS (SUPER ADMIN ONLY) */}
@@ -2813,6 +2804,19 @@ export function AdminDashboardPage({
             <AdminPubgProvidersPanel
               authToken={authToken}
               onProviderChanged={() => {
+                onCatalogUpdated();
+                void loadOverview();
+              }}
+              onNotice={showNotice}
+              onError={setError}
+            />
+          )}
+
+          {/* 8C. DEDICATED FREE FIRE LIKES API PROVIDER & KEY (SUPER ADMIN ONLY) */}
+          {activeSection === 'likes_provider' && isSuperAdmin && (
+            <AdminLikesProviderCard
+              authToken={authToken}
+              onUpdated={() => {
                 onCatalogUpdated();
                 void loadOverview();
               }}

@@ -1,4 +1,4 @@
-import { ArrowRight, CheckCircle2, Crosshair, Dna, Heart, Search, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, Crosshair, Dna, Heart, Search, ShieldCheck } from 'lucide-react';
 import { useState } from 'react';
 import { useI18n } from '../lib/i18n.ts';
 import type { PublicAppConfig, WebsiteContentConfig } from '../types/krypton.ts';
@@ -7,7 +7,6 @@ import { BrandLogo } from './BrandLogo.tsx';
 interface HeroSectionProps {
   onGoToChecker: () => void;
   onGoToPubg: () => void;
-  onGoToGallery: () => void;
   content?: WebsiteContentConfig | null;
   publicConfig?: PublicAppConfig | null;
 }
@@ -15,12 +14,12 @@ interface HeroSectionProps {
 export function HeroSection({
   onGoToChecker,
   onGoToPubg,
-  onGoToGallery,
   content,
   publicConfig,
 }: HeroSectionProps) {
   const [heroImgError, setHeroImgError] = useState(false);
-  const { t, dir, lang } = useI18n();
+  const [heroImgLoaded, setHeroImgLoaded] = useState(false);
+  const { t, lang } = useI18n();
 
   const eyebrow = content?.heroEyebrow?.trim() || t.hero.eyebrow;
   const titlePrefix = content?.heroTitlePrefix?.trim() || t.hero.titlePrefix;
@@ -81,19 +80,6 @@ export function HeroSection({
                     <span>{t.hero.pubgBtn}</span>
                   </button>
                 )}
-
-                <button
-                  type="button"
-                  onClick={onGoToGallery}
-                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-[#171717]/80 px-5 py-3.5 text-sm font-semibold text-[#F5F1E6] hover:border-[#D4AF37]/50 hover:bg-[#262626] active:scale-[0.98] transition-all sm:whitespace-nowrap min-h-[48px] cursor-pointer"
-                >
-                  <span>{t.hero.galleryBtn}</span>
-                  <ArrowRight
-                    className={`h-4 w-4 shrink-0 text-[#D4AF37] ${
-                      dir === 'rtl' ? 'rotate-180' : ''
-                    }`}
-                  />
-                </button>
               </div>
             </div>
 
@@ -118,9 +104,14 @@ export function HeroSection({
               <img
                 src="/assets/freefire/ff_event_1.jpg"
                 alt="KRYPTON FF — Free Fire & PUBG Arena Visual"
+                fetchPriority="high"
+                decoding="async"
                 referrerPolicy="no-referrer"
+                onLoad={() => setHeroImgLoaded(true)}
                 onError={() => setHeroImgError(true)}
-                className="h-full w-full object-cover object-center"
+                className={`h-full w-full object-cover object-center transition-opacity duration-300 ${
+                  heroImgLoaded ? 'opacity-100' : 'opacity-0'
+                }`}
               />
             ) : (
               <div className="h-full w-full min-h-[280px] bg-[radial-gradient(circle_at_65%_35%,rgba(212,175,55,0.24),transparent_60%),linear-gradient(135deg,#171717,#1F1F1F)] flex items-center justify-center p-8">

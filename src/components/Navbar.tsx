@@ -16,7 +16,7 @@ import { BrandLogo } from './BrandLogo.tsx';
 import { PWAInstallButton } from './PwaManager.tsx';
 import { UserAvatar } from './UserAvatar.tsx';
 
-export type ActiveAppView = 'home' | 'checker' | 'pubg' | 'gallery' | 'complaints' | 'account';
+export type ActiveAppView = 'home' | 'checker' | 'pubg' | 'complaints' | 'account';
 
 interface NavbarProps {
   activeView: ActiveAppView;
@@ -73,7 +73,6 @@ export function Navbar({
     ...(publicConfig?.pubgEnabled !== false
       ? [{ id: 'pubg' as const, label: t.nav.pubg }]
       : []),
-    { id: 'gallery', label: t.nav.gallery },
     ...(publicConfig?.complaintsEnabled !== false
       ? [{ id: 'complaints' as const, label: t.nav.complaints }]
       : []),

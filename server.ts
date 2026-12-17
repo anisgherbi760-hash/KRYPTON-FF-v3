@@ -5883,7 +5883,7 @@ export class ErrorOverlay extends HTMLElement {}
       });
       app.use(vite.middlewares);
     } else {
-      app.use(express.static(distDir));
+      app.use(express.static(distDir, { maxAge: '7d', etag: true }));
       // FIX: app.get('*') breaks on Express 5; a pathless middleware works on both versions
       app.use((req, res, next) => {
         if (req.method !== 'GET' || req.path.startsWith('/api')) {

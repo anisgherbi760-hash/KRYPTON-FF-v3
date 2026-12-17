@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { ArrowLeft, Coins, Crosshair, Dna, Search, ShieldCheck } from 'lucide-react';
 import { motion } from 'motion/react';
 import { BrandLogo } from './BrandLogo.tsx';
@@ -7,6 +8,8 @@ interface WelcomeGateProps {
 }
 
 export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
+  const [bgLoaded, setBgLoaded] = useState(false);
+
   return (
     <div
       dir="rtl"
@@ -15,8 +18,13 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
       <img
         src="/assets/freefire/ff_hero_bg.jpg"
         alt="KRYPTON Gaming Visual"
+        fetchPriority="high"
+        decoding="async"
         referrerPolicy="no-referrer"
-        className="absolute inset-0 h-full w-full object-cover opacity-35"
+        onLoad={() => setBgLoaded(true)}
+        className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-300 ${
+          bgLoaded ? 'opacity-35' : 'opacity-0'
+        }`}
       />
       <div className="absolute inset-0 bg-gradient-to-b from-[#171717]/80 via-[#171717]/80 to-[#171717]" />
       <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_30%,rgba(212,175,55,0.2),transparent_60%)] pointer-events-none" />
