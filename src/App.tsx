@@ -27,7 +27,6 @@ import { HeroSection } from './components/HeroSection.tsx';
 import { KryptonAiChat } from './components/KryptonAiChat.tsx';
 import { KryptonDnaCardModal } from './components/KryptonDnaCardModal.tsx';
 import { Navbar, type ActiveAppView } from './components/Navbar.tsx';
-import { MusicPlayerWidget } from './components/MusicPlayerWidget.tsx';
 import { PubgAccountCheckerPage } from './components/PubgAccountCheckerPage.tsx';
 import { PwaInstallBanner } from './components/PwaInstallBanner.tsx';
 import { WelcomeGate } from './components/WelcomeGate.tsx';
@@ -827,8 +826,6 @@ function KryptonApp() {
         onOpenAdminDashboard={openAdminDashboardRoute}
         onOpenSettings={() => navigateView('account')}
       />
-
-      <MusicPlayerWidget lang={lang} />
     </div>
   );
 }
