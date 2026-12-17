@@ -23,6 +23,7 @@ const {
   resetSecurityTelemetryForTests,
 } = await import('./security.ts');
 const { resetRateLimiterForTests } = await import('./rateLimit.ts');
+const { normalizeSystemSettings } = await import('./adminAnalytics.ts');
 
 let server: http.Server;
 let baseUrl = '';
@@ -584,3 +585,85 @@ test('9. No private server secrets or env references appear in client src/ files
     }
   }
 });
+
+// ==================================================
+// TEST 10: MAINTENANCE MODE NORMALIZATION & ADMIN TOGGLE
+// ==================================================
+
+test('10. Maintenance mode normalizes string values safely, keeps public access open when false, and toggles manually via admin', async () => {
+  const adminToken = makeUserToken(adminUserId, 'admin');
+
+  // Verify non-boolean strings do not coerce to true
+  assert.equal(
+    normalizeSystemSettings({ maintenanceMode: 'false' as unknown as boolean }).maintenanceMode,
+    false
+  );
+  assert.equal(
+    normalizeSystemSettings({ maintenanceMode: '0' as unknown as boolean }).maintenanceMode,
+    false
+  );
+  assert.equal(
+    normalizeSystemSettings({ maintenanceMode: 'true' as unknown as boolean }).maintenanceMode,
+    true
+  );
+
+  // Public endpoints must start open with no-store caching and empty maintenanceMessage when inactive
+  const configRes = await fetch(`${baseUrl}/api/config/public`);
+  assert.equal(configRes.status, 200);
+  assert.match(configRes.headers.get('cache-control') || '', /no-store/i);
+  const configJson = (await configRes.json()) as { maintenanceMode: boolean };
+  assert.equal(configJson.maintenanceMode, false);
+
+  const contentRes = await fetch(`${baseUrl}/api/content/public`);
+  assert.equal(contentRes.status, 200);
+  assert.match(contentRes.headers.get('cache-control') || '', /no-store/i);
+  const contentJson = (await contentRes.json()) as {
+    system: { maintenanceMode: boolean; maintenanceMessage: string };
+  };
+  assert.equal(contentJson.system.maintenanceMode, false);
+  assert.equal(contentJson.system.maintenanceMessage, '');
+
+  // Admin can manually enable maintenance mode
+  const enableRes = await fetch(`${baseUrl}/api/admin/security/maintenance`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${adminToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ enabled: true, message: 'صيانة اختبارية' }),
+  });
+  assert.equal(enableRes.status, 200);
+  const enableJson = (await enableRes.json()) as { system: { maintenanceMode: boolean } };
+  assert.equal(enableJson.system.maintenanceMode, true);
+
+  const blockedCheckRes = await fetch(`${baseUrl}/api/freefire/check-account`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ uid: '123456789' }),
+  });
+  assert.equal(blockedCheckRes.status, 503);
+  const blockedCheckJson = (await blockedCheckRes.json()) as { maintenanceMode?: boolean };
+  assert.equal(blockedCheckJson.maintenanceMode, true);
+
+  // Admin can manually disable maintenance mode again
+  const disableRes = await fetch(`${baseUrl}/api/admin/security/maintenance`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${adminToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ enabled: false }),
+  });
+  assert.equal(disableRes.status, 200);
+  const disableJson = (await disableRes.json()) as { system: { maintenanceMode: boolean } };
+  assert.equal(disableJson.system.maintenanceMode, false);
+
+  const restoredContentRes = await fetch(`${baseUrl}/api/content/public`);
+  assert.equal(restoredContentRes.status, 200);
+  const restoredContentJson = (await restoredContentRes.json()) as {
+    system: { maintenanceMode: boolean; maintenanceMessage: string };
+  };
+  assert.equal(restoredContentJson.system.maintenanceMode, false);
+  assert.equal(restoredContentJson.system.maintenanceMessage, '');
+});
+

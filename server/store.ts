@@ -1634,6 +1634,10 @@ export function getDb(): KryptonDatabase {
       const mergedSystemSettings: SystemSettings = {
         ...DEFAULT_SYSTEM_SETTINGS,
         ...(rawSys as Partial<SystemSettings>),
+        maintenanceMode:
+          typeof rawSys.maintenanceMode === 'boolean'
+            ? rawSys.maintenanceMode
+            : String(rawSys.maintenanceMode).trim().toLowerCase() === 'true',
         freeFireEnabled:
           typeof rawSys.freeFireEnabled === 'boolean'
             ? rawSys.freeFireEnabled

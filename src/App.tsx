@@ -211,7 +211,7 @@ function KryptonApp() {
   }, []);
 
   const loadConfigAndContent = useCallback(async () => {
-    apiJson<PublicAppConfig>('/api/config/public')
+    apiJson<PublicAppConfig>('/api/config/public', { cache: 'no-store' })
       .then((cfg) => {
         if (cfg && typeof cfg === 'object') {
           setPublicConfig(cfg);
@@ -219,7 +219,7 @@ function KryptonApp() {
       })
       .catch(async () => {
         try {
-          const res = await fetch(apiUrl('/api/config/public'));
+          const res = await fetch(apiUrl('/api/config/public'), { cache: 'no-store' });
           const parsed = await readJsonSafe<PublicAppConfig>(res);
           if (parsed.ok && parsed.data) {
             setPublicConfig(parsed.data);
@@ -229,7 +229,7 @@ function KryptonApp() {
         }
       });
 
-    fetch(apiUrl('/api/content/public'))
+    fetch(apiUrl('/api/content/public'), { cache: 'no-store' })
       .then((res) => readJsonSafe<PublicContentPayload>(res))
       .then((parsed) => {
         if (parsed.ok && parsed.data) {
@@ -475,7 +475,7 @@ function KryptonApp() {
           onOpenAdminDashboard={openAdminDashboardRoute}
         />
 
-        {publicContent?.system?.maintenanceMode && (
+        {publicContent?.system?.maintenanceMode === true && (
           <div className="border-b border-amber-400/35 bg-amber-500/10 px-4 py-2.5 text-center text-xs text-amber-200 flex items-center justify-center gap-2">
             <AlertTriangle className="h-4 w-4 shrink-0" />
             <span>

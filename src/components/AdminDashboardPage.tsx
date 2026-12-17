@@ -871,6 +871,7 @@ export function AdminDashboardPage({
         return;
       }
       if (parsed.data?.system) setSystemSettings(parsed.data.system);
+      onCatalogUpdated();
       await refreshSecurityCenter();
       showNotice(enabled ? 'Emergency Maintenance Mode ACTIVATED.' : 'Maintenance Mode deactivated.');
     } finally {

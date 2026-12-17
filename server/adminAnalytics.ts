@@ -299,7 +299,21 @@ const VALID_MUSIC_TRACKS = new Set<MusicTrackId>([
   'obsidian_chill',
 ]);
 
-function normalizeSystemSettings(
+function parseBooleanSetting(value: unknown, fallback: boolean): boolean {
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'string') {
+    const normalized = value.trim().toLowerCase();
+    if (normalized === 'true' || normalized === '1') return true;
+    if (normalized === 'false' || normalized === '0' || normalized === '') return false;
+  }
+  if (typeof value === 'number') {
+    if (value === 1) return true;
+    if (value === 0) return false;
+  }
+  return fallback;
+}
+
+export function normalizeSystemSettings(
   raw: Partial<SystemSettings> & { topupEnabled?: boolean }
 ): SystemSettings {
   const freeFireEnabled =
@@ -314,41 +328,44 @@ function normalizeSystemSettings(
     : DEFAULT_SYSTEM_SETTINGS.defaultMusicTrack;
 
   return {
-    maintenanceMode: Boolean(raw.maintenanceMode ?? DEFAULT_SYSTEM_SETTINGS.maintenanceMode),
+    maintenanceMode: parseBooleanSetting(
+      raw.maintenanceMode,
+      DEFAULT_SYSTEM_SETTINGS.maintenanceMode
+    ),
     maintenanceMessage:
       typeof raw.maintenanceMessage === 'string' && raw.maintenanceMessage.trim()
         ? raw.maintenanceMessage
         : DEFAULT_SYSTEM_SETTINGS.maintenanceMessage,
-    registrationEnabled:
-      typeof raw.registrationEnabled === 'boolean'
-        ? raw.registrationEnabled
-        : DEFAULT_SYSTEM_SETTINGS.registrationEnabled,
+    registrationEnabled: parseBooleanSetting(
+      raw.registrationEnabled,
+      DEFAULT_SYSTEM_SETTINGS.registrationEnabled
+    ),
     freeFireEnabled,
-    pubgEnabled:
-      typeof raw.pubgEnabled === 'boolean'
-        ? raw.pubgEnabled
-        : DEFAULT_SYSTEM_SETTINGS.pubgEnabled,
+    pubgEnabled: parseBooleanSetting(
+      raw.pubgEnabled,
+      DEFAULT_SYSTEM_SETTINGS.pubgEnabled
+    ),
     checkerEnabled: freeFireEnabled,
-    dnaEnabled:
-      typeof raw.dnaEnabled === 'boolean'
-        ? raw.dnaEnabled
-        : DEFAULT_SYSTEM_SETTINGS.dnaEnabled,
-    referralsEnabled:
-      typeof raw.referralsEnabled === 'boolean'
-        ? raw.referralsEnabled
-        : DEFAULT_SYSTEM_SETTINGS.referralsEnabled,
-    aiEnabled:
-      typeof raw.aiEnabled === 'boolean'
-        ? raw.aiEnabled
-        : DEFAULT_SYSTEM_SETTINGS.aiEnabled,
-    complaintsEnabled:
-      typeof raw.complaintsEnabled === 'boolean'
-        ? raw.complaintsEnabled
-        : DEFAULT_SYSTEM_SETTINGS.complaintsEnabled,
-    musicEnabled:
-      typeof raw.musicEnabled === 'boolean'
-        ? raw.musicEnabled
-        : DEFAULT_SYSTEM_SETTINGS.musicEnabled,
+    dnaEnabled: parseBooleanSetting(
+      raw.dnaEnabled,
+      DEFAULT_SYSTEM_SETTINGS.dnaEnabled
+    ),
+    referralsEnabled: parseBooleanSetting(
+      raw.referralsEnabled,
+      DEFAULT_SYSTEM_SETTINGS.referralsEnabled
+    ),
+    aiEnabled: parseBooleanSetting(
+      raw.aiEnabled,
+      DEFAULT_SYSTEM_SETTINGS.aiEnabled
+    ),
+    complaintsEnabled: parseBooleanSetting(
+      raw.complaintsEnabled,
+      DEFAULT_SYSTEM_SETTINGS.complaintsEnabled
+    ),
+    musicEnabled: parseBooleanSetting(
+      raw.musicEnabled,
+      DEFAULT_SYSTEM_SETTINGS.musicEnabled
+    ),
     dnaCardCost: Math.min(
       500,
       Math.max(0, Math.round(Number(raw.dnaCardCost ?? DEFAULT_SYSTEM_SETTINGS.dnaCardCost)))
@@ -388,13 +405,12 @@ export async function saveSystemSettings(
   settings: SystemSettings
 ): Promise<SystemSettings> {
   const normalized = normalizeSystemSettings(settings);
-  if (isSupabaseConfigured()) {
-    await persistAppSettingToSupabase('system_settings', normalized);
-    return normalized;
-  }
   const db = getDb();
   db.systemSettings = normalized;
   saveDb();
+  if (isSupabaseConfigured()) {
+    await persistAppSettingToSupabase('system_settings', normalized);
+  }
   return normalized;
 }
 

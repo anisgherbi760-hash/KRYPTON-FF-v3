@@ -914,6 +914,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       getVerificationSettings(),
       getSystemSettings(),
     ]);
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     res.json({
       platformMode: 'dual_checker',
       turnstileMode: 'cloudflare',
@@ -970,6 +971,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         getVerificationSettings(),
         getSystemSettings(),
       ]);
+    const isMaintenanceActive = system.maintenanceMode === true;
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     res.json({
       gallery: gallery.filter((g) => g.active !== false),
       faqs: faqs.filter((f) => f.active !== false),
@@ -978,6 +981,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       verification,
       system: {
         ...system,
+        maintenanceMode: isMaintenanceActive,
+        maintenanceMessage: isMaintenanceActive ? system.maintenanceMessage : '',
         musicEnabled: false,
       },
     });
@@ -5519,7 +5524,10 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     res.json({ system: await getSystemSettings() });
   });
   app.put('/api/admin/settings/system', requirePermission('settings'), async (req, res) => {
-    const next = await saveSystemSettings(req.body?.system || {});
+    const current = await getSystemSettings();
+    const incoming =
+      req.body?.system && typeof req.body.system === 'object' ? req.body.system : {};
+    const next = await saveSystemSettings({ ...current, ...incoming });
     await recordAuditLog({
       actorUserId: req.userRecord?.id ?? null,
       actorEmail: req.userRecord?.email ?? 'admin',
