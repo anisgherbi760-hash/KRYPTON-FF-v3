@@ -27,10 +27,11 @@ export interface Translations {
     titlePrefix: string;
     titleHighlight: string;
     subtitle: string;
-    checkAccountBtn: string;
-    checkPubgBtn: string;
-    dualWalletBadge: string;
-    dnaReady: string;
+    startCheckBtn: string;
+    pubgBtn: string;
+    galleryBtn: string;
+    packagesBadge: string;
+    realResultsBadge: string;
     safeInstant: string;
   };
   settings: {
@@ -81,7 +82,6 @@ export interface Translations {
     confirm: string;
     close: string;
     points: string;
-    dnaCards: string;
   };
 }
 
@@ -89,9 +89,9 @@ export const DICTIONARY: Record<SupportedLanguage, Translations> = {
   ar: {
     nav: {
       home: 'الرئيسية',
-      checker: 'فحص Free Fire',
-      pubg: 'فحص PUBG',
-      gallery: 'المعرض',
+      checker: 'فاحص Free Fire',
+      pubg: 'فاحص PUBG',
+      gallery: 'معرض الصور',
       complaints: 'الشكاوى والدعم',
       account: 'حسابي والإعدادات',
       admin: 'لوحة الإدارة',
@@ -101,22 +101,23 @@ export const DICTIONARY: Record<SupportedLanguage, Translations> = {
     },
     hero: {
       eyebrow: 'منصة فحص حسابات الألعاب والهوية الرقمية',
-      titlePrefix: 'افحص حسابك وأصدر',
-      titleHighlight: 'بطاقة KRYPTON DNA فوراً',
+      titlePrefix: 'اكتشف هوية حسابك في',
+      titleHighlight: 'Free Fire & PUBG',
       subtitle:
-        'منصة متكاملة لفحص حسابات Free Fire وPUBG Mobile مباشرة عبر مزودي API حقيقيين، مع محافظ نقاط مستقلة لكل لعبة، ونظام دعوات بمكافآت فورية (+10 نقاط) وتوليد بطاقات DNA احترافية.',
-      checkAccountBtn: 'فحص حساب Free Fire',
-      checkPubgBtn: 'فحص حساب PUBG',
-      dualWalletBadge: 'محفظتان مستقلتان لـ Free Fire وPUBG',
-      dnaReady: 'توليد بطاقة DNA (PNG) بتكلفة 5 نقاط',
-      safeInstant: 'فحص فوري بدون طلب كلمة سر الحساب',
+        'افحص إحصائيات Free Fire وPUBG Mobile عبر معرف اللاعب (UID)، أنشئ بطاقات KRYPTON DNA الاحترافية، واطلب زيادة الإعجابات مباشرة داخل صفحة الفحص بنتائج حقيقية.',
+      startCheckBtn: 'فحص حساب Free Fire',
+      pubgBtn: 'فحص PUBG (/pubg)',
+      galleryBtn: 'معرض الصور',
+      packagesBadge: 'فحص فوري + بطاقات DNA + زيادة إعجابات',
+      realResultsBadge: 'نتائج حقيقية من مزوّد API الرسمي دون محاكاة',
+      safeInstant: 'آمن 100% — لا يطلب كلمة سر الحساب',
     },
     settings: {
       pageTitle: 'حسابي والإعدادات',
-      pageSubtitle: 'إدارة ملفك الشخصي، المحافظ، الدعوات، الموسيقى، اللغة والمظهر',
+      pageSubtitle: 'إدارة ملفك الشخصي، معرّف UID المفضل، المحافظ، الدعوات، اللغة والمظهر',
       backToHome: 'العودة إلى الصفحة الرئيسية',
       profileTab: 'الملف الشخصي',
-      profileDesc: 'صورتك واسمك الظاهر في منصة KRYPTON',
+      profileDesc: 'صورتك واسمك الظاهر في منصة KRYPTON FF',
       changeAvatar: 'تغيير الصورة الشخصية',
       uploadingAvatar: 'جاري رفع ومعالجة الصورة...',
       uploadHint: 'الصيغ المدعومة: PNG, JPG, WEBP, GIF (الحد الأقصى 3 ميجابايت)',
@@ -141,11 +142,11 @@ export const DICTIONARY: Record<SupportedLanguage, Translations> = {
       french: 'Français (الفرنسية)',
       appearanceTitle: 'إعدادات السطوع والمظهر',
       appearanceDesc:
-        'اختر بين الوضع الأسود والأبيض. الخلفية ثلاثية الأبعاد التفاعلية تظل نشطة ومتحركة دائماً في كلا الوضعين.',
-      darkMode: 'الوضع الأسود (Dark Mode)',
-      darkModeDesc: 'الهوية الداكنة الكلاسيكية لـ KRYPTON مع لمسات النيون والكربون.',
-      lightMode: 'الوضع الأبيض (Light Mode)',
-      lightModeDesc: 'مظهر نهاري مشرق وعالي التباين للبطاقات والنصوص مع استمرار الخلفية المتحركة.',
+        'اختر بين الوضع الداكن الكلاسيكي بالأسود والذهبي أو الوضع الفاتح العاجي.',
+      darkMode: 'الوضع الأسود والذهبي (Dark Mode)',
+      darkModeDesc: 'الهوية الداكنة الفاخرة لـ KRYPTON FF بالأسود الفحمي واللمسات الذهبية.',
+      lightMode: 'الوضع الفاتح العاجي (Light Mode)',
+      lightModeDesc: 'مظهر نهاري مشرق وعالي التباين للبطاقات والنصوص مع الحفاظ على الهوية الذهبية.',
       saveChanges: 'حفظ التغييرات',
       saving: 'جاري الحفظ...',
       savedSuccessfully: 'تم حفظ تعديلات الملف الشخصي والتفضيلات بنجاح!',
@@ -158,42 +159,42 @@ export const DICTIONARY: Record<SupportedLanguage, Translations> = {
       error: 'حدث خطأ',
       cancel: 'إلغاء',
       confirm: 'تأكيد',
-      close: 'إغلاق',
+      close: 'إلغاء وإغلاق',
       points: 'نقطة',
-      dnaCards: 'بطاقات DNA',
     },
   },
   en: {
     nav: {
       home: 'Home',
-      checker: 'Free Fire',
-      pubg: 'PUBG Mobile',
+      checker: 'FF Checker',
+      pubg: 'PUBG Checker',
       gallery: 'Gallery',
       complaints: 'Support & Tickets',
-      account: 'My Account & Settings',
+      account: 'My Account',
       admin: 'Admin Dashboard',
       signIn: 'Sign In',
       signOut: 'Sign Out',
       installApp: 'Install App',
     },
     hero: {
-      eyebrow: 'Dual-Game Account Verification & Digital DNA Hub',
-      titlePrefix: 'INSPECT YOUR ACCOUNT & MINT YOUR',
-      titleHighlight: 'KRYPTON DNA CARD',
+      eyebrow: 'Dual-Game UID Checker & Digital Identity',
+      titlePrefix: 'UNLOCK YOUR',
+      titleHighlight: 'GAMING IDENTITY',
       subtitle:
-        'A unified platform for live Free Fire & PUBG Mobile account inspection powered by real APIs, featuring isolated per-game point wallets, instant referral rewards (+10 pts), and exportable KRYPTON DNA PNG cards.',
-      checkAccountBtn: 'INSPECT FREE FIRE UID',
-      checkPubgBtn: 'CHECK PUBG ACCOUNT',
-      dualWalletBadge: 'Isolated Free Fire & PUBG Point Wallets',
-      dnaReady: 'Export KRYPTON DNA Card (5 pts)',
-      safeInstant: '100% Safe — Never Asks For Game Passwords',
+        'Inspect live Free Fire and PUBG Mobile player profiles by UID, mint KRYPTON DNA cards, and boost Free Fire Likes (25 / 50 / 100) right inside the checker.',
+      startCheckBtn: 'Inspect Free Fire UID',
+      pubgBtn: 'Check PUBG (/pubg)',
+      galleryBtn: 'Media Gallery',
+      packagesBadge: 'UID Checkers · KRYPTON DNA · Free Fire Likes',
+      realResultsBadge: 'Real Server Responses — Zero Fake Data',
+      safeInstant: '100% Safe — Never Asks For Passwords',
     },
     settings: {
       pageTitle: 'My Account & Settings',
-      pageSubtitle: 'Manage your profile, wallets, referrals, music, language, and theme',
+      pageSubtitle: 'Manage your profile, favorite UID, dual wallets, referrals, language, and theme',
       backToHome: 'Back to Home',
       profileTab: 'Personal Profile',
-      profileDesc: 'Your avatar and display name on KRYPTON',
+      profileDesc: 'Your avatar and display name on KRYPTON FF',
       changeAvatar: 'Change Profile Picture',
       uploadingAvatar: 'Uploading & processing image...',
       uploadHint: 'Supported formats: PNG, JPG, WEBP, GIF (Max file size 3MB)',
@@ -218,11 +219,11 @@ export const DICTIONARY: Record<SupportedLanguage, Translations> = {
       french: 'Français (French)',
       appearanceTitle: 'Appearance & Theme',
       appearanceDesc:
-        'Choose Dark or Light mode. The interactive 3D background stays active and animating smoothly in both modes.',
-      darkMode: 'Dark Mode (Night)',
-      darkModeDesc: 'Classic KRYPTON deep carbon background with vibrant neon accents.',
-      lightMode: 'Light Mode (Bright)',
-      lightModeDesc: 'Bright, high-contrast cards and typography while preserving the live 3D animation.',
+        'Choose between Dark Black & Gold mode or bright Ivory Light mode.',
+      darkMode: 'Black & Gold (Dark Mode)',
+      darkModeDesc: 'Signature KRYPTON FF dark surface with refined gold accents.',
+      lightMode: 'Ivory Light (Light Mode)',
+      lightModeDesc: 'High-contrast bright ivory surfaces with crisp gold accents.',
       saveChanges: 'Save Changes',
       saving: 'Saving...',
       savedSuccessfully: 'Profile and preferences updated successfully!',
@@ -237,40 +238,40 @@ export const DICTIONARY: Record<SupportedLanguage, Translations> = {
       confirm: 'Confirm',
       close: 'Close',
       points: 'pts',
-      dnaCards: 'DNA Cards',
     },
   },
   fr: {
     nav: {
       home: 'Accueil',
-      checker: 'Free Fire',
-      pubg: 'PUBG Mobile',
+      checker: 'Vérif. Free Fire',
+      pubg: 'Vérif. PUBG',
       gallery: 'Galerie',
-      complaints: 'Support & Réclamations',
-      account: 'Mon Compte & Paramètres',
-      admin: 'Tableau de bord Admin',
+      complaints: 'Support',
+      account: 'Mon Compte',
+      admin: 'Admin',
       signIn: 'Se connecter',
       signOut: 'Se déconnecter',
-      installApp: 'Installer l’application',
+      installApp: 'Installer',
     },
     hero: {
-      eyebrow: 'Plateforme d’inspection Free Fire & PUBG + Identité DNA',
-      titlePrefix: 'VÉRIFIEZ VOTRE COMPTE ET CRÉEZ VOTRE',
-      titleHighlight: 'CARTE KRYPTON DNA',
+      eyebrow: 'Vérificateur Gaming & Identité Numérique',
+      titlePrefix: 'RÉVÉLEZ VOTRE',
+      titleHighlight: 'IDENTITÉ GAMING',
       subtitle:
-        'Vérifiez vos comptes Free Fire et PUBG Mobile en direct via nos API officielles, profitez de portefeuilles de points séparés, du parrainage (+10 pts) et de cartes KRYPTON DNA exportables en PNG.',
-      checkAccountBtn: 'VÉRIFIER FREE FIRE UID',
-      checkPubgBtn: 'VÉRIFIER PUBG MOBILE',
-      dualWalletBadge: 'Portefeuilles séparés Free Fire & PUBG',
-      dnaReady: 'Carte KRYPTON DNA PNG (5 pts)',
+        'Inspectez les comptes Free Fire et PUBG Mobile via UID, créez des cartes KRYPTON DNA et envoyez des Likes Free Fire (25 / 50 / 100) directement depuis le vérificateur.',
+      startCheckBtn: 'Vérifier Free Fire',
+      pubgBtn: 'Vérifier PUBG (/pubg)',
+      galleryBtn: 'Galerie',
+      packagesBadge: 'Vérificateurs UID · KRYPTON DNA · Likes FF',
+      realResultsBadge: 'Réponses API réelles — Zéro simulation',
       safeInstant: '100% Sécurisé — Aucun mot de passe demandé',
     },
     settings: {
       pageTitle: 'Mon Compte & Paramètres',
-      pageSubtitle: 'Gérez votre profil, portefeuilles, parrainage, musique, langue et thème',
+      pageSubtitle: 'Gérez votre profil, UID favori, portefeuilles, parrainage, langue et thème',
       backToHome: 'Retour à l’accueil',
       profileTab: 'Profil Personnel',
-      profileDesc: 'Votre avatar et nom d’affichage sur KRYPTON',
+      profileDesc: 'Votre avatar et nom d’affichage sur KRYPTON FF',
       changeAvatar: 'Changer la photo de profil',
       uploadingAvatar: 'Téléversement et traitement en cours...',
       uploadHint: 'Formats acceptés : PNG, JPG, WEBP, GIF (Max 3 Mo)',
@@ -295,11 +296,11 @@ export const DICTIONARY: Record<SupportedLanguage, Translations> = {
       french: 'Français',
       appearanceTitle: 'Luminosité & Apparence',
       appearanceDesc:
-        'Choisissez le mode Sombre ou Clair. L’arrière-plan 3D animé reste toujours actif et fluide dans les deux modes.',
-      darkMode: 'Mode Sombre (Dark)',
-      darkModeDesc: 'Identité sombre KRYPTON originale avec des accents néons cyberpunk.',
-      lightMode: 'Mode Clair (Light)',
-      lightModeDesc: 'Cartes lumineuses à contraste élevé avec arrière-plan 3D en direct préservé.',
+        'Choisissez entre le mode Sombre Noir & Or ou le mode Clair Ivoire.',
+      darkMode: 'Mode Noir & Or (Dark)',
+      darkModeDesc: 'Identité sombre KRYPTON FF avec touches dorées.',
+      lightMode: 'Mode Ivoire Clair (Light)',
+      lightModeDesc: 'Surfaces lumineuses à contraste élevé et accents dorés.',
       saveChanges: 'Enregistrer les modifications',
       saving: 'Enregistrement...',
       savedSuccessfully: 'Profil et préférences enregistrés avec succès !',
@@ -314,7 +315,6 @@ export const DICTIONARY: Record<SupportedLanguage, Translations> = {
       confirm: 'Confirmer',
       close: 'Fermer',
       points: 'pts',
-      dnaCards: 'Cartes DNA',
     },
   },
 };

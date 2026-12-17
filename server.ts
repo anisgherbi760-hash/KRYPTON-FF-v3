@@ -85,6 +85,15 @@ import {
   updateApiProviderById,
 } from './server/freefire.ts';
 import {
+  ALLOWED_LIKES_COUNTS,
+  getLikesProviderPublicConfig,
+  isLikesServiceConfiguredAsync,
+  listRecentLikesLogs,
+  submitFreeFireLikesOrder,
+  testLikesProviderConnection,
+  updateLikesProviderConfig,
+} from './server/freefire-likes.ts';
+import {
   activatePubgProviderById,
   adminTestPubgAccountLookup,
   createPubgProvider,
@@ -225,6 +234,7 @@ const economyLimiter = createRateLimiter({
 });
 const aiLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 25, keyPrefix: 'ai', keyByUser: true });
 const checkerLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 30, keyPrefix: 'checker', keyByUser: true });
+const likesLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 15, keyPrefix: 'ff_likes', keyByUser: true });
 const pubgCheckerLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 30, keyPrefix: 'pubg_checker', keyByUser: true });
 const apiGeneralLimiter = createRateLimiter({
   windowMs: 60_000,
@@ -239,6 +249,57 @@ const apiGeneralLimiter = createRateLimiter({
 // ==================================================
 
 const ApiRegionEnum = z.enum(['AUTO', 'IND', 'BD', 'ME', 'EU', 'BR', 'SG', 'ID', 'TH']);
+
+const FreeFireLikesOrderSchema = z.object({
+  uid: z.string().trim().regex(/^\d{6,12}$/),
+  count: z.preprocess(
+    (v) => Number(v),
+    z.union([z.literal(25), z.literal(50), z.literal(100)])
+  ),
+  region: z.preprocess(
+    (v) => (typeof v === 'string' ? v.trim().toUpperCase() : v),
+    ApiRegionEnum.default('AUTO')
+  ),
+  idempotencyKey: z.string().trim().max(80).optional(),
+  lang: z.enum(['ar', 'en', 'fr']).optional(),
+});
+
+const LikesProviderMutationSchema = z.object({
+  enabled: z.boolean().optional(),
+  name: z.string().trim().min(2).max(80).optional(),
+  baseUrl: z.string().trim().max(400).optional(),
+  endpoint: z.string().trim().max(200).optional(),
+  apiKey: z.string().max(500).optional(),
+  clearApiKey: z.boolean().optional(),
+  httpMethod: z.enum(['GET', 'POST']).optional(),
+  authType: z.enum(['none', 'bearer', 'header', 'query']).optional(),
+  authParamName: z.string().trim().max(64).optional(),
+  headers: z.record(z.string(), z.string()).optional(),
+  requestParams: z
+    .object({
+      uidParam: z.string().trim().min(1).max(48).optional(),
+      countParam: z.string().trim().min(1).max(48).optional(),
+      regionParam: z.string().trim().max(48).optional(),
+      extraParams: z.record(z.string(), z.string()).optional(),
+    })
+    .optional(),
+  responseMapping: z
+    .object({
+      rootDataPath: z.string().trim().max(120).optional(),
+      successPath: z.string().trim().max(120).optional(),
+      nicknamePath: z.string().trim().max(120).optional(),
+      uidPath: z.string().trim().max(120).optional(),
+      regionPath: z.string().trim().max(120).optional(),
+      likesBeforePath: z.string().trim().max(120).optional(),
+      likesAfterPath: z.string().trim().max(120).optional(),
+      likesAddedPath: z.string().trim().max(120).optional(),
+      statusPath: z.string().trim().max(120).optional(),
+      messagePath: z.string().trim().max(120).optional(),
+    })
+    .optional(),
+  supportedRegions: z.array(ApiRegionEnum).min(1).max(12).optional(),
+  timeoutMs: z.number().int().min(2000).max(30_000).optional(),
+});
 
 const AccountCheckSchema = z.object({
   uid: z.string().trim().regex(/^\d{6,12}$/),
@@ -611,7 +672,7 @@ function renderOAuthPopupResultHtml(params: {
   return `<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><title>KRYPTON FF OAuth</title></head>
-<body style="background:#090D12;color:#F8FAFC;font-family:sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;">
+<body style="background:#171717;color:#FFFFFF;font-family:sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;">
   <div style="text-align:center;padding:24px;">
     <p>${safeMsg}</p>
   </div>
@@ -836,17 +897,25 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   app.use('/api', apiGeneralLimiter);
 
   app.get('/api/config/public', async (_req, res) => {
-    const [ffConfigured, activeProvider, pubgConfigured, activePubgProvider, verif, sys] =
-      await Promise.all([
-        isFreeFireApiConfiguredAsync(),
-        resolveActiveProviderConfig(),
-        isPubgApiConfiguredAsync(),
-        resolveActivePubgProviderConfig(),
-        getVerificationSettings(),
-        getSystemSettings(),
-      ]);
+    const [
+      ffConfigured,
+      activeProvider,
+      likesConfig,
+      pubgConfigured,
+      activePubgProvider,
+      verif,
+      sys,
+    ] = await Promise.all([
+      isFreeFireApiConfiguredAsync(),
+      resolveActiveProviderConfig(),
+      isLikesServiceConfiguredAsync(),
+      isPubgApiConfiguredAsync(),
+      resolveActivePubgProviderConfig(),
+      getVerificationSettings(),
+      getSystemSettings(),
+    ]);
     res.json({
-      platformMode: 'account_checker',
+      platformMode: 'dual_checker',
       turnstileMode: 'cloudflare',
       turnstileSiteKey: getTurnstileSiteKey(),
       turnstileConfigured: isTurnstileConfigured(),
@@ -859,6 +928,10 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         activeProvider.supportedRegions.length > 0
           ? activeProvider.supportedRegions
           : NFTOKEN_CONFIRMED_CHECKER_REGIONS,
+      likesApiConfigured: likesConfig.configured,
+      likesProviderName: likesConfig.providerName,
+      likesSupportedRegions: likesConfig.supportedRegions,
+      likesSupportedCounts: [...ALLOWED_LIKES_COUNTS],
       pubgApiConfigured: pubgConfigured,
       pubgActiveProviderName: activePubgProvider?.name ?? null,
       pubgSupportedRegions:
@@ -879,7 +952,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       referralsEnabled: sys.referralsEnabled,
       aiEnabled: sys.aiEnabled,
       complaintsEnabled: sys.complaintsEnabled,
-      musicEnabled: sys.musicEnabled,
+      musicEnabled: false,
       dnaCardCost: sys.dnaCardCost,
       referralBonusPoints: sys.referralBonusPoints,
       defaultMusicTrack: sys.defaultMusicTrack,
@@ -903,13 +976,106 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       avatarPresets: avatarPresets.filter((p) => p.active !== false),
       websiteContent,
       verification,
-      system,
+      system: {
+        ...system,
+        musicEnabled: false,
+      },
     });
   });
 
   // --------------------------------------------------
-  // FREE FIRE UID CHECKER & ASSET IMAGE PROXY
+  // FREE FIRE LIKES SERVICE & ASSET/CHECKER ENDPOINTS
   // --------------------------------------------------
+
+  app.post('/api/freefire/likes', likesLimiter, optionalAuth, async (req, res) => {
+    const sys = await getSystemSettings();
+    if (sys.maintenanceMode && !req.adminAccess) {
+      res.status(503).json({
+        error: sys.maintenanceMessage || 'المنصة في وضع الصيانة المجدولة حالياً.',
+        maintenanceMode: true,
+      });
+      return;
+    }
+    if (!sys.freeFireEnabled && !req.adminAccess) {
+      res.status(503).json({
+        error: 'خدمة زيادة إعجابات Free Fire متوقفة مؤقتاً من قبل الإدارة.',
+      });
+      return;
+    }
+
+    const parsed = FreeFireLikesOrderSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: 'تحقق من معرّف اللاعب (UID من 6 إلى 12 رقماً) واختر 25 أو 50 أو 100 إعجاباً فقط.',
+      });
+      return;
+    }
+
+    const wantsProgressStream =
+      req.headers['x-krypton-progress'] === '1' ||
+      String(req.headers.accept || '').includes('application/x-ndjson');
+
+    const emitEvent = (payload: Record<string, unknown>) => {
+      if (!wantsProgressStream || res.writableEnded) return;
+      res.write(`${JSON.stringify(payload)}\n`);
+    };
+
+    if (wantsProgressStream) {
+      res.status(200);
+      res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      emitEvent({ type: 'progress', stage: 'connecting', percent: 15 });
+    }
+
+    const outcome = await submitFreeFireLikesOrder({
+      uid: parsed.data.uid,
+      count: parsed.data.count,
+      region: parsed.data.region,
+      userId: req.userRecord?.id ?? null,
+      idempotencyKey: parsed.data.idempotencyKey,
+      onProgress: (stage, percent) => {
+        emitEvent({ type: 'progress', stage, percent });
+      },
+    });
+
+    if (!outcome.ok) {
+      if (wantsProgressStream) {
+        emitEvent({
+          type: 'error',
+          status: outcome.status,
+          error: outcome.error,
+          retryAfterSec: outcome.retryAfterSec,
+          diagnosticDetail: outcome.diagnosticDetail,
+        });
+        res.end();
+        return;
+      }
+      if (outcome.retryAfterSec) {
+        res.setHeader('Retry-After', String(outcome.retryAfterSec));
+      }
+      res.status(outcome.status).json({
+        ok: false,
+        error: outcome.error,
+        retryAfterSec: outcome.retryAfterSec,
+        diagnosticDetail: outcome.diagnosticDetail,
+      });
+      return;
+    }
+
+    if (wantsProgressStream) {
+      emitEvent({
+        type: 'result',
+        stage: 'completed',
+        percent: 100,
+        result: outcome.result,
+      });
+      res.end();
+      return;
+    }
+
+    res.json({ ok: true, result: outcome.result });
+  });
 
   app.post('/api/freefire/check-account', checkerLimiter, optionalAuth, async (req, res) => {
     const sys = await getSystemSettings();
@@ -2048,7 +2214,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       await sendEmailWithResend({
         to: emailNorm,
         subject: 'استعادة كلمة مرور حسابك في KRYPTON FF',
-        html: `<div style="background:#090D12;color:#F8FAFC;padding:24px;font-family:sans-serif;direction:rtl;"><h2>استعادة كلمة المرور</h2><p><a href="${resetUrl}" style="display:inline-block;background:#22D3EE;color:#06090D;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:bold;">إعادة تعيين كلمة المرور</a></p><p>رمز الاستعادة الخاص بك (صالح لمدة ساعة):</p><p style="font-size:20px;font-weight:bold;color:#22D3EE;">${rawReset}</p></div>`,
+        html: `<div style="background:#171717;color:#FFFFFF;padding:24px;font-family:sans-serif;direction:rtl;"><h2>استعادة كلمة المرور</h2><p><a href="${resetUrl}" style="display:inline-block;background:#D4AF37;color:#171717;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:bold;">إعادة تعيين كلمة المرور</a></p><p>رمز الاستعادة الخاص بك (صالح لمدة ساعة):</p><p style="font-size:20px;font-weight:bold;color:#D4AF37;">${rawReset}</p></div>`,
         text: `رمز استعادة كلمة المرور: ${rawReset}\n${resetUrl}`,
       });
     } catch (err) {
@@ -3608,7 +3774,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       await sendEmailWithResend({
         to: email,
         subject: 'دعوة إدارية إلى لوحة تحكم KRYPTON FF',
-        html: `<div style="background:#090D12;color:#F8FAFC;padding:24px;font-family:sans-serif;direction:rtl;"><h2>دعوة انضمام للإدارة</h2><p>تمت دعوتك بصلاحية <strong>${adminRole}</strong> على منصة KRYPTON FF.</p><p>سجّل حسابك أو أكّد بريدك الإلكتروني للدخول إلى لوحة الإدارة.</p></div>`,
+        html: `<div style="background:#171717;color:#FFFFFF;padding:24px;font-family:sans-serif;direction:rtl;"><h2>دعوة انضمام للإدارة</h2><p>تمت دعوتك بصلاحية <strong style="color:#D4AF37;">${adminRole}</strong> على منصة KRYPTON FF.</p><p>سجّل حسابك أو أكّد بريدك الإلكتروني للدخول إلى لوحة الإدارة.</p></div>`,
       }).catch(() => {});
     }
 
@@ -3645,7 +3811,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       await sendEmailWithResend({
         to: entry.email,
         subject: 'تذكير: دعوة الإدارة في KRYPTON FF',
-        html: `<div style="background:#090D12;color:#F8FAFC;padding:24px;font-family:sans-serif;direction:rtl;"><h2>تذكير بدعوة الإدارة</h2><p>بريدك (${entry.email}) مدعو بصلاحية ${entry.adminRole}. أنشئ أو فعّل حسابك بنفس البريد للدخول.</p></div>`,
+        html: `<div style="background:#171717;color:#FFFFFF;padding:24px;font-family:sans-serif;direction:rtl;"><h2>تذكير بدعوة الإدارة</h2><p>بريدك (${entry.email}) مدعو بصلاحية ${entry.adminRole}. أنشئ أو فعّل حسابك بنفس البريد للدخول.</p></div>`,
       }).catch(() => {});
     }
 
@@ -4549,6 +4715,84 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       });
     }
   );
+
+  // Admin: Free Fire Likes Provider Configuration & Logs (Super Admin Only)
+  app.get('/api/admin/likes-provider', requireSuperAdmin, async (_req, res) => {
+    const [provider, logs] = await Promise.all([
+      getLikesProviderPublicConfig(),
+      listRecentLikesLogs(50),
+    ]);
+    res.json({ provider, logs });
+  });
+
+  app.put('/api/admin/likes-provider', requireSuperAdmin, async (req, res) => {
+    const parsed = LikesProviderMutationSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: 'بيانات مزوّد الإعجابات غير صالحة. تحقق من الرابط والحقول المطلوبة.',
+        details: parsed.error.issues.slice(0, 4).map((i) => `${i.path.join('.')}: ${i.message}`),
+      });
+      return;
+    }
+
+    const updated = await updateLikesProviderConfig(parsed.data);
+    if (!updated.ok) {
+      res.status(400).json({ error: updated.error });
+      return;
+    }
+
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'super_admin',
+      actorRole: 'super_admin',
+      action: 'LIKES_PROVIDER_UPDATED',
+      targetType: 'likes_provider',
+      targetId: 'freefire-likes',
+      details: {
+        enabled: updated.config.enabled,
+        name: updated.config.name,
+        baseUrl: updated.config.baseUrl,
+        endpoint: updated.config.endpoint,
+        hasApiKey: updated.config.hasApiKey,
+      },
+      ipAddress: getClientIp(req),
+    });
+
+    res.json({ ok: true, provider: updated.config });
+  });
+
+  app.post('/api/admin/likes-provider/test', requireSuperAdmin, async (req, res) => {
+    const uid =
+      typeof req.body?.uid === 'string' && /^\d{6,12}$/.test(req.body.uid.trim())
+        ? req.body.uid.trim()
+        : undefined;
+    const count =
+      req.body?.count === 25 || req.body?.count === 50 || req.body?.count === 100
+        ? req.body.count
+        : 25;
+    const region =
+      typeof req.body?.region === 'string' ? req.body.region.trim().toUpperCase() : 'AUTO';
+
+    const test = await testLikesProviderConnection({ uid, count, region });
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'super_admin',
+      actorRole: 'super_admin',
+      action: 'LIKES_PROVIDER_TESTED',
+      targetType: 'likes_provider',
+      targetId: 'freefire-likes',
+      details: { ok: test.ok, httpStatus: test.httpStatus, latencyMs: test.latencyMs },
+      ipAddress: getClientIp(req),
+    });
+
+    const provider = await getLikesProviderPublicConfig();
+    res.json({ test, provider });
+  });
+
+  app.get('/api/admin/likes-logs', requireSuperAdmin, async (_req, res) => {
+    const logs = await listRecentLikesLogs(100);
+    res.json({ logs });
+  });
 
   // Admin: PUBG API Providers Management (Super Admin Only, Strictly Isolated from Free Fire)
   app.get('/api/admin/pubg-providers', requireSuperAdmin, async (_req, res) => {

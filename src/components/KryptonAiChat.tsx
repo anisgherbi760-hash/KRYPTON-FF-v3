@@ -17,7 +17,7 @@ interface KryptonAiChatProps {
 const QUICK_PROMPTS = [
   'كيفاش نربح نقاط الإحالة (+10 نقاط)؟',
   'كيفاش نصنع بطاقة KRYPTON DNA لـ Free Fire أو PUBG؟',
-  'Comment vérifier mon compte PUBG Mobile (/pubg) ?',
+  'كيف أستخدم زر زيادة الإعجابات داخل فاحص Free Fire؟',
 ];
 
 export function KryptonAiChat({
@@ -33,7 +33,7 @@ export function KryptonAiChat({
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const initialGreeting: ChatMessage = {
     role: 'assistant',
-    text: 'مرحباً بك في مساعد KRYPTON AI! اسألني بالعربية، الدارجة الجزائرية، الفرنسية أو الإنجليزية حول فحص حسابات Free Fire وPUBG Mobile، محافظ النقاط، الدعوات (+10 نقاط)، بطاقات KRYPTON DNA، أو متابعة شكاواك.',
+    text: 'مرحباً بك في مساعد KRYPTON AI! اسألني بالعربية، الدارجة الجزائرية، الفرنسية أو الإنجليزية حول فحص حسابات Free Fire وPUBG Mobile، زر زيادة الإعجابات، محافظ النقاط، الدعوات (+10 نقاط)، بطاقات KRYPTON DNA، أو متابعة شكاواك.',
   };
   const [messages, setMessages] = useState<ChatMessage[]>([initialGreeting]);
 
@@ -109,7 +109,7 @@ export function KryptonAiChat({
           type="button"
           onClick={() => setOpen(true)}
           aria-label="Open KRYPTON AI Assistant"
-          className="min-h-[48px] inline-flex items-center gap-2.5 rounded-2xl border border-[#D4AF37]/50 bg-[#1F1F1F] px-4 py-3 text-sm font-bold text-[#F8FAFC] shadow-2xl hover:border-[#D4AF37] hover:bg-[#16202b] transition-colors cursor-pointer"
+          className="min-h-[48px] inline-flex items-center gap-2.5 rounded-2xl border border-[#D4AF37]/50 bg-[#1F1F1F] px-4 py-3 text-sm font-bold text-[#F8FAFC] shadow-2xl hover:border-[#D4AF37] hover:bg-[#262626] transition-colors cursor-pointer"
         >
           <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#D4AF37] text-[#171717]">
             <Bot className="h-4 w-4" />

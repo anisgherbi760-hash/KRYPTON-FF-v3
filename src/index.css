@@ -9,9 +9,27 @@
   --color-brand-text: #FFFFFF;
   --color-brand-muted: #A3A3A3;
 
-  --font-display: "Orbitron", "Outfit", system-ui, sans-serif;
-  --font-sans: "Outfit", system-ui, -apple-system, sans-serif;
+  --font-display: "Cairo", "Orbitron", "Outfit", system-ui, sans-serif;
+  --font-sans: "IBM Plex Sans Arabic", "Outfit", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+:root {
+  --kf-bg: #171717;
+  --kf-surface: #1F1F1F;
+  --kf-text: #FFFFFF;
+  --kf-muted: #A3A3A3;
+  --kf-gold: #D4AF37;
+  --kf-ivory: #F5F1E6;
+}
+
+html.theme-light {
+  --kf-bg: #F5F1E6;
+  --kf-surface: #FFFFFF;
+  --kf-text: #171717;
+  --kf-muted: #525252;
+  --kf-gold: #B68F1E;
+  --kf-ivory: #F5F1E6;
 }
 
 @layer base {
@@ -57,7 +75,7 @@
 
 /* Luxurious Gaming Dark Surface Styling */
 .krypton-surface {
-  background: rgba(31, 31, 31, 0.9);
+  background: rgba(31, 31, 31, 0.92);
   border: 1px solid rgba(212, 175, 55, 0.22);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
@@ -65,13 +83,13 @@
 
 .krypton-surface-elevated {
   background: linear-gradient(160deg, rgba(31, 31, 31, 0.96) 0%, rgba(23, 23, 23, 0.98) 100%);
-  border: 1px solid rgba(212, 175, 55, 0.35);
+  border: 1px solid rgba(212, 175, 55, 0.38);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
-  box-shadow: 0 12px 40px -10px rgba(212, 175, 55, 0.15);
+  box-shadow: 0 14px 42px -12px rgba(212, 175, 55, 0.16);
 }
 
-/* Light Mode (.theme-light) Surface & Text Styling */
+/* Light Mode (.theme-light) Surface, Input & Text Contrast Styling */
 html.theme-light,
 html.theme-light body {
   background-color: #F5F1E6;
@@ -85,29 +103,53 @@ html.theme-light body {
   color: #171717;
 }
 
+.theme-light .text-\[\#F8FAFC\] {
+  color: #171717;
+}
+
+.theme-light .text-\[\#E2E8F0\] {
+  color: #262626;
+}
+
+.theme-light .text-\[\#94A3B8\] {
+  color: #525252;
+}
+
 .theme-light footer {
-  background-color: rgba(245, 241, 230, 0.95) !important;
-  border-color: rgba(212, 175, 55, 0.3) !important;
+  background-color: rgba(245, 241, 230, 0.96) !important;
+  border-color: rgba(212, 175, 55, 0.35) !important;
   color: #171717 !important;
 }
 
 .theme-light header {
-  background-color: rgba(245, 241, 230, 0.94) !important;
-  border-color: rgba(212, 175, 55, 0.3) !important;
-  box-shadow: 0 4px 20px -2px rgba(212, 175, 55, 0.1);
+  background-color: rgba(245, 241, 230, 0.95) !important;
+  border-color: rgba(212, 175, 55, 0.35) !important;
+  box-shadow: 0 4px 20px -2px rgba(212, 175, 55, 0.12);
 }
 
 .theme-light .krypton-surface {
-  background: rgba(255, 255, 255, 0.92) !important;
-  border-color: rgba(212, 175, 55, 0.35) !important;
+  background: rgba(255, 255, 255, 0.94) !important;
+  border-color: rgba(212, 175, 55, 0.36) !important;
   color: #171717 !important;
-  box-shadow: 0 10px 30px -5px rgba(212, 175, 55, 0.12);
+  box-shadow: 0 10px 30px -6px rgba(23, 23, 23, 0.08);
 }
 
 .theme-light .krypton-surface-elevated {
-  background: linear-gradient(160deg, rgba(255, 255, 255, 0.96) 0%, rgba(245, 241, 230, 0.94) 100%) !important;
-  border-color: rgba(212, 175, 55, 0.5) !important;
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.97) 0%, rgba(245, 241, 230, 0.95) 100%) !important;
+  border-color: rgba(212, 175, 55, 0.52) !important;
   color: #171717 !important;
+  box-shadow: 0 14px 36px -8px rgba(212, 175, 55, 0.18);
+}
+
+.theme-light .krypton-surface input:not([type="checkbox"]):not([type="radio"]),
+.theme-light .krypton-surface textarea,
+.theme-light .krypton-surface select,
+.theme-light .krypton-surface-elevated input:not([type="checkbox"]):not([type="radio"]),
+.theme-light .krypton-surface-elevated textarea,
+.theme-light .krypton-surface-elevated select {
+  background-color: #FFFFFF;
+  color: #171717;
+  border-color: rgba(212, 175, 55, 0.45);
 }
 
 @keyframes krypton-progress-sheen {

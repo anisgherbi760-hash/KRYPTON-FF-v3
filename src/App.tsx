@@ -1,15 +1,6 @@
-import {
-  AlertTriangle,
-  Crosshair,
-  Dna,
-  Gift,
-  Image,
-  Loader2,
-  MessageSquare,
-  Search,
-} from 'lucide-react';
+import { AlertTriangle, Loader2 } from 'lucide-react';
 import { signOut } from 'firebase/auth';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { AccountCheckerSection } from './components/AccountCheckerSection.tsx';
 import { AccountSettingsPage } from './components/AccountSettingsPage.tsx';
 import { AdminDashboardPage } from './components/AdminDashboardPage.tsx';
@@ -39,85 +30,19 @@ import {
   readJsonSafe,
   setStoredAuthToken,
 } from './lib/api.ts';
-import {
-  kryptonAudioEngine,
-  loadMusicSettings,
-  saveMusicSettings,
-} from './lib/audioEngine.ts';
 import { auth } from './lib/firebase.ts';
 import { I18nProvider, useI18n, getExplicitStoredTheme } from './lib/i18n.ts';
 import type {
   AuthUser,
   FreeFireAccountProfile,
   GameType,
-  MusicSettings,
   PubgAccountProfile,
   PublicAppConfig,
   PublicContentPayload,
 } from './types/krypton.ts';
 
 const PENDING_REFERRAL_STORAGE_KEY = 'krypton_pending_ref';
-const MUSIC_STORAGE_KEY = 'krypton_music_settings_v1';
-
-interface ServiceCardItem {
-  view: ActiveAppView;
-  code: string;
-  title: string;
-  desc: string;
-  icon: typeof Search;
-  accent: string;
-}
-
-const SERVICE_CARDS: ServiceCardItem[] = [
-  {
-    view: 'checker',
-    code: '01 · FREE FIRE UID',
-    title: 'فحص حسابات Free Fire',
-    desc: 'فحص مباشر وموثوق لمعرف اللاعب UID عبر API خارجي حقيقي دون أي بيانات وهمية.',
-    icon: Search,
-    accent: 'text-[#D4AF37]',
-  },
-  {
-    view: 'pubg',
-    code: '02 · PUBG MOBILE',
-    title: 'فحص حسابات PUBG Mobile',
-    desc: 'فحص مباشر وموثوق لمعرف اللاعب UID لببجي موبايل عبر مزود API خارجي حقيقي.',
-    icon: Crosshair,
-    accent: 'text-amber-400',
-  },
-  {
-    view: 'account',
-    code: '03 · WALLETS & REFERRALS',
-    title: 'المحافظ المستقلة والدعوات',
-    desc: 'رصيد مستقل لكل لعبة، رابط دعوة يمنح +10 نقاط عند التسجيل أو التفعيل، وسجل معاملات موثق.',
-    icon: Gift,
-    accent: 'text-[#F5F1E6]',
-  },
-  {
-    view: 'checker',
-    code: '04 · KRYPTON DNA',
-    title: 'بطاقات KRYPTON DNA (1200×720 PNG)',
-    desc: 'أنشئ بطاقة هوية رقمية فاخرة مخصصة بعد أي فحص حقيقي لـ Free Fire أو PUBG مقابل 5 نقاط.',
-    icon: Dna,
-    accent: 'text-[#9333EA]',
-  },
-  {
-    view: 'gallery',
-    code: '05 · GALLERY',
-    title: 'معرض بنرات Free Fire',
-    desc: 'صور وشخصيات وبنرات Free Fire الأصلية والمرخصة فقط بجودة عالية.',
-    icon: Image,
-    accent: 'text-[#D4AF37]',
-  },
-  {
-    view: 'complaints',
-    code: '06 · COMPLAINTS',
-    title: 'الشكاوى والإشعارات',
-    desc: 'تقديم شكوى برقم متابعة CMP، رد استلام تلقائي، وإشعارات عند رد الإدارة.',
-    icon: MessageSquare,
-    accent: 'text-[#F5F1E6]',
-  },
-];
+const ENTERED_PLATFORM_STORAGE_KEY = 'krypton_entered';
 
 function checkIsAdminPath(): boolean {
   if (typeof window === 'undefined') return false;
@@ -129,35 +54,42 @@ function checkIsPubgPath(): boolean {
   return window.location.pathname.toLowerCase().startsWith('/pubg');
 }
 
+function shouldBypassWelcomeGate(): boolean {
+  if (typeof window === 'undefined') return true;
+  if (checkIsAdminPath() || checkIsPubgPath()) return true;
+  const params = new URLSearchParams(window.location.search);
+  if (
+    params.has('mode') ||
+    params.has('authAction') ||
+    params.has('action') ||
+    params.has('ref') ||
+    params.has('uid')
+  ) {
+    return true;
+  }
+  try {
+    return window.sessionStorage.getItem(ENTERED_PLATFORM_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 function KryptonApp() {
   const { lang, setLang, theme, setTheme } = useI18n();
 
-  const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() =>
-    checkIsAdminPath()
-  );
-  const [enteredPlatform, setEnteredPlatform] = useState<boolean>(() => {
-    if (checkIsAdminPath() || checkIsPubgPath()) return true;
-    try {
-      return window.sessionStorage.getItem('krypton_entered') === '1';
-    } catch {
-      return false;
-    }
-  });
+  const [enteredPlatform, setEnteredPlatform] = useState<boolean>(() => shouldBypassWelcomeGate());
+  const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() => checkIsAdminPath());
   const [activeView, setActiveView] = useState<ActiveAppView>(() =>
     checkIsPubgPath() ? 'pubg' : 'home'
   );
 
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [authChecked, setAuthChecked] = useState<boolean>(false);
-  const [authToken, setAuthToken] = useState<string | null>(() =>
-    getStoredAuthToken()
-  );
+  const [authToken, setAuthToken] = useState<string | null>(() => getStoredAuthToken());
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalTab, setAuthModalTab] = useState<PublicAuthTab>('login');
-  const [authDeepLink, setAuthDeepLink] = useState<AuthDeepLinkPayload | null>(
-    null
-  );
+  const [authDeepLink, setAuthDeepLink] = useState<AuthDeepLinkPayload | null>(null);
   const [pendingReferralCode, setPendingReferralCode] = useState<string>(() => {
     if (typeof window === 'undefined') return '';
     try {
@@ -168,29 +100,23 @@ function KryptonApp() {
   });
 
   const [publicConfig, setPublicConfig] = useState<PublicAppConfig | null>(null);
-  const [publicContent, setPublicContent] =
-    useState<PublicContentPayload | null>(null);
+  const [publicContent, setPublicContent] = useState<PublicContentPayload | null>(null);
+  const [quickCheckUid, setQuickCheckUid] = useState<string | undefined>(() => {
+    if (typeof window === 'undefined') return undefined;
+    const rawUid = new URLSearchParams(window.location.search).get('uid')?.trim() || '';
+    return /^\d{6,12}$/.test(rawUid) ? rawUid : undefined;
+  });
 
-  const [checkerUidOverride, setCheckerUidOverride] = useState<
-    string | undefined
-  >(undefined);
-
-  // Audio playback state (controlled exclusively from AccountSettingsPage)
-  const [musicSettings, setMusicSettings] = useState<MusicSettings>(() =>
-    loadMusicSettings()
-  );
-
-  // KRYPTON DNA Card Modal state
   const [dnaModalState, setDnaModalState] = useState<{
-    open: boolean;
+    isOpen: boolean;
     game: GameType;
     profile: FreeFireAccountProfile | PubgAccountProfile | null;
-    seed: string;
+    idempotencySeed: string;
   }>({
-    open: false,
+    isOpen: false,
     game: 'freefire',
     profile: null,
-    seed: '',
+    idempotencySeed: '',
   });
 
   useEffect(() => {
@@ -233,41 +159,25 @@ function KryptonApp() {
     let nextTab: PublicAuthTab | null = null;
 
     if (mode === 'verifyEmail' && oobCode) {
-      nextDeepLink = {
-        action: 'firebase-verify',
-        oobCode,
-        email: emailParam,
-      };
+      nextDeepLink = { action: 'firebase-verify', oobCode, email: emailParam };
       nextTab = 'verify';
     } else if (mode === 'resetPassword' && oobCode) {
-      nextDeepLink = {
-        action: 'firebase-reset',
-        oobCode,
-        email: emailParam,
-      };
+      nextDeepLink = { action: 'firebase-reset', oobCode, email: emailParam };
       nextTab = 'forgot';
     } else if (authAction === 'verify-email') {
-      nextDeepLink = {
-        action: 'firebase-verify-continue',
-        email: emailParam,
-      };
+      nextDeepLink = { action: 'firebase-verify-continue', email: emailParam };
       nextTab = 'verify';
     } else if (legacyAction === 'reset-password' && emailParam && tokenParam) {
-      nextDeepLink = {
-        action: 'reset-password',
-        email: emailParam,
-        token: tokenParam,
-      };
+      nextDeepLink = { action: 'reset-password', email: emailParam, token: tokenParam };
       nextTab = 'forgot';
     }
 
     if (nextDeepLink && nextTab) {
+      setEnteredPlatform(true);
       setAuthDeepLink(nextDeepLink);
       setAuthModalTab(nextTab);
       setAuthModalOpen(true);
-      setEnteredPlatform(true);
       try {
-        window.sessionStorage.setItem('krypton_entered', '1');
         const cleanUrl = `${window.location.pathname}${window.location.hash || ''}`;
         window.history.replaceState(null, '', cleanUrl || '/');
       } catch {
@@ -292,27 +202,20 @@ function KryptonApp() {
     }
   }, []);
 
+  const handleEnterPlatform = useCallback(() => {
+    try {
+      window.sessionStorage.setItem(ENTERED_PLATFORM_STORAGE_KEY, '1');
+    } catch {
+      // ignore storage error
+    }
+    setEnteredPlatform(true);
+  }, []);
+
   const loadConfigAndContent = useCallback(async () => {
     apiJson<PublicAppConfig>('/api/config/public')
       .then((cfg) => {
         if (cfg && typeof cfg === 'object') {
           setPublicConfig(cfg);
-          // Apply admin audio defaults only if user hasn't stored custom music settings
-          try {
-            const hasSavedMusic = Boolean(window.localStorage.getItem(MUSIC_STORAGE_KEY));
-            if (!hasSavedMusic && (cfg.defaultMusicTrack || typeof cfg.defaultMusicVolume === 'number')) {
-              setMusicSettings((prev) => ({
-                ...prev,
-                trackId: cfg.defaultMusicTrack || prev.trackId,
-                volume:
-                  typeof cfg.defaultMusicVolume === 'number'
-                    ? cfg.defaultMusicVolume
-                    : prev.volume,
-              }));
-            }
-          } catch {
-            // ignore storage errors
-          }
         }
       })
       .catch(async () => {
@@ -336,11 +239,6 @@ function KryptonApp() {
       })
       .catch(() => {});
   }, []);
-
-  useEffect(() => {
-    saveMusicSettings(musicSettings);
-    kryptonAudioEngine.apply(musicSettings, publicConfig?.musicEnabled !== false);
-  }, [musicSettings, publicConfig?.musicEnabled]);
 
   const hydrateSession = useCallback(
     async (explicitToken?: string | null) => {
@@ -381,9 +279,7 @@ function KryptonApp() {
             credentials: 'include',
             headers,
           });
-          const noteParsed = await readJsonSafe<{ unreadCount?: number }>(
-            noteRes
-          );
+          const noteParsed = await readJsonSafe<{ unreadCount?: number }>(noteRes);
           if (noteParsed.ok && noteParsed.data) {
             setUnreadNotifications(noteParsed.data.unreadCount || 0);
           }
@@ -406,7 +302,6 @@ function KryptonApp() {
     void hydrateSession();
   }, [loadConfigAndContent, hydrateSession]);
 
-  // Enforce private /admin route protection
   useEffect(() => {
     if (!authChecked || !isAdminRoute) return;
     if (!currentUser || currentUser.role !== 'admin') {
@@ -440,29 +335,35 @@ function KryptonApp() {
     setActiveView('home');
   };
 
-  const handleEnterPlatform = () => {
-    try {
-      window.sessionStorage.setItem('krypton_entered', '1');
-    } catch {
-      // ignore storage restriction
-    }
-    setEnteredPlatform(true);
-    setActiveView('home');
+  const scrollToElementById = (id: string, focusInput = false) => {
+    window.setTimeout(() => {
+      const el = document.getElementById(id);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        if (focusInput && el instanceof HTMLInputElement) {
+          el.focus({ preventScroll: true });
+        }
+      }
+    }, 60);
   };
 
   const navigateView = (view: ActiveAppView) => {
+    setEnteredPlatform(true);
     setActiveView(view);
     try {
-      const isCurrentlyPubg = checkIsPubgPath();
-      if (view === 'pubg' && !isCurrentlyPubg) {
-        window.history.pushState(null, '', '/pubg');
-      } else if (view !== 'pubg' && isCurrentlyPubg) {
-        window.history.pushState(null, '', '/');
+      const targetPath = view === 'pubg' ? '/pubg' : '/';
+      if (window.location.pathname !== targetPath) {
+        window.history.pushState(null, '', targetPath);
       }
     } catch {
       // ignore history error
     }
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+
+    if (view === 'checker') {
+      scrollToElementById('ff-uid-input', true);
+    } else {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
   };
 
   const handleOpenAuth = (tab: PublicAuthTab) => {
@@ -471,39 +372,37 @@ function KryptonApp() {
   };
 
   const handleQuickCheckUid = (uid: string) => {
-    setCheckerUidOverride(uid);
+    setQuickCheckUid(uid);
     navigateView('checker');
   };
 
-  const handleUserWalletUpdated = useCallback(
-    (ffPoints: number, pubgPoints: number) => {
-      setCurrentUser((prev) =>
-        prev
-          ? {
-              ...prev,
-              ffPoints,
-              pubgPoints,
-            }
-          : prev
-      );
-    },
-    []
-  );
+  const openDnaCardModal = (
+    game: GameType,
+    profile: FreeFireAccountProfile | PubgAccountProfile
+  ) => {
+    const seed =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    setDnaModalState({
+      isOpen: true,
+      game,
+      profile,
+      idempotencySeed: seed,
+    });
+  };
 
-  const openDnaModal = useCallback(
-    (
-      game: GameType,
-      profile: FreeFireAccountProfile | PubgAccountProfile
-    ) => {
-      setDnaModalState({
-        open: true,
-        game,
-        profile,
-        seed: `${game}_${profile.uid}_${Date.now()}`,
-      });
-    },
-    []
-  );
+  const handleUserWalletUpdated = useCallback((ffPoints: number, pubgPoints: number) => {
+    setCurrentUser((prev) =>
+      prev
+        ? {
+            ...prev,
+            ffPoints,
+            pubgPoints,
+          }
+        : prev
+    );
+  }, []);
 
   const handleLogout = async () => {
     try {
@@ -527,29 +426,10 @@ function KryptonApp() {
     }
   };
 
-  const visibleServiceCards = useMemo(() => {
-    return SERVICE_CARDS.filter((card) => {
-      if (card.view === 'checker' && card.code.startsWith('01')) {
-        return publicConfig?.freeFireEnabled !== false;
-      }
-      if (card.view === 'pubg') {
-        return publicConfig?.pubgEnabled !== false;
-      }
-      if (card.code.startsWith('04')) {
-        return publicConfig?.dnaEnabled !== false;
-      }
-      if (card.view === 'complaints') {
-        return publicConfig?.complaintsEnabled !== false;
-      }
-      return true;
-    });
-  }, [publicConfig]);
-
-  // Show loading guard while resolving admin session on direct /admin navigation
   if (isAdminRoute) {
     if (!authChecked) {
       return (
-        <div className="min-h-dvh bg-[#171717] text-[#F8FAFC] flex items-center justify-center gap-3 text-sm px-4">
+        <div className="min-h-dvh bg-[#171717] text-white flex items-center justify-center gap-3 text-sm px-4">
           <Loader2 className="h-5 w-5 animate-spin text-[#D4AF37]" />
           <span>Verifying session...</span>
         </div>
@@ -573,15 +453,15 @@ function KryptonApp() {
     return <WelcomeGate onEnterPlatform={handleEnterPlatform} />;
   }
 
+  const dnaEnabled = publicConfig?.dnaEnabled !== false;
+  const dnaCardCost = publicConfig?.dnaCardCost ?? 5;
+
   return (
     <div
       className={`relative min-h-dvh w-full overflow-x-clip transition-colors duration-200 ${
-        theme === 'light'
-          ? 'bg-[#F8FAFC]/50 text-[#0F172A]'
-          : 'bg-[#171717] text-[#F8FAFC]'
+        theme === 'light' ? 'bg-[#F5F1E6] text-[#171717]' : 'bg-[#171717] text-white'
       }`}
     >
-      {/* 3D Animated Background: Stays 100% active and unpaused in both Dark and Light themes */}
       <DnaBackground3D />
 
       <div className="relative z-10 flex min-h-dvh w-full flex-col">
@@ -612,8 +492,9 @@ function KryptonApp() {
               <HeroSection
                 content={publicContent?.websiteContent}
                 publicConfig={publicConfig}
-                onGoToChecker={() => navigateView('checker')}
+                onGoToChecker={() => scrollToElementById('ff-uid-input', true)}
                 onGoToPubg={() => navigateView('pubg')}
+                onGoToGallery={() => navigateView('gallery')}
               />
 
               <GameSelectionSection
@@ -622,41 +503,20 @@ function KryptonApp() {
                 onSelectPubg={() => navigateView('pubg')}
               />
 
-              <section className="relative z-10 py-6">
-                <div className="mx-auto max-w-7xl px-4 sm:px-6">
-                  <div className="grid grid-cols-1 min-[420px]:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
-                    {visibleServiceCards.map((card) => {
-                      const Icon = card.icon;
-                      return (
-                        <button
-                          key={`${card.view}-${card.code}`}
-                          type="button"
-                          onClick={() => navigateView(card.view)}
-                          className="min-w-0 text-right rounded-2xl krypton-surface p-4 sm:p-5 hover:border-[#D4AF37]/60 transition-colors flex flex-col justify-between gap-4 cursor-pointer"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <Icon className={`h-5 w-5 ${card.accent}`} />
-                            <span className="text-[11px] font-mono-tabular text-[#94A3B8]">
-                              {card.code}
-                            </span>
-                          </div>
-                          <div className="space-y-1">
-                            <div className="font-display text-sm font-bold text-[#F8FAFC]">
-                              {card.title}
-                            </div>
-                            <p className="text-xs leading-relaxed text-[#94A3B8]">
-                              {card.desc}
-                            </p>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </section>
+              <AccountCheckerSection
+                initialUid={quickCheckUid}
+                apiConfigured={publicConfig ? Boolean(publicConfig.freeFireApiConfigured) : true}
+                publicConfig={publicConfig}
+                currentUser={currentUser}
+                dnaEnabled={dnaEnabled}
+                dnaCardCost={dnaCardCost}
+                onOpenDnaCard={(p) => openDnaCardModal('freefire', p)}
+              />
+
+              <FreeFireGallerySection items={publicContent?.gallery} />
 
               <FeaturesAndFaqSection
-                showMainFeatures
+                showMainFeatures={true}
                 faqs={publicContent?.faqs}
                 onSelectView={navigateView}
               />
@@ -666,14 +526,15 @@ function KryptonApp() {
           {activeView === 'checker' && (
             <>
               <AccountCheckerSection
-                initialUid={checkerUidOverride}
-                apiConfigured={Boolean(publicConfig?.freeFireApiConfigured)}
+                initialUid={quickCheckUid}
+                apiConfigured={publicConfig ? Boolean(publicConfig.freeFireApiConfigured) : true}
                 publicConfig={publicConfig}
                 currentUser={currentUser}
-                dnaEnabled={publicConfig?.dnaEnabled !== false}
-                dnaCardCost={publicConfig?.dnaCardCost ?? 5}
-                onOpenDnaCard={(profile) => openDnaModal('freefire', profile)}
+                dnaEnabled={dnaEnabled}
+                dnaCardCost={dnaCardCost}
+                onOpenDnaCard={(p) => openDnaCardModal('freefire', p)}
               />
+
               <FeaturesAndFaqSection
                 showMainFeatures={false}
                 faqs={publicContent?.faqs}
@@ -683,19 +544,28 @@ function KryptonApp() {
           )}
 
           {activeView === 'pubg' && (
-            <PubgAccountCheckerPage
-              publicConfig={publicConfig}
-              currentUser={currentUser}
-              dnaEnabled={publicConfig?.dnaEnabled !== false}
-              dnaCardCost={publicConfig?.dnaCardCost ?? 5}
-              onOpenDnaCard={(profile) => openDnaModal('pubg', profile)}
-              onBackToHome={() => navigateView('home')}
-            />
+            <>
+              <PubgAccountCheckerPage
+                publicConfig={publicConfig}
+                currentUser={currentUser}
+                dnaEnabled={dnaEnabled}
+                dnaCardCost={dnaCardCost}
+                onOpenDnaCard={(p) => openDnaCardModal('pubg', p)}
+                onBackToHome={() => navigateView('home')}
+              />
+
+              <FeaturesAndFaqSection
+                showMainFeatures={false}
+                faqs={publicContent?.faqs}
+                onSelectView={navigateView}
+              />
+            </>
           )}
 
           {activeView === 'gallery' && (
             <>
               <FreeFireGallerySection items={publicContent?.gallery} />
+
               <FeaturesAndFaqSection
                 showMainFeatures={false}
                 faqs={publicContent?.faqs}
@@ -738,15 +608,12 @@ function KryptonApp() {
             </>
           )}
 
-          {/* Dedicated Full Page Account & Settings */}
           {activeView === 'account' && (
             <AccountSettingsPage
               currentUser={currentUser}
               authToken={authToken}
               avatarPresets={publicContent?.avatarPresets}
               publicConfig={publicConfig}
-              musicSettings={musicSettings}
-              onMusicSettingsChange={setMusicSettings}
               onUserWalletUpdated={handleUserWalletUpdated}
               onBackToHome={() => navigateView('home')}
               onOpenAuth={(mode) => handleOpenAuth(mode)}
@@ -775,20 +642,23 @@ function KryptonApp() {
       )}
 
       <KryptonDnaCardModal
-        isOpen={dnaModalState.open}
+        isOpen={dnaModalState.isOpen}
         onClose={() =>
-          setDnaModalState((prev) => ({ ...prev, open: false }))
+          setDnaModalState((prev) => ({
+            ...prev,
+            isOpen: false,
+          }))
         }
         game={dnaModalState.game}
         profile={dnaModalState.profile}
         user={currentUser}
         authToken={authToken}
-        dnaEnabled={publicConfig?.dnaEnabled !== false}
-        dnaCardCost={publicConfig?.dnaCardCost ?? 5}
-        idempotencySeed={dnaModalState.seed}
+        dnaEnabled={dnaEnabled}
+        dnaCardCost={dnaCardCost}
+        idempotencySeed={dnaModalState.idempotencySeed}
         onRequireAuth={() => {
-          setDnaModalState((prev) => ({ ...prev, open: false }));
-          handleOpenAuth('register');
+          setDnaModalState((prev) => ({ ...prev, isOpen: false }));
+          handleOpenAuth('login');
         }}
         onUserWalletUpdated={handleUserWalletUpdated}
         lang={lang}

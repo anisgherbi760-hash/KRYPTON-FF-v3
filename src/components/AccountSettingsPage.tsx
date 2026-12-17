@@ -12,9 +12,6 @@ import {
   Globe,
   LogOut,
   Moon,
-  Music,
-  Pause,
-  Play,
   RefreshCw,
   RotateCcw,
   Save,
@@ -22,17 +19,10 @@ import {
   Sparkles,
   Sun,
   User as UserIcon,
-  Volume2,
   Wand2,
 } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
 import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
-import {
-  MUSIC_TRACKS,
-  kryptonAudioEngine,
-  loadMusicSettings,
-  saveMusicSettings,
-} from '../lib/audioEngine.ts';
 import {
   useI18n,
   type SupportedLanguage,
@@ -43,8 +33,6 @@ import type {
   AvatarPresetItem,
   DnaCardRecord,
   GameType,
-  MusicSettings,
-  MusicTrackId,
   PointTransaction,
   PublicAppConfig,
 } from '../types/krypton.ts';
@@ -55,8 +43,6 @@ interface AccountSettingsPageProps {
   authToken: string | null;
   avatarPresets?: AvatarPresetItem[];
   publicConfig?: PublicAppConfig | null;
-  musicSettings?: MusicSettings;
-  onMusicSettingsChange?: (next: MusicSettings) => void;
   onUserWalletUpdated?: (ffPoints: number, pubgPoints: number) => void;
   onBackToHome: () => void;
   onOpenAuth: (mode: 'login' | 'register') => void;
@@ -150,8 +136,6 @@ export function AccountSettingsPage({
   authToken,
   avatarPresets,
   publicConfig,
-  musicSettings,
-  onMusicSettingsChange,
   onUserWalletUpdated,
   onBackToHome,
   onOpenAuth,
@@ -199,25 +183,6 @@ export function AccountSettingsPage({
   const [redeemError, setRedeemError] = useState<string | null>(null);
   const [redeemSuccess, setRedeemSuccess] = useState<string | null>(null);
   const [copiedReferral, setCopiedReferral] = useState(false);
-
-  // Background Music Settings (strictly inside Settings)
-  const [localMusicSettings, setLocalMusicSettings] = useState<MusicSettings>(() =>
-    loadMusicSettings()
-  );
-  const effectiveMusicSettings = musicSettings || localMusicSettings;
-
-  const updateMusicSettings = (patch: Partial<MusicSettings>) => {
-    const next: MusicSettings = {
-      ...effectiveMusicSettings,
-      ...patch,
-    };
-    setLocalMusicSettings(next);
-    saveMusicSettings(next);
-    kryptonAudioEngine.apply(next, publicConfig?.musicEnabled !== false);
-    if (onMusicSettingsChange) {
-      onMusicSettingsChange(next);
-    }
-  };
 
   // Status feedback
   const [saving, setSaving] = useState(false);
@@ -1068,7 +1033,7 @@ export function AccountSettingsPage({
                     onClick={() => setSelectedStyle('gaming')}
                     className={`p-3 rounded-xl border text-start transition-all cursor-pointer ${
                       selectedStyle === 'gaming'
-                        ? 'border-[#9333EA] bg-[#9333EA]/15 text-[#9333EA] ring-1 ring-[#9333EA]'
+                        ? 'border-[#D4AF37] bg-[#D4AF37]/15 text-[#D4AF37] ring-1 ring-[#D4AF37]'
                         : 'border-white/10 bg-white/5 hover:bg-white/10 text-[#F8FAFC]'
                     }`}
                   >
@@ -1402,7 +1367,7 @@ export function AccountSettingsPage({
                   <button
                     type="button"
                     onClick={() => void handleCopyReferralLink()}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#F5F1E6] px-4 py-2 text-xs font-bold text-[#171717] hover:bg-[#38e0fa] transition-colors cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#F5F1E6] px-4 py-2 text-xs font-bold text-[#171717] hover:bg-[#D4AF37] transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <Copy className="h-3.5 w-3.5" />
                     <span>
@@ -1696,7 +1661,7 @@ export function AccountSettingsPage({
           {/* Appearance & Brightness Selection Card */}
           <section className="rounded-2xl krypton-surface p-6 space-y-4">
             <div className="flex items-center gap-3 border-b border-white/10 pb-3">
-              <div className="h-9 w-9 rounded-xl bg-[#9333EA]/15 border border-[#9333EA]/30 flex items-center justify-center text-[#9333EA]">
+              <div className="h-9 w-9 rounded-xl bg-[#D4AF37]/15 border border-[#D4AF37]/30 flex items-center justify-center text-[#D4AF37]">
                 <Sun className="h-4 w-4" />
               </div>
               <div>
@@ -1764,14 +1729,14 @@ export function AccountSettingsPage({
             </div>
 
             {/* Note on 3D Background */}
-            <div className="rounded-xl border border-cyan-500/30 bg-cyan-500/10 p-3 text-[11px] text-cyan-200 flex items-start gap-2.5">
-              <Sparkles className="h-4 w-4 text-cyan-400 shrink-0 mt-0.5" />
+            <div className="rounded-xl border border-[#D4AF37]/30 bg-[#D4AF37]/10 p-3 text-[11px] text-[#F5F1E6] flex items-start gap-2.5">
+              <Sparkles className="h-4 w-4 text-[#D4AF37] shrink-0 mt-0.5" />
               <span>
                 {lang === 'ar'
                   ? 'ملاحظة: الخلفية ثلاثية الأبعاد التفاعلية تظل نشطة ومتحركة دائماً في كلا الوضعين دون انقطاع.'
                   : lang === 'fr'
                   ? 'Remarque : L’arrière-plan 3D interactif reste fluide et animé en continu dans les deux modes.'
-                  : 'Notice: The interactive 3D animated DNA background continues animating live in both modes.'}
+                  : 'Notice: The interactive 3D animated background continues animating live in both modes.'}
               </span>
             </div>
           </section>

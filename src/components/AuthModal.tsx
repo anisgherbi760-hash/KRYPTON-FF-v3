@@ -1257,7 +1257,7 @@ export function AuthModal({
         </div>
 
         {/* Public Navigation Tabs (ONLY Sign In / Create Account or My Account) */}
-        <div className="flex flex-wrap gap-2 px-3.5 sm:px-5 py-3 border-b border-white/10 bg-[#0B1016]">
+        <div className="flex flex-wrap gap-2 px-3.5 sm:px-5 py-3 border-b border-white/10 bg-[#171717]">
           {!currentUser ? (
             <>
               <button
@@ -1433,7 +1433,7 @@ export function AuthModal({
                         type="button"
                         disabled={oauthLoading !== null}
                         onClick={() => void startOAuth('tiktok')}
-                        className="rounded-xl border border-white/15 bg-[#1F1F1F] py-2.5 px-3 text-xs font-semibold text-[#F8FAFC] hover:border-[#9333EA] disabled:opacity-60 cursor-pointer"
+                        className="rounded-xl border border-white/15 bg-[#1F1F1F] py-2.5 px-3 text-xs font-semibold text-[#F8FAFC] hover:border-[#D4AF37] disabled:opacity-60 cursor-pointer"
                       >
                         {oauthLoading === 'tiktok'
                           ? '...'

@@ -746,7 +746,7 @@ export interface PublicContentPayload {
 }
 
 export interface PublicAppConfig {
-  platformMode: 'account_checker';
+  platformMode: 'dual_checker' | 'account_checker';
   turnstileMode: 'cloudflare';
   turnstileSiteKey: string | null;
   turnstileConfigured?: boolean;
@@ -776,6 +776,10 @@ export interface PublicAppConfig {
   referralBonusPoints: number;
   defaultMusicTrack?: MusicTrackId;
   defaultMusicVolume?: number;
+  likesApiConfigured?: boolean;
+  likesProviderName?: string | null;
+  likesSupportedRegions?: ApiRegionCode[];
+  likesSupportedCounts?: FreeFireLikesCount[];
 }
 
 export type KryptonChallengeType =
@@ -1090,3 +1094,104 @@ export interface PubgCheckLog {
   errorMessage?: string;
   checkedAt: string;
 }
+
+// ==================================================
+// FREE FIRE LIKES SERVICE TYPES
+// ==================================================
+
+export type FreeFireLikesCount = 25 | 50 | 100;
+
+export interface FreeFireLikesRequestParamsConfig {
+  uidParam: string;
+  countParam: string;
+  regionParam?: string;
+  extraParams?: Record<string, string>;
+}
+
+export interface FreeFireLikesResponseMapping {
+  rootDataPath?: string;
+  successPath?: string;
+  nicknamePath?: string;
+  uidPath?: string;
+  regionPath?: string;
+  likesBeforePath?: string;
+  likesAfterPath?: string;
+  likesAddedPath?: string;
+  statusPath?: string;
+  messagePath?: string;
+}
+
+export interface FreeFireLikesProviderPublicConfig {
+  enabled: boolean;
+  name: string;
+  baseUrl: string;
+  endpoint: string;
+  httpMethod: ApiHttpMethod;
+  authType: ApiAuthType;
+  authParamName?: string;
+  headers: Record<string, string>;
+  requestParams: FreeFireLikesRequestParamsConfig;
+  responseMapping: FreeFireLikesResponseMapping;
+  supportedRegions: ApiRegionCode[];
+  timeoutMs: number;
+  hasApiKey: boolean;
+  apiKeyLast4?: string | null;
+  apiKeyUpdatedAt?: string | null;
+  source: 'env' | 'encrypted_db' | 'none';
+  lastStatus: 'untested' | 'ok' | 'error';
+  lastError: string | null;
+  lastTestedAt: string | null;
+  lastHttpStatus?: number | null;
+  lastLatencyMs?: number | null;
+  requestsTotal?: number;
+  successCount?: number;
+  failedCount?: number;
+  updatedAt?: string;
+}
+
+export interface FreeFireLikesOrderResult {
+  id: string;
+  uid: string;
+  nickname?: string | null;
+  region: string;
+  countRequested: FreeFireLikesCount;
+  likesBefore?: number | null;
+  likesAfter?: number | null;
+  likesAdded: number;
+  status: 'success';
+  message: string;
+  providerName: string;
+  httpStatus: number;
+  latencyMs: number;
+  deduplicated?: boolean;
+  processedAt: string;
+}
+
+export interface FreeFireLikesLog {
+  id: string;
+  userId?: string | null;
+  uid: string;
+  region: string;
+  countRequested: FreeFireLikesCount;
+  nickname?: string | null;
+  likesBefore?: number | null;
+  likesAfter?: number | null;
+  likesAdded?: number | null;
+  success: boolean;
+  errorMessage?: string;
+  providerName?: string;
+  latencyMs?: number | null;
+  createdAt: string;
+}
+
+export interface FreeFireLikesTestResult {
+  ok: boolean;
+  status: 'ok' | 'error';
+  httpStatus: number;
+  contentType: string;
+  latencyMs: number;
+  message: string;
+  sample?: Record<string, unknown>;
+  testedAt: string;
+}
+

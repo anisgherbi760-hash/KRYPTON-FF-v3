@@ -477,7 +477,7 @@ export function PubgAccountCheckerPage({
                         setPlayerId(item.uid);
                         void runPubgCheck(item.uid, region);
                       }}
-                      className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-[#0B1016] px-3 py-1.5 min-h-[38px] text-xs text-[#E2E8F0] hover:border-amber-400/60 transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-[#171717] px-3 py-1.5 min-h-[38px] text-xs text-[#E2E8F0] hover:border-amber-400/60 transition-colors cursor-pointer"
                     >
                       <span className="font-semibold">{item.nickname}</span>
                       <span className="font-mono-tabular text-[#94A3B8]">

@@ -62,7 +62,7 @@ export function GameSelectionSection({
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
           {/* Card 1: FREE FIRE */}
-          <article className="group relative overflow-hidden rounded-2xl border border-[#D4AF37]/35 bg-[#0D1219] flex flex-col justify-between min-h-[280px] sm:min-h-[320px] transition-colors hover:border-[#D4AF37]/75">
+          <article className="group relative overflow-hidden rounded-2xl border border-[#D4AF37]/35 bg-[#171717] flex flex-col justify-between min-h-[280px] sm:min-h-[320px] transition-all hover:border-[#D4AF37]/80 hover:shadow-xl hover:shadow-[#D4AF37]/10">
             {!ffBgError && (
               <img
                 src="/assets/freefire/ff_event_1.jpg"
@@ -157,7 +157,7 @@ export function GameSelectionSection({
           </article>
 
           {/* Card 2: PUBG MOBILE */}
-          <article className="group relative overflow-hidden rounded-2xl border border-amber-400/35 bg-[#0D1219] flex flex-col justify-between min-h-[280px] sm:min-h-[320px] transition-colors hover:border-amber-400/80">
+          <article className="group relative overflow-hidden rounded-2xl border border-amber-400/35 bg-[#171717] flex flex-col justify-between min-h-[280px] sm:min-h-[320px] transition-all hover:border-amber-400/80 hover:shadow-xl hover:shadow-amber-400/10">
             {!pubgBgError && (
               <img
                 src="/assets/pubg/pubg_official_3.jpg"

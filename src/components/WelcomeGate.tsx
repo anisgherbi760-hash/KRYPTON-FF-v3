@@ -19,7 +19,7 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
         className="absolute inset-0 h-full w-full object-cover opacity-35"
       />
       <div className="absolute inset-0 bg-gradient-to-b from-[#171717]/80 via-[#171717]/80 to-[#171717]" />
-      <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_30%,rgba(24,185,130,0.22),transparent_60%)] pointer-events-none" />
+      <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_30%,rgba(212,175,55,0.2),transparent_60%)] pointer-events-none" />
 
       <motion.div
         initial={{ opacity: 0, y: 18 }}
@@ -28,7 +28,7 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
         className="relative z-10 max-w-2xl w-full rounded-2xl sm:rounded-3xl border border-white/15 bg-[#171717]/90 backdrop-blur-md p-5 sm:p-12 text-center shadow-2xl space-y-6 sm:space-y-8"
       >
         <div className="flex flex-col items-center gap-3 sm:gap-4">
-          <div className="rounded-2xl p-1.5 bg-gradient-to-br from-[#D4AF37]/50 via-[#F5F1E6]/25 to-[#9333EA]/40 shadow-lg">
+          <div className="rounded-2xl p-1.5 bg-gradient-to-br from-[#D4AF37]/50 via-[#F5F1E6]/25 to-[#D4AF37]/40 shadow-lg">
             <BrandLogo size="xl" showWordmark={false} />
           </div>
           <div className="space-y-1.5">
@@ -61,7 +61,7 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
             <span className="text-[#F8FAFC] font-medium">محافظ نقاط منفصلة + دعوات (+10)</span>
           </div>
           <div className="rounded-xl border border-white/10 bg-[#1F1F1F]/90 p-3.5 flex items-center gap-2.5">
-            <Dna className="h-4 w-4 text-[#9333EA] shrink-0" />
+            <Dna className="h-4 w-4 text-[#D4AF37] shrink-0" />
             <span className="text-[#F8FAFC] font-medium">بطاقات KRYPTON DNA عالية الدقة</span>
           </div>
         </div>

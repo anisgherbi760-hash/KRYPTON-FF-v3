@@ -1248,19 +1248,23 @@ export async function getPubgProvidersRegistryFromSupabase(): Promise<StoredPubg
   const client = getSupabaseAdmin();
   if (!client) return createDefaultPubgProvidersRegistry();
 
-  const { data, error } = await client
-    .from('app_settings')
-    .select('value')
-    .eq('key', 'pubg_api_providers_registry')
-    .maybeSingle();
+  try {
+    const { data, error } = await client
+      .from('app_settings')
+      .select('value')
+      .eq('key', 'pubg_api_providers_registry')
+      .maybeSingle();
 
-  if (error || !data?.value || typeof data.value !== 'object') {
+    if (error || !data?.value || typeof data.value !== 'object') {
+      return createDefaultPubgProvidersRegistry();
+    }
+
+    return normalizeStoredPubgProvidersRegistry(
+      data.value as Partial<StoredPubgProvidersRegistry>
+    );
+  } catch {
     return createDefaultPubgProvidersRegistry();
   }
-
-  return normalizeStoredPubgProvidersRegistry(
-    data.value as Partial<StoredPubgProvidersRegistry>
-  );
 }
 
 export async function savePubgProvidersRegistryToSupabase(
@@ -1325,27 +1329,29 @@ export async function listRecentCheckLogsFromSupabase(
 ): Promise<AccountCheckLog[]> {
   const client = getSupabaseAdmin();
   if (!client) return [];
-  const { data, error } = await client
-    .from('account_check_logs')
-    .select('*')
-    .order('checked_at', { ascending: false })
-    .limit(limit);
-  if (error) {
-    console.error('[Supabase] listRecentCheckLogsFromSupabase failed:', error.message);
+  try {
+    const { data, error } = await client
+      .from('account_check_logs')
+      .select('*')
+      .order('checked_at', { ascending: false })
+      .limit(limit);
+    if (error || !data) {
+      return [];
+    }
+    return data.map((row) => ({
+      id: String(row.id),
+      userId: row.user_id ? String(row.user_id) : null,
+      uid: String(row.uid),
+      region: String(row.region) as ServerRegion,
+      nickname: String(row.nickname),
+      level: Number(row.level),
+      success: row.success === undefined ? true : Boolean(row.success),
+      errorMessage: row.error_message ? String(row.error_message) : undefined,
+      checkedAt: String(row.checked_at),
+    }));
+  } catch {
     return [];
   }
-  if (!data) return [];
-  return data.map((row) => ({
-    id: String(row.id),
-    userId: row.user_id ? String(row.user_id) : null,
-    uid: String(row.uid),
-    region: String(row.region) as ServerRegion,
-    nickname: String(row.nickname),
-    level: Number(row.level),
-    success: row.success === undefined ? true : Boolean(row.success),
-    errorMessage: row.error_message ? String(row.error_message) : undefined,
-    checkedAt: String(row.checked_at),
-  }));
 }
 
 export async function persistPubgCheckLogToSupabase(
@@ -1370,11 +1376,13 @@ export async function persistPubgCheckLogToSupabase(
   if (log.userId) {
     payload.user_id = log.userId;
   }
-  const { error } = await client.from('pubg_check_logs').insert(payload);
-  if (error) {
-    if (!isSupabaseMissingTableError(error)) {
+  try {
+    const { error } = await client.from('pubg_check_logs').insert(payload);
+    if (error && !isSupabaseMissingTableError(error)) {
       console.error('[Supabase] persistPubgCheckLogToSupabase failed:', error.message);
     }
+  } catch {
+    // Suppress unreachable network errors silently
   }
 }
 
@@ -1383,33 +1391,33 @@ export async function listRecentPubgCheckLogsFromSupabase(
 ): Promise<PubgCheckLog[]> {
   const client = getSupabaseAdmin();
   if (!client) return [];
-  const { data, error } = await client
-    .from('pubg_check_logs')
-    .select('*')
-    .order('checked_at', { ascending: false })
-    .limit(limit);
-  if (error) {
-    if (!isSupabaseMissingTableError(error)) {
-      console.error('[Supabase] listRecentPubgCheckLogsFromSupabase failed:', error.message);
+  try {
+    const { data, error } = await client
+      .from('pubg_check_logs')
+      .select('*')
+      .order('checked_at', { ascending: false })
+      .limit(limit);
+    if (error || !data) {
+      return [];
     }
+    return data.map((row) => ({
+      id: String(row.id),
+      game: 'pubg',
+      providerId: row.provider_id ? String(row.provider_id) : null,
+      providerName: row.provider_name ? String(row.provider_name) : null,
+      userId: row.user_id ? String(row.user_id) : null,
+      uid: String(row.uid),
+      region: String(row.region || 'AUTO'),
+      nickname: String(row.nickname || 'Unknown'),
+      level: Number(row.level || 0),
+      rank: row.rank ? String(row.rank) : undefined,
+      success: row.success === undefined ? true : Boolean(row.success),
+      errorMessage: row.error_message ? String(row.error_message) : undefined,
+      checkedAt: String(row.checked_at),
+    }));
+  } catch {
     return [];
   }
-  if (!data) return [];
-  return data.map((row) => ({
-    id: String(row.id),
-    game: 'pubg',
-    providerId: row.provider_id ? String(row.provider_id) : null,
-    providerName: row.provider_name ? String(row.provider_name) : null,
-    userId: row.user_id ? String(row.user_id) : null,
-    uid: String(row.uid),
-    region: String(row.region || 'AUTO'),
-    nickname: String(row.nickname || 'Unknown'),
-    level: Number(row.level || 0),
-    rank: row.rank ? String(row.rank) : undefined,
-    success: row.success === undefined ? true : Boolean(row.success),
-    errorMessage: row.error_message ? String(row.error_message) : undefined,
-    checkedAt: String(row.checked_at),
-  }));
 }
 
 export async function persistComplaintToSupabase(
@@ -1664,68 +1672,76 @@ export async function persistAppSettingToSupabase(
 export async function getAiSettingsFromSupabase(): Promise<AiSystemSettings> {
   const client = getSupabaseAdmin();
   if (!client) return { ...DEFAULT_AI_SETTINGS };
-  const { data, error } = await client
-    .from('app_settings')
-    .select('value')
-    .eq('key', 'ai_settings')
-    .maybeSingle();
-  if (error || !data?.value) return { ...DEFAULT_AI_SETTINGS };
-  const val = data.value as Partial<AiSystemSettings>;
-  return {
-    aiEnabled:
-      typeof val.aiEnabled === 'boolean'
-        ? val.aiEnabled
-        : DEFAULT_AI_SETTINGS.aiEnabled,
-    autoReplyEnabled:
-      typeof val.autoReplyEnabled === 'boolean'
-        ? val.autoReplyEnabled
-        : DEFAULT_AI_SETTINGS.autoReplyEnabled,
-    autoReplyTemplate:
-      typeof val.autoReplyTemplate === 'string' && val.autoReplyTemplate.trim()
-        ? val.autoReplyTemplate
-        : DEFAULT_AI_SETTINGS.autoReplyTemplate,
-    rateLimitPerMinute:
-      typeof val.rateLimitPerMinute === 'number' && val.rateLimitPerMinute >= 1
-        ? Math.min(val.rateLimitPerMinute, 200)
-        : DEFAULT_AI_SETTINGS.rateLimitPerMinute,
-    knowledgeBase: Array.isArray(val.knowledgeBase)
-      ? val.knowledgeBase
-      : DEFAULT_AI_SETTINGS.knowledgeBase,
-    providerConfig:
-      val.providerConfig && typeof val.providerConfig === 'object'
-        ? val.providerConfig
-        : DEFAULT_AI_SETTINGS.providerConfig,
-  };
+  try {
+    const { data, error } = await client
+      .from('app_settings')
+      .select('value')
+      .eq('key', 'ai_settings')
+      .maybeSingle();
+    if (error || !data?.value) return { ...DEFAULT_AI_SETTINGS };
+    const val = data.value as Partial<AiSystemSettings>;
+    return {
+      aiEnabled:
+        typeof val.aiEnabled === 'boolean'
+          ? val.aiEnabled
+          : DEFAULT_AI_SETTINGS.aiEnabled,
+      autoReplyEnabled:
+        typeof val.autoReplyEnabled === 'boolean'
+          ? val.autoReplyEnabled
+          : DEFAULT_AI_SETTINGS.autoReplyEnabled,
+      autoReplyTemplate:
+        typeof val.autoReplyTemplate === 'string' && val.autoReplyTemplate.trim()
+          ? val.autoReplyTemplate
+          : DEFAULT_AI_SETTINGS.autoReplyTemplate,
+      rateLimitPerMinute:
+        typeof val.rateLimitPerMinute === 'number' && val.rateLimitPerMinute >= 1
+          ? Math.min(val.rateLimitPerMinute, 200)
+          : DEFAULT_AI_SETTINGS.rateLimitPerMinute,
+      knowledgeBase: Array.isArray(val.knowledgeBase)
+        ? val.knowledgeBase
+        : DEFAULT_AI_SETTINGS.knowledgeBase,
+      providerConfig:
+        val.providerConfig && typeof val.providerConfig === 'object'
+          ? val.providerConfig
+          : DEFAULT_AI_SETTINGS.providerConfig,
+    };
+  } catch {
+    return { ...DEFAULT_AI_SETTINGS };
+  }
 }
 
 export async function getApiProvidersRegistryFromSupabase(): Promise<StoredApiProvidersRegistry> {
   const client = getSupabaseAdmin();
   if (!client) return createDefaultProvidersRegistry();
 
-  const { data, error } = await client
-    .from('app_settings')
-    .select('key, value')
-    .in('key', ['api_providers_registry', 'api_provider']);
+  try {
+    const { data, error } = await client
+      .from('app_settings')
+      .select('key, value')
+      .in('key', ['api_providers_registry', 'api_provider']);
 
-  if (error || !Array.isArray(data) || data.length === 0) {
+    if (error || !Array.isArray(data) || data.length === 0) {
+      return createDefaultProvidersRegistry();
+    }
+
+    const regRow = data.find((r) => r.key === 'api_providers_registry');
+    const legacyRow = data.find((r) => r.key === 'api_provider');
+    const legacyCfg =
+      legacyRow?.value && typeof legacyRow.value === 'object'
+        ? (legacyRow.value as Partial<StoredApiProviderConfig>)
+        : undefined;
+
+    if (regRow?.value && typeof regRow.value === 'object') {
+      return normalizeStoredProvidersRegistry(
+        regRow.value as Partial<StoredApiProvidersRegistry>,
+        legacyCfg
+      );
+    }
+
+    return createDefaultProvidersRegistry(legacyCfg);
+  } catch {
     return createDefaultProvidersRegistry();
   }
-
-  const regRow = data.find((r) => r.key === 'api_providers_registry');
-  const legacyRow = data.find((r) => r.key === 'api_provider');
-  const legacyCfg =
-    legacyRow?.value && typeof legacyRow.value === 'object'
-      ? (legacyRow.value as Partial<StoredApiProviderConfig>)
-      : undefined;
-
-  if (regRow?.value && typeof regRow.value === 'object') {
-    return normalizeStoredProvidersRegistry(
-      regRow.value as Partial<StoredApiProvidersRegistry>,
-      legacyCfg
-    );
-  }
-
-  return createDefaultProvidersRegistry(legacyCfg);
 }
 
 export async function saveApiProvidersRegistryToSupabase(
@@ -2035,15 +2051,19 @@ export async function getAppSettingFromSupabase<T>(
 ): Promise<T> {
   const client = getSupabaseAdmin();
   if (!client) return fallback;
-  const { data, error } = await client
-    .from('app_settings')
-    .select('value')
-    .eq('key', key)
-    .maybeSingle();
-  if (error || data?.value === undefined || data.value === null) {
+  try {
+    const { data, error } = await client
+      .from('app_settings')
+      .select('value')
+      .eq('key', key)
+      .maybeSingle();
+    if (error || data?.value === undefined || data.value === null) {
+      return fallback;
+    }
+    return data.value as T;
+  } catch {
     return fallback;
   }
-  return data.value as T;
 }
 
 // ==================================================
@@ -2083,20 +2103,24 @@ export async function ensureOwnerAdminsSeededInSupabase(): Promise<void> {
   const seeds = createSeedAllowlistFromEnv();
   if (seeds.length === 0) return;
 
-  for (const seed of seeds) {
-    await client.from('admin_allowlist').upsert(
-      {
-        email: seed.email,
-        admin_role: seed.adminRole,
-        permissions: seed.permissions,
-        invite_status: seed.inviteStatus,
-        account_status: seed.accountStatus,
-        invited_by_email: seed.invitedByEmail,
-        added_at: seed.addedAt,
-        accepted_at: seed.acceptedAt,
-      },
-      { onConflict: 'email', ignoreDuplicates: true }
-    );
+  try {
+    for (const seed of seeds) {
+      await client.from('admin_allowlist').upsert(
+        {
+          email: seed.email,
+          admin_role: seed.adminRole,
+          permissions: seed.permissions,
+          invite_status: seed.inviteStatus,
+          account_status: seed.accountStatus,
+          invited_by_email: seed.invitedByEmail,
+          added_at: seed.addedAt,
+          accepted_at: seed.acceptedAt,
+        },
+        { onConflict: 'email', ignoreDuplicates: true }
+      );
+    }
+  } catch {
+    // ignore unreachable supabase
   }
 }
 
@@ -2105,13 +2129,17 @@ export async function listAdminAllowlistFromSupabase(): Promise<
 > {
   const client = getSupabaseAdmin();
   if (!client) return [];
-  await ensureOwnerAdminsSeededInSupabase().catch(() => {});
-  const { data, error } = await client
-    .from('admin_allowlist')
-    .select('*')
-    .order('added_at', { ascending: false });
-  if (error || !data) return [];
-  return data.map((row) => mapAllowlistRow(row as Record<string, unknown>));
+  try {
+    await ensureOwnerAdminsSeededInSupabase().catch(() => {});
+    const { data, error } = await client
+      .from('admin_allowlist')
+      .select('*')
+      .order('added_at', { ascending: false });
+    if (error || !data) return [];
+    return data.map((row) => mapAllowlistRow(row as Record<string, unknown>));
+  } catch {
+    return [];
+  }
 }
 
 export async function findAdminAllowlistByEmailFromSupabase(
@@ -2119,14 +2147,18 @@ export async function findAdminAllowlistByEmailFromSupabase(
 ): Promise<StoredAdminAllowlistRecord | null> {
   const client = getSupabaseAdmin();
   if (!client) return null;
-  await ensureOwnerAdminsSeededInSupabase().catch(() => {});
-  const { data, error } = await client
-    .from('admin_allowlist')
-    .select('*')
-    .eq('email', email.trim().toLowerCase())
-    .maybeSingle();
-  if (error || !data) return null;
-  return mapAllowlistRow(data as Record<string, unknown>);
+  try {
+    await ensureOwnerAdminsSeededInSupabase().catch(() => {});
+    const { data, error } = await client
+      .from('admin_allowlist')
+      .select('*')
+      .eq('email', email.trim().toLowerCase())
+      .maybeSingle();
+    if (error || !data) return null;
+    return mapAllowlistRow(data as Record<string, unknown>);
+  } catch {
+    return null;
+  }
 }
 
 export async function upsertAdminAllowlistInSupabase(
@@ -2150,13 +2182,17 @@ export async function upsertAdminAllowlistInSupabase(
   if (/^[0-9a-f-]{36}$/i.test(entry.id)) {
     payload.id = entry.id;
   }
-  const { data, error } = await client
-    .from('admin_allowlist')
-    .upsert(payload, { onConflict: 'email' })
-    .select('*')
-    .single();
-  if (error) return { ok: false, error: error.message };
-  return { ok: true, record: mapAllowlistRow(data as Record<string, unknown>) };
+  try {
+    const { data, error } = await client
+      .from('admin_allowlist')
+      .upsert(payload, { onConflict: 'email' })
+      .select('*')
+      .single();
+    if (error) return { ok: false, error: error.message };
+    return { ok: true, record: mapAllowlistRow(data as Record<string, unknown>) };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Supabase unavailable.' };
+  }
 }
 
 export async function deleteAdminAllowlistInSupabase(
@@ -2164,9 +2200,13 @@ export async function deleteAdminAllowlistInSupabase(
 ): Promise<{ ok: boolean; error?: string }> {
   const client = getSupabaseAdmin();
   if (!client) return { ok: false, error: 'Supabase not configured.' };
-  const { error } = await client.from('admin_allowlist').delete().eq('id', id);
-  if (error) return { ok: false, error: error.message };
-  return { ok: true };
+  try {
+    const { error } = await client.from('admin_allowlist').delete().eq('id', id);
+    if (error) return { ok: false, error: error.message };
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Supabase unavailable.' };
+  }
 }
 
 export async function appendAuditLogToSupabase(
@@ -2174,21 +2214,25 @@ export async function appendAuditLogToSupabase(
 ): Promise<void> {
   const client = getSupabaseAdmin();
   if (!client) return;
-  const { error } = await client.from('admin_audit_logs').insert({
-    id: log.id,
-    actor_user_id: log.actorUserId,
-    actor_email: log.actorEmail,
-    actor_role: log.actorRole,
-    action: log.action,
-    target_type: log.targetType,
-    target_id: log.targetId ?? null,
-    target_email: log.targetEmail ?? null,
-    details: log.details ?? {},
-    ip_address: log.ipAddress ?? null,
-    created_at: log.createdAt,
-  });
-  if (error) {
-    console.error('[Supabase] appendAuditLogToSupabase failed:', error.message);
+  try {
+    const { error } = await client.from('admin_audit_logs').insert({
+      id: log.id,
+      actor_user_id: log.actorUserId,
+      actor_email: log.actorEmail,
+      actor_role: log.actorRole,
+      action: log.action,
+      target_type: log.targetType,
+      target_id: log.targetId ?? null,
+      target_email: log.targetEmail ?? null,
+      details: log.details ?? {},
+      ip_address: log.ipAddress ?? null,
+      created_at: log.createdAt,
+    });
+    if (error) {
+      console.error('[Supabase] appendAuditLogToSupabase failed:', error.message);
+    }
+  } catch {
+    // ignore unreachable supabase
   }
 }
 
@@ -2197,28 +2241,32 @@ export async function listAuditLogsFromSupabase(
 ): Promise<AdminAuditLog[]> {
   const client = getSupabaseAdmin();
   if (!client) return [];
-  const { data, error } = await client
-    .from('admin_audit_logs')
-    .select('*')
-    .order('created_at', { ascending: false })
-    .limit(limit);
-  if (error || !data) return [];
-  return data.map((row) => ({
-    id: String(row.id),
-    actorUserId: row.actor_user_id ? String(row.actor_user_id) : null,
-    actorEmail: String(row.actor_email),
-    actorRole: String(row.actor_role),
-    action: String(row.action),
-    targetType: String(row.target_type),
-    targetId: row.target_id ? String(row.target_id) : null,
-    targetEmail: row.target_email ? String(row.target_email) : null,
-    details:
-      row.details && typeof row.details === 'object'
-        ? (row.details as Record<string, unknown>)
-        : {},
-    ipAddress: row.ip_address ? String(row.ip_address) : null,
-    createdAt: String(row.created_at),
-  }));
+  try {
+    const { data, error } = await client
+      .from('admin_audit_logs')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(limit);
+    if (error || !data) return [];
+    return data.map((row) => ({
+      id: String(row.id),
+      actorUserId: row.actor_user_id ? String(row.actor_user_id) : null,
+      actorEmail: String(row.actor_email),
+      actorRole: String(row.actor_role),
+      action: String(row.action),
+      targetType: String(row.target_type),
+      targetId: row.target_id ? String(row.target_id) : null,
+      targetEmail: row.target_email ? String(row.target_email) : null,
+      details:
+        row.details && typeof row.details === 'object'
+          ? (row.details as Record<string, unknown>)
+          : {},
+      ipAddress: row.ip_address ? String(row.ip_address) : null,
+      createdAt: String(row.created_at),
+    }));
+  } catch {
+    return [];
+  }
 }
 
 // Store hydration removed in KRYPTON v4.

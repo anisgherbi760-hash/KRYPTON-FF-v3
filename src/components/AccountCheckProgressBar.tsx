@@ -2,7 +2,7 @@ import { CheckCircle2, Cpu, Loader2, Server, ShieldCheck } from 'lucide-react';
 import type { AccountCheckStage } from '../lib/checkStream.ts';
 
 interface AccountCheckProgressBarProps {
-  game: 'freefire' | 'pubg';
+  game: 'freefire' | 'pubg' | 'likes';
   stage: AccountCheckStage;
   percent: number;
   lang?: 'ar' | 'en' | 'fr';
@@ -16,7 +16,32 @@ const STAGES_ORDER: ('connecting' | 'fetching' | 'processing' | 'completed')[] =
   'completed',
 ];
 
-function getStageLabels(lang: 'ar' | 'en' | 'fr') {
+function getStageLabels(game: 'freefire' | 'pubg' | 'likes', lang: 'ar' | 'en' | 'fr') {
+  if (game === 'likes') {
+    if (lang === 'fr') {
+      return {
+        connecting: 'Connexion au serveur',
+        fetching: 'Validation du UID joueur',
+        processing: 'Envoi des Likes sélectionnés',
+        completed: 'Commande exécutée avec succès',
+      };
+    }
+    if (lang === 'en') {
+      return {
+        connecting: 'Connecting to Likes server',
+        fetching: 'Validating Player UID',
+        processing: 'Delivering selected Likes',
+        completed: 'Order completed successfully',
+      };
+    }
+    return {
+      connecting: 'الاتصال بخادم الإعجابات',
+      fetching: 'التحقق من معرّف اللاعب UID',
+      processing: 'تنفيذ وإرسال الإعجابات',
+      completed: 'اكتمل التنفيذ بنجاح',
+    };
+  }
+
   if (lang === 'fr') {
     return {
       connecting: 'Connexion au serveur',
@@ -53,7 +78,7 @@ export function AccountCheckProgressBar({
   const isComplete = stage === 'completed';
   const clampedPercent = isComplete ? 100 : Math.max(0, Math.min(99, Math.round(percent)));
   const activeIdx = STAGES_ORDER.indexOf(stage);
-  const labels = getStageLabels(lang);
+  const labels = getStageLabels(game, lang);
 
   const isPubg = game === 'pubg';
   const accentText = isComplete
@@ -63,7 +88,7 @@ export function AccountCheckProgressBar({
     : 'text-[#F5F1E6]';
 
   const borderTone = isComplete
-    ? 'border-[#D4AF37]/45'
+    ? 'border-[#D4AF37]/50'
     : isPubg
     ? 'border-amber-400/40'
     : 'border-[#D4AF37]/40';
@@ -97,7 +122,6 @@ export function AccountCheckProgressBar({
       data-testid="account-check-progress"
       className={`rounded-xl border ${borderTone} bg-[#171717]/95 p-4 sm:p-5 space-y-3.5 transition-colors`}
     >
-      {/* Top Status & Exact Percentage Row */}
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
           {isComplete ? (
@@ -124,7 +148,6 @@ export function AccountCheckProgressBar({
         </div>
       </div>
 
-      {/* Animated Track & Progress Fill */}
       <div
         role="progressbar"
         aria-valuemin={0}
@@ -142,7 +165,6 @@ export function AccountCheckProgressBar({
         </div>
       </div>
 
-      {/* Sequential 4-Stage Milestones */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-0.5">
         {STAGES_ORDER.map((stepKey, idx) => {
           const Icon = stageIcons[stepKey];
@@ -150,19 +172,15 @@ export function AccountCheckProgressBar({
           const stepActive = !isComplete && idx === activeIdx;
 
           const cardStyle = stepDone
-            ? 'border-[#D4AF37]/40 bg-[#D4AF37]/10 text-[#F8FAFC]'
+            ? 'border-[#D4AF37]/40 bg-[#D4AF37]/12 text-[#F8FAFC]'
             : stepActive
-            ? isPubg
-              ? 'border-amber-400/55 bg-amber-500/12 text-[#F8FAFC]'
-              : 'border-[#F5F1E6]/55 bg-[#F5F1E6]/12 text-[#F8FAFC]'
+            ? 'border-[#F5F1E6]/50 bg-[#F5F1E6]/10 text-[#F8FAFC]'
             : 'border-white/5 bg-[#1F1F1F]/70 text-[#94A3B8]/70';
 
           const iconColor = stepDone
             ? 'text-[#D4AF37]'
             : stepActive
-            ? isPubg
-              ? 'text-amber-300'
-              : 'text-[#F5F1E6]'
+            ? 'text-[#F5F1E6]'
             : 'text-[#94A3B8]/50';
 
           return (

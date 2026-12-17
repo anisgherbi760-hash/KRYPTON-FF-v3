@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="ar" dir="rtl" class="dark">
   <head>
     <meta charset="UTF-8" />
     <script>
@@ -16,45 +16,43 @@
             root.classList.add('theme-dark');
             root.classList.remove('theme-light');
           }
-          var l = localStorage.getItem('krypton_lang');
-          if (l) {
-            root.lang = l;
-            root.dir = l === 'ar' ? 'rtl' : 'ltr';
-          }
+          var l = localStorage.getItem('krypton_lang') || 'ar';
+          root.lang = l;
+          root.dir = l === 'ar' ? 'rtl' : 'ltr';
         } catch (e) {}
       })();
     </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>KRYPTON — Free Fire & PUBG Mobile Account Checker</title>
+    <title>KRYPTON FF — فحص حسابات Free Fire وPUBG Mobile وبطاقات DNA</title>
     <meta
       name="description"
-      content="KRYPTON — Professional Free Fire & PUBG Mobile Account Information Checker, Dual Points System, Referrals, and KRYPTON DNA Identity Cards."
+      content="منصة KRYPTON FF الاحترافية لفحص حسابات Free Fire وPUBG Mobile عبر UID، إنشاء بطاقات KRYPTON DNA عالية الدقة، وزيادة إعجابات Free Fire بأمان."
     />
-    <meta property="og:title" content="KRYPTON — Unlock Your Gaming Identity" />
+    <meta property="og:title" content="KRYPTON FF — منصة فحص حسابات Free Fire وPUBG Mobile" />
     <meta
       property="og:description"
-      content="Inspect real-time Free Fire & PUBG Mobile player accounts by UID, collect game-specific points via referrals, and generate official KRYPTON DNA identity cards."
+      content="تحقق من إحصائيات Free Fire وPUBG Mobile عبر معرف اللاعب، أنشئ بطاقة KRYPTON DNA، وأرسل إعجابات Free Fire من مزود حقيقي."
     />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="theme-color" content="#090D12" />
+    <meta name="theme-color" content="#171717" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="KRYPTON" />
+    <meta name="apple-mobile-web-app-title" content="KRYPTON FF" />
     <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
     <link rel="icon" type="image/png" sizes="512x512" href="/pwa-512x512.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Orbitron:wght@600;700;800&family=Outfit:wght@400;500;600;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Cairo:wght@600;700;800;900&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Orbitron:wght@600;700;800&family=Outfit:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
   </head>
-  <body class="bg-[#090D12] text-[#F8FAFC] antialiased selection:bg-[#18B982]/30 selection:text-[#F8FAFC]">
+  <body class="bg-[#171717] text-white antialiased selection:bg-[#D4AF37]/30 selection:text-white">
     <div id="root"></div>
-    <noscript>JavaScript is required to run KRYPTON FF.</noscript>
+    <noscript>يتطلب تشغيل منصة KRYPTON FF تفعيل JavaScript.</noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

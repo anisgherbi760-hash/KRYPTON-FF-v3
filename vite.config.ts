@@ -42,12 +42,12 @@ export default defineConfig(async () => {
           ],
           manifest: {
             id: '/',
-            name: 'KRYPTON — Free Fire & PUBG Account Checker',
-            short_name: 'KRYPTON',
+            name: 'KRYPTON FF — فحص حسابات Free Fire وPUBG Mobile',
+            short_name: 'KRYPTON FF',
             description:
-              'KRYPTON — Free Fire & PUBG Mobile Account Information Checker, Points, Referrals, and KRYPTON DNA Identity Platform.',
-            theme_color: '#090D12',
-            background_color: '#090D12',
+              'KRYPTON FF — منصة احترافية لفحص حسابات Free Fire وPUBG Mobile عبر UID، بطاقات KRYPTON DNA، وزيادة إعجابات Free Fire.',
+            theme_color: '#171717',
+            background_color: '#171717',
             display: 'standalone',
             orientation: 'portrait-primary',
             start_url: '/',

@@ -477,7 +477,7 @@ export function ComplaintsSection({
                               key={m.id}
                               className={`rounded-xl border p-3.5 text-xs space-y-1.5 ${
                                 m.senderRole === 'admin'
-                                  ? 'border-[#9333EA]/40 bg-[#9333EA]/10'
+                                  ? 'border-[#D4AF37]/40 bg-[#D4AF37]/10'
                                   : m.senderRole === 'ai'
                                   ? 'border-[#F5F1E6]/35 bg-[#F5F1E6]/10'
                                   : 'border-white/10 bg-[#171717]'
@@ -486,7 +486,7 @@ export function ComplaintsSection({
                               <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
                                 <span className="inline-flex items-center gap-1.5 font-bold text-[#F8FAFC]">
                                   {m.senderRole === 'admin' && (
-                                    <ShieldCheck className="h-3.5 w-3.5 text-[#9333EA]" />
+                                    <ShieldCheck className="h-3.5 w-3.5 text-[#D4AF37]" />
                                   )}
                                   {m.senderRole === 'ai' && (
                                     <Bot className="h-3.5 w-3.5 text-[#F5F1E6]" />

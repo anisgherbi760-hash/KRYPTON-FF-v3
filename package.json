@@ -16,6 +16,7 @@
     "test:security": "tsx --test server/security.test.ts",
     "test:turnstile-avatars": "tsx --test server/turnstile-avatars.test.ts",
     "test:pubg": "tsx --test server/pubg.test.ts",
+    "test:likes": "tsx --test server/likes.test.ts",
     "cap:sync": "npx cap sync android",
     "cap:open": "npx cap open android",
     "cap:build": "npm run build && npx cap sync android"

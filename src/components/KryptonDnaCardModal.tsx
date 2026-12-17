@@ -427,7 +427,7 @@ async function drawFreeFireDnaCanvas(
   ctx.fillStyle = 'rgba(245, 241, 230, 0.55)';
   ctx.font = '600 12px monospace';
   ctx.fillText(
-    `VERIFIED BY KRYPTON PLATFORM // OFFICIAL NEXFF INTEGRATION • ${new Date().toISOString().slice(0, 10)}`,
+    `VERIFIED BY KRYPTON PLATFORM // OFFICIAL KRYPTON FF ENGINE • ${new Date().toISOString().slice(0, 10)}`,
     64,
     668
   );

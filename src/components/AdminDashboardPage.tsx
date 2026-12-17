@@ -22,7 +22,6 @@ import {
   LogOut,
   Menu,
   MessageSquare,
-  Music,
   RefreshCw,
   Search,
   Send,
@@ -35,7 +34,6 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
-import { MUSIC_TRACKS } from '../lib/audioEngine.ts';
 import type {
   AdminAuditLog,
   AdminOverviewData,
@@ -53,7 +51,6 @@ import type {
   GameType,
   HumanVerificationSettings,
   KnowledgeBaseItem,
-  MusicTrackId,
   OpenAiCompatibleProviderConfig,
   PointTransaction,
   PublicAppConfig,
@@ -69,6 +66,7 @@ import { NFTOKEN_SUPPORTED_REGIONS } from '../types/krypton.ts';
 import { AdminAdminsManager } from './AdminAdminsManager.tsx';
 import { AdminApiManagerPanel } from './AdminApiManagerPanel.tsx';
 import { AdminCharts } from './AdminCharts.tsx';
+import { AdminLikesProviderCard } from './AdminLikesProviderCard.tsx';
 import { AdminPubgProvidersPanel } from './AdminPubgProvidersPanel.tsx';
 import { BrandLogo } from './BrandLogo.tsx';
 import { UserAvatar } from './UserAvatar.tsx';
@@ -1097,8 +1095,8 @@ export function AdminDashboardPage({
                   { label: 'PUBG Checks Total', value: stats.totalPubgChecks, tone: 'text-[#F8FAFC]' },
                   { label: 'PUBG Checks OK', value: stats.successfulPubgChecks, tone: 'text-amber-300' },
                   { label: 'Referrals Credited', value: stats.totalReferrals, tone: 'text-[#F5F1E6]' },
-                  { label: 'DNA Cards Minted', value: stats.totalDnaCards, tone: 'text-[#9333EA]' },
-                  { label: 'AI Requests', value: stats.aiRequestsTotal, tone: 'text-[#9333EA]' },
+                  { label: 'DNA Cards Minted', value: stats.totalDnaCards, tone: 'text-[#D4AF37]' },
+                  { label: 'AI Requests', value: stats.aiRequestsTotal, tone: 'text-[#F5F1E6]' },
                   { label: 'Open Complaints', value: stats.openComplaints, tone: 'text-amber-300' },
                   {
                     label: 'FF API Provider',
@@ -2190,7 +2188,7 @@ export function AdminDashboardPage({
               <div className="rounded-xl border border-white/10 bg-[#1F1F1F] overflow-hidden">
                 <div className="px-4 py-3 border-b border-white/10 flex flex-wrap items-center justify-between gap-2">
                   <h3 className="font-display text-sm font-bold text-[#F8FAFC] flex items-center gap-2">
-                    <Dna className="h-4 w-4 text-[#9333EA]" />
+                    <Dna className="h-4 w-4 text-[#D4AF37]" />
                     <span>Minted KRYPTON DNA Cards ({dnaCardsList.length})</span>
                   </h3>
                   <select
@@ -2786,17 +2784,28 @@ export function AdminDashboardPage({
             </div>
           )}
 
-          {/* 8. ADVANCED API MANAGER (SUPER ADMIN ONLY) */}
+          {/* 8. FREE FIRE LIKES & ADVANCED API MANAGER (SUPER ADMIN ONLY) */}
           {activeSection === 'providers' && isSuperAdmin && (
-            <AdminApiManagerPanel
-              authToken={authToken}
-              onProviderChanged={() => {
-                onCatalogUpdated();
-                void loadOverview();
-              }}
-              onNotice={showNotice}
-              onError={setError}
-            />
+            <div className="space-y-6">
+              <AdminLikesProviderCard
+                authToken={authToken}
+                onUpdated={() => {
+                  onCatalogUpdated();
+                  void loadOverview();
+                }}
+                onNotice={showNotice}
+                onError={setError}
+              />
+              <AdminApiManagerPanel
+                authToken={authToken}
+                onProviderChanged={() => {
+                  onCatalogUpdated();
+                  void loadOverview();
+                }}
+                onNotice={showNotice}
+                onError={setError}
+              />
+            </div>
           )}
 
           {/* 8B. PUBG API PROVIDERS (SUPER ADMIN ONLY) */}
@@ -4158,7 +4167,6 @@ export function AdminDashboardPage({
                       ['referralsEnabled', 'Enable Referral Code System'],
                       ['aiEnabled', 'Show KRYPTON AI Assistant'],
                       ['complaintsEnabled', 'Show Player Complaints Section'],
-                      ['musicEnabled', 'Enable Background Music in Settings'],
                     ] as const
                   ).map(([key, label]) => (
                     <label
@@ -4247,54 +4255,6 @@ export function AdminDashboardPage({
                           })
                         }
                         className="w-full rounded-lg border border-white/15 bg-[#171717] px-3 py-2 font-mono-tabular"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                {/* Audio Defaults */}
-                <div className="pt-3 border-t border-white/10 space-y-3">
-                  <h4 className="font-display font-bold text-[#F8FAFC] flex items-center gap-2">
-                    <Music className="h-4 w-4 text-[#D4AF37]" />
-                    <span>Default Background Music Settings</span>
-                  </h4>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-[#94A3B8] mb-1">Default Track</label>
-                      <select
-                        value={systemSettings.defaultMusicTrack}
-                        onChange={(e) =>
-                          setSystemSettings({
-                            ...systemSettings,
-                            defaultMusicTrack: e.target.value as MusicTrackId,
-                          })
-                        }
-                        className="w-full rounded-lg border border-white/15 bg-[#171717] px-3 py-2"
-                      >
-                        {MUSIC_TRACKS.map((track) => (
-                          <option key={track.id} value={track.id}>
-                            {track.label.en}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-[#94A3B8] mb-1">
-                        Default Volume ({Math.round((systemSettings.defaultMusicVolume ?? 0.35) * 100)}%)
-                      </label>
-                      <input
-                        type="range"
-                        min={0}
-                        max={1}
-                        step={0.05}
-                        value={systemSettings.defaultMusicVolume ?? 0.35}
-                        onChange={(e) =>
-                          setSystemSettings({
-                            ...systemSettings,
-                            defaultMusicVolume: Number(e.target.value),
-                          })
-                        }
-                        className="w-full accent-[#D4AF37] mt-2 cursor-pointer"
                       />
                     </div>
                   </div>

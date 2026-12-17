@@ -22,6 +22,8 @@ import type {
   CmsFaqItem,
   Complaint,
   DnaCardRecord,
+  FreeFireLikesLog,
+  FreeFireLikesProviderPublicConfig,
   FreeFireProviderType,
   GalleryMediaItem,
   GameType,
@@ -161,6 +163,8 @@ export interface KryptonDatabase {
   loginAttempts: LoginAttemptRecord[];
   securityAlerts: SecurityAlertRecord[];
   lastSecurityScan: SecuritySelfScanResult | null;
+  likesProvider?: (FreeFireLikesProviderPublicConfig & { apiKey: string | null; encryptedApiKey?: string | null }) | null;
+  likesLogs?: FreeFireLikesLog[];
 }
 
 export const ALL_ADMIN_PERMISSIONS: AdminPermission[] = [
@@ -528,66 +532,66 @@ export const DEFAULT_FAQS: CmsFaqItem[] = [
     id: 'faq-password',
     active: true,
     q: {
-      en: 'Do I ever need to enter my Free Fire or PUBG password or OTP?',
-      ar: 'هل أحتاج يوماً لإدخال كلمة مرور حساب Free Fire أو PUBG أو رمز OTP؟',
-      fr: 'Dois-je saisir mon mot de passe Free Fire / PUBG ou un code OTP ?',
+      en: 'Do I ever need to enter my Free Fire or PUBG Mobile password?',
+      ar: 'هل أحتاج لإدخال كلمة مرور حساب Free Fire أو PUBG Mobile؟',
+      fr: 'Dois-je saisir mon mot de passe Free Fire ou PUBG Mobile ?',
     },
     a: {
-      en: 'No. KRYPTON never asks for your game password, social login, or OTP. Only your public Player UID / ID is needed to inspect live public stats.',
-      ar: 'لا أبداً. منصة KRYPTON لا تطلب كلمة مرور اللعبة أو رمز OTP نهائياً. نستخدم فقط معرف اللاعب العام UID لعرض الإحصائيات المباشرة.',
-      fr: 'Non. KRYPTON ne demande jamais votre mot de passe ni votre code OTP. Seul votre ID public est utilisé.',
+      en: 'No. KRYPTON FF never asks for your game password, Facebook/Google login, or OTP. Only your public Player UID is required.',
+      ar: 'لا أبداً. منصة KRYPTON FF لا تطلب كلمة مرور اللعبة أو تسجيل الدخول الاجتماعي أو رمز OTP. يكفي فقط معرف اللاعب العام (UID).',
+      fr: 'Non. KRYPTON FF ne demande jamais votre mot de passe ni votre code OTP. Seul votre UID public est requis.',
     },
   },
   {
-    id: 'faq-pubg',
+    id: 'faq-dual-games',
     active: true,
     q: {
-      en: 'Are Free Fire and PUBG Mobile checkers and point wallets completely separate?',
-      ar: 'هل فاحص Free Fire وPUBG ومحافظ النقاط منفصلان تماماً؟',
-      fr: 'Les vérificateurs Free Fire et PUBG ainsi que leurs portefeuilles sont-ils séparés ?',
+      en: 'How are Free Fire, PUBG Mobile (/pubg), Likes, and KRYPTON DNA connected?',
+      ar: 'كيف يعمل فحص Free Fire وPUBG Mobile وزيادة الإعجابات وبطاقات KRYPTON DNA؟',
+      fr: 'Comment fonctionnent les vérificateurs Free Fire, PUBG (/pubg), les Likes et KRYPTON DNA ?',
     },
     a: {
-      en: 'Yes. Free Fire and PUBG Mobile operate on independent API providers, separate check logs, and strictly isolated point wallets that cannot be mixed or transferred.',
-      ar: 'نعم. يعمل قسما Free Fire وPUBG بمزودات API مستقلة تماماً ومحفظتي نقاط منفصلتين لكل لعبة، ولا يمكن تحويل النقاط بينهما.',
-      fr: 'Oui. Free Fire et PUBG Mobile utilisent des fournisseurs API et des portefeuilles de points strictement indépendants.',
+      en: 'Each game has its own dedicated checker, API provider, and isolated point wallet. After checking a Free Fire UID, you can mint a KRYPTON DNA card or click Increase Likes (25 / 50 / 100) right inside the checker.',
+      ar: 'لكل لعبة نظام فحص ومزوّد API ومحفظة نقاط مستقلة تماماً. وبعد فحص حساب Free Fire يمكنك إنشاء بطاقة KRYPTON DNA أو الضغط على زر زيادة الإعجابات (25 / 50 / 100) مباشرة داخل صفحة الفحص.',
+      fr: 'Chaque jeu possède son propre vérificateur, fournisseur API et portefeuille de points. Après vérification Free Fire, vous pouvez créer une carte DNA ou envoyer 25, 50 ou 100 Likes.',
     },
   },
   {
-    id: 'faq-points-dna',
+    id: 'faq-referrals',
     active: true,
     q: {
-      en: 'How do referral rewards (+10 pts) and KRYPTON DNA Cards (5 pts) work?',
-      ar: 'كيف يعمل نظام الدعوات (+10 نقاط) وبطاقة KRYPTON DNA (5 نقاط)؟',
-      fr: 'Comment fonctionnent le parrainage (+10 pts) et la carte KRYPTON DNA (5 pts) ?',
+      en: 'How do referral rewards (+10 pts) work?',
+      ar: 'كيف أربح نقاط الدعوة (+10 نقاط لكل صديق)؟',
+      fr: 'Comment fonctionne le parrainage (+10 pts) ?',
     },
     a: {
-      en: 'Invite friends using your personal referral link (?ref=CODE) so they earn +10 points on verified registration. Each high-resolution PNG KRYPTON DNA Card costs 5 points from the matching game wallet only after generation succeeds.',
-      ar: 'شارك رابط الإحالة الخاص بك ليحصل المدعو على +10 نقاط عند التسجيل. بعدها يمكنك توليد بطاقة KRYPTON DNA احترافية (PNG) بعد فحص أي حساب مقابل 5 نقاط من محفظة اللعبة نفسها وتُخصم فقط عند نجاح التوليد.',
-      fr: 'Partagez votre lien (?ref=CODE) pour offrir +10 points à l’inscription. Chaque carte PNG KRYPTON DNA coûte 5 points du portefeuille du jeu concerné uniquement après génération réussie.',
+      en: 'Share your KRP-XXXXXX referral code. Each verified friend you invite credits +10 points to your selected game wallet so you can mint more KRYPTON DNA cards.',
+      ar: 'شارك رابط أو رمز الإحالة الخاص بك (KRP-XXXXXX). عند تسجيل صديقك تحصل على +10 نقاط تضاف مباشرة إلى محفظتك لإنشاء المزيد من بطاقات KRYPTON DNA.',
+      fr: 'Partagez votre code KRP-XXXXXX pour gagner +10 points dans le portefeuille choisi afin de générer des cartes KRYPTON DNA.',
     },
   },
   {
     id: 'faq-complaints',
     active: true,
     q: {
-      en: 'How do complaints, AI auto-replies, and notifications work?',
-      ar: 'كيف تعمل الشكاوى والردود الآلية والإشعارات؟',
-      fr: 'Comment fonctionnent les réclamations, réponses IA et notifications ?',
+      en: 'How can I contact support if an account lookup or likes order fails?',
+      ar: 'كيف أتواصل مع الدعم الفني عند وجود مشكلة في الفحص أو طلب الإعجابات؟',
+      fr: 'Comment contacter le support en cas de problème ?',
     },
     a: {
-      en: 'Signed-in players can submit a complaint from the Support & Complaints section with a CMP-XXXXXX tracking code and receive an immediate KRYPTON AI receipt while awaiting Admin review.',
-      ar: 'يمكن للاعبين المسجلين إرسال شكوى من قسم الشكاوى برقم متابعة CMP-XXXXXX مع رد استلام فوري من KRYPTON AI وإشعار مباشر عند رد الإدارة.',
-      fr: 'Les joueurs connectés peuvent soumettre une réclamation avec code CMP-XXXXXX et recevoir une réponse IA instantanée avant la revue de l’équipe.',
+      en: 'Signed-in players can submit a support ticket from the Complaints section with a CMP-XXXXXX tracking code and receive live notifications when an Admin replies.',
+      ar: 'يمكنك إرسال تذكرة من قسم الشكاوى والدعم برقم متابعة CMP-XXXXXX وسيصلك إشعار مباشر فور رد فريق الإدارة.',
+      fr: 'Les joueurs connectés peuvent ouvrir un ticket avec code CMP-XXXXXX et recevoir une notification dès la réponse de l’admin.',
     },
   },
 ];
 
 export const DEFAULT_WEBSITE_CONTENT: WebsiteContentConfig = {
-  heroEyebrow: 'Free Fire & PUBG Mobile · Account Checker & DNA Identity Hub',
-  heroTitlePrefix: 'UNLOCK YOUR',
-  heroTitleHighlight: 'GAMING IDENTITY',
+  heroEyebrow: 'KRYPTON FF · فحص حسابات الألعاب والهوية الرقمية',
+  heroTitlePrefix: 'اكتشف هوية حسابك في',
+  heroTitleHighlight: 'Free Fire & PUBG Mobile',
   heroSubtitle:
-    'Inspect verified real-time Free Fire and PUBG Mobile player profiles by UID, earn game-scoped points through referrals, and generate official high-DPI KRYPTON DNA cards.',
+    'منصة KRYPTON FF المتخصصة في فحص حسابات Free Fire وPUBG Mobile عبر معرّف اللاعب (UID)، إنشاء بطاقات KRYPTON DNA الاحترافية، وزيادة إعجابات Free Fire (25 / 50 / 100) بأمان كامل بدون كلمة مرور.',
   announcementBanner: '',
   announcementEnabled: false,
   supportEmail: 'support@krypton-ff.dz',
@@ -632,7 +636,7 @@ export const DEFAULT_SYSTEM_SETTINGS: SystemSettings = {
   referralsEnabled: true,
   aiEnabled: true,
   complaintsEnabled: true,
-  musicEnabled: true,
+  musicEnabled: false,
   dnaCardCost: 5,
   referralBonusPoints: 10,
   startingPointsFf: 0,
@@ -1068,6 +1072,20 @@ export function createDefaultProvidersRegistry(
   };
 }
 
+function isForbiddenLegacyNexffProvider(
+  item: Partial<StoredApiProviderConfig> | null | undefined
+): boolean {
+  if (!item || typeof item !== 'object') return false;
+  const id = String(item.id || '').toLowerCase();
+  const baseUrl = String(item.baseUrl || '').toLowerCase();
+  const name = String(item.name || '').toLowerCase();
+  return (
+    id === 'nexff-default' ||
+    baseUrl.includes('nexff.vercel.app') ||
+    name.includes('nexff')
+  );
+}
+
 export function normalizeStoredProvidersRegistry(
   raw: Partial<StoredApiProvidersRegistry> | null | undefined,
   legacySingleProvider?: Partial<StoredApiProviderConfig>
@@ -1078,6 +1096,7 @@ export function normalizeStoredProvidersRegistry(
 
   for (const item of rawList) {
     if (!item || typeof item !== 'object') continue;
+    if (isForbiddenLegacyNexffProvider(item)) continue;
     const norm = normalizeStoredProviderConfig(item);
     if (!seenIds.has(norm.id)) {
       seenIds.add(norm.id);
@@ -1085,8 +1104,12 @@ export function normalizeStoredProvidersRegistry(
     }
   }
 
+  const safeLegacy = isForbiddenLegacyNexffProvider(legacySingleProvider)
+    ? undefined
+    : legacySingleProvider;
+
   if (providers.length === 0) {
-    return createDefaultProvidersRegistry(legacySingleProvider);
+    return createDefaultProvidersRegistry(safeLegacy);
   }
 
   const rawActive = typeof raw?.activeProviderId === 'string' ? raw.activeProviderId : '';
@@ -1633,6 +1656,20 @@ export function getDb(): KryptonDatabase {
             : Boolean(rawSec.requireVerifiedEmailForOrders),
       };
 
+      const normalizedRegistry = normalizeStoredProvidersRegistry(
+        parsed.apiProvidersRegistry as Partial<StoredApiProvidersRegistry> | undefined,
+        parsed.apiProvider as Partial<StoredApiProviderConfig> | undefined
+      );
+      const safeSingleProvider =
+        parsed.apiProvider && !isForbiddenLegacyNexffProvider(parsed.apiProvider)
+          ? normalizeStoredProviderConfig(
+              parsed.apiProvider as Partial<StoredApiProviderConfig>,
+              getEnvProviderConfig()
+            )
+          : normalizedRegistry.providers.find(
+              (p) => p.id === normalizedRegistry.activeProviderId
+            ) || getEnvProviderConfig();
+
       dbCache = {
         adminPasswordHash: parsed.adminPasswordHash ?? null,
         users: normalizedUsers,
@@ -1669,14 +1706,8 @@ export function getDb(): KryptonDatabase {
           ...DEFAULT_AI_SETTINGS,
           ...(parsed.aiSettings || {}),
         },
-        apiProvider: normalizeStoredProviderConfig(
-          parsed.apiProvider as Partial<StoredApiProviderConfig> | undefined,
-          getEnvProviderConfig()
-        ),
-        apiProvidersRegistry: normalizeStoredProvidersRegistry(
-          parsed.apiProvidersRegistry as Partial<StoredApiProvidersRegistry> | undefined,
-          parsed.apiProvider as Partial<StoredApiProviderConfig> | undefined
-        ),
+        apiProvider: safeSingleProvider,
+        apiProvidersRegistry: normalizedRegistry,
         pubgProvidersRegistry: normalizeStoredPubgProvidersRegistry(
           parsed.pubgProvidersRegistry as Partial<StoredPubgProvidersRegistry> | undefined
         ),
@@ -1728,6 +1759,8 @@ export function getDb(): KryptonDatabase {
           ? parsed.securityAlerts.slice(0, 200)
           : [],
         lastSecurityScan: parsed.lastSecurityScan ?? null,
+        likesProvider: parsed.likesProvider ?? null,
+        likesLogs: Array.isArray(parsed.likesLogs) ? parsed.likesLogs.slice(0, 200) : [],
       };
       return dbCache;
     } catch {
@@ -1768,6 +1801,9 @@ export function saveDb(): void {
       providers: pubgReg.providers.map(sanitizePubgProviderForPersistence),
       changeLogs: pubgReg.changeLogs.slice(0, 200),
     },
+    likesProvider: dbCache.likesProvider
+      ? { ...dbCache.likesProvider, apiKey: null }
+      : null,
     users: dbCache.users,
   };
   fs.writeFileSync(tmpPath, JSON.stringify(persistable, null, 2), 'utf8');

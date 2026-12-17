@@ -3,19 +3,27 @@ import {
   Award,
   Calendar,
   CheckCircle2,
+  Clock,
   Coins,
   Dna,
+  Globe,
   Heart,
   Loader2,
   Search,
+  Server,
   Shield,
   Sparkles,
   UserCheck,
   Users,
+  X,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import { apiUrl } from '../lib/api.ts';
-import { streamAccountCheck, type CheckProgressState } from '../lib/checkStream.ts';
+import { useEffect, useRef, useState } from 'react';
+import { apiUrl, getAuthHeaders, getStoredAuthToken } from '../lib/api.ts';
+import {
+  streamAccountCheck,
+  streamFreeFireLikesOrder,
+  type CheckProgressState,
+} from '../lib/checkStream.ts';
 import { useI18n } from '../lib/i18n.ts';
 import {
   NFTOKEN_SUPPORTED_REGIONS,
@@ -24,6 +32,8 @@ import {
   type AuthUser,
   type CheckerRegion,
   type FreeFireAccountProfile,
+  type FreeFireLikesCount,
+  type FreeFireLikesOrderResult,
   type PublicAppConfig,
 } from '../types/krypton.ts';
 import { AccountCheckProgressBar } from './AccountCheckProgressBar.tsx';
@@ -51,6 +61,17 @@ const REGION_LABELS: Record<ApiRegionCode, string> = {
   TH: 'TH — Thailand',
 };
 
+const LIKES_PACKAGES: Array<{
+  count: FreeFireLikesCount;
+  arDesc: string;
+  enDesc: string;
+  frDesc: string;
+}> = [
+  { count: 25, arDesc: 'دفعة سريعة', enDesc: 'Quick Pack', frDesc: 'Pack Rapide' },
+  { count: 50, arDesc: 'الأكثر طلباً', enDesc: 'Popular Pack', frDesc: 'Populaire' },
+  { count: 100, arDesc: 'أقصى دفعة', enDesc: 'Max Pack', frDesc: 'Pack Max' },
+];
+
 function formatDateReadable(iso?: string): string {
   if (!iso) return 'غير متاح';
   const d = new Date(iso);
@@ -76,6 +97,15 @@ export function AccountCheckerSection({
     publicConfig?.activeCheckerRegions && publicConfig.activeCheckerRegions.length > 0
       ? publicConfig.activeCheckerRegions
       : NFTOKEN_SUPPORTED_REGIONS.map((r) => r.code);
+  const likesSupportedRegions: ApiRegionCode[] =
+    publicConfig?.likesSupportedRegions && publicConfig.likesSupportedRegions.length > 0
+      ? publicConfig.likesSupportedRegions
+      : ['AUTO', 'ME', 'EU', 'IND', 'BD', 'BR', 'SG', 'ID', 'TH'];
+  const likesSupportedCounts: FreeFireLikesCount[] =
+    publicConfig?.likesSupportedCounts && publicConfig.likesSupportedCounts.length > 0
+      ? publicConfig.likesSupportedCounts
+      : [25, 50, 100];
+
   const activeProviderLabel = publicConfig?.activeProviderName || 'NFTOKEN API';
   const sectionDisabled = publicConfig?.freeFireEnabled === false;
 
@@ -89,11 +119,33 @@ export function AccountCheckerSection({
   const [charImgError, setCharImgError] = useState(false);
   const [bannerImgError, setBannerImgError] = useState(false);
 
+  // Single inline Free Fire Likes panel inside inspected checker result
+  const [likesDrawerOpen, setLikesDrawerOpen] = useState(false);
+  const [likesCount, setLikesCount] = useState<FreeFireLikesCount>(25);
+  const [likesRegion, setLikesRegion] = useState<ApiRegionCode>('AUTO');
+  const [likesLoading, setLikesLoading] = useState(false);
+  const submittingLikesRef = useRef(false);
+  const [likesProgress, setLikesProgress] = useState<CheckProgressState>({
+    stage: 'idle',
+    percent: 0,
+  });
+  const [likesResult, setLikesResult] = useState<FreeFireLikesOrderResult | null>(null);
+  const [likesError, setLikesError] = useState<string | null>(null);
+  const [likesRetryAfterSec, setLikesRetryAfterSec] = useState<number | null>(null);
+
   useEffect(() => {
     if (!activeRegions.includes(region) && activeRegions[0]) {
       setRegion(activeRegions[0]);
     }
   }, [activeRegions, region]);
+
+  useEffect(() => {
+    if (!likesRetryAfterSec || likesRetryAfterSec <= 0) return;
+    const timer = window.setInterval(() => {
+      setLikesRetryAfterSec((prev) => (prev && prev > 1 ? prev - 1 : null));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [likesRetryAfterSec]);
 
   const runCheck = async (targetUid: string, targetRegion: ApiRegionCode) => {
     const cleanUid = targetUid.trim();
@@ -110,6 +162,11 @@ export function AccountCheckerSection({
     setProfile(null);
     setCharImgError(false);
     setBannerImgError(false);
+    setLikesDrawerOpen(false);
+    setLikesResult(null);
+    setLikesError(null);
+    setLikesRetryAfterSec(null);
+    setLikesProgress({ stage: 'idle', percent: 0 });
     setProgress({ stage: 'connecting', percent: 12 });
 
     try {
@@ -147,6 +204,17 @@ export function AccountCheckerSection({
       } else {
         const fetchedProfile = result.profile;
         setProfile(fetchedProfile);
+        const normalizedAccountRegion = fetchedProfile.accountRegion?.toUpperCase() as
+          | ApiRegionCode
+          | undefined;
+        if (normalizedAccountRegion && likesSupportedRegions.includes(normalizedAccountRegion)) {
+          setLikesRegion(normalizedAccountRegion);
+        } else if (likesSupportedRegions.includes(targetRegion)) {
+          setLikesRegion(targetRegion);
+        } else {
+          setLikesRegion('AUTO');
+        }
+
         setRecentChecks((prev) =>
           [
             {
@@ -176,6 +244,92 @@ export function AccountCheckerSection({
       setUid(initialUid);
     }
   }, [initialUid]);
+
+  const handleToggleLikesDrawer = () => {
+    setLikesDrawerOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        setLikesError(null);
+      }
+      return next;
+    });
+  };
+
+  const handleSendLikes = async () => {
+    if (!profile) return;
+    if (submittingLikesRef.current || likesLoading) return;
+
+    if (likesRetryAfterSec && likesRetryAfterSec > 0) {
+      setLikesError(
+        lang === 'ar'
+          ? `يرجى الانتظار ${likesRetryAfterSec} ثانية قبل إعادة المحاولة.`
+          : `Please wait ${likesRetryAfterSec}s before retrying.`
+      );
+      return;
+    }
+
+    submittingLikesRef.current = true;
+    setLikesLoading(true);
+    setLikesError(null);
+    setLikesResult(null);
+    setLikesProgress({ stage: 'connecting', percent: 14 });
+
+    const idempotencyKey =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
+    try {
+      const token = getStoredAuthToken();
+      const outcome = await streamFreeFireLikesOrder({
+        body: {
+          uid: profile.uid,
+          count: likesCount,
+          region: likesRegion,
+          idempotencyKey,
+          lang,
+        },
+        headers: getAuthHeaders(token),
+        onProgress: setLikesProgress,
+      });
+
+      if (!outcome.ok || !outcome.result) {
+        if (typeof outcome.retryAfterSec === 'number' && outcome.retryAfterSec > 0) {
+          setLikesRetryAfterSec(outcome.retryAfterSec);
+        }
+        setLikesError(
+          outcome.error ||
+            (outcome.status === 503
+              ? lang === 'ar'
+                ? 'خدمة زيادة الإعجابات غير مضبوطة حالياً من الإدارة. يجب تفعيل مزوّد Likes حقيقي من لوحة الإدارة أولاً.'
+                : 'Free Fire Likes provider is not configured by the administrator yet.'
+              : outcome.status === 429
+              ? lang === 'ar'
+                ? 'تم تجاوز حد الطلبات المسموح به مؤقتاً (429). يرجى الانتظار لحظات.'
+                : 'Rate limit exceeded (429). Please wait a moment.'
+              : lang === 'ar'
+              ? `تعذّر تنفيذ طلب زيادة الإعجابات (${outcome.status || 'Network'}).`
+              : `Failed to execute Free Fire Likes request (${outcome.status || 'Network'}).`)
+        );
+      } else {
+        setLikesResult(outcome.result);
+        const verifiedAfter = outcome.result.likesAfter;
+        if (typeof verifiedAfter === 'number' && Number.isFinite(verifiedAfter)) {
+          setProfile((prev) => (prev ? { ...prev, likes: verifiedAfter } : prev));
+        }
+      }
+    } catch {
+      setLikesProgress({ stage: 'error', percent: 0 });
+      setLikesError(
+        lang === 'ar'
+          ? 'تعذّر الاتصال بخادم زيادة الإعجابات. يرجى المحاولة لاحقاً.'
+          : 'Network error contacting Free Fire Likes server.'
+      );
+    } finally {
+      submittingLikesRef.current = false;
+      setLikesLoading(false);
+    }
+  };
 
   const defaultBannerSrc = '/assets/freefire/ff_hero_bg.jpg';
   const resolvedBannerSrc =
@@ -263,7 +417,7 @@ export function AccountCheckerSection({
                     value={uid}
                     onChange={(e) => setUid(e.target.value.replace(/[^\d]/g, ''))}
                     placeholder="Enter 6-12 digit UID"
-                    className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#171717] px-4 py-2.5 text-sm font-mono-tabular text-[#F8FAFC] placeholder:text-[#94A3B8]/50 focus:border-[#D4AF37] focus:outline-none"
+                    className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#171717] px-4 py-2.5 text-sm font-mono-tabular text-[#F8FAFC] placeholder:text-[#94A3B8]/50 focus:border-[#D4AF37] focus:outline-none transition-colors"
                   />
                 </div>
 
@@ -278,7 +432,7 @@ export function AccountCheckerSection({
                     id="ff-region-select"
                     value={region}
                     onChange={(e) => setRegion(e.target.value as CheckerRegion)}
-                    className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#171717] px-3.5 py-2.5 text-sm text-[#F8FAFC] focus:border-[#D4AF37] focus:outline-none"
+                    className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#171717] px-3.5 py-2.5 text-sm text-[#F8FAFC] focus:border-[#D4AF37] focus:outline-none transition-colors"
                   >
                     {activeRegions.map((code) => (
                       <option key={code} value={code}>
@@ -292,7 +446,7 @@ export function AccountCheckerSection({
                   <button
                     type="submit"
                     disabled={loading || sectionDisabled}
-                    className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#D4AF37] px-4 py-3 text-sm font-bold text-[#171717] hover:bg-[#E5C158] disabled:opacity-60 transition-colors min-h-[46px] cursor-pointer whitespace-nowrap"
+                    className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#D4AF37] px-4 py-3 text-sm font-bold text-[#171717] hover:bg-[#E5C158] active:scale-[0.98] disabled:opacity-60 transition-all min-h-[46px] cursor-pointer whitespace-nowrap shadow-md shadow-[#D4AF37]/15"
                   >
                     {loading ? (
                       <Loader2 className="h-4 w-4 animate-spin" />
@@ -322,13 +476,13 @@ export function AccountCheckerSection({
               )}
             </form>
 
-            {/* Real NFTOKEN API Profile Output */}
+            {/* Real Free Fire Profile Output */}
             {profile ? (
               <div
                 data-testid="account-checker-result"
-                className="rounded-xl border border-white/10 bg-[#171717]/90 overflow-hidden"
+                className="rounded-xl border border-white/15 bg-[#171717]/95 overflow-hidden shadow-xl"
               >
-                {/* Banner + Player Identity (flex layout avoids mobile absolute overlap) */}
+                {/* Banner + Player Identity */}
                 <div className="relative min-h-[176px] sm:min-h-[196px] w-full overflow-hidden border-b border-white/10 bg-[#1F1F1F] flex flex-col justify-between gap-4 p-4 sm:p-6">
                   <img
                     src={resolvedBannerSrc}
@@ -337,29 +491,29 @@ export function AccountCheckerSection({
                     onError={() => setBannerImgError(true)}
                     className="absolute inset-0 h-full w-full object-cover"
                   />
-                  <div className="absolute inset-0 bg-gradient-to-t from-[#171717] via-[#171717]/55 to-[#171717]/25" />
+                  <div className="absolute inset-0 bg-gradient-to-t from-[#171717] via-[#171717]/60 to-[#171717]/30" />
 
                   <div className="relative z-10 flex flex-wrap items-center justify-end gap-2">
                     {profile.accountRegion && (
-                      <span className="rounded-lg border border-white/15 bg-[#171717]/80 px-2.5 py-1 text-[11px] font-mono-tabular font-semibold text-[#F5F1E6] backdrop-blur-sm">
+                      <span className="rounded-lg border border-white/15 bg-[#171717]/85 px-2.5 py-1 text-[11px] font-mono-tabular font-semibold text-[#F5F1E6] backdrop-blur-sm">
                         Region: {profile.accountRegion}
                       </span>
                     )}
                     {profile.cached && (
-                      <span className="rounded-lg border border-[#D4AF37]/35 bg-[#171717]/80 px-2.5 py-1 text-[11px] font-mono-tabular text-[#D4AF37] backdrop-blur-sm">
+                      <span className="rounded-lg border border-[#D4AF37]/35 bg-[#171717]/85 px-2.5 py-1 text-[11px] font-mono-tabular text-[#D4AF37] backdrop-blur-sm">
                         Cached (5m)
                       </span>
                     )}
                   </div>
 
-                  <div className="relative z-10 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                  <div className="relative z-10 flex flex-col lg:flex-row lg:items-end justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
                       <UserAvatar
                         src={profile.avatarUrl}
                         name={profile.nickname}
                         size="lg"
                         shape="rounded"
-                        className="border-white/20 bg-[#1F1F1F]"
+                        className="border-white/25 bg-[#1F1F1F]"
                       />
                       <div className="min-w-0">
                         <div className="text-[11px] font-medium uppercase tracking-wider text-[#94A3B8] truncate">
@@ -371,23 +525,261 @@ export function AccountCheckerSection({
                       </div>
                     </div>
 
-                    {onOpenDnaCard && dnaEnabled && (
+                    <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2 shrink-0">
+                      {onOpenDnaCard && dnaEnabled && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenDnaCard(profile)}
+                          className="w-full sm:w-auto min-h-[42px] inline-flex items-center justify-center gap-2 rounded-xl border border-[#D4AF37]/60 bg-[#D4AF37]/15 px-4 py-2 text-xs font-bold text-[#D4AF37] hover:bg-[#D4AF37] hover:text-[#171717] active:scale-[0.98] transition-all whitespace-nowrap cursor-pointer backdrop-blur-sm shadow-md"
+                        >
+                          <Dna className="h-3.5 w-3.5 shrink-0" />
+                          <span>إنشاء بطاقة KRYPTON DNA ({dnaCardCost} نقاط)</span>
+                        </button>
+                      )}
+
+                      {/* Single Free Fire Likes Boost Button inside Checker */}
                       <button
                         type="button"
-                        onClick={() => onOpenDnaCard(profile)}
-                        className="w-full sm:w-auto min-h-[42px] inline-flex items-center justify-center gap-2 rounded-xl border border-[#D4AF37]/60 bg-[#D4AF37]/15 px-4 py-2 text-xs font-bold text-[#D4AF37] hover:bg-[#D4AF37] hover:text-[#171717] transition-all whitespace-nowrap shrink-0 cursor-pointer backdrop-blur-sm shadow-md"
+                        data-testid="checker-likes-boost-btn"
+                        aria-expanded={likesDrawerOpen}
+                        aria-controls="ff-likes-inline-panel"
+                        onClick={handleToggleLikesDrawer}
+                        className={`w-full sm:w-auto min-h-[42px] inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-bold active:scale-[0.98] transition-all whitespace-nowrap cursor-pointer shadow-md ${
+                          likesDrawerOpen
+                            ? 'bg-[#D4AF37] text-[#171717] border border-[#D4AF37]'
+                            : 'border border-rose-400/50 bg-rose-500/15 text-[#F8FAFC] hover:bg-rose-500/25 hover:border-rose-400 backdrop-blur-sm'
+                        }`}
                       >
-                        <Dna className="h-3.5 w-3.5" />
-                        <span>إنشاء بطاقة KRYPTON DNA ({dnaCardCost} نقاط)</span>
+                        <Heart
+                          className={`h-3.5 w-3.5 shrink-0 ${
+                            likesDrawerOpen ? 'text-[#171717] fill-[#171717]' : 'text-rose-400 fill-rose-400'
+                          }`}
+                        />
+                        <span>زيادة الإعجابات</span>
                       </button>
-                    )}
+                    </div>
                   </div>
                 </div>
+
+                {/* Inline Free Fire Likes Panel (25 / 50 / 100) */}
+                {likesDrawerOpen && (
+                  <div
+                    id="ff-likes-inline-panel"
+                    data-testid="ff-likes-inline-panel"
+                    className="border-b border-[#D4AF37]/30 bg-[#1F1F1F]/95 p-4 sm:p-6 space-y-4"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="space-y-1">
+                        <div className="inline-flex items-center gap-2 text-sm font-bold text-[#F8FAFC]">
+                          <Heart className="h-4 w-4 text-rose-400 fill-rose-400 shrink-0" />
+                          <span>
+                            {lang === 'ar'
+                              ? 'إرسال إعجابات Free Fire الحقيقية للحساب'
+                              : lang === 'fr'
+                              ? 'Envoyer des Likes Free Fire réels'
+                              : 'Send Real Free Fire Likes'}
+                          </span>
+                        </div>
+                        <p className="text-xs text-[#94A3B8]">
+                          {lang === 'ar'
+                            ? `الحساب المستهدف: ${profile.nickname} (${profile.uid}) · اختر الحزمة وسيتم تنفيذ الطلب عبر الخادم الآمن.`
+                            : `Target: ${profile.nickname} (${profile.uid}) · Choose a package to execute via the verified server API.`}
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setLikesDrawerOpen(false)}
+                        aria-label="Close likes panel"
+                        className="rounded-lg border border-white/10 bg-[#171717] p-1.5 text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+
+                    {publicConfig && publicConfig.likesApiConfigured === false && (
+                      <div className="rounded-xl border border-amber-400/35 bg-amber-500/10 p-3 text-xs text-amber-100 flex items-start gap-2.5">
+                        <AlertTriangle className="h-4 w-4 text-amber-300 shrink-0 mt-0.5" />
+                        <span>
+                          {lang === 'ar'
+                            ? 'تنبيه: مزوّد الإعجابات الخارجي غير مضبوط حالياً من لوحة الإدارة. لن يعرض الموقع أي نتيجة وهمية عند الإرسال.'
+                            : 'Notice: External Likes API provider is not configured in Admin Dashboard yet. No fake success will ever be shown.'}
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+                      {/* Package Selector: 25 / 50 / 100 */}
+                      <div className="md:col-span-6 space-y-1.5">
+                        <span className="block text-[11px] font-semibold text-[#94A3B8]">
+                          {lang === 'ar'
+                            ? 'عدد الإعجابات المطلوب'
+                            : lang === 'fr'
+                            ? 'Nombre de Likes'
+                            : 'Select Likes Package'}
+                        </span>
+                        <div className="grid grid-cols-3 gap-2">
+                          {LIKES_PACKAGES.filter((pkg) =>
+                            likesSupportedCounts.includes(pkg.count)
+                          ).map((pkg) => {
+                            const selected = likesCount === pkg.count;
+                            return (
+                              <button
+                                key={pkg.count}
+                                type="button"
+                                disabled={likesLoading}
+                                onClick={() => setLikesCount(pkg.count)}
+                                className={`rounded-xl border p-2.5 text-center transition-all cursor-pointer active:scale-[0.98] ${
+                                  selected
+                                    ? 'border-[#D4AF37] bg-[#D4AF37]/15 text-[#F8FAFC] shadow-sm shadow-[#D4AF37]/20'
+                                    : 'border-white/15 bg-[#171717] text-[#94A3B8] hover:border-white/30 hover:text-[#F8FAFC]'
+                                }`}
+                              >
+                                <div className="font-mono-tabular text-base font-extrabold text-[#D4AF37]">
+                                  +{pkg.count}
+                                </div>
+                                <div className="text-[10px] mt-0.5 truncate">
+                                  {lang === 'ar'
+                                    ? pkg.arDesc
+                                    : lang === 'fr'
+                                    ? pkg.frDesc
+                                    : pkg.enDesc}
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Region Selector */}
+                      <div className="md:col-span-3 space-y-1.5">
+                        <label
+                          htmlFor="checker-likes-region"
+                          className="flex items-center gap-1.5 text-[11px] font-semibold text-[#94A3B8]"
+                        >
+                          <Globe className="h-3 w-3 text-[#D4AF37]" />
+                          <span>{lang === 'ar' ? 'السيرفر' : 'Region'}</span>
+                        </label>
+                        <select
+                          id="checker-likes-region"
+                          value={likesRegion}
+                          disabled={likesLoading}
+                          onChange={(e) => setLikesRegion(e.target.value as ApiRegionCode)}
+                          className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#171717] px-3 py-2 text-xs text-[#F8FAFC] focus:border-[#D4AF37] focus:outline-none"
+                        >
+                          {likesSupportedRegions.map((code) => (
+                            <option key={code} value={code}>
+                              {code}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      {/* Execute Button */}
+                      <div className="md:col-span-3">
+                        <button
+                          type="button"
+                          disabled={likesLoading || Boolean(likesRetryAfterSec && likesRetryAfterSec > 0)}
+                          onClick={() => void handleSendLikes()}
+                          className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#D4AF37] px-4 py-2.5 text-xs font-extrabold text-[#171717] hover:bg-[#E5C158] active:scale-[0.98] disabled:opacity-60 transition-all cursor-pointer shadow-md"
+                        >
+                          {likesLoading ? (
+                            <>
+                              <Loader2 className="h-4 w-4 animate-spin" />
+                              <span>{lang === 'ar' ? 'جاري التنفيذ...' : 'Sending...'}</span>
+                            </>
+                          ) : (
+                            <>
+                              <Heart className="h-4 w-4 fill-[#171717]" />
+                              <span>
+                                {lang === 'ar'
+                                  ? `إرسال +${likesCount} إعجاب`
+                                  : `Send +${likesCount} Likes`}
+                              </span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    <AccountCheckProgressBar
+                      game="freefire"
+                      stage={likesProgress.stage}
+                      percent={likesProgress.percent}
+                      lang={lang}
+                      providerLabel={publicConfig?.likesProviderName || 'KRYPTON Likes API'}
+                    />
+
+                    {likesError && (
+                      <div
+                        role="alert"
+                        className="rounded-xl border border-red-500/35 bg-red-500/10 p-3.5 text-xs text-red-200 flex items-start justify-between gap-3"
+                      >
+                        <div className="flex items-start gap-2.5">
+                          <AlertTriangle className="h-4 w-4 text-red-400 shrink-0 mt-0.5" />
+                          <span>{likesError}</span>
+                        </div>
+                        {likesRetryAfterSec && likesRetryAfterSec > 0 && (
+                          <span className="inline-flex items-center gap-1 font-mono-tabular text-amber-300 shrink-0">
+                            <Clock className="h-3.5 w-3.5" />
+                            {likesRetryAfterSec}s
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {likesResult && (
+                      <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-4 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="inline-flex items-center gap-2 text-xs font-bold text-emerald-300">
+                            <CheckCircle2 className="h-4 w-4 shrink-0" />
+                            <span>{likesResult.message}</span>
+                          </div>
+                          <span className="inline-flex items-center gap-1.5 text-[11px] font-mono-tabular text-[#F5F1E6]">
+                            <Server className="h-3 w-3 text-[#D4AF37]" />
+                            {likesResult.providerName} · {likesResult.latencyMs}ms
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-2 text-xs">
+                          <div className="rounded-lg border border-white/10 bg-[#171717]/80 p-2.5">
+                            <div className="text-[10px] text-[#94A3B8]">
+                              {lang === 'ar' ? 'الإعجابات قبل' : 'Before'}
+                            </div>
+                            <div className="font-mono-tabular font-bold text-[#F8FAFC] mt-0.5">
+                              {typeof likesResult.likesBefore === 'number'
+                                ? likesResult.likesBefore.toLocaleString()
+                                : '—'}
+                            </div>
+                          </div>
+                          <div className="rounded-lg border border-[#D4AF37]/30 bg-[#171717]/80 p-2.5">
+                            <div className="text-[10px] text-[#D4AF37]">
+                              {lang === 'ar' ? 'تمت الإضافة' : 'Added'}
+                            </div>
+                            <div className="font-mono-tabular font-bold text-[#D4AF37] mt-0.5">
+                              +{likesResult.likesAdded.toLocaleString()}
+                            </div>
+                          </div>
+                          <div className="rounded-lg border border-emerald-400/30 bg-[#171717]/80 p-2.5">
+                            <div className="text-[10px] text-emerald-300">
+                              {lang === 'ar' ? 'الإعجابات بعد' : 'After'}
+                            </div>
+                            <div className="font-mono-tabular font-bold text-emerald-300 mt-0.5">
+                              {typeof likesResult.likesAfter === 'number'
+                                ? likesResult.likesAfter.toLocaleString()
+                                : '—'}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Real Account Details Grid */}
                 <div className="p-4 sm:p-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
                   {/* Level */}
-                  <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 space-y-1">
+                  <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 space-y-1 hover:border-[#D4AF37]/35 transition-colors">
                     <div className="text-xs text-[#94A3B8] inline-flex items-center gap-1.5">
                       <Sparkles className="h-3.5 w-3.5 text-[#D4AF37]" />
                       <span>المستوى / Level</span>
@@ -405,9 +797,9 @@ export function AccountCheckerSection({
                   </div>
 
                   {/* Likes */}
-                  <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 space-y-1">
+                  <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 space-y-1 hover:border-[#D4AF37]/35 transition-colors">
                     <div className="text-xs text-[#94A3B8] inline-flex items-center gap-1.5">
-                      <Heart className="h-3.5 w-3.5 text-[#9333EA]" />
+                      <Heart className="h-3.5 w-3.5 text-[#D4AF37]" />
                       <span>الإعجابات / Likes</span>
                     </div>
                     <div className="font-mono-tabular text-lg font-bold text-[#F8FAFC]">
@@ -418,7 +810,7 @@ export function AccountCheckerSection({
                   </div>
 
                   {/* Ranks (BR & CS) */}
-                  <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 space-y-1">
+                  <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 space-y-1 hover:border-[#D4AF37]/35 transition-colors">
                     <div className="text-xs text-[#94A3B8] inline-flex items-center gap-1.5">
                       <Award className="h-3.5 w-3.5 text-amber-300" />
                       <span>الرتبة / Rank</span>
@@ -448,7 +840,7 @@ export function AccountCheckerSection({
                   </div>
 
                   {/* Guild / Clan */}
-                  <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 space-y-1">
+                  <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 space-y-1 hover:border-[#D4AF37]/35 transition-colors">
                     <div className="text-xs text-[#94A3B8] inline-flex items-center gap-1.5">
                       <Users className="h-3.5 w-3.5 text-[#F5F1E6]" />
                       <span>النقابة / Guild</span>
@@ -470,7 +862,7 @@ export function AccountCheckerSection({
                   </div>
 
                   {/* Account Created Date */}
-                  <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 space-y-1">
+                  <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 space-y-1 hover:border-[#D4AF37]/35 transition-colors">
                     <div className="text-xs text-[#94A3B8] inline-flex items-center gap-1.5">
                       <Calendar className="h-3.5 w-3.5 text-[#D4AF37]" />
                       <span>تاريخ الإنشاء / Created</span>
@@ -486,7 +878,7 @@ export function AccountCheckerSection({
                   </div>
 
                   {/* Ban Status */}
-                  <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 space-y-1">
+                  <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 space-y-1 hover:border-[#D4AF37]/35 transition-colors">
                     <div className="text-xs text-[#94A3B8] inline-flex items-center gap-1.5">
                       <UserCheck className="h-3.5 w-3.5 text-[#F5F1E6]" />
                       <span>حالة الحظر / Ban Status</span>

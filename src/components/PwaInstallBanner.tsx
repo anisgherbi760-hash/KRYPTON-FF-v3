@@ -102,7 +102,7 @@ export function PwaInstallBanner() {
     <div
       role="region"
       aria-label="PWA Installation"
-      className="relative z-40 border-b border-[#D4AF37]/30 bg-gradient-to-r from-[#171717] via-[#0B1016] to-[#171717] px-3 sm:px-4 py-2.5 text-xs text-[#F8FAFC] shadow-lg"
+      className="relative z-40 border-b border-[#D4AF37]/30 bg-gradient-to-r from-[#171717] via-[#1F1F1F] to-[#171717] px-3 sm:px-4 py-2.5 text-xs text-[#F8FAFC] shadow-lg"
     >
       <div className="mx-auto max-w-7xl flex flex-wrap items-center justify-between gap-2 sm:gap-3">
         <div className="flex items-center gap-2.5 min-w-0 flex-1">
@@ -116,7 +116,7 @@ export function PwaInstallBanner() {
             <span className="text-[#94A3B8] ms-2 break-words">
               {isIOS
                 ? 'Install on iOS: Tap Share (📤) then "Add to Home Screen".'
-                : 'Install KRYPTON FF for instant access & offline checker.'}
+                : 'Install KRYPTON FF for instant access & UID checker.'}
             </span>
           </div>
         </div>
