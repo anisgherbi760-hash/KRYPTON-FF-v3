@@ -1,5 +1,6 @@
 import {
   Activity,
+  AlertTriangle,
   ArrowLeft,
   BarChart3,
   Bell,
@@ -83,6 +84,40 @@ interface AdminDashboardPageProps {
   onCatalogUpdated: () => void;
 }
 
+interface AdminCategory {
+  id: string;
+  label: { ar: string; en: string; fr: string };
+  sections: AdminSectionId[];
+}
+
+const ADMIN_CATEGORIES: AdminCategory[] = [
+  {
+    id: 'core',
+    label: { ar: 'الرئيسية والتحليلات', en: 'Core & Analytics', fr: 'Principal & Analytique' },
+    sections: ['overview', 'analytics', 'logs'],
+  },
+  {
+    id: 'operations',
+    label: { ar: 'اللاعبون والعمليات', en: 'Players & Operations', fr: 'Joueurs & Opérations' },
+    sections: ['users', 'admins', 'complaints', 'points', 'referrals', 'dna'],
+  },
+  {
+    id: 'gaming_apis',
+    label: { ar: 'الألعاب ومزودو API', en: 'Gaming & API Integrations', fr: 'Jeux & APIs' },
+    sections: ['uid_checker', 'likes_provider', 'providers', 'pubg_providers'],
+  },
+  {
+    id: 'content_ai',
+    label: { ar: 'المحتوى والذكاء الاصطناعي', en: 'Content & AI', fr: 'Contenu & IA' },
+    sections: ['ai', 'gallery', 'faqs', 'content', 'notifications'],
+  },
+  {
+    id: 'system_security',
+    label: { ar: 'الأمان وإعدادات النظام', en: 'Security & System', fr: 'Sécurité & Système' },
+    sections: ['security', 'verification', 'settings'],
+  },
+];
+
 const SIDEBAR_ITEMS: {
   id: AdminSectionId;
   label: { ar: string; en: string; fr: string };
@@ -91,24 +126,24 @@ const SIDEBAR_ITEMS: {
   { id: 'overview', label: { ar: 'نظرة عامة', en: 'Overview', fr: 'Vue générale' }, icon: LayoutDashboard },
   { id: 'users', label: { ar: 'المستخدمون', en: 'Users', fr: 'Utilisateurs' }, icon: Users },
   { id: 'admins', label: { ar: 'المشرفون', en: 'Administrators', fr: 'Administrateurs' }, icon: ShieldCheck },
-  { id: 'uid_checker', label: { ar: 'فحص UID', en: 'Free Fire UID Checker', fr: 'Vérif. UID FF' }, icon: Search },
+  { id: 'uid_checker', label: { ar: 'فحص UID Free Fire', en: 'Free Fire UID Checker', fr: 'Vérif. UID FF' }, icon: Search },
   { id: 'complaints', label: { ar: 'الشكاوى والدعم', en: 'Complaints & Support', fr: 'Support & Plaintes' }, icon: MessageSquare },
   { id: 'points', label: { ar: 'محافظ النقاط', en: 'Points & Wallets', fr: 'Points & Portefeuilles' }, icon: Coins },
   { id: 'referrals', label: { ar: 'نظام الدعوات', en: 'Referrals', fr: 'Parrainages' }, icon: Gift },
   { id: 'dna', label: { ar: 'بطاقات DNA', en: 'DNA Cards', fr: 'Cartes DNA' }, icon: Dna },
   { id: 'ai', label: { ar: 'الذكاء الاصطناعي', en: 'AI Management', fr: 'Gestion IA' }, icon: Bot },
-  { id: 'providers', label: { ar: 'إدارة مزودي API', en: 'API Manager', fr: 'Gestionnaire API' }, icon: Server },
-  { id: 'pubg_providers', label: { ar: 'مزودو PUBG API', en: 'PUBG API PROVIDERS', fr: 'Fournisseurs PUBG API' }, icon: Crosshair },
-  { id: 'likes_provider', label: { ar: 'مفتاح ومزود الإعجابات', en: 'Likes API Key', fr: 'Clé API Likes' }, icon: Heart },
+  { id: 'providers', label: { ar: 'مزودو فحص Free Fire', en: 'FF API Manager', fr: 'Gestionnaire API FF' }, icon: Server },
+  { id: 'pubg_providers', label: { ar: 'مزودو فحص PUBG', en: 'PUBG API Providers', fr: 'Fournisseurs PUBG API' }, icon: Crosshair },
+  { id: 'likes_provider', label: { ar: 'مفتاح ومزود الإعجابات', en: 'Likes API Provider', fr: 'Clé API Likes' }, icon: Heart },
   { id: 'verification', label: { ar: 'التحقق البشري', en: 'Human Verification', fr: 'Vérif. Humaine' }, icon: ShieldAlert },
-  { id: 'gallery', label: { ar: 'إدارة المعرض', en: 'Gallery Management', fr: 'Galerie' }, icon: ImageIcon },
+  { id: 'gallery', label: { ar: 'إدارة المعرض والوسائط', en: 'Gallery & Media', fr: 'Galerie' }, icon: ImageIcon },
   { id: 'faqs', label: { ar: 'الأسئلة الشائعة', en: 'FAQ Management', fr: 'FAQ' }, icon: HelpCircle },
-  { id: 'content', label: { ar: 'محتوى الموقع', en: 'Website Content', fr: 'Contenu Site' }, icon: Globe },
-  { id: 'notifications', label: { ar: 'الإشعارات', en: 'Notifications', fr: 'Notifications' }, icon: Bell },
-  { id: 'analytics', label: { ar: 'التحليلات', en: 'Analytics', fr: 'Analytiques' }, icon: BarChart3 },
-  { id: 'logs', label: { ar: 'سجلات النشاط', en: 'Activity Logs', fr: "Journaux d'activité" }, icon: FileText },
-  { id: 'security', label: { ar: 'مركز الأمان', en: 'Security Center', fr: 'Sécurité' }, icon: Lock },
-  { id: 'settings', label: { ar: 'إعدادات النظام', en: 'System Settings', fr: 'Paramètres' }, icon: Settings },
+  { id: 'content', label: { ar: 'محتوى ونصوص الموقع', en: 'Website Content', fr: 'Contenu Site' }, icon: Globe },
+  { id: 'notifications', label: { ar: 'بث الإشعارات', en: 'Broadcast Notifications', fr: 'Notifications' }, icon: Bell },
+  { id: 'analytics', label: { ar: 'التحليلات والمخططات', en: 'Analytics & Charts', fr: 'Analytiques' }, icon: BarChart3 },
+  { id: 'logs', label: { ar: 'سجلات النشاط والرقابة', en: 'Audit Logs', fr: "Journaux d'activité" }, icon: FileText },
+  { id: 'security', label: { ar: 'مركز الأمان والحماية', en: 'Security Center', fr: 'Sécurité' }, icon: Lock },
+  { id: 'settings', label: { ar: 'إعدادات النظام والصيانة', en: 'System Settings', fr: 'Paramètres' }, icon: Settings },
 ];
 
 export function AdminDashboardPage({
@@ -135,7 +170,7 @@ export function AdminDashboardPage({
     visibleSections[0]?.id || 'overview'
   );
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [lang, setLang] = useState<'en' | 'ar' | 'fr'>('en');
+  const [lang, setLang] = useState<'en' | 'ar' | 'fr'>('ar');
 
   const [overview, setOverview] = useState<AdminOverviewData | null>(null);
   const [loadingOverview, setLoadingOverview] = useState(false);
@@ -897,28 +932,43 @@ export function AdminDashboardPage({
           </span>
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
-          {visibleSections.map((item) => {
-            const Icon = item.icon;
-            const active = activeSection === item.id;
+        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-3">
+          {ADMIN_CATEGORIES.map((cat) => {
+            const catSections = cat.sections.filter((sId) =>
+              visibleSections.some((v) => v.id === sId)
+            );
+            if (catSections.length === 0) return null;
             return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => {
-                  setActiveSection(item.id);
-                  setNotice(null);
-                  setError(null);
-                }}
-                className={`w-full flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-xs font-medium transition-colors cursor-pointer ${
-                  active
-                    ? 'bg-[#D4AF37] text-[#171717] font-bold'
-                    : 'text-[#94A3B8] hover:bg-[#1F1F1F] hover:text-[#F8FAFC]'
-                }`}
-              >
-                <Icon className="h-4 w-4 shrink-0" />
-                <span className="truncate">{item.label[lang]}</span>
-              </button>
+              <div key={cat.id} className="space-y-1">
+                <div className="px-3 text-[10px] font-bold uppercase tracking-wider text-[#94A3B8]/60">
+                  {cat.label[lang]}
+                </div>
+                {catSections.map((sId) => {
+                  const item = visibleSections.find((v) => v.id === sId);
+                  if (!item) return null;
+                  const Icon = item.icon;
+                  const active = activeSection === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveSection(item.id);
+                        setNotice(null);
+                        setError(null);
+                      }}
+                      className={`w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium transition-all cursor-pointer ${
+                        active
+                          ? 'bg-[#D4AF37] text-[#171717] font-bold shadow-md shadow-[#D4AF37]/20'
+                          : 'text-[#94A3B8] hover:bg-[#1F1F1F] hover:text-[#F8FAFC]'
+                      }`}
+                    >
+                      <Icon className="h-4 w-4 shrink-0" />
+                      <span className="truncate">{item.label[lang]}</span>
+                    </button>
+                  );
+                })}
+              </div>
             );
           })}
         </nav>
@@ -962,27 +1012,42 @@ export function AdminDashboardPage({
                 <X className="h-5 w-5" />
               </button>
             </div>
-            <nav className="flex-1 overflow-y-auto overscroll-contain p-3 space-y-1">
-              {visibleSections.map((item) => {
-                const Icon = item.icon;
-                const active = activeSection === item.id;
+            <nav className="flex-1 overflow-y-auto overscroll-contain p-3 space-y-3">
+              {ADMIN_CATEGORIES.map((cat) => {
+                const catSections = cat.sections.filter((sId) =>
+                  visibleSections.some((v) => v.id === sId)
+                );
+                if (catSections.length === 0) return null;
                 return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      setActiveSection(item.id);
-                      setSidebarOpen(false);
-                    }}
-                    className={`w-full min-h-[44px] flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-xs font-medium cursor-pointer ${
-                      active
-                        ? 'bg-[#D4AF37] text-[#171717] font-bold'
-                        : 'text-[#94A3B8] hover:bg-[#1F1F1F]'
-                    }`}
-                  >
-                    <Icon className="h-4 w-4 shrink-0" />
-                    <span className="truncate">{item.label[lang]}</span>
-                  </button>
+                  <div key={cat.id} className="space-y-1">
+                    <div className="px-3 text-[10px] font-bold uppercase tracking-wider text-[#94A3B8]/60">
+                      {cat.label[lang]}
+                    </div>
+                    {catSections.map((sId) => {
+                      const item = visibleSections.find((v) => v.id === sId);
+                      if (!item) return null;
+                      const Icon = item.icon;
+                      const active = activeSection === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => {
+                            setActiveSection(item.id);
+                            setSidebarOpen(false);
+                          }}
+                          className={`w-full min-h-[42px] flex items-center gap-2.5 rounded-xl px-3.5 py-2 text-xs font-medium cursor-pointer transition-all ${
+                            active
+                              ? 'bg-[#D4AF37] text-[#171717] font-bold shadow-md shadow-[#D4AF37]/20'
+                              : 'text-[#94A3B8] hover:bg-[#1F1F1F]'
+                          }`}
+                        >
+                          <Icon className="h-4 w-4 shrink-0" />
+                          <span className="truncate">{item.label[lang]}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 );
               })}
             </nav>
@@ -4153,53 +4218,177 @@ export function AdminDashboardPage({
 
           {/* 17. SYSTEM SETTINGS */}
           {activeSection === 'settings' && systemSettings && (
-            <div className="space-y-6 text-xs max-w-3xl">
-              <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-5 space-y-4">
-                <h3 className="font-display text-sm font-bold text-[#F8FAFC]">
-                  Section Visibility & Platform Feature Toggles
-                </h3>
-                <p className="text-[#94A3B8]">
-                  Disabling a section hides it from users and returns 503 on its public APIs without deleting any database records.
-                </p>
+            <div className="space-y-6 text-xs max-w-4xl">
+              {/* Dedicated Maintenance Mode Status Center */}
+              <div
+                className={`rounded-2xl border p-5 transition-all ${
+                  systemSettings.maintenanceMode
+                    ? 'border-amber-500/50 bg-amber-950/20 shadow-lg shadow-amber-500/10'
+                    : 'border-emerald-500/30 bg-emerald-950/10'
+                }`}
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="flex items-start gap-3.5">
+                    <div
+                      className={`mt-0.5 rounded-xl p-2.5 ${
+                        systemSettings.maintenanceMode
+                          ? 'bg-amber-500/20 text-amber-300'
+                          : 'bg-emerald-500/20 text-emerald-400'
+                      }`}
+                    >
+                      {systemSettings.maintenanceMode ? (
+                        <AlertTriangle className="h-6 w-6 animate-pulse" />
+                      ) : (
+                        <ShieldCheck className="h-6 w-6" />
+                      )}
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h3 className="font-display text-base font-bold text-[#F8FAFC]">
+                          {systemSettings.maintenanceMode
+                            ? (lang === 'ar' ? 'وضع الصيانة نشط حالياً' : 'Maintenance Mode is ACTIVE')
+                            : (lang === 'ar' ? 'الموقع متاح ونشط للجميع (وضع الصيانة معطّل)' : 'Platform is Live (Maintenance Mode Inactive)')}
+                        </h3>
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                            systemSettings.maintenanceMode
+                              ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                              : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                          }`}
+                        >
+                          {systemSettings.maintenanceMode ? 'Maintenance ON' : 'Live 100%'}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs text-[#94A3B8] leading-relaxed">
+                        {systemSettings.maintenanceMode
+                          ? (lang === 'ar'
+                              ? 'يتم حظر جميع الزوار وتظهر لهم شاشة الصيانة. المشرفون فقط هم من يمكنهم الدخول والعمل.'
+                              : 'All public visitors are blocked with the maintenance screen. Only authenticated admins have access.')
+                          : (lang === 'ar'
+                              ? 'جميع الزوار واللاعبين يمكنهم فحص حسابات Free Fire وPUBG وزيادة الإعجابات وإنشاء بطاقات DNA والتسجيل دون قيود.'
+                              : 'All Free Fire and PUBG checkers, likes orders, DNA minting, and registrations are operating normally.')}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="shrink-0 flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={savingFlag}
+                      onClick={() => void handleToggleMaintenanceEmergency(!systemSettings.maintenanceMode)}
+                      className={`min-h-[42px] px-4 py-2 rounded-xl font-bold text-xs cursor-pointer transition-all flex items-center gap-2 ${
+                        systemSettings.maintenanceMode
+                          ? 'bg-emerald-500 hover:bg-emerald-400 text-black shadow-lg shadow-emerald-500/20'
+                          : 'bg-amber-500 hover:bg-amber-400 text-black shadow-lg shadow-amber-500/20'
+                      }`}
+                    >
+                      <Lock className="h-4 w-4" />
+                      <span>
+                        {systemSettings.maintenanceMode
+                          ? (lang === 'ar' ? 'تعطيل وضع الصيانة فوراً (تشغيل الموقع)' : 'Deactivate Maintenance (Go Live)')
+                          : (lang === 'ar' ? 'تفعيل وضع الصيانة المجدولة' : 'Enable Maintenance Mode')}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                {systemSettings.maintenanceMode && (
+                  <div className="mt-4 pt-4 border-t border-amber-500/20 space-y-2">
+                    <label className="block text-xs font-semibold text-amber-200">
+                      {lang === 'ar' ? 'رسالة الصيانة المعروضة للزوار:' : 'Public Maintenance Notice:'}
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        value={systemSettings.maintenanceMessage}
+                        onChange={(e) =>
+                          setSystemSettings({
+                            ...systemSettings,
+                            maintenanceMessage: e.target.value,
+                          })
+                        }
+                        placeholder={lang === 'ar' ? 'اكتب رسالة الصيانة هنا...' : 'Enter maintenance message...'}
+                        className="flex-1 rounded-xl border border-white/15 bg-[#171717] px-3.5 py-2.5 text-xs text-white"
+                      />
+                      <button
+                        type="button"
+                        disabled={savingFlag}
+                        onClick={() =>
+                          void handleSaveJsonSetting(
+                            '/api/admin/settings/system',
+                            { system: systemSettings },
+                            lang === 'ar' ? 'تم حفظ رسالة الصيانة.' : 'Maintenance message saved.'
+                          )
+                        }
+                        className="rounded-xl bg-[#D4AF37] px-4 py-2 font-bold text-[#171717] text-xs cursor-pointer"
+                      >
+                        {lang === 'ar' ? 'حفظ الرسالة' : 'Save'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Platform Feature Toggles */}
+              <div className="rounded-2xl border border-white/10 bg-[#1F1F1F] p-5 space-y-4">
+                <div>
+                  <h3 className="font-display text-sm font-bold text-[#F8FAFC]">
+                    {lang === 'ar' ? 'التحكم في أقسام وميزات المنصة' : 'Section Visibility & Platform Feature Toggles'}
+                  </h3>
+                  <p className="text-[#94A3B8] text-xs mt-1">
+                    {lang === 'ar'
+                      ? 'تعطيل أي قسم يخفيه فوراً عن الزوار ويعيد رمز 503 للطلبات العامة دون حذف أي بيانات أو سجلات.'
+                      : 'Disabling a section hides it from users and returns 503 on its public APIs without deleting any database records.'}
+                  </p>
+                </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {(
-                    [
-                      ['maintenanceMode', 'Enable Maintenance Mode Banner'],
-                      ['registrationEnabled', 'Allow New User Registrations'],
-                      ['freeFireEnabled', 'Show Free Fire UID Checker'],
-                      ['pubgEnabled', 'Show PUBG Mobile Checker (/pubg)'],
-                      ['dnaEnabled', 'Enable KRYPTON DNA Card Generator'],
-                      ['referralsEnabled', 'Enable Referral Code System'],
-                      ['aiEnabled', 'Show KRYPTON AI Assistant'],
-                      ['complaintsEnabled', 'Show Player Complaints Section'],
-                    ] as const
-                  ).map(([key, label]) => (
+                  {[
+                    { key: 'registrationEnabled', ar: 'تسجيل مستخدمين جدد', en: 'Allow New User Registrations' },
+                    { key: 'freeFireEnabled', ar: 'قسم فحص حسابات Free Fire', en: 'Show Free Fire UID Checker' },
+                    { key: 'pubgEnabled', ar: 'قسم فحص حسابات PUBG Mobile (/pubg)', en: 'Show PUBG Mobile Checker (/pubg)' },
+                    { key: 'dnaEnabled', ar: 'مولّد بطاقات KRYPTON DNA', en: 'Enable KRYPTON DNA Card Generator' },
+                    { key: 'referralsEnabled', ar: 'نظام مكافآت الإحالة (الدعوات)', en: 'Enable Referral Code System' },
+                    { key: 'aiEnabled', ar: 'مساعد الذكاء الاصطناعي (KRYPTON AI)', en: 'Show KRYPTON AI Assistant' },
+                    { key: 'complaintsEnabled', ar: 'قسم الشكاوى والدعم الفني', en: 'Show Player Complaints Section' },
+                  ].map((feat) => (
                     <label
-                      key={key}
-                      className="flex items-center gap-2.5 rounded-lg border border-white/10 bg-[#171717] px-3 py-2.5 cursor-pointer"
+                      key={feat.key}
+                      className="flex items-center gap-3 rounded-xl border border-white/10 bg-[#171717] p-3 cursor-pointer hover:border-[#D4AF37]/50 transition-colors"
                     >
                       <input
                         type="checkbox"
-                        checked={Boolean(systemSettings[key])}
+                        checked={Boolean(systemSettings[feat.key as keyof SystemSettings])}
                         onChange={(e) =>
-                          setSystemSettings({ ...systemSettings, [key]: e.target.checked })
+                          setSystemSettings({
+                            ...systemSettings,
+                            [feat.key]: e.target.checked,
+                          })
                         }
-                        className="h-4 w-4 accent-[#D4AF37]"
+                        className="h-4 w-4 accent-[#D4AF37] rounded"
                       />
-                      <span>{label}</span>
+                      <div className="min-w-0">
+                        <div className="font-semibold text-[#F8FAFC] truncate">
+                          {lang === 'ar' ? feat.ar : feat.en}
+                        </div>
+                        <div className="text-[10px] text-[#94A3B8] truncate">
+                          {lang === 'ar' ? feat.en : feat.ar}
+                        </div>
+                      </div>
                     </label>
                   ))}
                 </div>
 
                 {/* Economy & Starting Points */}
-                <div className="pt-3 border-t border-white/10 space-y-3">
+                <div className="pt-4 border-t border-white/10 space-y-3">
                   <h4 className="font-display font-bold text-[#F8FAFC] flex items-center gap-2">
                     <Coins className="h-4 w-4 text-amber-300" />
-                    <span>Dual Wallets, DNA Cost & Referral Economy</span>
+                    <span>{lang === 'ar' ? 'اقتصاد المحافظ وتكلفة بطاقات DNA ونقاط البداية' : 'Dual Wallets, DNA Cost & Referral Economy'}</span>
                   </h4>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                     <div>
-                      <label className="block text-[#94A3B8] mb-1">DNA Card Cost (pts)</label>
+                      <label className="block text-[#94A3B8] mb-1">
+                        {lang === 'ar' ? 'تكلفة بطاقة DNA (نقاط)' : 'DNA Card Cost (pts)'}
+                      </label>
                       <input
                         type="number"
                         min={1}
@@ -4215,7 +4404,9 @@ export function AdminDashboardPage({
                       />
                     </div>
                     <div>
-                      <label className="block text-[#94A3B8] mb-1">Referral Bonus (pts)</label>
+                      <label className="block text-[#94A3B8] mb-1">
+                        {lang === 'ar' ? 'مكافأة الإحالة (نقاط)' : 'Referral Bonus (pts)'}
+                      </label>
                       <input
                         type="number"
                         min={1}
@@ -4231,7 +4422,9 @@ export function AdminDashboardPage({
                       />
                     </div>
                     <div>
-                      <label className="block text-[#94A3B8] mb-1">Signup Bonus FF</label>
+                      <label className="block text-[#94A3B8] mb-1">
+                        {lang === 'ar' ? 'نقاط ترحيب FF' : 'Signup Bonus FF'}
+                      </label>
                       <input
                         type="number"
                         min={0}
@@ -4247,7 +4440,9 @@ export function AdminDashboardPage({
                       />
                     </div>
                     <div>
-                      <label className="block text-[#94A3B8] mb-1">Signup Bonus PUBG</label>
+                      <label className="block text-[#94A3B8] mb-1">
+                        {lang === 'ar' ? 'نقاط ترحيب PUBG' : 'Signup Bonus PUBG'}
+                      </label>
                       <input
                         type="number"
                         min={0}
@@ -4265,35 +4460,22 @@ export function AdminDashboardPage({
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-[#94A3B8] mb-1">
-                    Maintenance Message
-                  </label>
-                  <input
-                    value={systemSettings.maintenanceMessage}
-                    onChange={(e) =>
-                      setSystemSettings({
-                        ...systemSettings,
-                        maintenanceMessage: e.target.value,
-                      })
+                <div className="pt-2">
+                  <button
+                    type="button"
+                    disabled={savingFlag}
+                    onClick={() =>
+                      void handleSaveJsonSetting(
+                        '/api/admin/settings/system',
+                        { system: systemSettings },
+                        lang === 'ar' ? 'تم حفظ إعدادات النظام بنجاح.' : 'System settings updated.'
+                      )
                     }
-                    className="w-full rounded-lg border border-white/15 bg-[#171717] px-3 py-2"
-                  />
+                    className="rounded-xl bg-[#D4AF37] px-5 py-2.5 font-bold text-[#171717] cursor-pointer hover:bg-[#e0bc46] transition-colors shadow-md shadow-[#D4AF37]/20"
+                  >
+                    {lang === 'ar' ? 'حفظ إعدادات النظام' : 'Save System Settings'}
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  disabled={savingFlag}
-                  onClick={() =>
-                    void handleSaveJsonSetting(
-                      '/api/admin/settings/system',
-                      { system: systemSettings },
-                      'System settings updated.'
-                    )
-                  }
-                  className="rounded-xl bg-[#D4AF37] px-5 py-2.5 font-bold text-[#171717] cursor-pointer"
-                >
-                  Save System Settings
-                </button>
               </div>
 
               <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-5 space-y-3">
