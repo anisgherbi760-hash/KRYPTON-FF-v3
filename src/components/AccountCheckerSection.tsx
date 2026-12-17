@@ -531,6 +531,43 @@ export function AccountCheckerSection({
                     {profile.signature}
                   </div>
                 )}
+
+                {(profile.characterName || profile.petName) && (
+                  <div className="px-4 sm:px-6 py-3 border-t border-white/10 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    {profile.characterName && (
+                      <div className="rounded-lg border border-white/10 bg-[#171717] p-3">
+                        <span className="text-[#94A3B8] block mb-0.5">الشخصية المفضلة / Character</span>
+                        <span className="font-bold text-[#F8FAFC]">{profile.characterName}</span>
+                      </div>
+                    )}
+                    {profile.petName && (
+                      <div className="rounded-lg border border-white/10 bg-[#171717] p-3">
+                        <span className="text-[#94A3B8] block mb-0.5">الأليف / Pet (Lv.{profile.petLevel ?? 1})</span>
+                        <span className="font-bold text-[#F8FAFC]">{profile.petName}</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {profile.equippedItems && profile.equippedItems.length > 0 && (
+                  <div className="px-4 sm:px-6 pb-4 border-t border-white/10 pt-3 space-y-2">
+                    <div className="text-xs font-bold text-[#D4AF37] uppercase tracking-wider">
+                      العناصر والأزياء المجهزة / Equipped Items & Outfits
+                    </div>
+                    <div className="grid grid-cols-4 sm:grid-cols-6 gap-2">
+                      {profile.equippedItems.map((item, i) => (
+                        <div key={item.id || i} className="rounded-lg border border-white/10 bg-[#171717] p-2 flex flex-col items-center text-center">
+                          {item.imageUrl ? (
+                            <img src={item.imageUrl} alt={item.category || 'Item'} className="h-10 w-10 object-contain mb-1" referrerPolicy="no-referrer" />
+                          ) : (
+                            <div className="h-10 w-10 rounded bg-white/5 flex items-center justify-center text-[10px] text-[#94A3B8]">Item</div>
+                          )}
+                          <span className="text-[10px] text-[#94A3B8] truncate w-full">{item.category || `Item #${i+1}`}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             ) : (
               <div className="rounded-xl border border-white/10 bg-[#171717]/70 p-6 text-xs sm:text-sm text-[#94A3B8] text-center">
