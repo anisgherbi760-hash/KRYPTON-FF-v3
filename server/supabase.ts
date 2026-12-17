@@ -1301,19 +1301,22 @@ export async function persistCheckLogToSupabase(
   if (log.userId) {
     payload.user_id = log.userId;
   }
-  const { error } = await client.from('account_check_logs').insert(payload);
-  if (error) {
-    // Retry without user_id in case legacy schema has not run alter table yet
-    if (error.message?.toLowerCase().includes('user_id') && 'user_id' in payload) {
-      delete payload.user_id;
-      try {
-        await client.from('account_check_logs').insert(payload);
-      } catch {
-        // ignore fallback insert error
+  try {
+    const { error } = await client.from('account_check_logs').insert(payload);
+    if (error) {
+      // Retry without user_id in case legacy schema has not run alter table yet
+      if (error.message?.toLowerCase().includes('user_id') && 'user_id' in payload) {
+        delete payload.user_id;
+        try {
+          await client.from('account_check_logs').insert(payload);
+        } catch {
+          // ignore fallback insert error
+        }
+        return;
       }
-      return;
     }
-    console.error('[Supabase] persistCheckLogToSupabase failed:', error.message);
+  } catch {
+    // Suppress fetch failed network errors silently when Supabase is unreachable
   }
 }
 
@@ -1648,10 +1651,6 @@ export async function persistAppSettingToSupabase(
       { onConflict: 'key' }
     );
     if (error) {
-      console.error(
-        `[Supabase] persistAppSetting(${key}) failed:`,
-        error.message
-      );
       return { ok: false, error: error.message };
     }
     return { ok: true };
