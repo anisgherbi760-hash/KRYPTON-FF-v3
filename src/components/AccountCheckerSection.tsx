@@ -375,7 +375,7 @@ export function AccountCheckerSection({
                       <button
                         type="button"
                         onClick={() => onOpenDnaCard(profile)}
-                        className="w-full sm:w-auto min-h-[42px] inline-flex items-center justify-center gap-2 rounded-xl border border-amber-400/50 bg-amber-500/15 px-3.5 py-2 text-xs font-bold text-amber-300 hover:bg-amber-400 hover:text-[#171717] transition-colors whitespace-nowrap shrink-0 cursor-pointer backdrop-blur-sm"
+                        className="w-full sm:w-auto min-h-[42px] inline-flex items-center justify-center gap-2 rounded-xl border border-[#D4AF37]/60 bg-[#D4AF37]/15 px-4 py-2 text-xs font-bold text-[#D4AF37] hover:bg-[#D4AF37] hover:text-[#171717] transition-all whitespace-nowrap shrink-0 cursor-pointer backdrop-blur-sm shadow-md"
                       >
                         <Dna className="h-3.5 w-3.5" />
                         <span>إنشاء بطاقة KRYPTON DNA ({dnaCardCost} نقاط)</span>
@@ -550,19 +550,44 @@ export function AccountCheckerSection({
                 )}
 
                 {profile.equippedItems && profile.equippedItems.length > 0 && (
-                  <div className="px-4 sm:px-6 pb-4 border-t border-white/10 pt-3 space-y-2">
-                    <div className="text-xs font-bold text-[#D4AF37] uppercase tracking-wider">
-                      العناصر والأزياء المجهزة / Equipped Items & Outfits
+                  <div className="px-4 sm:px-6 pb-4 border-t border-white/10 pt-3 space-y-2.5">
+                    <div className="flex items-center justify-between text-xs font-bold text-[#D4AF37] uppercase tracking-wider">
+                      <span>العناصر والأزياء المجهزة / Equipped Items & Outfits</span>
+                      <span className="text-[11px] text-[#F5F1E6] font-mono-tabular">
+                        {profile.equippedItems.length} عناصر
+                      </span>
                     </div>
-                    <div className="grid grid-cols-4 sm:grid-cols-6 gap-2">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
                       {profile.equippedItems.map((item, i) => (
-                        <div key={item.id || i} className="rounded-lg border border-white/10 bg-[#171717] p-2 flex flex-col items-center text-center">
+                        <div
+                          key={item.id || i}
+                          className="rounded-xl border border-white/10 bg-[#171717] hover:border-[#D4AF37]/50 p-2.5 flex items-center gap-2.5 transition-colors"
+                        >
                           {item.imageUrl ? (
-                            <img src={item.imageUrl} alt={item.category || 'Item'} className="h-10 w-10 object-contain mb-1" referrerPolicy="no-referrer" />
+                            <img
+                              src={item.imageUrl}
+                              alt={item.name || item.category || 'Item'}
+                              className="h-11 w-11 object-contain rounded-lg bg-black/40 p-1 shrink-0 border border-white/5"
+                              referrerPolicy="no-referrer"
+                            />
                           ) : (
-                            <div className="h-10 w-10 rounded bg-white/5 flex items-center justify-center text-[10px] text-[#94A3B8]">Item</div>
+                            <div className="h-11 w-11 rounded-lg bg-white/5 flex items-center justify-center text-[10px] text-[#94A3B8] shrink-0">
+                              Item
+                            </div>
                           )}
-                          <span className="text-[10px] text-[#94A3B8] truncate w-full">{item.category || `Item #${i+1}`}</span>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-xs font-semibold text-[#FFFFFF] truncate">
+                              {item.name || item.category || `Item #${i + 1}`}
+                            </div>
+                            <div className="flex items-center gap-1.5 mt-0.5">
+                              <span className="text-[10px] text-[#D4AF37] font-medium">
+                                {item.rarity || 'عادي'}
+                              </span>
+                              <span className="text-[10px] text-[#94A3B8] truncate">
+                                · {item.category}
+                              </span>
+                            </div>
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -573,7 +598,8 @@ export function AccountCheckerSection({
               <div className="rounded-xl border border-white/10 bg-[#171717]/70 p-6 text-xs sm:text-sm text-[#94A3B8] text-center">
                 أدخل معرف حساب Free Fire واضغط على{' '}
                 <strong className="text-[#F8FAFC]">Inspect UID</strong> لجلب
-                البيانات الحقيقية مباشرة من <strong className="text-[#D4AF37]">NFTOKEN API</strong>.
+                البيانات الحقيقية والصور مباشرة من{' '}
+                <strong className="text-[#D4AF37]">{activeProviderLabel}</strong>.
               </div>
             )}
           </div>
@@ -611,7 +637,7 @@ export function AccountCheckerSection({
                 />
                 <div className="min-w-0">
                   <div className="text-xs text-[#F5F1E6]">
-                    NFTOKEN API · REAL-TIME DIAGNOSTICS
+                    {activeProviderLabel.toUpperCase()} · REAL-TIME DIAGNOSTICS
                   </div>
                   <div className="mt-0.5 text-base font-bold text-[#F8FAFC] truncate">
                     Live Keyless UID Verification

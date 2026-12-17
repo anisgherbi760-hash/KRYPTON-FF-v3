@@ -95,11 +95,25 @@ function drawDnaHelixAccent(
   ctx.restore();
 }
 
-function drawFreeFireDnaCanvas(
+function loadImage(src?: string | null): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    if (!src || typeof src !== 'string' || !src.trim()) {
+      resolve(null);
+      return;
+    }
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
+async function drawFreeFireDnaCanvas(
   canvas: HTMLCanvasElement,
   profile: FreeFireAccountProfile,
   certificateCode: string
-) {
+): Promise<void> {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
 
@@ -108,30 +122,43 @@ function drawFreeFireDnaCanvas(
   canvas.width = W;
   canvas.height = H;
 
-  // Obsidian backdrop
-  const bgGrad = ctx.createLinearGradient(0, 0, W, H);
-  bgGrad.addColorStop(0, '#070A0F');
-  bgGrad.addColorStop(0.55, '#0B1018');
-  bgGrad.addColorStop(1, '#11161F');
-  ctx.fillStyle = bgGrad;
+  // 1. Base Obsidian Backdrop (#171717)
+  ctx.fillStyle = '#171717';
   ctx.fillRect(0, 0, W, H);
 
-  // Subtle amber-gold glow
-  const glowAmber = ctx.createRadialGradient(180, 120, 20, 180, 120, 520);
-  glowAmber.addColorStop(0, 'rgba(245, 158, 11, 0.22)');
-  glowAmber.addColorStop(1, 'rgba(245, 158, 11, 0)');
-  ctx.fillStyle = glowAmber;
+  // 2. Real Account Banner as Background (if available)
+  if (profile.bannerUrl) {
+    const bannerImg = await loadImage(profile.bannerUrl);
+    if (bannerImg) {
+      ctx.save();
+      ctx.drawImage(bannerImg, 0, 0, W, H);
+      // High-contrast Obsidian Scrim (#171717 with smooth gradient)
+      const scrim = ctx.createLinearGradient(0, 0, W, H);
+      scrim.addColorStop(0, 'rgba(23, 23, 23, 0.88)');
+      scrim.addColorStop(0.5, 'rgba(23, 23, 23, 0.82)');
+      scrim.addColorStop(1, 'rgba(23, 23, 23, 0.94)');
+      ctx.fillStyle = scrim;
+      ctx.fillRect(0, 0, W, H);
+      ctx.restore();
+    }
+  }
+
+  // 3. Luxurious Gold Ambient Glow (#D4AF37)
+  const glowGold = ctx.createRadialGradient(200, 140, 20, 200, 140, 560);
+  glowGold.addColorStop(0, 'rgba(212, 175, 55, 0.22)');
+  glowGold.addColorStop(1, 'rgba(212, 175, 55, 0)');
+  ctx.fillStyle = glowGold;
   ctx.fillRect(0, 0, W, H);
 
-  const glowCyan = ctx.createRadialGradient(1020, 620, 20, 1020, 620, 460);
-  glowCyan.addColorStop(0, 'rgba(6, 182, 212, 0.16)');
-  glowCyan.addColorStop(1, 'rgba(6, 182, 212, 0)');
-  ctx.fillStyle = glowCyan;
+  const glowIvory = ctx.createRadialGradient(1040, 620, 20, 1040, 620, 480);
+  glowIvory.addColorStop(0, 'rgba(245, 241, 230, 0.08)');
+  glowIvory.addColorStop(1, 'rgba(245, 241, 230, 0)');
+  ctx.fillStyle = glowIvory;
   ctx.fillRect(0, 0, W, H);
 
-  // Subtle geometric grid
+  // 4. Subtle Tactical Esport Grid
   ctx.save();
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.035)';
+  ctx.strokeStyle = 'rgba(212, 175, 55, 0.04)';
   ctx.lineWidth = 1;
   for (let gx = 40; gx < W; gx += 60) {
     ctx.beginPath();
@@ -147,162 +174,267 @@ function drawFreeFireDnaCanvas(
   }
   ctx.restore();
 
-  drawDnaHelixAccent(ctx, 1085, 110, 500, '#F59E0B', '#F5F1E6');
+  // 5. Golden DNA Helix Accent (#D4AF37 & #F5F1E6)
+  drawDnaHelixAccent(ctx, 1115, 110, 500, '#D4AF37', '#F5F1E6');
 
-  // Main frame
+  // 6. Master Outer Frame with Gold Trim
   drawRoundedRect(ctx, 28, 28, W - 56, H - 56, 24);
-  ctx.strokeStyle = 'rgba(245, 158, 11, 0.48)';
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = 'rgba(212, 175, 55, 0.65)';
+  ctx.lineWidth = 2.5;
   ctx.stroke();
 
-  // Top Header Bar
-  ctx.fillStyle = '#F59E0B';
-  ctx.font = 'bold 14px monospace';
-  ctx.fillText('KRYPTON // DIGITAL IDENTITY CERTIFICATE', 64, 78);
-
-  ctx.fillStyle = '#F8FAFC';
-  ctx.font = 'bold 34px system-ui, -apple-system, sans-serif';
-  ctx.fillText('FREE FIRE PLAYER DNA', 64, 122);
-
-  // Verification Badge Top Right
-  drawRoundedRect(ctx, 845, 58, 290, 56, 12);
-  ctx.fillStyle = 'rgba(245, 158, 11, 0.14)';
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(245, 158, 11, 0.45)';
-  ctx.lineWidth = 1.5;
+  // Tactical Corner Marks
+  ctx.strokeStyle = '#D4AF37';
+  ctx.lineWidth = 3;
+  // Top-left
+  ctx.beginPath();
+  ctx.moveTo(24, 60);
+  ctx.lineTo(24, 24);
+  ctx.lineTo(60, 24);
   ctx.stroke();
-  ctx.fillStyle = '#FCD34D';
-  ctx.font = 'bold 15px monospace';
-  ctx.fillText(`CERT: ${certificateCode}`, 868, 92);
-
-  // Identity Panel
-  drawRoundedRect(ctx, 64, 162, 650, 178, 18);
-  ctx.fillStyle = 'rgba(18, 24, 34, 0.9)';
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
-  ctx.lineWidth = 1.2;
+  // Top-right
+  ctx.beginPath();
+  ctx.moveTo(W - 60, 24);
+  ctx.lineTo(W - 24, 24);
+  ctx.lineTo(W - 24, 60);
+  ctx.stroke();
+  // Bottom-left
+  ctx.beginPath();
+  ctx.moveTo(24, H - 60);
+  ctx.lineTo(24, H - 24);
+  ctx.lineTo(60, H - 24);
+  ctx.stroke();
+  // Bottom-right
+  ctx.beginPath();
+  ctx.moveTo(W - 60, H - 24);
+  ctx.lineTo(W - 24, H - 24);
+  ctx.lineTo(W - 24, H - 60);
   ctx.stroke();
 
-  ctx.fillStyle = '#94A3B8';
-  ctx.font = '600 13px monospace';
-  ctx.fillText('PLAYER NICKNAME', 92, 198);
+  // 7. Top Header Bar
+  ctx.fillStyle = '#D4AF37';
+  ctx.font = 'bold 13px monospace';
+  ctx.fillText('KRYPTON // ESPORTS DIGITAL IDENTITY CERTIFICATE', 64, 76);
 
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = 'bold 38px system-ui, -apple-system, sans-serif';
-  const nick = (profile.nickname || `Player_${profile.uid}`).slice(0, 22);
-  ctx.fillText(nick, 92, 246);
+  ctx.font = 'bold 32px system-ui, -apple-system, sans-serif';
+  ctx.fillText('FREE FIRE PLAYER DNA', 64, 116);
 
-  ctx.fillStyle = '#F59E0B';
-  ctx.font = 'bold 20px monospace';
-  ctx.fillText(`UID: ${profile.uid}`, 92, 296);
-
-  ctx.fillStyle = '#F5F1E6';
-  ctx.font = 'bold 16px monospace';
-  ctx.fillText(
-    `SERVER: ${(profile.accountRegion || profile.region || 'AUTO').toUpperCase()}`,
-    370,
-    296
-  );
-
-  // Level & Ban Seal Card
-  drawRoundedRect(ctx, 738, 162, 310, 178, 18);
-  ctx.fillStyle = 'rgba(18, 24, 34, 0.9)';
+  // Verification Badge Top Right
+  drawRoundedRect(ctx, 840, 54, 296, 56, 12);
+  ctx.fillStyle = 'rgba(23, 23, 23, 0.85)';
   ctx.fill();
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
+  ctx.strokeStyle = '#D4AF37';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.fillStyle = '#D4AF37';
+  ctx.font = 'bold 15px monospace';
+  ctx.fillText(`CERT: ${certificateCode}`, 860, 88);
+
+  // 8. Identity Panel (Left Top)
+  drawRoundedRect(ctx, 64, 150, 680, 186, 18);
+  ctx.fillStyle = 'rgba(23, 23, 23, 0.9)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(212, 175, 55, 0.35)';
+  ctx.lineWidth = 1.5;
   ctx.stroke();
 
-  ctx.fillStyle = '#94A3B8';
-  ctx.font = '600 13px monospace';
-  ctx.fillText('LEVEL & INTEGRITY', 764, 198);
+  // Real Avatar Image
+  let avatarLoaded = false;
+  if (profile.avatarUrl) {
+    const avatarImg = await loadImage(profile.avatarUrl);
+    if (avatarImg) {
+      avatarLoaded = true;
+      ctx.save();
+      drawRoundedRect(ctx, 88, 172, 138, 138, 16);
+      ctx.clip();
+      ctx.drawImage(avatarImg, 88, 172, 138, 138);
+      ctx.restore();
 
-  ctx.fillStyle = '#F8FAFC';
-  ctx.font = 'bold 46px monospace';
-  ctx.fillText(`LV.${profile.level ?? '--'}`, 764, 256);
+      // Golden Avatar Border
+      drawRoundedRect(ctx, 88, 172, 138, 138, 16);
+      ctx.strokeStyle = '#D4AF37';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+  }
 
-  const isBanned = profile.banStatus === 'Banned';
-  ctx.fillStyle = isBanned ? '#F43F5E' : '#10B981';
-  ctx.font = 'bold 18px monospace';
+  const textStartX = avatarLoaded ? 246 : 96;
+
+  ctx.fillStyle = '#F5F1E6';
+  ctx.font = '600 12px monospace';
+  ctx.fillText('PLAYER NICKNAME', textStartX, 186);
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = 'bold 34px system-ui, -apple-system, sans-serif';
+  const nick = (profile.nickname || `Player_${profile.uid}`).slice(0, 20);
+  ctx.fillText(nick, textStartX, 226);
+
+  ctx.fillStyle = '#D4AF37';
+  ctx.font = 'bold 20px monospace';
+  ctx.fillText(`UID: ${profile.uid}`, textStartX, 268);
+
+  ctx.fillStyle = '#F5F1E6';
+  ctx.font = 'bold 14px monospace';
   ctx.fillText(
-    isBanned ? 'STATUS: BANNED' : 'STATUS: VERIFIED CLEAN',
-    764,
-    302
+    `SERVER: ${(profile.accountRegion || profile.region || 'AUTO').toUpperCase()}`,
+    textStartX,
+    300
   );
 
-  // 4-Column Stat Grid
+  if (profile.characterName) {
+    ctx.fillStyle = '#D4AF37';
+    ctx.font = '600 12px monospace';
+    ctx.fillText(`OPERATIVE: ${profile.characterName.slice(0, 16)}`, textStartX + 200, 300);
+  }
+
+  // 9. Level & Integrity Panel (Right Top)
+  drawRoundedRect(ctx, 764, 150, 372, 186, 18);
+  ctx.fillStyle = 'rgba(23, 23, 23, 0.9)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(212, 175, 55, 0.35)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.fillStyle = '#F5F1E6';
+  ctx.font = '600 12px monospace';
+  ctx.fillText('LEVEL & INTEGRITY', 790, 186);
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = 'bold 44px monospace';
+  ctx.fillText(`LV. ${profile.level ?? '--'}`, 790, 240);
+
+  const isBanned = profile.banStatus === 'Banned';
+  ctx.fillStyle = isBanned ? '#EF4444' : '#D4AF37';
+  ctx.font = 'bold 16px monospace';
+  ctx.fillText(
+    isBanned ? 'STATUS: BANNED' : 'STATUS: VERIFIED CLEAN',
+    790,
+    280
+  );
+
+  ctx.fillStyle = '#F5F1E6';
+  ctx.font = '600 12px monospace';
+  ctx.fillText(
+    `LIKES: ${(profile.likes ?? 0).toLocaleString('en-US')}`,
+    790,
+    312
+  );
+
+  // 10. 4-Column Stat Cards (Middle)
   const stats = [
     {
       label: 'BR RANK',
       value: profile.brRank || 'Unranked',
-      sub: profile.brPoints ? `${profile.brPoints} RP` : 'Battle Royale',
-      accent: '#F59E0B',
+      sub: profile.brPoints ? `${profile.brPoints.toLocaleString()} RP` : 'Battle Royale',
+      accent: '#D4AF37',
     },
     {
       label: 'CS RANK',
       value: profile.csRank || 'Unranked',
-      sub:
-        typeof profile.csStars === 'number'
-          ? `${profile.csStars} Stars`
-          : 'Clash Squad',
-      accent: '#F5F1E6',
-    },
-    {
-      label: 'LIKES / SCORE',
-      value:
-        typeof profile.likes === 'number'
-          ? profile.likes.toLocaleString('en-US')
-          : '--',
-      sub:
-        typeof profile.creditScore === 'number'
-          ? `Honor: ${profile.creditScore}`
-          : 'Community Likes',
-      accent: '#A855F7',
+      sub: typeof profile.csStars === 'number' ? `${profile.csStars} Stars` : 'Clash Squad',
+      accent: '#D4AF37',
     },
     {
       label: 'GUILD / CLAN',
-      value: (profile.guildName || 'No Guild').slice(0, 16),
-      sub: profile.guildLevel ? `Level ${profile.guildLevel}` : 'Independent',
-      accent: '#10B981',
+      value: (profile.guildName || 'Independent').slice(0, 16),
+      sub: profile.guildLevel ? `Level ${profile.guildLevel}` : 'No Guild',
+      accent: '#F5F1E6',
+    },
+    {
+      label: 'HONOR / CREDITS',
+      value: typeof profile.creditScore === 'number' ? `${profile.creditScore}` : '100',
+      sub: 'Behavioral Score',
+      accent: '#D4AF37',
     },
   ];
 
   stats.forEach((st, idx) => {
-    const x = 64 + idx * 252;
-    const y = 372;
-    drawRoundedRect(ctx, x, y, 232, 196, 16);
-    ctx.fillStyle = 'rgba(15, 21, 31, 0.92)';
+    const x = 64 + idx * 274;
+    const y = 356;
+    drawRoundedRect(ctx, x, y, 254, 160, 16);
+    ctx.fillStyle = 'rgba(23, 23, 23, 0.92)';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.09)';
+    ctx.strokeStyle = 'rgba(212, 175, 55, 0.25)';
     ctx.lineWidth = 1.2;
     ctx.stroke();
 
     ctx.fillStyle = st.accent;
-    ctx.fillRect(x + 20, y + 20, 38, 4);
+    ctx.fillRect(x + 18, y + 18, 32, 3);
 
-    ctx.fillStyle = '#94A3B8';
-    ctx.font = 'bold 12px monospace';
-    ctx.fillText(st.label, x + 20, y + 54);
+    ctx.fillStyle = '#F5F1E6';
+    ctx.font = 'bold 11px monospace';
+    ctx.fillText(st.label, x + 18, y + 46);
 
-    ctx.fillStyle = '#F8FAFC';
-    ctx.font = 'bold 24px system-ui, -apple-system, sans-serif';
-    ctx.fillText(st.value.slice(0, 15), x + 20, y + 106);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = 'bold 22px system-ui, -apple-system, sans-serif';
+    ctx.fillText(st.value.slice(0, 16), x + 18, y + 92);
 
-    ctx.fillStyle = '#64748B';
-    ctx.font = '600 13px monospace';
-    ctx.fillText(st.sub.slice(0, 22), x + 20, y + 156);
+    ctx.fillStyle = '#D4AF37';
+    ctx.font = '600 12px monospace';
+    ctx.fillText(st.sub.slice(0, 22), x + 18, y + 130);
   });
 
-  // Footer Watermark & Timestamp
-  ctx.fillStyle = 'rgba(255,255,255,0.45)';
-  ctx.font = '600 13px monospace';
+  // 11. Equipped Loadout Strip (Bottom)
+  const items = profile.equippedItems || [];
+  drawRoundedRect(ctx, 64, 532, 1072, 108, 14);
+  ctx.fillStyle = 'rgba(23, 23, 23, 0.95)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(212, 175, 55, 0.3)';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  ctx.fillStyle = '#D4AF37';
+  ctx.font = 'bold 11px monospace';
+  ctx.fillText('EQUIPPED OUTFITS & ITEMS // BATTLE LOADOUT', 84, 554);
+
+  if (items.length > 0) {
+    const maxItems = Math.min(items.length, 6);
+    const itemWidth = 160;
+    for (let i = 0; i < maxItems; i++) {
+      const item = items[i];
+      const ix = 84 + i * 170;
+      const iy = 566;
+
+      drawRoundedRect(ctx, ix, iy, 154, 62, 10);
+      ctx.fillStyle = 'rgba(31, 31, 31, 0.85)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(212, 175, 55, 0.2)';
+      ctx.stroke();
+
+      if (item.imageUrl) {
+        const itemImg = await loadImage(item.imageUrl);
+        if (itemImg) {
+          ctx.drawImage(itemImg, ix + 8, iy + 8, 46, 46);
+        }
+      }
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = 'bold 11px system-ui, -apple-system, sans-serif';
+      ctx.fillText((item.name || item.category || 'Item').slice(0, 11), ix + 60, iy + 28);
+
+      ctx.fillStyle = '#D4AF37';
+      ctx.font = '600 10px monospace';
+      ctx.fillText((item.rarity || 'Default').slice(0, 12), ix + 60, iy + 48);
+    }
+  } else {
+    ctx.fillStyle = '#F5F1E6';
+    ctx.font = '600 12px monospace';
+    ctx.fillText('STANDARD TACTICAL SURVIVOR GEAR', 84, 595);
+  }
+
+  // 12. Footer Watermark
+  ctx.fillStyle = 'rgba(245, 241, 230, 0.55)';
+  ctx.font = '600 12px monospace';
   ctx.fillText(
-    `VERIFIED BY KRYPTON PLATFORM • ${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC`,
+    `VERIFIED BY KRYPTON PLATFORM // OFFICIAL NEXFF INTEGRATION • ${new Date().toISOString().slice(0, 10)}`,
     64,
-    654
+    668
   );
 
-  ctx.fillStyle = 'rgba(245, 158, 11, 0.72)';
-  ctx.font = 'bold 15px monospace';
-  ctx.fillText('KRYPTON DNA // FREE FIRE DIVISION', 760, 654);
+  ctx.fillStyle = '#D4AF37';
+  ctx.font = 'bold 13px monospace';
+  ctx.fillText('KRYPTON DNA // FREE FIRE ELITE DIVISION', 810, 668);
 }
 
 function drawPubgDnaCanvas(
@@ -564,34 +696,39 @@ export const KryptonDnaCardModal: React.FC<KryptonDnaCardModalProps> = ({
   useEffect(() => {
     if (!isOpen || !profile) return;
     setErrorMsg(null);
-    const canvas = document.createElement('canvas');
-    const previewCert =
-      claimedCard?.certificateCode ||
-      (game === 'pubg' ? 'DNA-PUBG-PREVIEW' : 'DNA-FF-PREVIEW');
-
-    if (game === 'pubg') {
-      drawPubgDnaCanvas(canvas, profile as PubgAccountProfile, previewCert);
-    } else {
-      drawFreeFireDnaCanvas(
-        canvas,
-        profile as FreeFireAccountProfile,
-        previewCert
-      );
-    }
-
-    let revoked = false;
+    let cancelled = false;
     let url: string | null = null;
-    void canvasToPngBlob(canvas).then((blob) => {
-      if (!blob || revoked) return;
+
+    const render = async () => {
+      const canvas = document.createElement('canvas');
+      const previewCert =
+        claimedCard?.certificateCode ||
+        (game === 'pubg' ? 'DNA-PUBG-PREVIEW' : 'DNA-FF-PREVIEW');
+
+      if (game === 'pubg') {
+        drawPubgDnaCanvas(canvas, profile as PubgAccountProfile, previewCert);
+      } else {
+        await drawFreeFireDnaCanvas(
+          canvas,
+          profile as FreeFireAccountProfile,
+          previewCert
+        );
+      }
+
+      if (cancelled) return;
+      const blob = await canvasToPngBlob(canvas);
+      if (!blob || cancelled) return;
       url = URL.createObjectURL(blob);
       setPreviewUrl((prev) => {
         if (prev) URL.revokeObjectURL(prev);
         return url;
       });
-    });
+    };
+
+    void render();
 
     return () => {
-      revoked = true;
+      cancelled = true;
       if (url) URL.revokeObjectURL(url);
     };
   }, [isOpen, profile, game, claimedCard]);
@@ -645,7 +782,7 @@ export const KryptonDnaCardModal: React.FC<KryptonDnaCardModalProps> = ({
           'DNA-PUBG-VERIFY'
         );
       } else {
-        drawFreeFireDnaCanvas(
+        await drawFreeFireDnaCanvas(
           verifyCanvas,
           profile as FreeFireAccountProfile,
           'DNA-FF-VERIFY'
@@ -735,7 +872,7 @@ export const KryptonDnaCardModal: React.FC<KryptonDnaCardModalProps> = ({
           issuedCard.certificateCode
         );
       } else {
-        drawFreeFireDnaCanvas(
+        await drawFreeFireDnaCanvas(
           finalCanvas,
           profile as FreeFireAccountProfile,
           issuedCard.certificateCode

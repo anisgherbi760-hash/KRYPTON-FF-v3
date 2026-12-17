@@ -27,6 +27,14 @@ import {
   validateCustomProviderEndpoint,
 } from './providers/generic-provider.ts';
 import {
+  clearNexffCache,
+  lookupNexffAccount,
+  NEXFF_BASE_URL,
+  NEXFF_PLAYER_ENDPOINT,
+  NEXFF_PROVIDER_NAME,
+  testNexffConnection,
+} from './providers/nexff-provider.ts';
+import {
   clearProviderCache as clearNftokenCache,
   fetchNftokenImage,
   lookupNftokenAccount,
@@ -42,6 +50,8 @@ import {
   createDefaultProvidersRegistry,
   getDb,
   getEnvProviderConfig,
+  getNexffProviderConfig,
+  NEXFF_PROVIDER_ID,
   NFTOKEN_PROVIDER_ID,
   normalizeStoredProviderConfig,
   normalizeStoredProvidersRegistry,
@@ -64,6 +74,9 @@ export function clearProviderCache(providerId?: string): void {
   clearGenericProviderCache(providerId);
   if (!providerId || providerId === NFTOKEN_PROVIDER_ID) {
     clearNftokenCache();
+  }
+  if (!providerId || providerId === NEXFF_PROVIDER_ID) {
+    clearNexffCache();
   }
 }
 
@@ -110,6 +123,13 @@ function isNftokenNativeProvider(cfg: StoredApiProviderConfig): boolean {
     (cfg.endpoint || NFTOKEN_PLAYER_ENDPOINT) === NFTOKEN_PLAYER_ENDPOINT &&
     (cfg.httpMethod || 'GET') === 'GET' &&
     (cfg.authType || 'none') === 'none'
+  );
+}
+
+function isNexffNativeProvider(cfg: StoredApiProviderConfig): boolean {
+  return (
+    cfg.providerType === 'nexff' ||
+    cfg.baseUrl.replace(/\/+$/, '') === NEXFF_BASE_URL
   );
 }
 
@@ -741,6 +761,12 @@ export async function testApiProviderById(
       capabilities: [],
       testedAt: new Date().toISOString(),
     };
+  } else if (isNexffNativeProvider(effectiveCfg)) {
+    result = await testNexffConnection(effectiveCfg, {
+      testUid: options.testUid,
+      region: options.region,
+      fetchImpl: options.fetchImpl,
+    });
   } else if (isNftokenNativeProvider(effectiveCfg) && !options.testUid) {
     result = await testNftokenConnection(effectiveCfg, {
       fetchImpl: options.fetchImpl,
@@ -1027,6 +1053,9 @@ async function executeSingleProviderLookup(
   cfg: StoredApiProviderConfig,
   options: { fetchImpl?: FetchLike; bypassCache?: boolean } = {}
 ) {
+  if (isNexffNativeProvider(cfg)) {
+    return lookupNexffAccount(uid, region, cfg, options);
+  }
   if (isNftokenNativeProvider(cfg)) {
     const nftRegion = (
       NFTOKEN_CONFIRMED_REGIONS.includes(region as CheckerRegion) ? region : 'AUTO'
@@ -1215,6 +1244,29 @@ export async function fetchActiveProviderImage(params: {
       status: 400,
       error: 'Missing kind or uid parameter.',
     };
+  }
+  if (isNexffNativeProvider(cfg)) {
+    try {
+      const res = await lookupNexffAccount(params.uid, (params.region as ApiRegionCode) || 'ME', cfg);
+      if (res.ok) {
+        const targetImgUrl = params.kind === 'avatar' ? res.profile.avatarUrl : res.profile.bannerUrl;
+        if (targetImgUrl) {
+          const fetched = await fetch(targetImgUrl, { signal: AbortSignal.timeout(cfg.timeoutMs || 8000) });
+          if (fetched.ok) {
+            const buf = Buffer.from(await fetched.arrayBuffer());
+            const cType = fetched.headers.get('content-type') || 'image/png';
+            return {
+              ok: true as const,
+              buffer: buf,
+              contentType: cType,
+              cacheControl: 'public, max-age=3600',
+            };
+          }
+        }
+      }
+    } catch {
+      // Fallback to nftoken below
+    }
   }
   return fetchNftokenImage(
     { kind: params.kind, uid: params.uid, region: params.region },

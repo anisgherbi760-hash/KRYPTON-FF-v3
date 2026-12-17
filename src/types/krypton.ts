@@ -110,6 +110,8 @@ export interface FreeFireEquippedItem {
   id: string;
   category: string;
   imageUrl: string;
+  name?: string;
+  rarity?: string;
 }
 
 export interface FreeFireAccountProfile {
@@ -162,7 +164,7 @@ export interface FreeFireAccountProfile {
 
 export type ApiRegionCode = CheckerRegion | ServerRegion;
 
-export type FreeFireProviderType = 'nftoken' | 'custom_json';
+export type FreeFireProviderType = 'nftoken' | 'nexff' | 'custom_json';
 
 export type ApiHttpMethod = 'GET' | 'POST';
 
