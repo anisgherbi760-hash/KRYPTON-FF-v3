@@ -585,6 +585,15 @@ const ComplaintFollowUpSchema = z.object({
 const AiChatSchema = z.object({
   sessionId: z.string().trim().max(80).optional(),
   message: z.string().trim().min(1).max(1500),
+  clientContext: z
+    .object({
+      page: z.string().trim().max(80).optional(),
+      lastFailedCode: z.string().trim().max(64).optional(),
+      lastFailedMessage: z.string().trim().max(300).optional(),
+      lastCheckedUid: z.string().trim().max(24).optional(),
+      lastRegion: z.string().trim().max(16).optional(),
+    })
+    .optional(),
 });
 
 const RedeemReferralSchema = z.object({
@@ -3539,6 +3548,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     const aiRes = await generateKryptonAiReply({
       message: parsed.data.message,
       history: existingTurns,
+      clientContext: parsed.data.clientContext,
       userContext: {
         signedIn: Boolean(req.userRecord),
         username: req.userRecord?.fullName || req.userRecord?.username,
@@ -3596,6 +3606,11 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       sessionId,
       reply: aiRes.reply,
       escalateSuggested: aiRes.escalateSuggested,
+      dataSource: aiRes.dataSource,
+      verifiedFacts: aiRes.verifiedFacts,
+      diagnosis: aiRes.diagnosis,
+      suggestions: aiRes.suggestions,
+      usedFallback: aiRes.usedFallback,
     });
   });
 

@@ -1485,7 +1485,10 @@ async function applySmartSupplementaryEnrichment(
 
     if (needsMvEnrichment) {
       try {
-        const mvProvider = new MobileVersoProvider(mvCfg, {
+        const effectiveMvCfg = options.fetchImpl
+          ? mvCfg
+          : { ...mvCfg, timeoutMs: Math.min(mvCfg.timeoutMs || 3000, 3000) };
+        const mvProvider = new MobileVersoProvider(effectiveMvCfg, {
           fetchImpl: options.fetchImpl,
           imageProbeImpl: options.imageProbeImpl,
         });
@@ -1557,10 +1560,13 @@ async function applySmartSupplementaryEnrichment(
       : 'ME';
 
   try {
+    const effectiveNexffCfg = options.fetchImpl
+      ? nexffCfg
+      : { ...nexffCfg, timeoutMs: Math.min(nexffCfg.timeoutMs || 2500, 2500) };
     const nexffRes = await fetchNexffSupplementaryData(
       cleanUid,
       effectiveRegion,
-      nexffCfg,
+      effectiveNexffCfg,
       {
         fetchImpl: options.fetchImpl,
         imageProbeImpl: options.imageProbeImpl,

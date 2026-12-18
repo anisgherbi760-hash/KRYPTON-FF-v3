@@ -126,13 +126,89 @@ export async function readJsonSafe<T>(res: Response): Promise<{
   }
 }
 
-export async function apiJson<T = any>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(apiUrl(path), { credentials: 'include', ...init });
-  const type = res.headers.get('content-type') || '';
-  if (!type.includes('application/json')) {
-    throw new Error(`الخادم لم يرجع JSON (${res.status}). تأكد أن الـ API منشور وأن التوجيه صحيح.`);
+const inFlightGetRequests = new Map<string, Promise<unknown>>();
+
+export async function fetchWithTimeout(
+  input: RequestInfo | URL,
+  init: RequestInit = {},
+  timeoutMs = 15000
+): Promise<Response> {
+  const controller = new AbortController();
+  const externalSignal = init.signal;
+
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
   }
-  const data = await res.json();
-  if (!res.ok) throw new Error(data?.error || `خطأ ${res.status}`);
-  return data as T;
+
+  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } finally {
+    globalThis.clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
+  }
 }
+
+export async function apiJson<T = any>(
+  path: string,
+  init?: RequestInit & { timeoutMs?: number }
+): Promise<T> {
+  const url = apiUrl(path);
+  const method = (init?.method || 'GET').toUpperCase();
+  const canDedupe = method === 'GET' && !init?.signal && !init?.body;
+  const authHeader =
+    init?.headers &&
+    typeof init.headers === 'object' &&
+    !Array.isArray(init.headers) &&
+    !(init.headers instanceof Headers)
+      ? (init.headers as Record<string, string>)['Authorization'] || ''
+      : '';
+  const dedupeKey = `${method}:${url}:${authHeader}`;
+
+  if (canDedupe) {
+    const existing = inFlightGetRequests.get(dedupeKey);
+    if (existing) {
+      return existing as Promise<T>;
+    }
+  }
+
+  const { timeoutMs = 15000, ...fetchInit } = init || {};
+
+  const requestPromise = (async () => {
+    const res = await fetchWithTimeout(
+      url,
+      { credentials: 'include', ...fetchInit },
+      timeoutMs
+    );
+    const type = res.headers.get('content-type') || '';
+    if (!type.includes('application/json')) {
+      throw new Error(
+        `الخادم لم يرجع JSON (${res.status}). تأكد أن الـ API منشور وأن التوجيه صحيح.`
+      );
+    }
+    const data = await res.json();
+    if (!res.ok) throw new Error(data?.error || `خطأ ${res.status}`);
+    return data as T;
+  })();
+
+  if (canDedupe) {
+    inFlightGetRequests.set(dedupeKey, requestPromise);
+    try {
+      return await requestPromise;
+    } finally {
+      if (inFlightGetRequests.get(dedupeKey) === requestPromise) {
+        inFlightGetRequests.delete(dedupeKey);
+      }
+    }
+  }
+
+  return requestPromise;
+}
+

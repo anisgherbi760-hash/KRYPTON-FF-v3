@@ -2429,12 +2429,28 @@ export function AdminDashboardPage({
                       {overview.aiSettings.metrics?.errorsTotal ?? 0} err
                     </span>
                   </div>
+                  <div className="mt-1 text-[10px] text-[#94A3B8]">
+                    Diag: {overview.aiSettings.metrics?.diagnosticTotal ?? 0} · Fallback:{' '}
+                    <span className="text-amber-300">
+                      {overview.aiSettings.metrics?.fallbackTotal ?? 0}
+                    </span>
+                  </div>
                 </div>
                 <div className="rounded-xl border border-white/10 bg-[#0E1326] p-4">
                   <div className="text-[#94A3B8]">Avg / Last Latency</div>
                   <div className="mt-1 font-bold text-[#00E5FF]">
                     {overview.aiSettings.metrics?.avgLatencyMs ?? 0}ms /{' '}
                     {overview.aiSettings.metrics?.lastLatencyMs ?? '-'}ms
+                  </div>
+                  <div className="mt-1 text-[10px] text-[#94A3B8]">
+                    External AI:{' '}
+                    <span className="text-[#00FF87]">
+                      {overview.aiSettings.metrics?.externalSuccessTotal ?? 0} ok
+                    </span>{' '}
+                    /{' '}
+                    <span className="text-red-300">
+                      {overview.aiSettings.metrics?.externalErrorsTotal ?? 0} err
+                    </span>
                   </div>
                 </div>
                 <div className="rounded-xl border border-white/10 bg-[#0E1326] p-4 flex flex-col justify-between gap-2">

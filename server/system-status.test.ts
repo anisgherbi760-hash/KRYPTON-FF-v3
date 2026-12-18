@@ -4,6 +4,7 @@ import type { ApiManagerOverview, PubgApiProviderPublicConfig } from '../src/typ
 import {
   buildAdminSystemStatusReport,
   clearSystemStatusCache,
+  defaultProbeHttp,
   type SystemStatusDeps,
 } from './system-status.ts';
 
@@ -227,3 +228,41 @@ test('Auth-free status uses CHECKING instead of false OFFLINE when AuraFFX is co
 
   assert.equal(report.primaryProvider.status, 'CHECKING');
 });
+
+test('defaultProbeHttp with expectJson rejects HTTP 200 HTML and malformed JSON, accepts valid JSON object', async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () =>
+      new Response('<html><body>Maintenance</body></html>', {
+        status: 200,
+        headers: { 'content-type': 'text/html; charset=utf-8' },
+      });
+    const htmlRes = await defaultProbeHttp('https://example.invalid/api', { expectJson: true });
+    assert.equal(htmlRes.ok, false);
+    assert.equal(htmlRes.httpStatus, 200);
+    assert.match(htmlRes.reason || '', /non-JSON/i);
+
+    globalThis.fetch = async () =>
+      new Response('{not-valid-json', {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    const badJsonRes = await defaultProbeHttp('https://example.invalid/api', { expectJson: true });
+    assert.equal(badJsonRes.ok, false);
+    assert.equal(badJsonRes.httpStatus, 200);
+    assert.match(badJsonRes.reason || '', /malformed JSON/i);
+
+    globalThis.fetch = async () =>
+      new Response(JSON.stringify({ ok: true, uid: '608823917' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json; charset=utf-8' },
+      });
+    const okRes = await defaultProbeHttp('https://example.invalid/api', { expectJson: true });
+    assert.equal(okRes.ok, true);
+    assert.equal(okRes.httpStatus, 200);
+    assert.equal(okRes.reason, null);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+

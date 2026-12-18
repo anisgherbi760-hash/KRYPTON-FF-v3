@@ -644,6 +644,25 @@ export interface AiRuntimeMetrics {
   lastTestedAt: string | null;
   lastTestOk: boolean | null;
   model: string;
+  externalSuccessTotal?: number;
+  externalErrorsTotal?: number;
+  fallbackTotal?: number;
+  diagnosticTotal?: number;
+}
+
+export type AiDataSource =
+  | 'verified_local_kb'
+  | 'verified_user_db'
+  | 'local_diagnostic'
+  | 'external_llm'
+  | 'local_fallback';
+
+export interface AiClientContext {
+  page?: string;
+  lastFailedCode?: string;
+  lastFailedMessage?: string;
+  lastCheckedUid?: string;
+  lastRegion?: string;
 }
 
 export type KryptonAiIntent =

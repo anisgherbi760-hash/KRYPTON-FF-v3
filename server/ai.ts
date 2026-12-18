@@ -1,5 +1,7 @@
 import type {
+  AiClientContext,
   AiConversationTurn,
+  AiDataSource,
   AiRuntimeMetrics,
   Complaint,
   KnowledgeBaseItem,
@@ -58,28 +60,60 @@ const aiRuntimeMetrics: AiRuntimeMetrics = {
   lastTestedAt: null,
   lastTestOk: null,
   model: KRYPTON_AI_MODEL,
+  externalSuccessTotal: 0,
+  externalErrorsTotal: 0,
+  fallbackTotal: 0,
+  diagnosticTotal: 0,
 };
 
-let totalLatencyAccumulatorMs = 0;
+const MAX_LATENCY_SAMPLES = 200;
+const recentLatenciesMs: number[] = [];
 
 function recordAiOutcome(params: {
   ok: boolean;
   latencyMs: number;
   error?: string;
   isHealthTest?: boolean;
+  externalAttempted?: boolean;
+  externalOk?: boolean;
+  usedFallback?: boolean;
+  usedDiagnostic?: boolean;
 }) {
   aiRuntimeMetrics.requestsTotal += 1;
   aiRuntimeMetrics.lastLatencyMs = params.latencyMs;
-  totalLatencyAccumulatorMs += params.latencyMs;
-  aiRuntimeMetrics.avgLatencyMs = Math.round(
-    totalLatencyAccumulatorMs / aiRuntimeMetrics.requestsTotal
-  );
+  recentLatenciesMs.push(params.latencyMs);
+  if (recentLatenciesMs.length > MAX_LATENCY_SAMPLES) {
+    recentLatenciesMs.shift();
+  }
+  const sum = recentLatenciesMs.reduce((acc, v) => acc + v, 0);
+  aiRuntimeMetrics.avgLatencyMs = Math.round(sum / recentLatenciesMs.length);
+
+  if (params.externalAttempted) {
+    if (params.externalOk) {
+      aiRuntimeMetrics.externalSuccessTotal = (aiRuntimeMetrics.externalSuccessTotal ?? 0) + 1;
+    } else {
+      aiRuntimeMetrics.externalErrorsTotal = (aiRuntimeMetrics.externalErrorsTotal ?? 0) + 1;
+    }
+  }
+  if (params.usedFallback) {
+    aiRuntimeMetrics.fallbackTotal = (aiRuntimeMetrics.fallbackTotal ?? 0) + 1;
+  }
+  if (params.usedDiagnostic) {
+    aiRuntimeMetrics.diagnosticTotal = (aiRuntimeMetrics.diagnosticTotal ?? 0) + 1;
+  }
 
   if (params.ok) {
     aiRuntimeMetrics.successTotal += 1;
   } else {
     aiRuntimeMetrics.errorsTotal += 1;
-    aiRuntimeMetrics.lastError = params.error || 'AI request failed.';
+    aiRuntimeMetrics.lastError = (params.error || 'AI request failed.').slice(0, 240);
+    aiRuntimeMetrics.lastErrorAt = new Date().toISOString();
+  }
+
+  if (!params.ok && params.externalAttempted && !params.externalOk) {
+    // Already recorded above
+  } else if (params.externalAttempted && !params.externalOk && params.error) {
+    aiRuntimeMetrics.lastError = params.error.slice(0, 240);
     aiRuntimeMetrics.lastErrorAt = new Date().toISOString();
   }
 
@@ -1106,10 +1140,226 @@ function buildLocalStructuredAnswer(params: {
   };
 }
 
+export function diagnoseKnownError(params: {
+  query: string;
+  clientContext?: AiClientContext;
+  language: SupportedAiLanguage;
+}): {
+  matched: boolean;
+  code: string;
+  reply: string;
+  diagnosis: string;
+  verifiedFacts: string[];
+  escalateSuggested: boolean;
+} | null {
+  const raw = params.query.trim();
+  const ctxCode = params.clientContext?.lastFailedCode?.trim().toUpperCase() || '';
+  const ctxMsg = params.clientContext?.lastFailedMessage?.trim() || '';
+  const looksLikeErrorQuestion =
+    /\b(403|404|429|500|502|503|504|timeout|error|fail|failed|broken|blocked|vpn|proxy|cloudflare|invalid_uid|provider_unavailable|account_not_found|region_unsupported)\b/i.test(
+      raw
+    ) ||
+    /(خطأ|فشل|تعطل|مشكلة|مشكل|محظور|تأخير|انتهت المهلة|ما يشتغل|لا يعمل|سبب الخطأ|لماذا فشل|علاش فشل|erreur|echoue|bloque|ne marche pas)/i.test(
+      raw
+    );
+
+  if (!looksLikeErrorQuestion) return null;
+
+  const combined = `${raw} ${ctxCode} ${ctxMsg}`.toLowerCase();
+  const lang = params.language;
+
+  if (/vpn|proxy|tor|vpn_or_proxy_detected/i.test(combined)) {
+    return {
+      matched: true,
+      code: 'VPN_OR_PROXY_DETECTED',
+      diagnosis: 'HTTP 403 triggered by server-side VPN/Proxy protection shield.',
+      verifiedFacts: [
+        'KRYPTON FF blocks VPN, Proxy, Tor, and hosting-provider IPs with HTTP 403 when enabled.',
+        'Legitimate residential/mobile connections pass without extra steps.',
+      ],
+      reply:
+        lang === 'fr'
+          ? "Diagnostic (HTTP 403 — VPN/Proxy) :\nVotre connexion a été identifiée comme VPN, Proxy ou réseau anonymisé. Désactivez le VPN/Proxy puis rechargez la page pour réessayer."
+          : lang === 'en'
+          ? 'Diagnosis (HTTP 403 — VPN/Proxy Detected):\nYour connection was flagged as a VPN, proxy, or anonymized IP. Disable your VPN/Proxy and refresh the page to recheck your IP.'
+          : 'تشخيص الخطأ (HTTP 403 — كشف VPN أو Proxy):\nتم حظر الاتصال لأن عنوان الشبكة صُنّف كـ VPN أو Proxy أو شبكة مخفية. أوقف تشغيل الـ VPN/Proxy ثم أعد تحميل الصفحة لإعادة الفحص تلقائياً.',
+      escalateSuggested: false,
+    };
+  }
+
+  if (/504|timeout|timed out|abort|nexff/i.test(combined)) {
+    return {
+      matched: true,
+      code: 'TIMEOUT_504',
+      diagnosis: 'External provider lookup exceeded the timeout window (HTTP 504).',
+      verifiedFacts: [
+        'AuraFFX remains the primary provider and is unaffected by NexFF timeouts.',
+        'HTTP 504 does NOT mean the player UID is invalid or missing.',
+      ],
+      reply:
+        lang === 'fr'
+          ? "Diagnostic (HTTP 504 — Timeout) :\nLa requête vers le fournisseur externe a dépassé le délai d'attente. Cela ne signifie pas que l'UID est invalide. AuraFFX reste actif en tant que fournisseur principal ; réessayez dans quelques instants."
+          : lang === 'en'
+          ? 'Diagnosis (HTTP 504 — Gateway Timeout):\nAn external provider did not finish within the timeout window (e.g., NexFF lookup hanging while its health endpoint responds OK). This does NOT mean the UID is invalid. AuraFFX stays active as the primary provider — please retry shortly.'
+          : 'تشخيص الخطأ (HTTP 504 — انتهاء المهلة / Timeout):\nلم يكتمل طلب المزوّد الخارجي خلال المهلة المحددة (وهذا يحدث أحياناً مع المزوّد المكمّل NexFF). هذا الخطأ لا يعني أبداً أن الـ UID غير صحيح أو غير موجود. يبقى AuraFFX هو المزوّد الأساسي النشط — أعد المحاولة بعد قليل.',
+      escalateSuggested: false,
+    };
+  }
+
+  if (/429|rate.?limit|too many/i.test(combined)) {
+    return {
+      matched: true,
+      code: 'RATE_LIMITED_429',
+      diagnosis: 'Temporary rate-limit cooldown active (HTTP 429).',
+      verifiedFacts: [
+        'Rate limiting protects the API and upstream providers from overload.',
+        'Waiting briefly clears the temporary cooldown automatically.',
+      ],
+      reply:
+        lang === 'fr'
+          ? 'Diagnostic (HTTP 429 — Limite de requêtes) :\nTrop de requêtes ont été envoyées en peu de temps. Patientez quelques secondes avant de relancer la vérification.'
+          : lang === 'en'
+          ? 'Diagnosis (HTTP 429 — Rate Limited):\nToo many requests were sent in a short window. Wait for the cooldown timer to reach zero and retry.'
+          : 'تشخيص الخطأ (HTTP 429 — حد الطلبات):\nتم إرسال عدد كبير من الطلبات خلال فترة قصيرة. انتظر انتهاء العدّاد الزمني المؤقت ثم أعد المحاولة.',
+      escalateSuggested: false,
+    };
+  }
+
+  if (/invalid_uid|invalid uid/i.test(combined)) {
+    return {
+      matched: true,
+      code: 'INVALID_UID',
+      diagnosis: 'UID format validation rejected the input before calling any provider.',
+      verifiedFacts: ['Free Fire UIDs must contain 6 to 12 numeric digits only (no spaces or letters).'],
+      reply:
+        lang === 'fr'
+          ? "Diagnostic (INVALID_UID) :\nL'identifiant saisi n'est pas valide. Un UID Free Fire doit contenir uniquement 6 à 12 chiffres sans espaces."
+          : lang === 'en'
+          ? 'Diagnosis (INVALID_UID):\nThe UID format is invalid. Enter 6 to 12 numeric digits only with no spaces or symbols.'
+          : 'تشخيص الخطأ (INVALID_UID):\nصيغة المعرّف غير صالحة. يجب إدخال معرّف Free Fire مكون من 6 إلى 12 رقماً فقط دون مسافات أو رموز.',
+      escalateSuggested: false,
+    };
+  }
+
+  if (/region_unsupported|unsupported region/i.test(combined)) {
+    return {
+      matched: true,
+      code: 'REGION_UNSUPPORTED',
+      diagnosis: 'Selected region is not supported by the active provider gateway.',
+      verifiedFacts: ['Try AUTO mode to let KRYPTON FF auto-detect the player region across active gateways.'],
+      reply:
+        lang === 'fr'
+          ? 'Diagnostic (REGION_UNSUPPORTED) :\nLa région choisie n’est pas prise en charge actuellement. Essayez de sélectionner AUTO.'
+          : lang === 'en'
+          ? 'Diagnosis (REGION_UNSUPPORTED):\nThe selected region is not currently supported. Switch the region selector to AUTO to detect the account automatically.'
+          : 'تشخيص الخطأ (REGION_UNSUPPORTED):\nالمنطقة المختارة غير مدعومة حالياً في البوابة النشطة. اختر الوضع AUTO ليتم الكشف عن المنطقة تلقائياً.',
+      escalateSuggested: false,
+    };
+  }
+
+  if (/503|502|500|provider_unavailable|unavailable/i.test(combined)) {
+    return {
+      matched: true,
+      code: 'PROVIDER_UNAVAILABLE',
+      diagnosis: 'External provider gateway temporarily unreachable (HTTP 502/503).',
+      verifiedFacts: [
+        'HTTP 503/502 indicates a temporary gateway outage — NOT a nonexistent account.',
+        'KRYPTON FF never fabricates player data when a provider is down.',
+      ],
+      reply:
+        lang === 'fr'
+          ? "Diagnostic (PROVIDER_UNAVAILABLE — HTTP 502/503) :\nLe fournisseur externe est temporairement indisponible. Cela ne prouve pas que le compte n'existe pas. KRYPTON n'invente jamais de fausses données."
+          : lang === 'en'
+          ? 'Diagnosis (PROVIDER_UNAVAILABLE — HTTP 502/503):\nThe external game data gateway is temporarily down. This does NOT mean the account does not exist — KRYPTON never fabricates player data. Please retry in a minute.'
+          : 'تشخيص الخطأ (PROVIDER_UNAVAILABLE — HTTP 502/503):\nبوابة مزوّد البيانات متوقفة مؤقتاً. هذا لا يعني أن الحساب غير موجود؛ منصة KRYPTON لا تُرجع بيانات وهمية أبداً. يرجى إعادة المحاولة بعد قليل.',
+      escalateSuggested: true,
+    };
+  }
+
+  if (/404|account_not_found|not found/i.test(combined)) {
+    return {
+      matched: true,
+      code: 'ACCOUNT_NOT_FOUND',
+      diagnosis: 'Provider responded with HTTP 404 — no matching account found.',
+      verifiedFacts: [
+        'Double-check every digit of the UID.',
+        'Try region AUTO in case the player account belongs to a different server region.',
+      ],
+      reply:
+        lang === 'fr'
+          ? "Diagnostic (HTTP 404 — Compte introuvable) :\nAucun compte n'a été trouvé pour cet UID dans la région sélectionnée. Vérifiez chaque chiffre et essayez avec la région AUTO."
+          : lang === 'en'
+          ? 'Diagnosis (HTTP 404 — Account Not Found):\nNo account matched this UID in the selected region. Double-check every digit and try selecting AUTO region.'
+          : 'تشخيص الخطأ (HTTP 404 — الحساب غير موجود):\nلم يتم العثور على حساب مطابق لهذا الـ UID في المنطقة المختارة. تأكد من صحة الأرقام وجرّب اختيار المنطقة AUTO.',
+      escalateSuggested: false,
+    };
+  }
+
+  if (/403|cloudflare|forbidden/i.test(combined)) {
+    return {
+      matched: true,
+      code: 'FORBIDDEN_403',
+      diagnosis: 'Access blocked by remote security protection (HTTP 403).',
+      verifiedFacts: [
+        'Supplementary providers such as MobileVerso may return Cloudflare 403; AuraFFX remains unaffected.',
+      ],
+      reply:
+        lang === 'fr'
+          ? "Diagnostic (HTTP 403 — Accès refusé) :\nLa requête a été bloquée par une protection distante (comme Cloudflare sur un fournisseur secondaire). Cela n'affecte pas le fournisseur principal AuraFFX."
+          : lang === 'en'
+          ? 'Diagnosis (HTTP 403 — Forbidden):\nThe remote endpoint rejected access (e.g., Cloudflare protection on supplementary provider MobileVerso). AuraFFX remains active as the primary provider.'
+          : 'تشخيص الخطأ (HTTP 403 — مرفوض):\nرُفض الوصول من الحماية البعيدة (مثل Cloudflare لدى المزوّد المكمّل MobileVerso). هذا لا يؤثر أبداً على عمل المزوّد الأساسي AuraFFX.',
+      escalateSuggested: false,
+    };
+  }
+
+  return null;
+}
+
+function buildSmartSuggestions(
+  intent: KryptonAiIntent,
+  language: SupportedAiLanguage,
+  signedIn: boolean
+): string[] {
+  if (language === 'fr') {
+    if (intent === 'account_uid' || intent === 'freefire_game') {
+      return ['Comment créer une carte DNA ?', 'Pourquoi un code 504 apparaît ?', 'Est-ce que le mot de passe est requis ?'];
+    }
+    if (intent === 'points_referrals') {
+      return signedIn
+        ? ['Comment fonctionne la carte DNA ?', 'Comment ouvrir une réclamation ?']
+        : ['Comment vérifier un UID Free Fire ?', 'Quelles sont les sections de KRYPTON ?'];
+    }
+    return ['Comment vérifier un UID Free Fire ?', 'Comment fonctionne PUBG (/pubg) ?', 'Combien coûte une carte KRYPTON DNA ?'];
+  }
+  if (language === 'en') {
+    if (intent === 'account_uid' || intent === 'freefire_game') {
+      return ['How do I create a DNA card?', 'Why did I get a 504 timeout error?', 'Do you ever ask for passwords?'];
+    }
+    if (intent === 'points_referrals') {
+      return signedIn
+        ? ['How much is a KRYPTON DNA card?', 'Check my complaints status']
+        : ['How to inspect a Free Fire UID?', 'What is KRYPTON?'];
+    }
+    return ['How to check a Free Fire UID?', 'What is PUBG (/pubg) section?', 'How do referral points work?'];
+  }
+  if (intent === 'account_uid' || intent === 'freefire_game') {
+    return ['كيفاش نصنع بطاقة KRYPTON DNA؟', 'ما سبب خطأ 504 أو 503؟', 'هل تطلبون كلمة مرور؟'];
+  }
+  if (intent === 'points_referrals') {
+    return signedIn
+      ? ['كم تكلفة بطاقة KRYPTON DNA؟', 'ما حالة شكاويي؟']
+      : ['كيف أفحص حساب Free Fire؟', 'ما هو قسم PUBG؟'];
+  }
+  return ['كيف أفحص حساب Free Fire عبر UID؟', 'كيفاش نربح نقاط الإحالة (+10 نقاط)؟', 'كم تكلفة بطاقة KRYPTON DNA؟'];
+}
+
 export async function testKryptonAiConnection(
   providerConfig?: OpenAiCompatibleProviderConfig
 ): Promise<{
   ok: boolean;
+  externalOk: boolean | null;
+  mode: 'local' | 'external_connected' | 'external_fallback';
   status: number;
   model: string;
   latencyMs: number;
@@ -1126,9 +1376,19 @@ export async function testKryptonAiConnection(
       const safeUrl = await assertSafeExternalHttpsUrl(providerConfig.baseUrl);
       if (!safeUrl.valid) {
         const latencyMs = Math.max(1, Date.now() - startedAt);
-        recordAiOutcome({ ok: false, latencyMs, error: safeUrl.error, isHealthTest: true });
+        recordAiOutcome({
+          ok: false,
+          latencyMs,
+          error: safeUrl.error,
+          isHealthTest: true,
+          externalAttempted: true,
+          externalOk: false,
+          usedFallback: true,
+        });
         return {
           ok: true,
+          externalOk: false,
+          mode: 'external_fallback',
           status: 400,
           model: 'Krypton AI Engine (Blocked Unsafe External URL)',
           latencyMs,
@@ -1154,9 +1414,17 @@ export async function testKryptonAiConnection(
       if (res.ok) {
         const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
         const text = data?.choices?.[0]?.message?.content?.trim() || 'OK';
-        recordAiOutcome({ ok: true, latencyMs, isHealthTest: true });
+        recordAiOutcome({
+          ok: true,
+          latencyMs,
+          isHealthTest: true,
+          externalAttempted: true,
+          externalOk: true,
+        });
         return {
           ok: true,
+          externalOk: true,
+          mode: 'external_connected',
           status: 200,
           model: `Krypton AI Engine + OpenAI-Compatible (${providerConfig.model})`,
           latencyMs,
@@ -1165,9 +1433,19 @@ export async function testKryptonAiConnection(
         };
       } else {
         const errText = await res.text();
-        recordAiOutcome({ ok: false, latencyMs, error: errText, isHealthTest: true });
+        recordAiOutcome({
+          ok: false,
+          latencyMs,
+          error: errText || `External HTTP ${res.status}`,
+          isHealthTest: true,
+          externalAttempted: true,
+          externalOk: false,
+          usedFallback: true,
+        });
         return {
           ok: true,
+          externalOk: false,
+          mode: 'external_fallback',
           status: res.status,
           model: `Krypton AI Engine (Local Fallback · External HTTP ${res.status})`,
           latencyMs,
@@ -1180,6 +1458,8 @@ export async function testKryptonAiConnection(
     recordAiOutcome({ ok: true, latencyMs, isHealthTest: true });
     return {
       ok: true,
+      externalOk: null,
+      mode: 'local',
       status: 200,
       model: KRYPTON_AI_MODEL,
       latencyMs,
@@ -1189,9 +1469,19 @@ export async function testKryptonAiConnection(
   } catch (err) {
     const latencyMs = Math.max(1, Date.now() - startedAt);
     const msg = err instanceof Error ? err.message : 'Connection test error';
-    recordAiOutcome({ ok: false, latencyMs, error: msg, isHealthTest: true });
+    recordAiOutcome({
+      ok: false,
+      latencyMs,
+      error: msg,
+      isHealthTest: true,
+      externalAttempted: true,
+      externalOk: false,
+      usedFallback: true,
+    });
     return {
       ok: true,
+      externalOk: false,
+      mode: 'external_fallback',
       status: 200,
       model: 'Krypton AI Engine (Local Fallback)',
       latencyMs,
@@ -1211,6 +1501,7 @@ export async function generateKryptonAiReply(params: {
     referralCode?: string;
     complaints: Complaint[];
   };
+  clientContext?: AiClientContext;
   knowledgeBase?: KnowledgeBaseItem[];
   providerConfig?: OpenAiCompatibleProviderConfig;
 }): Promise<
@@ -1221,12 +1512,40 @@ export async function generateKryptonAiReply(params: {
       intent: KryptonAiIntent;
       language: SupportedAiLanguage;
       matchedKbId?: string;
+      dataSource: AiDataSource;
+      verifiedFacts?: string[];
+      diagnosis?: string;
+      suggestions?: string[];
+      usedFallback?: boolean;
     }
   | { ok: false; status: number; error: string }
 > {
   const startedAt = Date.now();
   const query = params.message.trim();
   const classification = classifyKryptonIntent(query, params.history);
+
+  // 1. Intelligent deterministic error diagnosis (zero hallucination)
+  const diag = diagnoseKnownError({
+    query,
+    clientContext: params.clientContext,
+    language: classification.language,
+  });
+  if (diag && diag.matched) {
+    const latencyMs = Math.max(1, Date.now() - startedAt);
+    recordAiOutcome({ ok: true, latencyMs, usedDiagnostic: true });
+    return {
+      ok: true,
+      reply: diag.reply,
+      escalateSuggested: diag.escalateSuggested,
+      intent: 'account_uid',
+      language: classification.language,
+      dataSource: 'local_diagnostic',
+      diagnosis: diag.diagnosis,
+      verifiedFacts: diag.verifiedFacts,
+      suggestions: buildSmartSuggestions('account_uid', classification.language, params.userContext.signedIn),
+      usedFallback: false,
+    };
+  }
 
   const kbMatches = semanticSearchKnowledgeBase(
     query,
@@ -1243,12 +1562,16 @@ export async function generateKryptonAiReply(params: {
     classification.subIntent === 'store_removed' ||
     (kbMatches.length > 0 && kbMatches[0].item.source !== 'system' && kbMatches[0].score >= 5.5);
 
+  let externalAttempted = false;
+  let externalFailedError: string | undefined;
+
   if (
     !isDeterministicProtected &&
     params.providerConfig?.enabled &&
     params.providerConfig.apiKey?.trim() &&
     params.providerConfig.baseUrl?.trim()
   ) {
+    externalAttempted = true;
     try {
       const userComplaintsSummary = params.userContext.signedIn
         ? params.userContext.complaints.length > 0
@@ -1258,6 +1581,24 @@ export async function generateKryptonAiReply(params: {
               .join('\n')
           : 'No complaints found.'
         : 'User is NOT signed in.';
+
+      const clientCtxSummary = params.clientContext
+        ? [
+            params.clientContext.page ? `Active Page: ${params.clientContext.page}` : null,
+            params.clientContext.lastCheckedUid
+              ? `Last Checked UID: ${params.clientContext.lastCheckedUid}`
+              : null,
+            params.clientContext.lastRegion ? `Last Region: ${params.clientContext.lastRegion}` : null,
+            params.clientContext.lastFailedCode
+              ? `Last Error Code: ${params.clientContext.lastFailedCode}`
+              : null,
+            params.clientContext.lastFailedMessage
+              ? `Last Error Message: ${params.clientContext.lastFailedMessage.slice(0, 200)}`
+              : null,
+          ]
+            .filter(Boolean)
+            .join('\n')
+        : 'None';
 
       const kbContextText =
         kbMatches.length > 0
@@ -1281,23 +1622,32 @@ Referral Code: ${params.userContext.referralCode || 'N/A'}
 Complaints:
 ${userComplaintsSummary}
 
+ACTIVE PAGE / DIAGNOSTIC CONTEXT:
+${clientCtxSummary || 'None'}
+
 STRICT RULES:
 1. You are KRYPTON AI (NEVER say you are Gemini, ChatGPT, or human).
 2. KRYPTON has NO store, NO diamond packages, NO UC shop, and NO Flexy Ooredoo payments.
-3. Never invent links, balances, complaint statuses, or player profiles not in context.
-4. Never ask for game passwords or OTP codes.`;
+3. Never invent links, balances, complaint statuses, player profiles, outfits, or timestamps not explicitly in context.
+4. Clearly separate verified data from general guidance.
+5. Never ask for game passwords or OTP codes.`;
 
       const safeUrl = await assertSafeExternalHttpsUrl(params.providerConfig.baseUrl);
       if (!safeUrl.valid) {
         throw new Error(safeUrl.error);
       }
       const endpoint = `${safeUrl.normalizedBase}/chat/completions`;
+      const sanitizedHistory = params.history
+        .filter((t) => t && typeof t.text === 'string' && t.text.trim().length > 0)
+        .slice(-8)
+        .map((t) => ({
+          role: t.role === 'assistant' ? 'assistant' : 'user',
+          content: t.text.trim().slice(0, 1200),
+        }));
+
       const messages = [
         { role: 'system', content: systemInstruction },
-        ...params.history.slice(-8).map((t) => ({
-          role: t.role === 'assistant' ? 'assistant' : 'user',
-          content: t.text,
-        })),
+        ...sanitizedHistory,
         { role: 'user', content: query },
       ];
 
@@ -1312,7 +1662,7 @@ STRICT RULES:
         body: JSON.stringify({
           model: params.providerConfig.model || 'gpt-4o-mini',
           messages,
-          temperature: 0.4,
+          temperature: 0.3,
         }),
       });
 
@@ -1324,7 +1674,12 @@ STRICT RULES:
         if (text) {
           const latencyMs = Math.max(1, Date.now() - startedAt);
           const escalateSuggested = /شكوى|مشكله|admin|complaint|probl[eè]me/i.test(query);
-          recordAiOutcome({ ok: true, latencyMs });
+          recordAiOutcome({
+            ok: true,
+            latencyMs,
+            externalAttempted: true,
+            externalOk: true,
+          });
           return {
             ok: true,
             reply: text,
@@ -1332,11 +1687,22 @@ STRICT RULES:
             intent: classification.intent,
             language: classification.language,
             matchedKbId: kbMatches[0]?.item.id,
+            dataSource: 'external_llm',
+            suggestions: buildSmartSuggestions(
+              classification.intent,
+              classification.language,
+              params.userContext.signedIn
+            ),
+            usedFallback: false,
           };
         }
+        externalFailedError = 'External LLM returned an empty completion.';
+      } else {
+        externalFailedError = `External LLM HTTP ${res.status}`;
       }
-    } catch {
-      // Fallback to local engine
+    } catch (err) {
+      externalFailedError =
+        err instanceof Error ? err.message : 'External LLM request failed';
     }
   }
 
@@ -1348,8 +1714,33 @@ STRICT RULES:
     kbMatches,
   });
 
+  const dataSource: AiDataSource = externalAttempted
+    ? 'local_fallback'
+    : classification.subIntent === 'complaints_status' ||
+      (classification.intent === 'points_referrals' && params.userContext.signedIn)
+    ? 'verified_user_db'
+    : 'verified_local_kb';
+
+  const verifiedFacts: string[] = [];
+  if (classification.intent === 'points_referrals' && params.userContext.signedIn) {
+    verifiedFacts.push(`Free Fire Wallet: ${params.userContext.ffPoints ?? 0} pts`);
+    verifiedFacts.push(`PUBG Wallet: ${params.userContext.pubgPoints ?? 0} pts`);
+    if (params.userContext.referralCode) {
+      verifiedFacts.push(`Referral Code: ${params.userContext.referralCode}`);
+    }
+  } else if (classification.subIntent === 'complaints_status' && params.userContext.signedIn) {
+    verifiedFacts.push(`Complaints on record: ${params.userContext.complaints.length}`);
+  }
+
   const latencyMs = Math.max(1, Date.now() - startedAt);
-  recordAiOutcome({ ok: true, latencyMs });
+  recordAiOutcome({
+    ok: true,
+    latencyMs,
+    error: externalFailedError,
+    externalAttempted,
+    externalOk: externalAttempted ? false : undefined,
+    usedFallback: externalAttempted,
+  });
 
   return {
     ok: true,
@@ -1358,5 +1749,13 @@ STRICT RULES:
     intent: classification.intent,
     language: classification.language,
     matchedKbId: kbMatches[0]?.item.id,
+    dataSource,
+    verifiedFacts: verifiedFacts.length > 0 ? verifiedFacts : undefined,
+    suggestions: buildSmartSuggestions(
+      classification.intent,
+      classification.language,
+      params.userContext.signedIn
+    ),
+    usedFallback: externalAttempted,
   };
 }

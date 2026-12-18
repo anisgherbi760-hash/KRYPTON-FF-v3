@@ -3,7 +3,9 @@ import test from 'node:test';
 import type { Complaint, KnowledgeBaseItem } from '../src/types/krypton.ts';
 import {
   classifyKryptonIntent,
+  diagnoseKnownError,
   generateKryptonAiReply,
+  getAiRuntimeMetrics,
   semanticSearchKnowledgeBase,
 } from './ai.ts';
 import { DEFAULT_AI_SETTINGS } from './store.ts';
@@ -274,3 +276,148 @@ test('Intent classification covers core KRYPTON intents accurately', () => {
   assert.equal(classifyKryptonIntent('ما الفرق بين REST API و GraphQL؟').intent, 'technical_programming');
   assert.equal(classifyKryptonIntent('مرحبا').intent, 'greeting_chat');
 });
+
+// ==================================================
+// 5. ERROR DIAGNOSIS, VERIFIED FACTS & FALLBACK TELEMETRY
+// ==================================================
+
+test('diagnoseKnownError distinguishes 504/NexFF, 503, 404, 429, 403 VPN vs Cloudflare, INVALID_UID, and REGION_UNSUPPORTED', () => {
+  const timeout = diagnoseKnownError({
+    query: 'Why did NexFF fail with 504 timeout?',
+    language: 'en',
+  });
+  assert.ok(timeout?.matched);
+  assert.equal(timeout.code, 'TIMEOUT_504');
+  assert.ok(timeout.verifiedFacts.length > 0);
+
+  const unavailable = diagnoseKnownError({
+    query: 'ظهر خطأ 503 PROVIDER_UNAVAILABLE أثناء الفحص',
+    language: 'ar',
+  });
+  assert.ok(unavailable?.matched);
+  assert.equal(unavailable.code, 'PROVIDER_UNAVAILABLE');
+
+  const notFound = diagnoseKnownError({
+    query: 'ACCOUNT_NOT_FOUND 404',
+    language: 'en',
+  });
+  assert.ok(notFound?.matched);
+  assert.equal(notFound.code, 'ACCOUNT_NOT_FOUND');
+
+  const rateLimit = diagnoseKnownError({
+    query: 'HTTP 429 too many requests',
+    language: 'en',
+  });
+  assert.ok(rateLimit?.matched);
+  assert.equal(rateLimit.code, 'RATE_LIMITED_429');
+
+  const vpnBlock = diagnoseKnownError({
+    query: 'Why did I get 403 VPN blocked?',
+    language: 'en',
+  });
+  assert.ok(vpnBlock?.matched);
+  assert.equal(vpnBlock.code, 'VPN_OR_PROXY_DETECTED');
+
+  const cloudflareBlock = diagnoseKnownError({
+    query: 'HTTP 403 Cloudflare blocked on MobileVerso',
+    language: 'en',
+  });
+  assert.ok(cloudflareBlock?.matched);
+  assert.equal(cloudflareBlock.code, 'FORBIDDEN_403');
+
+  const invalidUid = diagnoseKnownError({
+    query: 'INVALID_UID',
+    language: 'en',
+  });
+  assert.ok(invalidUid?.matched);
+  assert.equal(invalidUid.code, 'INVALID_UID');
+
+  const region = diagnoseKnownError({
+    query: 'REGION_UNSUPPORTED',
+    language: 'en',
+  });
+  assert.ok(region?.matched);
+  assert.equal(region.code, 'REGION_UNSUPPORTED');
+});
+
+test('generateKryptonAiReply uses clientContext for error diagnosis and returns dataSource, verifiedFacts, and suggestions', async () => {
+  const before = getAiRuntimeMetrics();
+  const res = await generateKryptonAiReply({
+    message: 'لماذا فشل الفحص؟',
+    history: [],
+    userContext: baseUserContext,
+    knowledgeBase: sampleKb,
+    clientContext: {
+      page: 'checker',
+      lastCheckedUid: '608823917',
+      lastRegion: 'ME',
+      lastFailedCode: 'TIMEOUT',
+      lastFailedMessage: '504 Gateway Timeout',
+    },
+  });
+  assert.equal(res.ok, true);
+  if (!res.ok) throw new Error('Unexpected failure');
+  assert.equal(res.dataSource, 'local_diagnostic');
+  assert.ok(Array.isArray(res.verifiedFacts) && res.verifiedFacts.length > 0);
+  assert.ok(Array.isArray(res.suggestions) && res.suggestions.length > 0);
+  assert.match(res.reply, /504|Timeout|المهلة/i);
+
+  const after = getAiRuntimeMetrics();
+  assert.ok((after.diagnosticTotal ?? 0) > (before.diagnosticTotal ?? 0));
+});
+
+test('generateKryptonAiReply separates verified_user_db for wallet lookup', async () => {
+  const res = await generateKryptonAiReply({
+    message: 'كم رصيد نقاطي؟',
+    history: [],
+    userContext: {
+      signedIn: true,
+      username: 'KryptonTester',
+      ffPoints: 40,
+      pubgPoints: 20,
+      referralCode: 'KRP-4020',
+      complaints: [],
+    },
+    knowledgeBase: sampleKb,
+  });
+  assert.equal(res.ok, true);
+  if (!res.ok) throw new Error('Unexpected failure');
+  assert.equal(res.dataSource, 'verified_user_db');
+  assert.ok(Array.isArray(res.verifiedFacts) && res.verifiedFacts.length > 0);
+});
+
+test('External LLM failure records externalErrorsTotal and fallbackTotal honestly', async () => {
+  const originalFetch = globalThis.fetch;
+  const before = getAiRuntimeMetrics();
+  globalThis.fetch = async () =>
+    new Response('upstream gateway error', {
+      status: 502,
+      headers: { 'content-type': 'text/plain' },
+    });
+
+  try {
+    const res = await generateKryptonAiReply({
+      message: 'Explain how quantum entanglement works in detail please',
+      history: [],
+      userContext: baseUserContext,
+      knowledgeBase: sampleKb,
+      providerConfig: {
+        enabled: true,
+        baseUrl: 'https://llm.invalid.local/v1',
+        apiKey: 'sk-test-invalid-key-123456',
+        model: 'test-model',
+      },
+    });
+    assert.equal(res.ok, true);
+    if (!res.ok) throw new Error('Unexpected failure');
+    assert.equal(res.usedFallback, true);
+    assert.equal(res.dataSource, 'local_fallback');
+
+    const after = getAiRuntimeMetrics();
+    assert.ok((after.externalErrorsTotal ?? 0) > (before.externalErrorsTotal ?? 0));
+    assert.ok((after.fallbackTotal ?? 0) > (before.fallbackTotal ?? 0));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+

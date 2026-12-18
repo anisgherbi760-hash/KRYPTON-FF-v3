@@ -10,7 +10,7 @@ import {
   Server,
   X,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { apiUrl, getAuthHeaders, getStoredAuthToken } from '../lib/api.ts';
 import {
   streamAccountCheck,
@@ -21,6 +21,7 @@ import { useI18n } from '../lib/i18n.ts';
 import {
   NFTOKEN_SUPPORTED_REGIONS,
   type AccountCheckLog,
+  type AiClientContext,
   type ApiRegionCode,
   type AuthUser,
   type CheckerRegion,
@@ -40,6 +41,7 @@ interface AccountCheckerSectionProps {
   dnaEnabled?: boolean;
   dnaCardCost?: number;
   onOpenDnaCard?: (profile: FreeFireAccountProfile) => void;
+  onDiagnosticChange?: (ctx: Partial<AiClientContext>) => void;
 }
 
 const REGION_LABELS: Record<ApiRegionCode, string> = {
@@ -73,20 +75,27 @@ export function AccountCheckerSection({
   dnaEnabled = true,
   dnaCardCost = 5,
   onOpenDnaCard,
+  onDiagnosticChange,
 }: AccountCheckerSectionProps) {
   const { lang } = useI18n();
-  const activeRegions: ApiRegionCode[] =
-    publicConfig?.activeCheckerRegions && publicConfig.activeCheckerRegions.length > 0
-      ? publicConfig.activeCheckerRegions
-      : NFTOKEN_SUPPORTED_REGIONS.map((r) => r.code);
-  const likesSupportedRegions: ApiRegionCode[] =
-    publicConfig?.likesSupportedRegions && publicConfig.likesSupportedRegions.length > 0
-      ? publicConfig.likesSupportedRegions
-      : ['AUTO', 'ME', 'EU', 'IND', 'BD', 'BR', 'SG', 'ID', 'TH'];
-  const likesSupportedCounts: FreeFireLikesCount[] =
-    publicConfig?.likesSupportedCounts && publicConfig.likesSupportedCounts.length > 0
-      ? publicConfig.likesSupportedCounts
-      : [25, 50, 100];
+  const activeRegions = useMemo<ApiRegionCode[]>(() => {
+    if (publicConfig?.activeCheckerRegions && publicConfig.activeCheckerRegions.length > 0) {
+      return publicConfig.activeCheckerRegions;
+    }
+    return NFTOKEN_SUPPORTED_REGIONS.map((r) => r.code);
+  }, [publicConfig?.activeCheckerRegions]);
+  const likesSupportedRegions = useMemo<ApiRegionCode[]>(() => {
+    if (publicConfig?.likesSupportedRegions && publicConfig.likesSupportedRegions.length > 0) {
+      return publicConfig.likesSupportedRegions;
+    }
+    return ['AUTO', 'ME', 'EU', 'IND', 'BD', 'BR', 'SG', 'ID', 'TH'];
+  }, [publicConfig?.likesSupportedRegions]);
+  const likesSupportedCounts = useMemo<FreeFireLikesCount[]>(() => {
+    if (publicConfig?.likesSupportedCounts && publicConfig.likesSupportedCounts.length > 0) {
+      return publicConfig.likesSupportedCounts;
+    }
+    return [25, 50, 100];
+  }, [publicConfig?.likesSupportedCounts]);
 
   const activeProviderLabel =
     publicConfig?.activeProviderName || 'AuraFFX (DevYasinX) FF API';
@@ -108,6 +117,8 @@ export function AccountCheckerSection({
   const [likesRegion, setLikesRegion] = useState<ApiRegionCode>('AUTO');
   const [likesLoading, setLikesLoading] = useState(false);
   const submittingLikesRef = useRef(false);
+  const lookupAbortRef = useRef<AbortController | null>(null);
+  const likesAbortRef = useRef<AbortController | null>(null);
   const [likesProgress, setLikesProgress] = useState<CheckProgressState>({
     stage: 'idle',
     percent: 0,
@@ -115,6 +126,13 @@ export function AccountCheckerSection({
   const [likesResult, setLikesResult] = useState<FreeFireLikesOrderResult | null>(null);
   const [likesError, setLikesError] = useState<string | null>(null);
   const [likesRetryAfterSec, setLikesRetryAfterSec] = useState<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      lookupAbortRef.current?.abort();
+      likesAbortRef.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     if (!activeRegions.includes(region) && activeRegions[0]) {
@@ -141,6 +159,10 @@ export function AccountCheckerSection({
       return;
     }
 
+    lookupAbortRef.current?.abort();
+    const controller = new AbortController();
+    lookupAbortRef.current = controller;
+
     setLoading(true);
     setError(null);
     setProfile(null);
@@ -160,44 +182,53 @@ export function AccountCheckerSection({
           uid: cleanUid,
           region: targetRegion,
         },
+        signal: controller.signal,
         onProgress: setProgress,
       });
 
+      if (result.aborted) return;
+
       if (!result.ok || !result.profile) {
+        let errorMessage = '';
         if (result.error) {
-          setError(
-            result.errorCode ? `[${result.errorCode}] ${result.error}` : result.error
-          );
+          errorMessage = result.errorCode
+            ? `[${result.errorCode}] ${result.error}`
+            : result.error;
         } else if (result.errorCode === 'INVALID_UID') {
-          setError('معرّف اللاعب (UID) غير صالح. أدخل 6 إلى 12 رقماً.');
+          errorMessage = 'معرّف اللاعب (UID) غير صالح. أدخل 6 إلى 12 رقماً.';
         } else if (result.errorCode === 'REGION_UNSUPPORTED') {
-          setError(`المنطقة المختارة غير مدعومة لدى المزوّدين المتاحين حالياً.`);
+          errorMessage = `المنطقة المختارة غير مدعومة لدى المزوّدين المتاحين حالياً.`;
         } else if (result.errorCode === 'TIMEOUT' || result.status === 504) {
-          setError(
-            `انتهت مهلة الاتصال بمزوّدات ${activeProviderLabel} (TIMEOUT). يرجى المحاولة لاحقاً.`
-          );
+          errorMessage = `انتهت مهلة الاتصال بمزوّدات ${activeProviderLabel} (TIMEOUT). يرجى المحاولة لاحقاً.`;
         } else if (result.errorCode === 'ACCOUNT_NOT_FOUND' || result.status === 404) {
-          setError(
-            `لم يتم العثور على الحساب لهذا الـ UID في ${activeProviderLabel} (404 Not Found).`
-          );
+          errorMessage = `لم يتم العثور على الحساب لهذا الـ UID في ${activeProviderLabel} (404 Not Found).`;
         } else if (result.status === 403) {
-          setError('تم رفض الوصول من خادم الفحص (403 Forbidden).');
+          errorMessage = 'تم رفض الوصول من خادم الفحص (403 Forbidden).';
         } else if (result.status === 429) {
-          setError(
-            `تم تجاوز حد الطلبات المسموح به في ${activeProviderLabel}، يرجى الانتظار قليلاً (429).`
-          );
+          errorMessage = `تم تجاوز حد الطلبات المسموح به في ${activeProviderLabel}، يرجى الانتظار قليلاً (429).`;
         } else if (result.errorCode === 'PROVIDER_UNAVAILABLE' || result.status >= 500) {
-          setError(
-            `المزوّدات متعطلة مؤقتاً (${result.status || 503}) · هذا خلل مؤقت في الخدمة وليس دليلاً على عدم وجود الحساب.`
-          );
+          errorMessage = `المزوّدات متعطلة مؤقتاً (${result.status || 503}) · هذا خلل مؤقت في الخدمة وليس دليلاً على عدم وجود الحساب.`;
         } else {
-          setError(
-            `تعذّر جلب بيانات الحساب من مزود ${activeProviderLabel}.`
-          );
+          errorMessage = `تعذّر جلب بيانات الحساب من مزود ${activeProviderLabel}.`;
         }
+        setError(errorMessage);
+        onDiagnosticChange?.({
+          page: 'checker',
+          lastCheckedUid: cleanUid,
+          lastRegion: targetRegion,
+          lastFailedCode: result.errorCode || (result.status ? String(result.status) : 'NETWORK_ERROR'),
+          lastFailedMessage: errorMessage.slice(0, 200),
+        });
       } else {
         const fetchedProfile = result.profile;
         setProfile(fetchedProfile);
+        onDiagnosticChange?.({
+          page: 'checker',
+          lastCheckedUid: fetchedProfile.uid,
+          lastRegion: String(fetchedProfile.accountRegion || targetRegion),
+          lastFailedCode: undefined,
+          lastFailedMessage: undefined,
+        });
         const normalizedAccountRegion = fetchedProfile.accountRegion?.toUpperCase() as
           | ApiRegionCode
           | undefined;
@@ -224,11 +255,22 @@ export function AccountCheckerSection({
         );
       }
     } catch {
+      if (controller.signal.aborted) return;
       setProgress({ stage: 'error', percent: 0 });
-      setError(
-        'خطأ في الشبكة أثناء الاتصال بخادم فحص UID · Network error contacting UID checker.'
-      );
+      const msg =
+        'خطأ في الشبكة أثناء الاتصال بخادم فحص UID · Network error contacting UID checker.';
+      setError(msg);
+      onDiagnosticChange?.({
+        page: 'checker',
+        lastCheckedUid: cleanUid,
+        lastRegion: targetRegion,
+        lastFailedCode: 'NETWORK_ERROR',
+        lastFailedMessage: msg,
+      });
     } finally {
+      if (lookupAbortRef.current === controller) {
+        lookupAbortRef.current = null;
+      }
       setLoading(false);
     }
   };
@@ -274,6 +316,10 @@ export function AccountCheckerSection({
         : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 
     try {
+      likesAbortRef.current?.abort();
+      const controller = new AbortController();
+      likesAbortRef.current = controller;
+
       const token = getStoredAuthToken();
       const outcome = await streamFreeFireLikesOrder({
         body: {
@@ -284,8 +330,11 @@ export function AccountCheckerSection({
           lang,
         },
         headers: getAuthHeaders(token),
+        signal: controller.signal,
         onProgress: setLikesProgress,
       });
+
+      if (outcome.aborted) return;
 
       if (!outcome.ok || !outcome.result) {
         if (typeof outcome.retryAfterSec === 'number' && outcome.retryAfterSec > 0) {
@@ -313,6 +362,7 @@ export function AccountCheckerSection({
         }
       }
     } catch {
+      if (likesAbortRef.current?.signal.aborted) return;
       setLikesProgress({ stage: 'error', percent: 0 });
       setLikesError(
         lang === 'ar'
@@ -320,6 +370,7 @@ export function AccountCheckerSection({
           : 'Network error contacting Free Fire Likes server.'
       );
     } finally {
+      likesAbortRef.current = null;
       submittingLikesRef.current = false;
       setLikesLoading(false);
     }

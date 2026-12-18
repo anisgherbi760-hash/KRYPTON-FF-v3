@@ -35,7 +35,7 @@ export interface SystemStatusDeps {
   }>;
   probeHttp: (
     url: string,
-    opts?: { timeoutMs?: number; headers?: Record<string, string> }
+    opts?: { timeoutMs?: number; headers?: Record<string, string>; expectJson?: boolean }
   ) => Promise<ProbeOutcome>;
   nowMs?: () => number;
   getUptimeSeconds?: () => number;
@@ -72,7 +72,7 @@ function safeHostLabel(rawUrl: string | undefined | null): string {
 
 export async function defaultProbeHttp(
   url: string,
-  opts?: { timeoutMs?: number; headers?: Record<string, string> }
+  opts?: { timeoutMs?: number; headers?: Record<string, string>; expectJson?: boolean }
 ): Promise<ProbeOutcome> {
   const timeoutMs = Math.min(Math.max(opts?.timeoutMs ?? PROBE_TIMEOUT_MS, 1000), 8000);
   const start = Date.now();
@@ -83,17 +83,52 @@ export async function defaultProbeHttp(
       method: 'GET',
       signal: ctrl.signal,
       headers: {
-        Accept: 'application/json,text/html;q=0.8,*/*;q=0.5',
+        Accept: opts?.expectJson
+          ? 'application/json'
+          : 'application/json,text/html;q=0.8,*/*;q=0.5',
         'User-Agent': 'KRYPTON-FF-AdminStatus/1.0',
         ...(opts?.headers || {}),
       },
     });
     const latencyMs = Date.now() - start;
-    // Drain minimally without buffering huge payloads
-    await res.body?.cancel().catch(() => {});
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
     if (res.ok) {
+      if (opts?.expectJson && !contentType.includes('json')) {
+        await res.body?.cancel().catch(() => {});
+        return {
+          ok: false,
+          httpStatus: res.status,
+          latencyMs,
+          reason: `Endpoint returned non-JSON response (${contentType.split(';')[0] || 'unknown'})`,
+        };
+      }
+      if (opts?.expectJson) {
+        const text = await res.text().catch(() => '');
+        try {
+          const parsed = JSON.parse(text) as Record<string, unknown> | null;
+          if (!parsed || typeof parsed !== 'object') {
+            return {
+              ok: false,
+              httpStatus: res.status,
+              latencyMs,
+              reason: 'API returned empty or non-object JSON payload',
+            };
+          }
+        } catch {
+          return {
+            ok: false,
+            httpStatus: res.status,
+            latencyMs,
+            reason: 'API returned malformed JSON body',
+          };
+        }
+      } else {
+        await res.body?.cancel().catch(() => {});
+      }
       return { ok: true, httpStatus: res.status, latencyMs, reason: null };
     }
+    // Drain minimally without buffering huge payloads
+    await res.body?.cancel().catch(() => {});
     return {
       ok: false,
       httpStatus: res.status,
@@ -650,7 +685,7 @@ export async function buildAdminSystemStatusReport(
             ? (() => {
                 const url = deriveAuraUrl(activeProvider);
                 return url
-                  ? deps.probeHttp(url, { timeoutMs: PROBE_TIMEOUT_MS })
+                  ? deps.probeHttp(url, { timeoutMs: PROBE_TIMEOUT_MS, expectJson: true })
                   : Promise.resolve(null);
               })()
             : Promise.resolve(null),
@@ -679,7 +714,7 @@ export async function buildAdminSystemStatusReport(
                 `${apiManager.supplementaryNexff.baseUrl.replace(/\/+$/, '')}${
                   apiManager.supplementaryNexff.endpoint || '/api/freefire/get'
                 }?uid=${PROBE_UID}&region=ME`,
-                { timeoutMs: 4500 }
+                { timeoutMs: 4500, expectJson: true }
               )
             : Promise.resolve(null),
         ])

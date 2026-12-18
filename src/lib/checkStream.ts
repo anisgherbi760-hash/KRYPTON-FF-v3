@@ -23,6 +23,8 @@ interface StreamAccountCheckOptions {
   endpoint: string;
   body: Record<string, unknown>;
   headers?: Record<string, string>;
+  signal?: AbortSignal;
+  timeoutMs?: number;
   onProgress: (state: CheckProgressState) => void;
 }
 
@@ -34,6 +36,7 @@ interface StreamAccountCheckResult<TProfile> {
   errorCode?: LookupErrorCode;
   providerStatus?: ProviderStatusType;
   providerDiagnostics?: LookupProviderDiagnostics;
+  aborted?: boolean;
 }
 
 type NdjsonEvent<TProfile> =
@@ -63,12 +66,29 @@ export async function streamAccountCheck<TProfile>({
   endpoint,
   body,
   headers = {},
+  signal,
+  timeoutMs = 35000,
   onProgress,
 }: StreamAccountCheckOptions): Promise<StreamAccountCheckResult<TProfile>> {
   let currentStage: AccountCheckStage = 'connecting';
   let currentPercent = 12;
   let finished = false;
+  let timedOut = false;
   let tickTimer: ReturnType<typeof setInterval> | null = null;
+
+  const controller = new AbortController();
+  const onExternalAbort = () => controller.abort();
+  if (signal) {
+    if (signal.aborted) {
+      controller.abort();
+    } else {
+      signal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+  const timeoutTimer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
 
   const stopTicker = () => {
     if (tickTimer !== null) {
@@ -77,7 +97,17 @@ export async function streamAccountCheck<TProfile>({
     }
   };
 
+  const cleanup = () => {
+    stopTicker();
+    clearTimeout(timeoutTimer);
+    if (signal) {
+      signal.removeEventListener('abort', onExternalAbort);
+    }
+    finished = true;
+  };
+
   const publish = (stage: AccountCheckStage, percent: number) => {
+    if (signal?.aborted && !timedOut) return;
     currentStage = stage;
     currentPercent = Math.max(0, Math.min(100, Math.round(percent)));
     onProgress({ stage: currentStage, percent: currentPercent });
@@ -86,7 +116,7 @@ export async function streamAccountCheck<TProfile>({
   publish('connecting', 12);
 
   tickTimer = setInterval(() => {
-    if (finished) return;
+    if (finished || controller.signal.aborted) return;
     if (currentStage === 'connecting' && currentPercent < 34) {
       publish('connecting', currentPercent + 3);
     } else if (currentStage === 'fetching' && currentPercent < 78) {
@@ -100,6 +130,7 @@ export async function streamAccountCheck<TProfile>({
     const res = await fetch(apiUrl(endpoint), {
       method: 'POST',
       credentials: 'include',
+      signal: controller.signal,
       headers: {
         'Content-Type': 'application/json',
         Accept: 'application/x-ndjson, application/json',
@@ -134,8 +165,7 @@ export async function streamAccountCheck<TProfile>({
         parsed = null;
       }
 
-      stopTicker();
-      finished = true;
+      cleanup();
 
       if (res.ok && parsed?.profile) {
         publish('completed', 100);
@@ -186,8 +216,7 @@ export async function streamAccountCheck<TProfile>({
         const clamped = Math.min(95, Math.max(currentPercent, rawPercent));
         publish(nextStage, clamped);
       } else if (event.type === 'result' && event.profile) {
-        stopTicker();
-        finished = true;
+        cleanup();
         publish('completed', 100);
         finalResult = {
           ok: true,
@@ -197,8 +226,7 @@ export async function streamAccountCheck<TProfile>({
           providerDiagnostics: event.providerDiagnostics,
         };
       } else if (event.type === 'error') {
-        stopTicker();
-        finished = true;
+        cleanup();
         publish('error', currentPercent);
         finalResult = {
           ok: false,
@@ -229,8 +257,7 @@ export async function streamAccountCheck<TProfile>({
       }
     }
 
-    stopTicker();
-    finished = true;
+    cleanup();
 
     if (finalResult) {
       return finalResult;
@@ -241,10 +268,25 @@ export async function streamAccountCheck<TProfile>({
       ok: false,
       status: res.status || 500,
     };
-  } catch {
-    stopTicker();
-    finished = true;
+  } catch (err) {
+    const isAbort = (err as { name?: string })?.name === 'AbortError';
+    cleanup();
+    if (isAbort && !timedOut) {
+      return {
+        ok: false,
+        status: 0,
+        aborted: true,
+      };
+    }
     publish('error', currentPercent);
+    if (timedOut) {
+      return {
+        ok: false,
+        status: 504,
+        errorCode: 'TIMEOUT',
+        error: 'انتهت مهلة انتظار استجابة الخادم (Timeout). يرجى المحاولة مجدداً.',
+      };
+    }
     return {
       ok: false,
       status: 0,
@@ -258,6 +300,7 @@ export interface StreamLikesOrderResult {
   result?: FreeFireLikesOrderResult;
   error?: string;
   retryAfterSec?: number;
+  aborted?: boolean;
 }
 
 type LikesNdjsonEvent =
@@ -282,16 +325,35 @@ type LikesNdjsonEvent =
 export async function streamFreeFireLikesOrder({
   body,
   headers = {},
+  signal,
+  timeoutMs = 45000,
   onProgress,
 }: {
   body: Record<string, unknown>;
   headers?: Record<string, string>;
+  signal?: AbortSignal;
+  timeoutMs?: number;
   onProgress: (state: CheckProgressState) => void;
 }): Promise<StreamLikesOrderResult> {
   let currentStage: AccountCheckStage = 'connecting';
   let currentPercent = 14;
   let finished = false;
+  let timedOut = false;
   let tickTimer: ReturnType<typeof setInterval> | null = null;
+
+  const controller = new AbortController();
+  const onExternalAbort = () => controller.abort();
+  if (signal) {
+    if (signal.aborted) {
+      controller.abort();
+    } else {
+      signal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+  const timeoutTimer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
 
   const stopTicker = () => {
     if (tickTimer !== null) {
@@ -300,7 +362,17 @@ export async function streamFreeFireLikesOrder({
     }
   };
 
+  const cleanup = () => {
+    stopTicker();
+    clearTimeout(timeoutTimer);
+    if (signal) {
+      signal.removeEventListener('abort', onExternalAbort);
+    }
+    finished = true;
+  };
+
   const publish = (stage: AccountCheckStage, percent: number) => {
+    if (signal?.aborted && !timedOut) return;
     currentStage = stage;
     currentPercent = Math.max(0, Math.min(100, Math.round(percent)));
     onProgress({ stage: currentStage, percent: currentPercent });
@@ -309,7 +381,7 @@ export async function streamFreeFireLikesOrder({
   publish('connecting', 14);
 
   tickTimer = setInterval(() => {
-    if (finished) return;
+    if (finished || controller.signal.aborted) return;
     if (currentStage === 'connecting' && currentPercent < 38) {
       publish('connecting', currentPercent + 3);
     } else if (currentStage === 'fetching' && currentPercent < 72) {
@@ -323,6 +395,7 @@ export async function streamFreeFireLikesOrder({
     const res = await fetch(apiUrl('/api/freefire/likes'), {
       method: 'POST',
       credentials: 'include',
+      signal: controller.signal,
       headers: {
         'Content-Type': 'application/json',
         Accept: 'application/x-ndjson, application/json',
@@ -352,8 +425,7 @@ export async function streamFreeFireLikesOrder({
         parsed = null;
       }
 
-      stopTicker();
-      finished = true;
+      cleanup();
 
       if (res.ok && parsed?.result) {
         publish('completed', 100);
@@ -399,8 +471,7 @@ export async function streamFreeFireLikesOrder({
         const rawPercent = typeof event.percent === 'number' ? event.percent : currentPercent;
         publish(nextStage, Math.min(95, Math.max(currentPercent, rawPercent)));
       } else if (event.type === 'result' && event.result) {
-        stopTicker();
-        finished = true;
+        cleanup();
         publish('completed', 100);
         finalResult = {
           ok: true,
@@ -408,8 +479,7 @@ export async function streamFreeFireLikesOrder({
           result: event.result,
         };
       } else if (event.type === 'error') {
-        stopTicker();
-        finished = true;
+        cleanup();
         publish('error', currentPercent);
         finalResult = {
           ok: false,
@@ -438,16 +508,25 @@ export async function streamFreeFireLikesOrder({
       }
     }
 
-    stopTicker();
-    finished = true;
+    cleanup();
 
     if (finalResult) return finalResult;
     publish('error', currentPercent);
     return { ok: false, status: res.status || 500 };
-  } catch {
-    stopTicker();
-    finished = true;
+  } catch (err) {
+    const isAbort = (err as { name?: string })?.name === 'AbortError';
+    cleanup();
+    if (isAbort && !timedOut) {
+      return { ok: false, status: 0, aborted: true };
+    }
     publish('error', currentPercent);
+    if (timedOut) {
+      return {
+        ok: false,
+        status: 504,
+        error: 'انتهت مهلة تنفيذ طلب الإعجابات (Timeout). يرجى المحاولة مجدداً.',
+      };
+    }
     return { ok: false, status: 0 };
   }
 }
