@@ -13,6 +13,7 @@ import type {
   FreeFireAccountProfile,
   LookupErrorCode,
   LookupProviderDiagnostics,
+  MobileVersoSupplementaryConfig,
   NexffSupplementaryConfig,
   ProviderAttemptDiagnostic,
   ProviderDiagnosticsResult,
@@ -44,10 +45,20 @@ import {
   type ImageProbeFn,
 } from './providers/image-validator.ts';
 import {
+  clearMobileVersoCache,
+  getDefaultMobileVersoConfig,
+  mergeMobileVersoIntoProfile,
+  MOBILEVERSO_DEFAULT_PLAYER_PATH,
+  MOBILEVERSO_SUPPLEMENTARY_ID,
+  MobileVersoProvider,
+  testMobileVersoConnection,
+} from './providers/mobileverso-provider.ts';
+import {
   clearNexffCache,
   enrichPrimaryProfileImages,
   fetchNexffSupplementaryData,
   getDefaultNexffConfig,
+  getNexffCooldownUntilIso,
   mergeNexffIntoProfile,
   NEXFF_DEFAULT_BANNER_ENDPOINT,
   NEXFF_DEFAULT_ENDPOINT,
@@ -100,6 +111,9 @@ export function clearProviderCache(providerId?: string): void {
   }
   if (!providerId || providerId === NFTOKEN_PROVIDER_ID) {
     clearNftokenCache();
+  }
+  if (!providerId || providerId === MOBILEVERSO_SUPPLEMENTARY_ID) {
+    clearMobileVersoCache();
   }
   if (!providerId || providerId === NEXFF_SUPPLEMENTARY_ID) {
     clearNexffCache();
@@ -204,6 +218,7 @@ async function persistRegistry(
     activeProviderId: norm.activeProviderId,
     fallbackProviderId: norm.fallbackProviderId,
     providers: sanitizedProviders,
+    supplementaryMobileVerso: norm.supplementaryMobileVerso,
     supplementaryNexff: norm.supplementaryNexff,
     changeLogs: norm.changeLogs.slice(0, 200),
   };
@@ -240,11 +255,16 @@ export async function getApiProvidersRegistry(): Promise<StoredApiProvidersRegis
 export async function getApiManagerOverview(): Promise<ApiManagerOverview> {
   const reg = await loadRegistry();
   const enc = getProviderEncryptionStatus();
+  const cooldownUntil = getNexffCooldownUntilIso();
   return {
     activeProviderId: reg.activeProviderId,
     fallbackProviderId: reg.fallbackProviderId,
     providers: reg.providers.map((p) => toPublicProviderConfig(p)),
-    supplementaryNexff: reg.supplementaryNexff,
+    supplementaryMobileVerso: getDefaultMobileVersoConfig(reg.supplementaryMobileVerso),
+    supplementaryNexff: {
+      ...getDefaultNexffConfig(reg.supplementaryNexff),
+      cooldownUntil,
+    },
     changeLogs: (reg.changeLogs || []).slice(0, 100),
     encryptionConfigured: enc.encryptionConfigured,
     encryptionSource: enc.encryptionSource,
@@ -485,12 +505,14 @@ export async function createApiProvider(
   const baseUrl = input.baseUrl?.trim() || '';
   if (
     baseUrl.toLowerCase().includes('nexff.vercel.app') ||
-    name.toLowerCase().includes('nexff')
+    name.toLowerCase().includes('nexff') ||
+    baseUrl.toLowerCase().includes('mobileverso.com.br') ||
+    name.toLowerCase().includes('mobileverso')
   ) {
     return {
       ok: false,
       error:
-        'لا يمكن إضافة NexFF كمزود أساسي أو بديل. أدر NexFF من قسم المزوّد الإضافي (Supplementary Engine) للحفاظ على AuraFFX كمزود أساسي.',
+        'لا يمكن إضافة NexFF أو MobileVerso كمزود أساسي أو بديل. أدِرهما من قسم المزودات الإضافية (Supplementary Providers) للحفاظ على AuraFFX كمزود أساسي.',
     };
   }
   const urlCheck = options.skipDnsCheck
@@ -1346,6 +1368,45 @@ function isPlaceholderName(name?: string): boolean {
   );
 }
 
+function recordMobileVersoTelemetryOnRegistry(
+  reg: StoredApiProvidersRegistry,
+  outcome: {
+    ok: boolean;
+    httpStatus?: number;
+    contentType?: string;
+    latencyMs?: number;
+    error?: string;
+    detail?: string;
+    accessPolicyStatus?: MobileVersoSupplementaryConfig['accessPolicyStatus'];
+  }
+) {
+  const cur = getDefaultMobileVersoConfig(reg.supplementaryMobileVerso);
+  const latency = outcome.latencyMs ?? 1;
+  const total = (cur.requestsTotal ?? 0) + 1;
+  const avg = Math.round(((cur.avgLatencyMs ?? 0) * (cur.requestsTotal ?? 0) + latency) / total);
+  const now = new Date().toISOString();
+
+  reg.supplementaryMobileVerso = {
+    ...cur,
+    lastStatus: outcome.ok ? 'ok' : 'error',
+    accessPolicyStatus: outcome.accessPolicyStatus ?? (outcome.ok ? 'allowed' : cur.accessPolicyStatus),
+    lastError: outcome.ok ? null : outcome.error || cur.lastError,
+    lastHttpStatus: outcome.httpStatus ?? (outcome.ok ? 200 : cur.lastHttpStatus),
+    lastContentType: outcome.contentType ?? cur.lastContentType ?? null,
+    lastDiagnosticDetail: outcome.ok ? null : outcome.detail ?? outcome.error ?? null,
+    lastLookupOk: outcome.ok,
+    lastSyncAt: outcome.ok ? now : cur.lastSyncAt,
+    requestsTotal: total,
+    errorsTotal: outcome.ok ? cur.errorsTotal ?? 0 : (cur.errorsTotal ?? 0) + 1,
+    successCount: outcome.ok ? (cur.successCount ?? 0) + 1 : cur.successCount ?? 0,
+    failedCount: outcome.ok ? cur.failedCount ?? 0 : (cur.failedCount ?? 0) + 1,
+    lastLatencyMs: latency,
+    avgLatencyMs: avg,
+    lastSuccessAt: outcome.ok ? now : cur.lastSuccessAt ?? null,
+    updatedAt: now,
+  };
+}
+
 function recordNexffTelemetryOnRegistry(
   reg: StoredApiProvidersRegistry,
   outcome: {
@@ -1366,10 +1427,13 @@ function recordNexffTelemetryOnRegistry(
   reg.supplementaryNexff = {
     ...cur,
     lastStatus: outcome.ok ? 'ok' : 'error',
+    lookupStatus: outcome.ok ? 'ok' : outcome.httpStatus === 504 ? 'timeout' : 'error',
+    cooldownUntil: getNexffCooldownUntilIso(),
     lastError: outcome.ok ? null : outcome.error || cur.lastError,
     lastHttpStatus: outcome.httpStatus ?? (outcome.ok ? 200 : cur.lastHttpStatus),
     lastContentType: outcome.contentType ?? cur.lastContentType ?? null,
     lastDiagnosticDetail: outcome.ok ? null : outcome.detail ?? outcome.error ?? null,
+    lastSyncAt: outcome.ok ? now : cur.lastSyncAt ?? null,
     requestsTotal: total,
     errorsTotal: outcome.ok ? cur.errorsTotal ?? 0 : (cur.errorsTotal ?? 0) + 1,
     successCount: outcome.ok ? (cur.successCount ?? 0) + 1 : cur.successCount ?? 0,
@@ -1397,20 +1461,77 @@ async function applySmartSupplementaryEnrichment(
   const skipImageLiveProbe =
     options.skipImageLiveProbe ?? Boolean(options.fetchImpl && !options.imageProbeImpl);
 
-  // Step 1: Resolve/verify primary avatar, banner & equipped item CDN URLs cleanly even without NexFF
+  // Step 1 (Priority 1): Verify primary AuraFFX avatar, banner & equipped item CDN URLs
   let enriched = await enrichPrimaryProfileImages(profile, {
     imageProbeImpl: options.imageProbeImpl,
     skipImageLiveProbe,
   });
 
-  // Step 2: Check if NexFF supplementary provider is installed & enabled
+  // Step 2 (Priority 2): MobileVerso supplementary provider (independent, optional, removable)
+  const mvCfg = reg.supplementaryMobileVerso;
+  if (mvCfg && mvCfg.installed && mvCfg.enabled) {
+    const needsMvEnrichment =
+      !enriched.avatarUrl ||
+      !enriched.bannerUrl ||
+      !enriched.brStatistics ||
+      enriched.brStatistics.length === 0 ||
+      !enriched.csStatistics ||
+      !enriched.emotes ||
+      enriched.emotes.length === 0 ||
+      !enriched.accountCreatedAt ||
+      !enriched.lastLogin ||
+      !enriched.guildCaptainId ||
+      (enriched.equippedItems || []).some((it) => isPlaceholderName(it.name) || !it.imageUrl);
+
+    if (needsMvEnrichment) {
+      try {
+        const mvProvider = new MobileVersoProvider(mvCfg, {
+          fetchImpl: options.fetchImpl,
+          imageProbeImpl: options.imageProbeImpl,
+        });
+        const mvRes = await mvProvider.lookup(cleanUid, cleanRegion, {
+          bypassCache: options.bypassCache,
+        });
+        if (mvRes.ok) {
+          recordMobileVersoTelemetryOnRegistry(reg, {
+            ok: true,
+            httpStatus: mvRes.data.httpStatus,
+            contentType: mvRes.data.contentType,
+            latencyMs: mvRes.data.latencyMs,
+            accessPolicyStatus: 'allowed',
+          });
+          enriched = mergeMobileVersoIntoProfile(enriched, mvRes.data, primaryLabel);
+        } else {
+          recordMobileVersoTelemetryOnRegistry(reg, {
+            ok: false,
+            httpStatus: mvRes.status,
+            contentType: mvRes.contentType,
+            latencyMs: mvRes.latencyMs,
+            error: mvRes.error,
+            detail: mvRes.detail,
+            accessPolicyStatus: mvRes.accessPolicyStatus,
+          });
+        }
+      } catch (err) {
+        recordMobileVersoTelemetryOnRegistry(reg, {
+          ok: false,
+          httpStatus: 503,
+          contentType: 'none',
+          latencyMs: 1,
+          error: err instanceof Error ? err.message : 'MobileVerso enrichment error',
+          detail: err instanceof Error ? err.message : 'Unexpected MobileVerso failure',
+        });
+      }
+    }
+  }
+
+  // Step 3 (Priority 3): NexFF optional supplementary provider (never blocks AuraFFX or MobileVerso)
   const nexffCfg = reg.supplementaryNexff;
   if (!nexffCfg || !nexffCfg.installed || !nexffCfg.enabled) {
     return enriched;
   }
 
-  // Step 3: Only call NexFF when supported enrichment fields are missing or placeholder-named
-  const needsEnrichment =
+  const needsNexffEnrichment =
     !enriched.avatarUrl ||
     !enriched.bannerUrl ||
     !enriched.characterName ||
@@ -1424,7 +1545,7 @@ async function applySmartSupplementaryEnrichment(
       (it) => isPlaceholderName(it.name) || !it.imageUrl
     );
 
-  if (!needsEnrichment) {
+  if (!needsNexffEnrichment) {
     return enriched;
   }
 
@@ -2105,10 +2226,14 @@ export async function testNexffSupplementaryConnection(
   if (!options.draft) {
     reg.supplementaryNexff = {
       ...current,
-      lastStatus: result.ok ? 'ok' : result.status === 'degraded' ? 'degraded' : 'error',
+      lastStatus: result.ok ? 'ok' : 'error',
+      healthStatus: result.healthStatus,
+      lookupStatus: result.lookupStatus === 'skipped' ? 'untested' : result.lookupStatus,
+      cooldownUntil: getNexffCooldownUntilIso(),
       lastError: result.ok ? null : result.message,
       lastTestedAt: testedAt,
       lastSuccessAt: result.ok ? testedAt : current.lastSuccessAt,
+      lastSyncAt: result.ok ? testedAt : current.lastSyncAt ?? null,
       lastHttpStatus: result.httpStatus,
       lastContentType: result.contentType,
       lastDiagnosticDetail: result.diagnosticDetail ?? null,
@@ -2123,7 +2248,7 @@ export async function testNexffSupplementaryConnection(
       providerName: current.name,
       actorEmail: options.actorEmail || 'super_admin',
       details: result.ok
-        ? `NexFF test passed (HTTP ${result.httpStatus} · ${result.latencyMs}ms)`
+        ? `NexFF Health+Lookup passed (HTTP ${result.httpStatus} · ${result.latencyMs}ms)`
         : `NexFF test failed (${result.statusLabel})`,
       httpStatus: result.httpStatus,
       latencyMs: result.latencyMs,
@@ -2233,6 +2358,366 @@ export async function reconnectNexffSupplementaryProvider(
   return {
     ok: true,
     supplementaryNexff: next,
+    overview: await getApiManagerOverview(),
+  };
+}
+
+// ============================================================
+// SUPER ADMIN CONTROLS FOR MOBILEVERSO SUPPLEMENTARY PROVIDER
+// ============================================================
+
+export interface MobileVersoSupplementaryMutationInput {
+  enabled?: boolean;
+  name?: string;
+  baseUrl?: string;
+  playerPathTemplate?: string;
+  timeoutMs?: number;
+  cacheTtlSeconds?: number;
+}
+
+export async function updateMobileVersoSupplementaryConfig(
+  input: MobileVersoSupplementaryMutationInput,
+  actorEmail = 'super_admin',
+  options: { skipDnsCheck?: boolean } = {}
+): Promise<
+  | {
+      ok: true;
+      supplementaryMobileVerso: MobileVersoSupplementaryConfig;
+      overview: ApiManagerOverview;
+    }
+  | { ok: false; error: string }
+> {
+  const reg = await loadRegistry();
+  const current = getDefaultMobileVersoConfig(reg.supplementaryMobileVerso);
+
+  let nextBaseUrl = current.baseUrl;
+  if (input.baseUrl !== undefined && input.baseUrl.trim()) {
+    const cleanUrl = input.baseUrl.trim().replace(/\/+$/, '');
+    const check = options.skipDnsCheck
+      ? validateExternalHttpsUrlSyntax(cleanUrl)
+      : await assertSafeExternalHttpsUrl(cleanUrl);
+    if (!check.valid) {
+      return { ok: false, error: check.error };
+    }
+    nextBaseUrl = cleanUrl;
+  }
+
+  const next = getDefaultMobileVersoConfig({
+    ...current,
+    installed: true,
+    enabled: input.enabled !== undefined ? Boolean(input.enabled) : current.enabled,
+    name: input.name !== undefined && input.name.trim() ? input.name.trim() : current.name,
+    baseUrl: nextBaseUrl,
+    playerPathTemplate:
+      input.playerPathTemplate ?? current.playerPathTemplate ?? MOBILEVERSO_DEFAULT_PLAYER_PATH,
+    timeoutMs:
+      typeof input.timeoutMs === 'number' ? input.timeoutMs : current.timeoutMs,
+    cacheTtlSeconds:
+      typeof input.cacheTtlSeconds === 'number'
+        ? input.cacheTtlSeconds
+        : current.cacheTtlSeconds,
+    updatedAt: new Date().toISOString(),
+  });
+
+  reg.supplementaryMobileVerso = next;
+  appendChangeLog(reg, {
+    action: 'MOBILEVERSO_SUPPLEMENTARY_UPDATED',
+    providerId: MOBILEVERSO_SUPPLEMENTARY_ID,
+    providerName: next.name,
+    actorEmail,
+    details: `Updated MobileVerso config (${next.baseUrl}${next.playerPathTemplate} · Timeout ${next.timeoutMs}ms · Cache ${next.cacheTtlSeconds}s · Enabled: ${next.enabled}).`,
+    ok: true,
+  });
+
+  const saved = await persistRegistry(reg);
+  if (!saved.ok) {
+    return { ok: false, error: saved.error || 'تعذّر حفظ إعدادات MobileVerso.' };
+  }
+  clearMobileVersoCache();
+  return {
+    ok: true,
+    supplementaryMobileVerso: next,
+    overview: await getApiManagerOverview(),
+  };
+}
+
+export async function setMobileVersoSupplementaryStatus(
+  enabled: boolean,
+  actorEmail = 'super_admin'
+): Promise<
+  | {
+      ok: true;
+      supplementaryMobileVerso: MobileVersoSupplementaryConfig;
+      overview: ApiManagerOverview;
+    }
+  | { ok: false; error: string }
+> {
+  const reg = await loadRegistry();
+  const current = getDefaultMobileVersoConfig(reg.supplementaryMobileVerso);
+  if (!current.installed && enabled) {
+    return {
+      ok: false,
+      error: 'مزود MobileVerso تمت إزالته. استخدم Reconnect لإعادة ربطه أولاً.',
+    };
+  }
+
+  const next: MobileVersoSupplementaryConfig = {
+    ...current,
+    enabled: Boolean(enabled),
+    updatedAt: new Date().toISOString(),
+  };
+  reg.supplementaryMobileVerso = next;
+
+  appendChangeLog(reg, {
+    action: enabled
+      ? 'MOBILEVERSO_SUPPLEMENTARY_ENABLED'
+      : 'MOBILEVERSO_SUPPLEMENTARY_DISABLED',
+    providerId: MOBILEVERSO_SUPPLEMENTARY_ID,
+    providerName: next.name,
+    actorEmail,
+    details: enabled
+      ? 'Enabled optional MobileVerso supplementary provider.'
+      : 'Disabled optional MobileVerso supplementary provider (AuraFFX unaffected).',
+    ok: true,
+  });
+
+  const saved = await persistRegistry(reg);
+  if (!saved.ok) {
+    return { ok: false, error: saved.error || 'تعذّر تغيير حالة MobileVerso.' };
+  }
+  if (!enabled) clearMobileVersoCache();
+  return {
+    ok: true,
+    supplementaryMobileVerso: next,
+    overview: await getApiManagerOverview(),
+  };
+}
+
+export async function testMobileVersoSupplementaryConnection(
+  options: {
+    draft?: MobileVersoSupplementaryMutationInput;
+    testUid?: string;
+    fetchImpl?: FetchLike;
+    imageProbeImpl?: ImageProbeFn;
+    actorEmail?: string;
+  } = {}
+): Promise<{
+  supplementaryMobileVerso: MobileVersoSupplementaryConfig;
+  test: ProviderDiagnosticsResult;
+  overview: ApiManagerOverview;
+}> {
+  const reg = await loadRegistry();
+  const current = getDefaultMobileVersoConfig(reg.supplementaryMobileVerso);
+  const effectiveCfg = options.draft
+    ? getDefaultMobileVersoConfig({
+        ...current,
+        ...options.draft,
+        installed: true,
+      })
+    : current;
+
+  const result = await testMobileVersoConnection(effectiveCfg, {
+    testUid: options.testUid,
+    fetchImpl: options.fetchImpl,
+    imageProbeImpl: options.imageProbeImpl,
+  });
+
+  const testedAt = result.testedAt || new Date().toISOString();
+  if (!options.draft) {
+    const isCf403 = result.httpStatus === 403;
+    reg.supplementaryMobileVerso = {
+      ...current,
+      lastStatus: result.ok ? 'ok' : 'error',
+      accessPolicyStatus: result.ok
+        ? 'allowed'
+        : isCf403
+        ? 'blocked_cloudflare_403'
+        : current.accessPolicyStatus,
+      lastError: result.ok ? null : result.message,
+      lastTestedAt: testedAt,
+      lastSuccessAt: result.ok ? testedAt : current.lastSuccessAt,
+      lastSyncAt: result.ok ? testedAt : current.lastSyncAt,
+      lastHttpStatus: result.httpStatus,
+      lastContentType: result.contentType,
+      lastDiagnosticDetail: result.diagnosticDetail ?? null,
+      lastLookupOk: result.ok,
+      lastLatencyMs: result.latencyMs,
+      errorsTotal: result.ok ? current.errorsTotal : (current.errorsTotal ?? 0) + 1,
+      updatedAt: testedAt,
+    };
+
+    appendChangeLog(reg, {
+      action: 'MOBILEVERSO_SUPPLEMENTARY_TESTED',
+      providerId: MOBILEVERSO_SUPPLEMENTARY_ID,
+      providerName: current.name,
+      actorEmail: options.actorEmail || 'super_admin',
+      details: result.ok
+        ? `MobileVerso Lookup test passed (HTTP ${result.httpStatus} · ${result.latencyMs}ms)`
+        : `MobileVerso Lookup test failed (${result.statusLabel})`,
+      httpStatus: result.httpStatus,
+      latencyMs: result.latencyMs,
+      ok: result.ok,
+    });
+    await persistRegistry(reg).catch(() => {});
+  }
+
+  return {
+    supplementaryMobileVerso: reg.supplementaryMobileVerso,
+    test: result,
+    overview: await getApiManagerOverview(),
+  };
+}
+
+export async function testMobileVersoSupplementaryImages(
+  options: {
+    testUid?: string;
+    fetchImpl?: FetchLike;
+    imageProbeImpl?: ImageProbeFn;
+    actorEmail?: string;
+  } = {}
+) {
+  const reg = await loadRegistry();
+  const current = getDefaultMobileVersoConfig(reg.supplementaryMobileVerso);
+  const provider = new MobileVersoProvider(current, {
+    fetchImpl: options.fetchImpl,
+    imageProbeImpl: options.imageProbeImpl,
+  });
+  const imgResult = await provider.testImageAccess(
+    options.testUid && /^\d{6,12}$/.test(options.testUid.trim())
+      ? options.testUid.trim()
+      : '3969086595'
+  );
+
+  const testedAt = imgResult.testedAt;
+  reg.supplementaryMobileVerso = {
+    ...current,
+    lastImageOk: imgResult.ok,
+    lastTestedAt: testedAt,
+    lastError: imgResult.ok ? current.lastError : imgResult.message,
+    accessPolicyStatus:
+      imgResult.httpStatus === 403 ? 'blocked_cloudflare_403' : current.accessPolicyStatus,
+    updatedAt: testedAt,
+  };
+  appendChangeLog(reg, {
+    action: 'MOBILEVERSO_SUPPLEMENTARY_IMAGE_TESTED',
+    providerId: MOBILEVERSO_SUPPLEMENTARY_ID,
+    providerName: current.name,
+    actorEmail: options.actorEmail || 'super_admin',
+    details: imgResult.message,
+    httpStatus: imgResult.httpStatus,
+    latencyMs: imgResult.latencyMs,
+    ok: imgResult.ok,
+  });
+  await persistRegistry(reg).catch(() => {});
+
+  return {
+    supplementaryMobileVerso: reg.supplementaryMobileVerso,
+    imageTest: imgResult,
+    overview: await getApiManagerOverview(),
+  };
+}
+
+export async function removeMobileVersoSupplementaryProvider(
+  actorEmail = 'super_admin'
+): Promise<
+  | {
+      ok: true;
+      supplementaryMobileVerso: MobileVersoSupplementaryConfig;
+      overview: ApiManagerOverview;
+    }
+  | { ok: false; error: string }
+> {
+  const reg = await loadRegistry();
+  const current = getDefaultMobileVersoConfig(reg.supplementaryMobileVerso);
+  const next: MobileVersoSupplementaryConfig = {
+    ...current,
+    installed: false,
+    enabled: false,
+    lastStatus: 'untested',
+    lastError: null,
+    lastDiagnosticDetail: 'Removed by Super Admin (AuraFFX Primary & DB unaffected).',
+    updatedAt: new Date().toISOString(),
+  };
+  reg.supplementaryMobileVerso = next;
+
+  appendChangeLog(reg, {
+    action: 'MOBILEVERSO_SUPPLEMENTARY_REMOVED',
+    providerId: MOBILEVERSO_SUPPLEMENTARY_ID,
+    providerName: next.name,
+    actorEmail,
+    details: 'Removed optional MobileVerso supplementary provider without affecting AuraFFX or DB.',
+    ok: true,
+  });
+
+  const saved = await persistRegistry(reg);
+  if (!saved.ok) {
+    return { ok: false, error: saved.error || 'تعذّر إزالة مزود MobileVerso.' };
+  }
+  clearMobileVersoCache();
+  return {
+    ok: true,
+    supplementaryMobileVerso: next,
+    overview: await getApiManagerOverview(),
+  };
+}
+
+export async function reconnectMobileVersoSupplementaryProvider(
+  input: MobileVersoSupplementaryMutationInput = {},
+  actorEmail = 'super_admin',
+  options: { skipDnsCheck?: boolean } = {}
+): Promise<
+  | {
+      ok: true;
+      supplementaryMobileVerso: MobileVersoSupplementaryConfig;
+      overview: ApiManagerOverview;
+    }
+  | { ok: false; error: string }
+> {
+  const reg = await loadRegistry();
+  const current = getDefaultMobileVersoConfig(reg.supplementaryMobileVerso);
+
+  let nextBaseUrl = current.baseUrl;
+  if (input.baseUrl !== undefined && input.baseUrl.trim()) {
+    const cleanUrl = input.baseUrl.trim().replace(/\/+$/, '');
+    const check = options.skipDnsCheck
+      ? validateExternalHttpsUrlSyntax(cleanUrl)
+      : await assertSafeExternalHttpsUrl(cleanUrl);
+    if (!check.valid) {
+      return { ok: false, error: check.error };
+    }
+    nextBaseUrl = cleanUrl;
+  }
+
+  const next = getDefaultMobileVersoConfig({
+    ...current,
+    ...input,
+    baseUrl: nextBaseUrl,
+    installed: true,
+    enabled: input.enabled ?? true,
+    lastStatus: 'untested',
+    lastError: null,
+    lastDiagnosticDetail: null,
+    updatedAt: new Date().toISOString(),
+  });
+
+  reg.supplementaryMobileVerso = next;
+  appendChangeLog(reg, {
+    action: 'MOBILEVERSO_SUPPLEMENTARY_RECONNECTED',
+    providerId: MOBILEVERSO_SUPPLEMENTARY_ID,
+    providerName: next.name,
+    actorEmail,
+    details: `Reconnected optional MobileVerso supplementary provider (${next.baseUrl}${next.playerPathTemplate}).`,
+    ok: true,
+  });
+
+  const saved = await persistRegistry(reg);
+  if (!saved.ok) {
+    return { ok: false, error: saved.error || 'تعذّر إعادة ربط MobileVerso.' };
+  }
+  clearMobileVersoCache();
+  return {
+    ok: true,
+    supplementaryMobileVerso: next,
     overview: await getApiManagerOverview(),
   };
 }

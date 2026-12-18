@@ -2,6 +2,7 @@ import type {
   ApiRegionCode,
   FreeFireAccountProfile,
   FreeFireBadgeItem,
+  FreeFireDataSourceTag,
   FreeFireDecorationItem,
   FreeFireEquippedItem,
   NexffSupplementaryConfig,
@@ -55,9 +56,36 @@ interface CachedNexffEntry {
 }
 
 const nexffCache = new Map<string, CachedNexffEntry>();
+let nexffCooldownUntilMs = 0;
+let nexffConsecutiveTimeouts = 0;
+const NEXFF_COOLDOWN_AFTER_TIMEOUT_MS = 180_000;
 
 export function clearNexffCache(): void {
   nexffCache.clear();
+  nexffCooldownUntilMs = 0;
+  nexffConsecutiveTimeouts = 0;
+}
+
+export function getNexffCooldownUntilIso(): string | null {
+  if (nexffCooldownUntilMs > Date.now()) {
+    return new Date(nexffCooldownUntilMs).toISOString();
+  }
+  return null;
+}
+
+export function recordNexffLookupOutcome(ok: boolean, httpStatus: number): void {
+  if (ok) {
+    nexffConsecutiveTimeouts = 0;
+    nexffCooldownUntilMs = 0;
+    return;
+  }
+  if (httpStatus === 504 || httpStatus === 502 || httpStatus === 503) {
+    nexffConsecutiveTimeouts += 1;
+    // Open short circuit-breaker on first 504 timeout or repeated 502/503 so AuraFFX stays fast
+    if (httpStatus === 504 || nexffConsecutiveTimeouts >= 2) {
+      nexffCooldownUntilMs = Date.now() + NEXFF_COOLDOWN_AFTER_TIMEOUT_MS;
+    }
+  }
 }
 
 export function resolveNexffEnvBaseUrl(): string {
@@ -89,9 +117,21 @@ export function getDefaultNexffConfig(
       overrides?.lastStatus === 'error'
         ? overrides.lastStatus
         : 'untested',
+    healthStatus:
+      overrides?.healthStatus === 'ok' || overrides?.healthStatus === 'error'
+        ? overrides.healthStatus
+        : 'untested',
+    lookupStatus:
+      overrides?.lookupStatus === 'ok' ||
+      overrides?.lookupStatus === 'timeout' ||
+      overrides?.lookupStatus === 'error'
+        ? overrides.lookupStatus
+        : 'untested',
+    cooldownUntil: overrides?.cooldownUntil ?? null,
     lastError: overrides?.lastError ?? null,
     lastTestedAt: overrides?.lastTestedAt ?? null,
     lastSuccessAt: overrides?.lastSuccessAt ?? null,
+    lastSyncAt: overrides?.lastSyncAt ?? null,
     lastHttpStatus: overrides?.lastHttpStatus ?? null,
     lastContentType: overrides?.lastContentType ?? null,
     lastDiagnosticDetail: overrides?.lastDiagnosticDetail ?? null,
@@ -261,13 +301,24 @@ async function fetchNexffJsonSafe(
         asNonEmptyStr(jsonObj.error) ||
         asNonEmptyStr(jsonObj.message) ||
         `HTTP ${res.status}`;
+      const statusOut = res.status >= 400 ? res.status : 502;
+      const friendlyErr =
+        statusOut === 404
+          ? `NexFF Lookup: الحساب أو المسار غير موجود (HTTP 404): ${msg}`
+          : statusOut === 429
+          ? `NexFF Lookup: تم تجاوز حد الطلبات (HTTP 429 Rate Limited): ${msg}`
+          : statusOut === 504
+          ? `NexFF Lookup: انتهت مهلة الخادم المصدر (HTTP 504 Gateway Timeout): ${msg}`
+          : statusOut === 502 || statusOut === 503 || statusOut === 500
+          ? `NexFF Lookup: عطل مؤقت في الخادم المصدر (HTTP ${statusOut}): ${msg}`
+          : `تعذّر إثراء البيانات عبر NexFF (HTTP ${statusOut}): ${msg}`;
       return {
         ok: false,
-        status: res.status >= 400 ? res.status : 502,
+        status: statusOut,
         contentType,
         latencyMs,
-        error: `تعذّر إثراء البيانات عبر NexFF: ${msg}`,
-        detail: `NexFF error HTTP ${res.status}: ${msg}`,
+        error: friendlyErr,
+        detail: `NexFF error HTTP ${statusOut}: ${msg}`,
       };
     }
 
@@ -348,6 +399,11 @@ function isMockNexffBannerPayload(data: Record<string, unknown>, uid: string): b
   return false;
 }
 
+export interface NexffDiagnosticsResult extends ProviderDiagnosticsResult {
+  healthStatus: 'ok' | 'error';
+  lookupStatus: 'ok' | 'timeout' | 'error' | 'skipped';
+}
+
 export async function testNexffConnection(
   cfg: NexffSupplementaryConfig,
   options: {
@@ -355,7 +411,7 @@ export async function testNexffConnection(
     region?: ApiRegionCode;
     fetchImpl?: FetchLike;
   } = {}
-): Promise<ProviderDiagnosticsResult> {
+): Promise<NexffDiagnosticsResult> {
   const testedAt = new Date().toISOString();
   const baseUrl = cfg.baseUrl.replace(/\/+$/, '');
 
@@ -366,6 +422,8 @@ export async function testNexffConnection(
         ok: false,
         status: 'error',
         statusLabel: 'Blocked Provider URL',
+        healthStatus: 'error',
+        lookupStatus: 'skipped',
         httpStatus: 400,
         contentType: 'none',
         latencyMs: 0,
@@ -381,6 +439,8 @@ export async function testNexffConnection(
       ok: false,
       status: 'error',
       statusLabel: 'Invalid Provider URL',
+      healthStatus: 'error',
+      lookupStatus: 'skipped',
       httpStatus: 400,
       contentType: 'none',
       latencyMs: 0,
@@ -393,14 +453,16 @@ export async function testNexffConnection(
   }
 
   const healthUrl = `${baseUrl}${cfg.healthEndpoint || NEXFF_DEFAULT_HEALTH_ENDPOINT}`;
-  const healthRes = await fetchNexffJsonSafe(healthUrl, cfg.timeoutMs, options.fetchImpl);
+  const healthRes = await fetchNexffJsonSafe(healthUrl, Math.min(cfg.timeoutMs, 6000), options.fetchImpl);
 
   if (!healthRes.ok) {
     return {
       ok: false,
       status: 'error',
       statusLabel:
-        healthRes.status === 504 ? 'Timeout (504)' : `HTTP Error (${healthRes.status})`,
+        healthRes.status === 504 ? 'Health Timeout (504)' : `Health Error (${healthRes.status})`,
+      healthStatus: 'error',
+      lookupStatus: 'skipped',
       httpStatus: healthRes.status,
       contentType: healthRes.contentType,
       latencyMs: healthRes.latencyMs,
@@ -412,58 +474,109 @@ export async function testNexffConnection(
     };
   }
 
-  let sampleFields: Record<string, string | number | null> = {
-    directEngineReady: String(Boolean(healthRes.json.directEngineReady ?? true)),
-  };
-  let endpointTested = healthUrl;
+  // Always verify REAL lookup with valid UID — Health OK alone is NEVER proof that Lookup works!
+  const effectiveTestUid =
+    options.testUid && /^\d{6,12}$/.test(options.testUid.trim())
+      ? options.testUid.trim()
+      : '608823917';
+  const region =
+    options.region && options.region !== 'AUTO' ? options.region : 'ME';
+  const lookupUrl = `${baseUrl}${cfg.endpoint || NEXFF_DEFAULT_ENDPOINT}?uid=${encodeURIComponent(
+    effectiveTestUid
+  )}&region=${encodeURIComponent(region)}`;
 
-  if (options.testUid && /^\d{6,12}$/.test(options.testUid.trim())) {
-    const region =
-      options.region && options.region !== 'AUTO' ? options.region : 'ME';
-    const lookupUrl = `${baseUrl}${cfg.endpoint || NEXFF_DEFAULT_ENDPOINT}?uid=${encodeURIComponent(
-      options.testUid.trim()
-    )}&region=${encodeURIComponent(region)}`;
-    endpointTested = lookupUrl;
-    const lookupRes = await fetchNexffJsonSafe(lookupUrl, cfg.timeoutMs, options.fetchImpl);
-    if (!lookupRes.ok) {
-      return {
-        ok: false,
-        status: 'degraded',
-        statusLabel: `Health OK · Lookup ${lookupRes.status}`,
-        httpStatus: lookupRes.status,
-        contentType: lookupRes.contentType,
-        latencyMs: lookupRes.latencyMs,
-        endpointTested,
-        message: lookupRes.error,
-        diagnosticDetail: lookupRes.detail,
-        capabilities: ['healthCheck'],
-        testedAt,
-      };
-    }
-    const dataObj = (lookupRes.json.data || {}) as Record<string, unknown>;
-    const itemsObj =
-      dataObj.items && typeof dataObj.items === 'object'
-        ? (dataObj.items as Record<string, unknown>)
-        : {};
-    sampleFields = {
-      uid: options.testUid.trim(),
-      region,
-      itemsResolved: Object.keys(itemsObj).length,
+  const lookupRes = await fetchNexffJsonSafe(lookupUrl, cfg.timeoutMs, options.fetchImpl);
+  if (!lookupRes.ok) {
+    const isTimeout = lookupRes.status === 504;
+    recordNexffLookupOutcome(false, lookupRes.status);
+    return {
+      ok: false,
+      status: 'error',
+      statusLabel: isTimeout
+        ? 'Health OK · Lookup Timeout (504)'
+        : `Health OK · Lookup HTTP ${lookupRes.status}`,
+      healthStatus: 'ok',
+      lookupStatus: isTimeout ? 'timeout' : 'error',
+      httpStatus: lookupRes.status,
+      contentType: lookupRes.contentType,
+      latencyMs: lookupRes.latencyMs,
+      endpointTested: lookupUrl,
+      message: isTimeout
+        ? `نقطة /api/health تستجيب (200 OK · ${healthRes.latencyMs}ms)، لكن فحص الحساب الفعلي (Lookup) ينتهي بمهلة HTTP 504 خلال ${cfg.timeoutMs}ms — المشكلة في محرك جلب البيانات الداخلي لدى NexFF. AuraFFX غير متأثر.`
+        : `نقطة /api/health تستجيب (200 OK)، لكن فحص الحساب الفعلي فشل (HTTP ${lookupRes.status}): ${lookupRes.error}`,
+      diagnosticDetail: `Health=${healthRes.status} (${healthRes.latencyMs}ms), Lookup=${lookupRes.status} (${lookupRes.latencyMs}ms), CT=${lookupRes.contentType}. ${lookupRes.detail}`,
+      capabilities: ['healthCheckOnly'],
+      sampleMappedFields: {
+        healthOk: 1,
+        lookupOk: 0,
+        uidTested: effectiveTestUid,
+        regionTested: region,
+      },
+      testedAt,
     };
   }
 
+  const dataObj =
+    lookupRes.json.data && typeof lookupRes.json.data === 'object'
+      ? (lookupRes.json.data as Record<string, unknown>)
+      : lookupRes.json;
+  const hasRealAccountData = Boolean(
+    asNonEmptyStr(dataObj.nickname) ||
+      asNonEmptyStr(dataObj.name) ||
+      (dataObj.raw && typeof dataObj.raw === 'object' && asNonEmptyStr((dataObj.raw as Record<string, unknown>).name)) ||
+      (dataObj.items && typeof dataObj.items === 'object' && Object.keys(dataObj.items as Record<string, unknown>).length > 0)
+  );
+
+  if (!hasRealAccountData) {
+    recordNexffLookupOutcome(false, 502);
+    return {
+      ok: false,
+      status: 'error',
+      statusLabel: 'Health OK · Empty Lookup JSON',
+      healthStatus: 'ok',
+      lookupStatus: 'error',
+      httpStatus: 502,
+      contentType: lookupRes.contentType,
+      latencyMs: lookupRes.latencyMs,
+      endpointTested: lookupUrl,
+      message: 'أعاد NexFF استجابة JSON بدون بيانات حساب فعلية أو عناصر صالحة.',
+      diagnosticDetail: 'Lookup returned HTTP 200 JSON without verified account/items payload.',
+      capabilities: ['healthCheckOnly'],
+      sampleMappedFields: {
+        healthOk: 1,
+        lookupOk: 0,
+        uidTested: effectiveTestUid,
+        regionTested: region,
+      },
+      testedAt,
+    };
+  }
+
+  recordNexffLookupOutcome(true, lookupRes.status);
+  const itemsObj =
+    dataObj.items && typeof dataObj.items === 'object'
+      ? (dataObj.items as Record<string, unknown>)
+      : {};
   return {
     ok: true,
     status: 'ok',
-    statusLabel: 'Online (Supplementary Ready)',
-    httpStatus: healthRes.status,
-    contentType: healthRes.contentType,
-    latencyMs: healthRes.latencyMs,
-    endpointTested,
-    message: `تم الاتصال بنجاح بمزود NexFF الإضافي (${healthRes.latencyMs}ms).`,
-    diagnosticDetail: `Verified NexFF enrichment endpoint cleanly.`,
+    statusLabel: 'Health OK · Lookup Verified',
+    healthStatus: 'ok',
+    lookupStatus: 'ok',
+    httpStatus: lookupRes.status,
+    contentType: lookupRes.contentType,
+    latencyMs: lookupRes.latencyMs,
+    endpointTested: lookupUrl,
+    message: `نجح فحص Health و Lookup الفعلي عبر NexFF للحساب ${effectiveTestUid} (${region}) خلال ${lookupRes.latencyMs}ms.`,
+    diagnosticDetail: `Verified NexFF Health (${healthRes.status}) and Lookup (${lookupRes.status}) with real JSON payload.`,
     capabilities: ['itemCatalog', 'rarityTags', 'iconEnrichment', 'optionalOnly'],
-    sampleMappedFields: sampleFields,
+    sampleMappedFields: {
+      healthOk: 1,
+      lookupOk: 1,
+      uid: effectiveTestUid,
+      region,
+      itemsResolved: Object.keys(itemsObj).length,
+    },
     testedAt,
   };
 }
@@ -509,13 +622,32 @@ export async function fetchNexffSupplementaryData(
     if (cached) nexffCache.delete(cacheKey);
   }
 
+  // Respect short cooldown circuit-breaker when live NexFF previously timed out (504)
+  if (!options.fetchImpl && !options.bypassCache && nexffCooldownUntilMs > Date.now()) {
+    const remainingSec = Math.ceil((nexffCooldownUntilMs - Date.now()) / 1000);
+    return {
+      ok: false,
+      status: 504,
+      contentType: 'none',
+      latencyMs: 0,
+      error: `تم تخطي NexFF مؤقتاً (Cooldown ${remainingSec}s) بسبب مهلة HTTP 504 سابقة للحفاظ على سرعة AuraFFX.`,
+      detail: `NexFF circuit breaker active until ${new Date(nexffCooldownUntilMs).toISOString()}.`,
+    };
+  }
+
   const getUrl = `${baseUrl}${cfg.endpoint || NEXFF_DEFAULT_ENDPOINT}?uid=${encodeURIComponent(
     cleanUid
   )}&region=${encodeURIComponent(cleanRegion)}`;
 
   const res = await fetchNexffJsonSafe(getUrl, cfg.timeoutMs, options.fetchImpl);
   if (!res.ok) {
+    if (!options.fetchImpl) {
+      recordNexffLookupOutcome(false, res.status);
+    }
     return res;
+  }
+  if (!options.fetchImpl) {
+    recordNexffLookupOutcome(true, res.status);
   }
 
   const payload = res.json;
@@ -808,9 +940,9 @@ export async function enrichPrimaryProfileImages(
 export function mergeNexffIntoProfile(
   primary: FreeFireAccountProfile,
   nexff: NexffSupplementaryData,
-  primaryLabel: 'auraffx' | 'primary' | 'fallback' = 'auraffx'
+  primaryLabel: FreeFireDataSourceTag = 'auraffx'
 ): FreeFireAccountProfile {
-  const fieldSources: Record<string, 'primary' | 'auraffx' | 'nexff' | 'fallback'> = {
+  const fieldSources: Record<string, FreeFireDataSourceTag> = {
     ...(primary.fieldSources || {}),
   };
 
@@ -951,6 +1083,11 @@ export function mergeNexffIntoProfile(
   const mergedBadges = Array.from(badgeMap.values());
   const mergedDecorations = Array.from(decoMap.values());
 
+  const sourcesUsed = new Set<'mobileverso' | 'nexff'>(
+    primary.supplementarySourcesUsed || []
+  );
+  if (enrichedFromNexff) sourcesUsed.add('nexff');
+
   return {
     ...primary,
     avatarUrl,
@@ -965,6 +1102,7 @@ export function mergeNexffIntoProfile(
     badges: mergedBadges.length > 0 ? mergedBadges : primary.badges,
     decorations: mergedDecorations.length > 0 ? mergedDecorations : primary.decorations,
     supplementaryEnriched: true,
+    supplementarySourcesUsed: sourcesUsed.size > 0 ? Array.from(sourcesUsed) : undefined,
     fieldSources,
   };
 }

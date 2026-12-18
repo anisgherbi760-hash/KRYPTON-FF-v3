@@ -30,6 +30,7 @@ import type {
   HumanVerificationSettings,
   KryptonChallengeType,
   LoginAttemptRecord,
+  MobileVersoSupplementaryConfig,
   NexffSupplementaryConfig,
   PointTransaction,
   PubgApiProviderPublicConfig,
@@ -57,6 +58,7 @@ import {
   getGameskinboFfProviderPreset,
   getJinix6FfProviderPreset,
 } from './providers/external-presets.ts';
+import { getDefaultMobileVersoConfig } from './providers/mobileverso-provider.ts';
 import { getDefaultNexffConfig } from './providers/nexff-provider.ts';
 
 export interface StoredApiProviderConfig extends ApiProviderPublicConfig {
@@ -69,6 +71,7 @@ export interface StoredApiProvidersRegistry {
   activeProviderId: string;
   fallbackProviderId: string | null;
   providers: StoredApiProviderConfig[];
+  supplementaryMobileVerso: MobileVersoSupplementaryConfig;
   supplementaryNexff: NexffSupplementaryConfig;
   changeLogs: ApiProviderChangeLogEntry[];
 }
@@ -1099,6 +1102,7 @@ export function createDefaultProvidersRegistry(
     activeProviderId: AURAFFX_FF_PROVIDER_ID,
     fallbackProviderId: GAMESKINBO_FF_PROVIDER_ID,
     providers: [auraffxProv, gameskinboProv, nftokenProv, anshProv, jinix6Prov],
+    supplementaryMobileVerso: getDefaultMobileVersoConfig(),
     supplementaryNexff: getDefaultNexffConfig(),
     changeLogs: [],
   };
@@ -1111,12 +1115,15 @@ function isForbiddenLegacyNexffProvider(
   const id = String(item.id || '').toLowerCase();
   const baseUrl = String(item.baseUrl || '').toLowerCase();
   const name = String(item.name || '').toLowerCase();
-  // Never allow NexFF inside the primary/fallback switchable providers list
+  // Never allow NexFF or MobileVerso inside the primary/fallback switchable providers list
   return (
     id === 'nexff-default' ||
     id === 'nexff-supplementary' ||
+    id === 'mobileverso-supplementary' ||
     baseUrl.includes('nexff.vercel.app') ||
-    name.includes('nexff')
+    baseUrl.includes('mobileverso.com.br') ||
+    name.includes('nexff') ||
+    name.includes('mobileverso')
   );
 }
 
@@ -1142,11 +1149,15 @@ export function normalizeStoredProvidersRegistry(
     ? undefined
     : legacySingleProvider;
 
+  const supplementaryMobileVerso = getDefaultMobileVersoConfig(
+    raw?.supplementaryMobileVerso
+  );
   const supplementaryNexff = getDefaultNexffConfig(raw?.supplementaryNexff);
 
   if (providers.length === 0) {
     return {
       ...createDefaultProvidersRegistry(safeLegacy),
+      supplementaryMobileVerso,
       supplementaryNexff,
     };
   }
@@ -1163,6 +1174,7 @@ export function normalizeStoredProvidersRegistry(
       : [];
     return {
       ...recoveredDefaults,
+      supplementaryMobileVerso,
       supplementaryNexff,
       changeLogs,
     };
@@ -1192,6 +1204,7 @@ export function normalizeStoredProvidersRegistry(
     activeProviderId,
     fallbackProviderId,
     providers,
+    supplementaryMobileVerso,
     supplementaryNexff,
     changeLogs,
   };

@@ -3,6 +3,7 @@ import type {
   BanCheckStatus,
   FreeFireAccountProfile,
   FreeFireBadgeItem,
+  FreeFireDataSourceTag,
   FreeFireDecorationItem,
   FreeFireEquippedItem,
   LookupErrorCode,
@@ -15,6 +16,10 @@ import {
 } from '../security.ts';
 import type { StoredApiProviderConfig } from '../store.ts';
 import { isSafeDisplayImageUrl } from './image-validator.ts';
+import {
+  computeExactAccountAge,
+  parseExactTimestamp,
+} from './mobileverso-provider.ts';
 import { normalizeBanStatus, type FetchLike } from './nftoken-provider.ts';
 
 interface CachedGenericEntry {
@@ -753,12 +758,32 @@ function mapJsonToProfile(
   const signature = asCleanOptionalField(
     extractJsonByPath(rootObj, mapping.signaturePath)
   );
-  const accountCreatedAt = parseTimestampIso(
-    extractJsonByPath(rootObj, mapping.createdAtPath)
+  const rawCreated = extractJsonByPath(rootObj, mapping.createdAtPath);
+  const rawLastLogin = extractJsonByPath(rootObj, mapping.lastLoginAtPath);
+  const rootForTs = rootObj as Record<string, unknown>;
+  const allFieldsList = Array.isArray(rootForTs.all_fields)
+    ? (rootForTs.all_fields as Array<{ key?: unknown; value?: unknown }>)
+    : [];
+  const findAllFieldValue = (keyName: string): unknown => {
+    const match = allFieldsList.find(
+      (f) => f && typeof f.key === 'string' && f.key.toLowerCase() === keyName.toLowerCase()
+    );
+    return match?.value;
+  };
+  const createdTs = parseExactTimestamp(
+    findAllFieldValue('created_at') ??
+      rawCreated ??
+      rootForTs.created_at ??
+      rootForTs.AccountCreateTime
   );
-  const lastLogin = parseTimestampIso(
-    extractJsonByPath(rootObj, mapping.lastLoginAtPath)
+  const lastLoginTs = parseExactTimestamp(
+    findAllFieldValue('last_login') ??
+      rawLastLogin ??
+      rootForTs.last_login ??
+      rootForTs.AccountLastLogin
   );
+  const accountCreatedAt = createdTs?.iso ?? parseTimestampIso(rawCreated);
+  const lastLogin = lastLoginTs?.iso ?? parseTimestampIso(rawLastLogin);
   const creditScore = asNumberOrUndefined(
     extractJsonByPath(rootObj, mapping.creditScorePath)
   );
@@ -819,6 +844,27 @@ function mapJsonToProfile(
   const titleId = asCleanOptionalField(rootRecord.title);
   const diamondCost = asNumberOrUndefined(rootRecord.diamond_cost);
   const guildCapacity = asNumberOrUndefined(rootRecord.guild_capacity);
+  const guildInfoRaw =
+    rawDataParsed?.GuildInfo && typeof rawDataParsed.GuildInfo === 'object'
+      ? (rawDataParsed.GuildInfo as Record<string, unknown>)
+      : null;
+  const guildOwnerRaw =
+    rawDataParsed?.GuildOwnerInfo && typeof rawDataParsed.GuildOwnerInfo === 'object'
+      ? (rawDataParsed.GuildOwnerInfo as Record<string, unknown>)
+      : null;
+  const guildCaptainId = asCleanOptionalField(
+    rootRecord.guild_owner_id ??
+      rootRecord.guild_leader_uid ??
+      guildInfoRaw?.GuildOwner ??
+      guildOwnerRaw?.accountId
+  );
+  const guildCaptainName = asCleanOptionalField(
+    rootRecord.guild_leader_name ?? guildOwnerRaw?.nickname
+  );
+  const guildCaptainLevel = asNumberOrUndefined(
+    rootRecord.guild_leader_level ?? guildOwnerRaw?.level
+  );
+  const gender = asCleanOptionalField(rootRecord.gender);
   const characterId = asCleanOptionalField(
     rootRecord.avatar_id ?? rootRecord.character_id
   );
@@ -955,7 +1001,7 @@ function mapJsonToProfile(
   if (guildName) validatedFields.push('guildName');
   if (banStatus !== 'Unknown') validatedFields.push('banStatus');
 
-  const fieldSources: Record<string, 'primary' | 'auraffx' | 'nexff' | 'fallback'> = {
+  const fieldSources: Record<string, FreeFireDataSourceTag> = {
     nickname: sourceTag,
   };
   if (levelNum !== undefined) fieldSources.level = sourceTag;
@@ -963,8 +1009,14 @@ function mapJsonToProfile(
   if (brRank) fieldSources.brRank = sourceTag;
   if (csRank) fieldSources.csRank = sourceTag;
   if (guildName) fieldSources.guildName = sourceTag;
+  if (guildCaptainId) fieldSources.guildCaptainId = sourceTag;
   if (accountCreatedAt) fieldSources.accountCreatedAt = sourceTag;
+  if (lastLogin) fieldSources.lastLogin = sourceTag;
   if (equippedItems.length > 0) fieldSources.equippedItems = sourceTag;
+
+  const accountAge = accountCreatedAt
+    ? computeExactAccountAge(accountCreatedAt)
+    : undefined;
 
   const profile: FreeFireAccountProfile = {
     uid: resolvedUid,
@@ -989,17 +1041,28 @@ function mapJsonToProfile(
     guildLevel,
     guildMembers,
     guildCapacity,
+    guildCaptainId,
+    guildCaptainName,
+    guildCaptainLevel: guildCaptainLevel !== undefined ? Math.trunc(guildCaptainLevel) : undefined,
     booyahPassBadges: booyahPassBadges !== undefined ? Math.trunc(booyahPassBadges) : undefined,
     hasBooyahPass,
     primeLevel: primeLevel !== undefined ? Math.trunc(primeLevel) : undefined,
     titleId,
     diamondCost: diamondCost !== undefined ? Math.trunc(diamondCost) : undefined,
     signature,
+    gender,
     accountCreatedAt,
+    accountCreatedDate: createdTs?.date,
+    accountCreatedTime: createdTs?.time || undefined,
+    accountCreatedTimezone: createdTs?.timezone,
     accountCreatedYear: accountCreatedAt
       ? new Date(accountCreatedAt).getUTCFullYear()
       : undefined,
     lastLogin,
+    lastLoginDate: lastLoginTs?.date,
+    lastLoginTime: lastLoginTs?.time || undefined,
+    lastLoginTimezone: lastLoginTs?.timezone,
+    accountAge,
     creditScore,
     characterId,
     characterName,

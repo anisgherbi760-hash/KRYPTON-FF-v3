@@ -1752,6 +1752,7 @@ export async function saveApiProvidersRegistryToSupabase(
     activeProviderId: norm.activeProviderId,
     fallbackProviderId: norm.fallbackProviderId,
     providers: norm.providers.map(sanitizeProviderForPersistence),
+    supplementaryMobileVerso: norm.supplementaryMobileVerso,
     supplementaryNexff: norm.supplementaryNexff,
     changeLogs: norm.changeLogs.slice(0, 200),
   };

@@ -580,6 +580,7 @@ test('6. NFTOKEN 503 (LOOKUP_INCOMPLETE) never maps to ACCOUNT_NOT_FOUND and pre
   const jinixCfg = getJinix6FfProviderPreset();
   const { normalizeStoredProviderConfig } = await import('./store.ts');
   const { getDefaultNexffConfig } = await import('./providers/nexff-provider.ts');
+  const { getDefaultMobileVersoConfig } = await import('./providers/mobileverso-provider.ts');
   db.apiProvidersRegistry = {
     activeProviderId: 'nftoken-default',
     fallbackProviderId: 'ansh-ff-api',
@@ -588,6 +589,7 @@ test('6. NFTOKEN 503 (LOOKUP_INCOMPLETE) never maps to ACCOUNT_NOT_FOUND and pre
       normalizeStoredProviderConfig(anshCfg),
       normalizeStoredProviderConfig(jinixCfg),
     ],
+    supplementaryMobileVerso: getDefaultMobileVersoConfig({ enabled: false }),
     supplementaryNexff: getDefaultNexffConfig({ enabled: false }),
     changeLogs: [],
   };
@@ -655,6 +657,7 @@ test('7. Retry handling, TIMEOUT classification, INVALID_UID, and Render 404 non
   const { getEnvProviderConfig, normalizeStoredProviderConfig } = await import('./store.ts');
   const { getJinix6FfProviderPreset } = await import('./providers/external-presets.ts');
   const { getDefaultNexffConfig } = await import('./providers/nexff-provider.ts');
+  const { getDefaultMobileVersoConfig } = await import('./providers/mobileverso-provider.ts');
 
   clearProviderCache();
   const db = getDb();
@@ -665,6 +668,7 @@ test('7. Retry handling, TIMEOUT classification, INVALID_UID, and Render 404 non
       normalizeStoredProviderConfig({ ...getEnvProviderConfig(), retryCount: 1 }),
       normalizeStoredProviderConfig({ ...getJinix6FfProviderPreset(), retryCount: 0 }),
     ],
+    supplementaryMobileVerso: getDefaultMobileVersoConfig({ enabled: false }),
     supplementaryNexff: getDefaultNexffConfig({ enabled: false }),
     changeLogs: [],
   };
@@ -1353,6 +1357,287 @@ test('13. Super Admin NexFF lifecycle: update, disable, remove (zero DB loss & z
   assert.equal(reconnectJson.supplementaryNexff.installed, true);
   assert.equal(reconnectJson.supplementaryNexff.enabled, true);
   assert.equal(reconnectJson.manager.activeProviderId, 'auraffx-ff-api');
+});
+
+test('14. NexFF Health OK with Lookup 504 returns ok:false (never false positive) and maps 404/429/500/502/503/504 honestly', async () => {
+  const { clearNexffCache, getDefaultNexffConfig, testNexffConnection } = await import(
+    './providers/nexff-provider.ts'
+  );
+  clearNexffCache();
+  const cfg = getDefaultNexffConfig({ timeoutMs: 2000 });
+
+  const healthOkTimeout = await testNexffConnection(cfg, {
+    testUid: '608823917',
+    region: 'ME',
+    fetchImpl: async (input) => {
+      const u = new URL(typeof input === 'string' ? input : input.toString());
+      if (u.pathname === '/api/health') {
+        return new Response(JSON.stringify({ ok: true, status: 'healthy' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      const err = new Error('The operation was aborted due to timeout.');
+      err.name = 'TimeoutError';
+      throw err;
+    },
+  });
+  assert.equal(healthOkTimeout.ok, false);
+  assert.equal(healthOkTimeout.healthStatus, 'ok');
+  assert.equal(healthOkTimeout.lookupStatus, 'timeout');
+  assert.equal(healthOkTimeout.httpStatus, 504);
+  assert.match(healthOkTimeout.statusLabel, /Health OK.*Timeout/i);
+
+  for (const status of [404, 429, 500, 502, 503, 504]) {
+    clearNexffCache();
+    const res = await testNexffConnection(cfg, {
+      testUid: '608823917',
+      region: 'ME',
+      fetchImpl: async (input) => {
+        const u = new URL(typeof input === 'string' ? input : input.toString());
+        if (u.pathname === '/api/health') {
+          return new Response(JSON.stringify({ ok: true }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        return new Response(JSON.stringify({ error: `Simulated HTTP ${status}` }), {
+          status,
+          headers: { 'content-type': 'application/json' },
+        });
+      },
+    });
+    assert.equal(res.ok, false, `Expected ok:false for Lookup HTTP ${status}`);
+    assert.equal(res.healthStatus, 'ok');
+    assert.equal(res.httpStatus, status);
+    assert.equal(res.lookupStatus, status === 504 ? 'timeout' : 'error');
+  }
+
+  clearNexffCache();
+  const emptyJsonRes = await testNexffConnection(cfg, {
+    testUid: '608823917',
+    region: 'ME',
+    fetchImpl: async (input) => {
+      const u = new URL(typeof input === 'string' ? input : input.toString());
+      if (u.pathname === '/api/health') {
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ data: {} }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    },
+  });
+  assert.equal(emptyJsonRes.ok, false);
+  assert.equal(emptyJsonRes.healthStatus, 'ok');
+  assert.equal(emptyJsonRes.lookupStatus, 'error');
+});
+
+test('15. Priority merge order enforces AuraFFX -> MobileVerso -> NexFF with isolated failures', async () => {
+  const {
+    clearProviderCache,
+    resetActiveProviderConfig,
+    setMobileVersoSupplementaryStatus,
+    setNexffSupplementaryStatus,
+  } = await import('./freefire.ts');
+  const { clearMobileVersoCache } = await import('./providers/mobileverso-provider.ts');
+  const { clearNexffCache } = await import('./providers/nexff-provider.ts');
+
+  clearProviderCache();
+  clearMobileVersoCache();
+  clearNexffCache();
+  await resetActiveProviderConfig();
+  await setMobileVersoSupplementaryStatus(true, 'superadmin@krypton-ff.test');
+  await setNexffSupplementaryStatus(true, 'superadmin@krypton-ff.test');
+
+  const mvHtml = `<!doctype html><html><head><script id="__NEXT_DATA__" type="application/json">${JSON.stringify({
+    props: {
+      pageProps: {
+        player: {
+          uid: '3969086595',
+          nickname: 'MV_SHOULD_LOSE_TO_AURA',
+          level: 1,
+          titleName: 'MV Title Wins Over NexFF',
+          images: {
+            avatar: 'https://cdn.example.com/mv-avatar.png',
+            emotes: [{ id: '909000010', name: 'MV Emote', imageUrl: 'https://cdn.example.com/mv-emote.png' }],
+          },
+          statistics: {
+            squad: { matches: 100, wins: 20, kills: 300 },
+          },
+        },
+      },
+    },
+  })}</script></head><body>ok</body></html>`;
+
+  const res = await lookupFreeFireAccount('3969086595', 'ME', {
+    bypassCache: true,
+    retryCount: 0,
+    fetchImpl: async (input) => {
+      const u = new URL(typeof input === 'string' ? input : input.toString());
+      if (u.hostname === 'auraffxserverinfocheckerapi.onrender.com') {
+        return new Response(
+          JSON.stringify({
+            uid: '3969086595',
+            name: 'AuraFirst',
+            level: 68,
+            likes: 12450,
+            region: 'ME',
+            created_at: '2021-09-12T14:53:58.000Z',
+            last_login: '2026-12-04T09:46:56.000Z',
+            guild_name: 'SUPER_NOVA',
+            guild_owner_id: '2807299851',
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (u.hostname === 'mobileverso.com.br') {
+        return new Response(mvHtml, {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        });
+      }
+      if (u.hostname === 'nexff.vercel.app') {
+        return new Response(
+          JSON.stringify({
+            data: {
+              items: {
+                '907100101': { id: '907100101', name: 'NexFF Extra Gun', type: 'سلاح', rarity: 'خرافي' },
+              },
+              raw: {
+                nickname: 'NEXFF_SHOULD_LOSE',
+                prime_level: 5,
+              },
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      throw new Error(`Unexpected host: ${u.hostname}`);
+    },
+  });
+
+  assert.equal(res.ok, true);
+  if (res.ok) {
+    assert.equal(res.profile.nickname, 'AuraFirst');
+    assert.equal(res.profile.accountCreatedDate, '2021-09-12');
+    assert.equal(res.profile.accountCreatedTime, '14:53:58');
+    assert.equal(res.profile.guildCaptainId, '2807299851');
+    assert.equal(res.profile.titleName, 'MV Title Wins Over NexFF');
+    assert.equal(res.profile.emotes?.length, 1);
+    assert.equal(res.profile.brStatistics?.length, 1);
+    assert.equal(res.profile.primeLevel, 5);
+    assert.deepEqual(res.profile.supplementarySourcesUsed, ['mobileverso', 'nexff']);
+  }
+});
+
+test('16. Super Admin MobileVerso lifecycle: RBAC, block primary promotion, update, remove (zero DB loss & zero requests), reconnect', async () => {
+  const superToken = tokenFor(superAdminId, 'admin', 'superadmin@krypton-ff.test');
+  const subAdminToken = tokenFor(normalAdminId, 'admin', 'subadmin@krypton-ff.test');
+  const { resetActiveProviderConfig, clearProviderCache } = await import('./freefire.ts');
+  await resetActiveProviderConfig();
+
+  const denied = await fetch(`${appBaseUrl}/api/admin/api-manager/mobileverso/status`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${subAdminToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ enabled: false }),
+  });
+  assert.equal(denied.status, 403);
+
+  const blockedAdd = await fetch(`${appBaseUrl}/api/admin/api-manager/providers`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${superToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      name: 'MobileVerso',
+      baseUrl: 'https://mobileverso.com.br',
+      endpoint: '/en/freefire/player/3969086595',
+    }),
+  });
+  assert.equal(blockedAdd.status, 400);
+
+  const updateRes = await fetch(`${appBaseUrl}/api/admin/api-manager/mobileverso`, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${superToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ timeoutMs: 4500, cacheTtlSeconds: 900 }),
+  });
+  assert.equal(updateRes.status, 200);
+  const updateJson = (await updateRes.json()) as {
+    supplementaryMobileVerso: { timeoutMs: number; cacheTtlSeconds: number };
+  };
+  assert.equal(updateJson.supplementaryMobileVerso.timeoutMs, 4500);
+  assert.equal(updateJson.supplementaryMobileVerso.cacheTtlSeconds, 900);
+
+  const removeRes = await fetch(`${appBaseUrl}/api/admin/api-manager/mobileverso`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${superToken}` },
+  });
+  assert.equal(removeRes.status, 200);
+  const removeJson = (await removeRes.json()) as {
+    supplementaryMobileVerso: { installed: boolean; enabled: boolean };
+    manager: { activeProviderId: string };
+  };
+  assert.equal(removeJson.supplementaryMobileVerso.installed, false);
+  assert.equal(removeJson.supplementaryMobileVerso.enabled, false);
+  assert.equal(removeJson.manager.activeProviderId, 'auraffx-ff-api');
+  assert.ok(getDb().checkLogs.some((c) => c.id === 'chk-preserve-1'));
+
+  clearProviderCache();
+  let sawMvAfterRemoval = false;
+  const afterRemoval = await lookupFreeFireAccount('3969086595', 'ME', {
+    bypassCache: true,
+    retryCount: 0,
+    fetchImpl: async (input) => {
+      const u = new URL(typeof input === 'string' ? input : input.toString());
+      if (u.hostname === 'mobileverso.com.br') {
+        sawMvAfterRemoval = true;
+        throw new Error('MobileVerso must NEVER be called after removal');
+      }
+      if (u.hostname === 'nexff.vercel.app') {
+        return new Response(JSON.stringify({ error: 'disabled or unavailable' }), {
+          status: 503,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          uid: '3969086595',
+          name: 'AuraAloneAfterMvRemoval',
+          level: 68,
+          region: 'ME',
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    },
+  });
+  assert.equal(sawMvAfterRemoval, false);
+  assert.equal(afterRemoval.ok, true);
+
+  const reconnectRes = await fetch(`${appBaseUrl}/api/admin/api-manager/mobileverso/reconnect`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${superToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ enabled: true }),
+  });
+  assert.equal(reconnectRes.status, 200);
+  const reconnectJson = (await reconnectRes.json()) as {
+    supplementaryMobileVerso: { installed: boolean; enabled: boolean };
+  };
+  assert.equal(reconnectJson.supplementaryMobileVerso.installed, true);
+  assert.equal(reconnectJson.supplementaryMobileVerso.enabled, true);
 });
 
 

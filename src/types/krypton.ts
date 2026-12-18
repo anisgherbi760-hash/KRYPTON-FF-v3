@@ -106,6 +106,63 @@ export interface FreeFireModeStats {
   winRate?: number;
 }
 
+export type FreeFireDataSourceTag =
+  | 'primary'
+  | 'auraffx'
+  | 'mobileverso'
+  | 'nexff'
+  | 'fallback';
+
+export interface FreeFireBrModeStats {
+  mode: 'solo' | 'duo' | 'squad';
+  matches?: number;
+  wins?: number;
+  kills?: number;
+  deaths?: number;
+  headshots?: number;
+  headshotKills?: number;
+  damage?: number;
+  mvps?: number;
+  assists?: number;
+  top10?: number;
+  rank?: string;
+  season?: string | number;
+  marks?: number;
+  survivalTime?: string | number;
+  distanceTravelled?: string | number;
+  kd?: number;
+  winRate?: number;
+}
+
+export interface FreeFireCsStats {
+  matches?: number;
+  wins?: number;
+  kills?: number;
+  deaths?: number;
+  headshots?: number;
+  headshotKills?: number;
+  damage?: number;
+  mvps?: number;
+  assists?: number;
+  rank?: string;
+  maxRank?: string;
+  stars?: number;
+  season?: string | number;
+  marks?: number;
+  survivalTime?: string | number;
+  distanceTravelled?: string | number;
+  kd?: number;
+  winRate?: number;
+}
+
+export interface FreeFireAccountAge {
+  years: number;
+  months: number;
+  days: number;
+  totalDays: number;
+  computedFromUtc: string;
+}
+
 export interface FreeFireEquippedItem {
   id: string;
   category: string;
@@ -114,7 +171,7 @@ export interface FreeFireEquippedItem {
   rarity?: string;
   typeCode?: string;
   rarityCode?: string;
-  source?: 'auraffx' | 'nexff' | 'primary' | 'fallback';
+  source?: FreeFireDataSourceTag;
 }
 
 export interface FreeFireDecorationItem {
@@ -156,18 +213,31 @@ export interface FreeFireAccountProfile {
   guildLevel?: number;
   guildMembers?: number;
   guildCapacity?: number;
+  guildCaptainId?: string;
+  guildCaptainName?: string;
+  guildCaptainLevel?: number;
   booyahPassBadges?: number;
   hasBooyahPass?: boolean;
   primeLevel?: number;
   titleId?: string;
+  titleName?: string;
   creditScore?: number;
   diamondCost?: number;
   accountCreatedAt?: string;
+  accountCreatedDate?: string;
+  accountCreatedTime?: string;
+  accountCreatedTimezone?: string;
   accountCreatedYear?: number;
   lastLogin?: string;
+  lastLoginDate?: string;
+  lastLoginTime?: string;
+  lastLoginTimezone?: string;
+  accountAge?: FreeFireAccountAge;
   signature?: string;
+  gender?: string;
   characterId?: string;
   characterName?: string;
+  characterImageUrl?: string;
   equippedSkills?: string[];
   petName?: string;
   petLevel?: number;
@@ -175,9 +245,17 @@ export interface FreeFireAccountProfile {
   petId?: string;
   petSkinId?: string;
   petSkillId?: string;
+  petImageUrl?: string;
+  petSkinImageUrl?: string;
   avatarUrl?: string;
   bannerUrl?: string;
+  rankImages?: {
+    br?: string;
+    cs?: string;
+  };
   equippedItems?: FreeFireEquippedItem[];
+  emotes?: FreeFireEquippedItem[];
+  arrivalAnimations?: FreeFireEquippedItem[];
   badges?: FreeFireBadgeItem[];
   decorations?: FreeFireDecorationItem[];
   valuation?: {
@@ -186,7 +264,9 @@ export interface FreeFireAccountProfile {
     rarityTier?: string;
   };
   brStats?: FreeFireModeStats[];
+  brStatistics?: FreeFireBrModeStats[];
   csStatsSummary?: Record<string, string | number>;
+  csStatistics?: FreeFireCsStats;
   banStatus: BanCheckStatus;
   banPeriodDays?: number;
   banNote?: string;
@@ -195,7 +275,8 @@ export interface FreeFireAccountProfile {
   providerStatus?: ProviderStatusType;
   providerDiagnostics?: LookupProviderDiagnostics;
   supplementaryEnriched?: boolean;
-  fieldSources?: Record<string, 'primary' | 'auraffx' | 'nexff' | 'fallback'>;
+  supplementarySourcesUsed?: Array<'mobileverso' | 'nexff'>;
+  fieldSources?: Record<string, FreeFireDataSourceTag>;
   cached?: boolean;
   dataSource: 'live-api';
   checkedAt: string;
@@ -364,12 +445,45 @@ export interface NexffSupplementaryConfig {
   timeoutMs: number;
   cacheTtlSeconds: number;
   lastStatus: 'untested' | 'ok' | 'degraded' | 'error';
+  healthStatus?: 'untested' | 'ok' | 'error';
+  lookupStatus?: 'untested' | 'ok' | 'timeout' | 'error';
+  cooldownUntil?: string | null;
   lastError: string | null;
   lastTestedAt: string | null;
   lastSuccessAt: string | null;
+  lastSyncAt?: string | null;
   lastHttpStatus: number | null;
   lastContentType: string | null;
   lastDiagnosticDetail: string | null;
+  requestsTotal: number;
+  errorsTotal: number;
+  successCount: number;
+  failedCount: number;
+  lastLatencyMs: number | null;
+  avgLatencyMs: number;
+  updatedAt: string;
+}
+
+export interface MobileVersoSupplementaryConfig {
+  id: 'mobileverso-supplementary';
+  installed: boolean;
+  enabled: boolean;
+  name: string;
+  baseUrl: string;
+  playerPathTemplate: string;
+  timeoutMs: number;
+  cacheTtlSeconds: number;
+  lastStatus: 'untested' | 'ok' | 'degraded' | 'error';
+  accessPolicyStatus?: 'allowed' | 'blocked_cloudflare_403' | 'robots_restricted' | 'unknown';
+  lastError: string | null;
+  lastTestedAt: string | null;
+  lastSuccessAt: string | null;
+  lastSyncAt: string | null;
+  lastHttpStatus: number | null;
+  lastContentType: string | null;
+  lastDiagnosticDetail: string | null;
+  lastLookupOk?: boolean | null;
+  lastImageOk?: boolean | null;
   requestsTotal: number;
   errorsTotal: number;
   successCount: number;
@@ -396,7 +510,14 @@ export interface ApiProviderChangeLogEntry {
     | 'NEXFF_SUPPLEMENTARY_ENABLED'
     | 'NEXFF_SUPPLEMENTARY_DISABLED'
     | 'NEXFF_SUPPLEMENTARY_REMOVED'
-    | 'NEXFF_SUPPLEMENTARY_RECONNECTED';
+    | 'NEXFF_SUPPLEMENTARY_RECONNECTED'
+    | 'MOBILEVERSO_SUPPLEMENTARY_UPDATED'
+    | 'MOBILEVERSO_SUPPLEMENTARY_TESTED'
+    | 'MOBILEVERSO_SUPPLEMENTARY_IMAGE_TESTED'
+    | 'MOBILEVERSO_SUPPLEMENTARY_ENABLED'
+    | 'MOBILEVERSO_SUPPLEMENTARY_DISABLED'
+    | 'MOBILEVERSO_SUPPLEMENTARY_REMOVED'
+    | 'MOBILEVERSO_SUPPLEMENTARY_RECONNECTED';
   providerId: string;
   providerName: string;
   actorEmail: string;
@@ -411,6 +532,7 @@ export interface ApiManagerOverview {
   activeProviderId: string;
   fallbackProviderId: string | null;
   providers: ApiProviderPublicConfig[];
+  supplementaryMobileVerso: MobileVersoSupplementaryConfig;
   supplementaryNexff: NexffSupplementaryConfig;
   changeLogs: ApiProviderChangeLogEntry[];
   encryptionConfigured: boolean;

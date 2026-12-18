@@ -64,7 +64,7 @@ export async function verifyLiveImageUrl(
   }
 
   const probe = options.fetchImpl ?? globalThis.fetch;
-  const timeoutMs = Math.min(Math.max(options.timeoutMs ?? 2200, 300), 6000);
+  const timeoutMs = Math.min(Math.max(options.timeoutMs ?? 1200, 300), 6000);
 
   try {
     let res = await probe(trimmed, {
@@ -127,11 +127,10 @@ export async function resolveFirstVerifiedImageUrl(
     return unique[0];
   }
 
-  for (const url of unique) {
-    const okUrl = await verifyLiveImageUrl(url, options);
-    if (okUrl) return okUrl;
-  }
-  return undefined;
+  const results = await Promise.all(
+    unique.map((url) => verifyLiveImageUrl(url, options))
+  );
+  return results.find((url): url is string => Boolean(url));
 }
 
 export type FreeFireAssetKind =

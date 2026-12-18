@@ -76,18 +76,24 @@ import {
   getAvailableCheckerRegions,
   isFreeFireApiConfiguredAsync,
   lookupFreeFireAccount,
+  reconnectMobileVersoSupplementaryProvider,
   reconnectNexffSupplementaryProvider,
+  removeMobileVersoSupplementaryProvider,
   removeNexffSupplementaryProvider,
   resetActiveProviderConfig,
   resolveActiveProviderConfig,
   setApiProviderStatusById,
   setFallbackProviderById,
+  setMobileVersoSupplementaryStatus,
   setNexffSupplementaryStatus,
   testActiveProviderConnection,
   testApiProviderById,
+  testMobileVersoSupplementaryConnection,
+  testMobileVersoSupplementaryImages,
   testNexffSupplementaryConnection,
   updateActiveProviderConfig,
   updateApiProviderById,
+  updateMobileVersoSupplementaryConfig,
   updateNexffSupplementaryConfig,
 } from './server/freefire.ts';
 import {
@@ -5028,6 +5034,208 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     res.json({
       ok: true,
       supplementaryNexff: reconnected.supplementaryNexff,
+      manager: reconnected.overview,
+    });
+  });
+
+  // Super Admin: MobileVerso Supplementary Provider Controls (Priority 2 — independent of AuraFFX & NexFF)
+  const MobileVersoMutationSchema = z.object({
+    enabled: z.boolean().optional(),
+    name: z.string().trim().min(2).max(80).optional(),
+    baseUrl: z.string().trim().url().max(300).optional(),
+    playerPathTemplate: z.string().trim().max(180).optional(),
+    timeoutMs: z.number().finite().min(1500).max(20000).optional(),
+    cacheTtlSeconds: z.number().finite().min(0).max(7200).optional(),
+  });
+
+  app.put('/api/admin/api-manager/mobileverso', requireSuperAdmin, async (req, res) => {
+    const parsed = MobileVersoMutationSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'بيانات إعدادات MobileVerso غير صالحة.' });
+      return;
+    }
+    const actor = req.userRecord?.email ?? 'super_admin';
+    const updated = await updateMobileVersoSupplementaryConfig(parsed.data, actor);
+    if (!updated.ok) {
+      res.status(400).json({ error: updated.error });
+      return;
+    }
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: actor,
+      actorRole: 'super_admin',
+      action: 'MOBILEVERSO_SUPPLEMENTARY_UPDATED',
+      targetType: 'api_provider',
+      targetId: 'mobileverso-supplementary',
+      details: {
+        enabled: updated.supplementaryMobileVerso.enabled,
+        baseUrl: updated.supplementaryMobileVerso.baseUrl,
+        timeoutMs: updated.supplementaryMobileVerso.timeoutMs,
+      },
+      ipAddress: getClientIp(req),
+    });
+    res.json({
+      ok: true,
+      supplementaryMobileVerso: updated.supplementaryMobileVerso,
+      manager: updated.overview,
+    });
+  });
+
+  app.post('/api/admin/api-manager/mobileverso/status', requireSuperAdmin, async (req, res) => {
+    if (typeof req.body?.enabled !== 'boolean') {
+      res.status(400).json({ error: 'Expected boolean "enabled" property.' });
+      return;
+    }
+    const actor = req.userRecord?.email ?? 'super_admin';
+    const updated = await setMobileVersoSupplementaryStatus(req.body.enabled, actor);
+    if (!updated.ok) {
+      res.status(400).json({ error: updated.error });
+      return;
+    }
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: actor,
+      actorRole: 'super_admin',
+      action: req.body.enabled
+        ? 'MOBILEVERSO_SUPPLEMENTARY_ENABLED'
+        : 'MOBILEVERSO_SUPPLEMENTARY_DISABLED',
+      targetType: 'api_provider',
+      targetId: 'mobileverso-supplementary',
+      ipAddress: getClientIp(req),
+    });
+    res.json({
+      ok: true,
+      supplementaryMobileVerso: updated.supplementaryMobileVerso,
+      manager: updated.overview,
+    });
+  });
+
+  app.post('/api/admin/api-manager/mobileverso/test', requireSuperAdmin, async (req, res) => {
+    const actor = req.userRecord?.email ?? 'super_admin';
+    let draftInput: z.infer<typeof MobileVersoMutationSchema> | undefined;
+    if (req.body && typeof req.body.draft === 'object' && req.body.draft !== null) {
+      const draftParsed = MobileVersoMutationSchema.safeParse(req.body.draft);
+      if (!draftParsed.success) {
+        res.status(400).json({ error: 'بيانات مسودة اختبار MobileVerso غير صالحة.' });
+        return;
+      }
+      draftInput = draftParsed.data;
+    }
+    const testUid =
+      typeof req.body?.testUid === 'string' && /^\d{6,12}$/.test(req.body.testUid.trim())
+        ? req.body.testUid.trim()
+        : undefined;
+
+    const tested = await testMobileVersoSupplementaryConnection({
+      draft: draftInput,
+      testUid,
+      actorEmail: actor,
+    });
+
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: actor,
+      actorRole: 'super_admin',
+      action: 'MOBILEVERSO_SUPPLEMENTARY_TESTED',
+      targetType: 'api_provider',
+      targetId: 'mobileverso-supplementary',
+      details: {
+        ok: tested.test.ok,
+        httpStatus: tested.test.httpStatus,
+        latencyMs: tested.test.latencyMs,
+      },
+      ipAddress: getClientIp(req),
+    });
+
+    res.json({
+      supplementaryMobileVerso: tested.supplementaryMobileVerso,
+      test: tested.test,
+      manager: tested.overview,
+    });
+  });
+
+  app.post('/api/admin/api-manager/mobileverso/test-image', requireSuperAdmin, async (req, res) => {
+    const actor = req.userRecord?.email ?? 'super_admin';
+    const testUid =
+      typeof req.body?.testUid === 'string' && /^\d{6,12}$/.test(req.body.testUid.trim())
+        ? req.body.testUid.trim()
+        : undefined;
+
+    const tested = await testMobileVersoSupplementaryImages({
+      testUid,
+      actorEmail: actor,
+    });
+
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: actor,
+      actorRole: 'super_admin',
+      action: 'MOBILEVERSO_SUPPLEMENTARY_IMAGE_TESTED',
+      targetType: 'api_provider',
+      targetId: 'mobileverso-supplementary',
+      details: {
+        ok: tested.imageTest.ok,
+        httpStatus: tested.imageTest.httpStatus,
+        imagesChecked: tested.imageTest.imagesChecked,
+        imagesReachable: tested.imageTest.imagesReachable,
+      },
+      ipAddress: getClientIp(req),
+    });
+
+    res.json({
+      supplementaryMobileVerso: tested.supplementaryMobileVerso,
+      imageTest: tested.imageTest,
+      manager: tested.overview,
+    });
+  });
+
+  app.delete('/api/admin/api-manager/mobileverso', requireSuperAdmin, async (req, res) => {
+    const actor = req.userRecord?.email ?? 'super_admin';
+    const removed = await removeMobileVersoSupplementaryProvider(actor);
+    if (!removed.ok) {
+      res.status(400).json({ error: removed.error });
+      return;
+    }
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: actor,
+      actorRole: 'super_admin',
+      action: 'MOBILEVERSO_SUPPLEMENTARY_REMOVED',
+      targetType: 'api_provider',
+      targetId: 'mobileverso-supplementary',
+      ipAddress: getClientIp(req),
+    });
+    res.json({
+      ok: true,
+      supplementaryMobileVerso: removed.supplementaryMobileVerso,
+      manager: removed.overview,
+    });
+  });
+
+  app.post('/api/admin/api-manager/mobileverso/reconnect', requireSuperAdmin, async (req, res) => {
+    const parsed = MobileVersoMutationSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      res.status(400).json({ error: 'بيانات إعادة ربط MobileVerso غير صالحة.' });
+      return;
+    }
+    const actor = req.userRecord?.email ?? 'super_admin';
+    const reconnected = await reconnectMobileVersoSupplementaryProvider(parsed.data, actor);
+    if (!reconnected.ok) {
+      res.status(400).json({ error: reconnected.error });
+      return;
+    }
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: actor,
+      actorRole: 'super_admin',
+      action: 'MOBILEVERSO_SUPPLEMENTARY_RECONNECTED',
+      targetType: 'api_provider',
+      targetId: 'mobileverso-supplementary',
+      ipAddress: getClientIp(req),
+    });
+    res.json({
+      ok: true,
+      supplementaryMobileVerso: reconnected.supplementaryMobileVerso,
       manager: reconnected.overview,
     });
   });

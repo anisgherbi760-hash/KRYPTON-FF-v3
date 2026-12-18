@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Edit3,
+  Image as ImageIcon,
   KeyRound,
   Layers,
   Link2,
@@ -28,6 +29,7 @@ import type {
   ApiRegionCode,
   ApiResponseMapping,
   FreeFireAccountProfile,
+  MobileVersoSupplementaryConfig,
   NexffSupplementaryConfig,
   ProviderDiagnosticsResult,
 } from '../types/krypton.ts';
@@ -204,6 +206,21 @@ export function AdminApiManagerPanel({
   const [nexffTestRegion, setNexffTestRegion] = useState<ApiRegionCode>('ME');
   const [confirmRemoveNexff, setConfirmRemoveNexff] = useState(false);
 
+  // Optional MobileVerso Supplementary Provider State (Priority 2)
+  const [mvDraft, setMvDraft] = useState<{
+    baseUrl: string;
+    playerPathTemplate: string;
+    timeoutMs: number;
+    cacheTtlSeconds: number;
+  }>({
+    baseUrl: 'https://mobileverso.com.br',
+    playerPathTemplate: '/en/freefire/player/{uid}',
+    timeoutMs: 6000,
+    cacheTtlSeconds: 600,
+  });
+  const [mvTestUid, setMvTestUid] = useState('3969086595');
+  const [confirmRemoveMv, setConfirmRemoveMv] = useState(false);
+
   // Live Account Test Console
   const [selectedTestProviderId, setSelectedTestProviderId] = useState<string>('');
   const [accountTestUid, setAccountTestUid] = useState('338277714');
@@ -232,6 +249,15 @@ export function AdminApiManagerPanel({
         return;
       }
       setManager(parsed.data.manager);
+      if (parsed.data.manager.supplementaryMobileVerso) {
+        const mv = parsed.data.manager.supplementaryMobileVerso;
+        setMvDraft({
+          baseUrl: mv.baseUrl || 'https://mobileverso.com.br',
+          playerPathTemplate: mv.playerPathTemplate || '/en/freefire/player/{uid}',
+          timeoutMs: mv.timeoutMs || 6000,
+          cacheTtlSeconds: typeof mv.cacheTtlSeconds === 'number' ? mv.cacheTtlSeconds : 600,
+        });
+      }
       if (parsed.data.manager.supplementaryNexff) {
         const nx = parsed.data.manager.supplementaryNexff;
         setNexffDraft({
@@ -689,6 +715,177 @@ export function AdminApiManagerPanel({
     }
   };
 
+  // Optional MobileVerso Supplementary Actions (Priority 2)
+  const supplementaryMv: MobileVersoSupplementaryConfig | null =
+    manager?.supplementaryMobileVerso || null;
+
+  const handleSaveMvConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    onError(null);
+    setBusyAction('mv-save');
+    try {
+      const res = await fetch(apiUrl('/api/admin/api-manager/mobileverso'), {
+        method: 'PUT',
+        headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
+        credentials: 'include',
+        body: JSON.stringify({
+          baseUrl: mvDraft.baseUrl.trim(),
+          playerPathTemplate: mvDraft.playerPathTemplate.trim(),
+          timeoutMs: Math.min(20000, Math.max(1500, Number(mvDraft.timeoutMs) || 6000)),
+          cacheTtlSeconds: Math.min(7200, Math.max(0, Number(mvDraft.cacheTtlSeconds) || 0)),
+        }),
+      });
+      const parsed = await readJsonSafe<{ manager?: ApiManagerOverview; error?: string }>(res);
+      if (!parsed.ok || !parsed.data?.manager) {
+        onError(parsed.error || 'تعذّر حفظ إعدادات MobileVerso.');
+        return;
+      }
+      setManager(parsed.data.manager);
+      onNotice('تم حفظ إعدادات مزود MobileVerso الإضافي بنجاح.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleToggleMvStatus = async (enabled: boolean) => {
+    onError(null);
+    setBusyAction('mv-status');
+    try {
+      const res = await fetch(apiUrl('/api/admin/api-manager/mobileverso/status'), {
+        method: 'POST',
+        headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
+        credentials: 'include',
+        body: JSON.stringify({ enabled }),
+      });
+      const parsed = await readJsonSafe<{ manager?: ApiManagerOverview; error?: string }>(res);
+      if (!parsed.ok || !parsed.data?.manager) {
+        onError(parsed.error || 'تعذّر تغيير حالة MobileVerso.');
+        return;
+      }
+      setManager(parsed.data.manager);
+      onNotice(
+        enabled
+          ? 'تم تفعيل مزود MobileVerso الإضافي.'
+          : 'تم تعطيل MobileVerso — يظل AuraFFX يعمل بشكل مستقل.'
+      );
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleTestMvLookup = async () => {
+    onError(null);
+    setBusyAction('mv-test');
+    try {
+      const res = await fetch(apiUrl('/api/admin/api-manager/mobileverso/test'), {
+        method: 'POST',
+        headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
+        credentials: 'include',
+        body: JSON.stringify({
+          testUid: /^\d{6,12}$/.test(mvTestUid.trim()) ? mvTestUid.trim() : undefined,
+        }),
+      });
+      const parsed = await readJsonSafe<{
+        test?: ProviderDiagnosticsResult;
+        manager?: ApiManagerOverview;
+        error?: string;
+      }>(res);
+      if (parsed.data?.manager) setManager(parsed.data.manager);
+      if (parsed.data?.test) {
+        setDiagProviderName('MobileVerso Supplementary');
+        setDiagResult(parsed.data.test);
+        if (parsed.data.test.ok) {
+          onNotice(`نجح اختبار Lookup لمزود MobileVerso (${parsed.data.test.latencyMs}ms).`);
+        } else {
+          onError(`فشل اختبار MobileVerso: ${parsed.data.test.message}`);
+        }
+      } else {
+        onError(parsed.error || 'تعذّر اختبار MobileVerso.');
+      }
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleTestMvImages = async () => {
+    onError(null);
+    setBusyAction('mv-img-test');
+    try {
+      const res = await fetch(apiUrl('/api/admin/api-manager/mobileverso/test-image'), {
+        method: 'POST',
+        headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
+        credentials: 'include',
+        body: JSON.stringify({
+          testUid: /^\d{6,12}$/.test(mvTestUid.trim()) ? mvTestUid.trim() : undefined,
+        }),
+      });
+      const parsed = await readJsonSafe<{
+        imageTest?: { ok: boolean; message: string; latencyMs: number };
+        manager?: ApiManagerOverview;
+        error?: string;
+      }>(res);
+      if (parsed.data?.manager) setManager(parsed.data.manager);
+      if (parsed.data?.imageTest) {
+        if (parsed.data.imageTest.ok) {
+          onNotice(parsed.data.imageTest.message);
+        } else {
+          onError(`اختبار صور MobileVerso: ${parsed.data.imageTest.message}`);
+        }
+      } else {
+        onError(parsed.error || 'تعذّر اختبار صور MobileVerso.');
+      }
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleRemoveMv = async () => {
+    setConfirmRemoveMv(false);
+    onError(null);
+    setBusyAction('mv-remove');
+    try {
+      const res = await fetch(apiUrl('/api/admin/api-manager/mobileverso'), {
+        method: 'DELETE',
+        headers: getAuthHeaders(authToken),
+        credentials: 'include',
+      });
+      const parsed = await readJsonSafe<{ manager?: ApiManagerOverview; error?: string }>(res);
+      if (!parsed.ok || !parsed.data?.manager) {
+        onError(parsed.error || 'تعذّر إزالة MobileVerso.');
+        return;
+      }
+      setManager(parsed.data.manager);
+      onNotice('تمت إزالة MobileVerso بالكامل دون التأثير على AuraFFX أو قاعدة البيانات.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleReconnectMv = async () => {
+    onError(null);
+    setBusyAction('mv-reconnect');
+    try {
+      const res = await fetch(apiUrl('/api/admin/api-manager/mobileverso/reconnect'), {
+        method: 'POST',
+        headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
+        credentials: 'include',
+        body: JSON.stringify({
+          baseUrl: mvDraft.baseUrl.trim() || 'https://mobileverso.com.br',
+          enabled: true,
+        }),
+      });
+      const parsed = await readJsonSafe<{ manager?: ApiManagerOverview; error?: string }>(res);
+      if (!parsed.ok || !parsed.data?.manager) {
+        onError(parsed.error || 'تعذّر إعادة ربط MobileVerso.');
+        return;
+      }
+      setManager(parsed.data.manager);
+      onNotice('تمت إعادة ربط مزود MobileVerso بنجاح.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
   const handleRunAccountTest = async (e: React.FormEvent) => {
     e.preventDefault();
     const targetId = selectedTestProviderId || activeProvider?.id;
@@ -913,7 +1110,288 @@ export function AdminApiManagerPanel({
         </div>
       )}
 
-      {/* Optional & Removable NexFF Supplementary Enrichment Engine */}
+      {/* Supplementary Providers Section: Priority 2 MobileVerso · Priority 3 NexFF */}
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
+          <div className="flex items-center gap-2">
+            <Layers className="h-4 w-4 text-[#D4AF37]" />
+            <h4 className="font-display text-sm font-bold text-[#F8FAFC]">
+              Supplementary Providers
+            </h4>
+            <span className="text-[11px] font-mono-tabular text-[#94A3B8]">
+              · Priority Order: 1. AuraFFX → 2. MobileVerso → 3. NexFF
+            </span>
+          </div>
+          <span className="text-[11px] text-[#94A3B8]">
+            فشل أي مزوّد إضافي لا يؤثر إطلاقاً على المزوّد الأساسي AuraFFX
+          </span>
+        </div>
+
+        {/* Priority 2: MobileVerso Supplementary Provider */}
+        {supplementaryMv && (
+          <div
+            data-testid="mobileverso-supplementary-panel"
+            className="rounded-xl border border-white/15 bg-[#1F1F1F] p-5 space-y-4"
+          >
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-white/10 pb-3.5">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h5 className="font-display text-sm font-bold text-[#F8FAFC]">
+                    {supplementaryMv.name}
+                  </h5>
+                  <span className="text-[11px] font-mono-tabular text-[#D4AF37]">
+                    · Priority 2 (Profile · Images · BR/CS Stats)
+                  </span>
+                </div>
+                <p className="text-[11px] text-[#94A3B8]">
+                  مصدر تكميلي اختياري مستقل لصور العناصر والإحصائيات الإضافية مع احترام سياسة الوصول وعدم تجاوز Cloudflare 403 أو حدود الطلبات.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {!supplementaryMv.installed ? (
+                  <button
+                    type="button"
+                    disabled={busyAction === 'mv-reconnect'}
+                    onClick={() => void handleReconnectMv()}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#D4AF37] px-3.5 py-2 font-bold text-[#171717] hover:bg-[#E5C158] disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                  >
+                    <Link2 className="h-3.5 w-3.5" />
+                    <span>{busyAction === 'mv-reconnect' ? 'Reconnecting...' : 'Reconnect MobileVerso'}</span>
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      disabled={busyAction === 'mv-status'}
+                      onClick={() => void handleToggleMvStatus(!supplementaryMv.enabled)}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-semibold cursor-pointer whitespace-nowrap ${
+                        supplementaryMv.enabled
+                          ? 'border-[#D4AF37]/50 bg-[#D4AF37]/15 text-[#D4AF37]'
+                          : 'border-white/15 bg-[#171717] text-[#94A3B8]'
+                      }`}
+                    >
+                      <Power className="h-3.5 w-3.5" />
+                      <span>{supplementaryMv.enabled ? 'Enabled' : 'Disabled'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={busyAction === 'mv-test'}
+                      onClick={() => void handleTestMvLookup()}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#F5F1E6] px-3 py-1.5 font-bold text-[#171717] hover:bg-[#FFFDF9] disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                    >
+                      {busyAction === 'mv-test' ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Activity className="h-3.5 w-3.5" />
+                      )}
+                      <span>Lookup Test</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={busyAction === 'mv-img-test'}
+                      onClick={() => void handleTestMvImages()}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-white/20 bg-[#171717] px-3 py-1.5 font-semibold text-[#F8FAFC] hover:border-[#D4AF37]/50 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                    >
+                      {busyAction === 'mv-img-test' ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <ImageIcon className="h-3.5 w-3.5 text-[#D4AF37]" />
+                      )}
+                      <span>Image Test</span>
+                    </button>
+
+                    {confirmRemoveMv ? (
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={busyAction === 'mv-remove'}
+                          onClick={() => void handleRemoveMv()}
+                          className="rounded-lg bg-red-500 px-3 py-1.5 font-bold text-white cursor-pointer whitespace-nowrap"
+                        >
+                          Confirm Remove
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmRemoveMv(false)}
+                          className="rounded-lg border border-white/15 px-2.5 py-1.5 text-[#94A3B8] cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmRemoveMv(true)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-red-400/35 px-3 py-1.5 text-red-300 hover:bg-red-500/10 cursor-pointer whitespace-nowrap"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>Remove</span>
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 font-mono-tabular text-[11px]">
+              <div className="rounded-lg border border-white/10 bg-[#171717] p-3">
+                <div className="text-[#94A3B8]">Health / Policy Status</div>
+                <div
+                  className={`mt-1 font-bold ${
+                    !supplementaryMv.installed
+                      ? 'text-[#94A3B8]'
+                      : !supplementaryMv.enabled
+                      ? 'text-amber-300'
+                      : supplementaryMv.lastStatus === 'ok'
+                      ? 'text-emerald-400'
+                      : supplementaryMv.accessPolicyStatus === 'blocked_cloudflare_403'
+                      ? 'text-amber-300'
+                      : supplementaryMv.lastStatus === 'error'
+                      ? 'text-red-400'
+                      : 'text-[#F5F1E6]'
+                  }`}
+                >
+                  {!supplementaryMv.installed
+                    ? 'Removed'
+                    : !supplementaryMv.enabled
+                    ? 'Disabled'
+                    : supplementaryMv.lastStatus === 'ok'
+                    ? `Online · HTTP ${supplementaryMv.lastHttpStatus ?? 200}`
+                    : supplementaryMv.accessPolicyStatus === 'blocked_cloudflare_403'
+                    ? 'Blocked (Cloudflare 403)'
+                    : supplementaryMv.lastStatus === 'error'
+                    ? `Error · HTTP ${supplementaryMv.lastHttpStatus ?? 'ERR'}`
+                    : 'Untested'}
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-white/10 bg-[#171717] p-3">
+                <div className="text-[#94A3B8]">Response Time</div>
+                <div className="mt-1 font-bold text-[#F8FAFC]">
+                  Last: {supplementaryMv.lastLatencyMs ?? '—'}ms · Avg: {supplementaryMv.avgLatencyMs}ms
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-white/10 bg-[#171717] p-3">
+                <div className="text-[#94A3B8]">Last Success / Sync</div>
+                <div className="mt-1 font-bold text-[#D4AF37] truncate">
+                  {supplementaryMv.lastSyncAt
+                    ? supplementaryMv.lastSyncAt.slice(0, 19).replace('T', ' ')
+                    : supplementaryMv.lastSuccessAt
+                    ? supplementaryMv.lastSuccessAt.slice(0, 19).replace('T', ' ')
+                    : 'Never'}
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-white/10 bg-[#171717] p-3">
+                <div className="text-[#94A3B8]">Checks & Errors</div>
+                <div className="mt-1 font-bold">
+                  <span className="text-emerald-400">{supplementaryMv.successCount} OK</span>
+                  {' · '}
+                  <span className="text-red-400">{supplementaryMv.errorsTotal} Err</span>
+                  <span className="text-[#94A3B8]">
+                    {' '}· Img: {supplementaryMv.lastImageOk === true ? 'OK' : supplementaryMv.lastImageOk === false ? 'Fail' : '—'}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {supplementaryMv.lastError && supplementaryMv.installed && (
+              <div className="rounded-lg border border-amber-400/30 bg-amber-500/10 px-3 py-2 text-[11px] font-mono-tabular text-amber-100 break-words">
+                Last MobileVerso Error (Non-blocking — AuraFFX unaffected): {supplementaryMv.lastError}
+              </div>
+            )}
+
+            {supplementaryMv.installed ? (
+              <form onSubmit={(e) => void handleSaveMvConfig(e)} className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+                  <div className="lg:col-span-2">
+                    <label className="block text-[10px] text-[#94A3B8] mb-1">Base URL (HTTPS)</label>
+                    <input
+                      type="url"
+                      required
+                      value={mvDraft.baseUrl}
+                      onChange={(e) => setMvDraft({ ...mvDraft, baseUrl: e.target.value })}
+                      className="w-full rounded-lg border border-white/15 bg-[#171717] px-2.5 py-1.5 font-mono-tabular text-[#F5F1E6]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-[#94A3B8] mb-1">Player Path Template</label>
+                    <input
+                      type="text"
+                      required
+                      value={mvDraft.playerPathTemplate}
+                      onChange={(e) =>
+                        setMvDraft({ ...mvDraft, playerPathTemplate: e.target.value })
+                      }
+                      className="w-full rounded-lg border border-white/15 bg-[#171717] px-2.5 py-1.5 font-mono-tabular text-[#F8FAFC]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-[#94A3B8] mb-1">Timeout (ms)</label>
+                    <input
+                      type="number"
+                      min={1500}
+                      max={20000}
+                      value={mvDraft.timeoutMs}
+                      onChange={(e) =>
+                        setMvDraft({ ...mvDraft, timeoutMs: Number(e.target.value) || 6000 })
+                      }
+                      className="w-full rounded-lg border border-white/15 bg-[#171717] px-2.5 py-1.5 font-mono-tabular text-[#F8FAFC]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-[#94A3B8] mb-1">Cache Duration (sec)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={7200}
+                      value={mvDraft.cacheTtlSeconds}
+                      onChange={(e) =>
+                        setMvDraft({
+                          ...mvDraft,
+                          cacheTtlSeconds: Number(e.target.value) || 0,
+                        })
+                      }
+                      className="w-full rounded-lg border border-white/15 bg-[#171717] px-2.5 py-1.5 font-mono-tabular text-[#F8FAFC]"
+                    />
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] text-[#94A3B8]">Test UID:</span>
+                    <input
+                      type="text"
+                      value={mvTestUid}
+                      onChange={(e) =>
+                        setMvTestUid(e.target.value.replace(/\D/g, '').slice(0, 12))
+                      }
+                      placeholder="3969086595"
+                      className="w-32 rounded-lg border border-white/15 bg-[#171717] px-2.5 py-1 font-mono-tabular text-[11px] text-[#F8FAFC]"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={busyAction === 'mv-save'}
+                    className="rounded-lg bg-[#D4AF37] px-4 py-1.5 font-bold text-[#171717] hover:bg-[#E5C158] disabled:opacity-60 cursor-pointer"
+                  >
+                    {busyAction === 'mv-save' ? 'Saving...' : 'Save MobileVerso'}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <div className="rounded-lg border border-white/10 bg-[#171717] p-3 text-[11px] text-[#94A3B8]">
+                تمت إزالة مزود MobileVerso بالكامل. يستمر فحص الحسابات عبر{' '}
+                <strong className="text-[#F8FAFC]">{activeProvider?.name || 'AuraFFX'}</strong> دون أي فقدان للبيانات.
+              </div>
+            )}
+          </div>
+        )}
+
+      {/* Priority 3: Optional & Removable NexFF Supplementary Enrichment Engine */}
       {supplementaryNexff && (
         <div
           data-testid="nexff-supplementary-panel"
@@ -922,16 +1400,15 @@ export function AdminApiManagerPanel({
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-white/10 pb-3.5">
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2.5">
-                <Layers className="h-4 w-4 text-[#D4AF37] shrink-0" />
-                <h4 className="font-display text-sm font-bold text-[#F8FAFC]">
+                <h5 className="font-display text-sm font-bold text-[#F8FAFC]">
                   {supplementaryNexff.name}
-                </h4>
+                </h5>
                 <span className="text-[11px] font-mono-tabular text-[#94A3B8]">
-                  · Optional Supplementary Only (Never Primary)
+                  · Priority 3 (Optional · Never Primary)
                 </span>
               </div>
               <p className="text-[11px] text-[#94A3B8]">
-                يعمل بالتكامل مع <strong className="text-[#F8FAFC]">{activeProvider?.name || 'AuraFFX'}</strong> لإثراء أسماء الأزياء والأسلحة والأيقونات الموثقة عند نقصها فقط، ولا يستبدل بيانات المزوّد الأساسي أبداً.
+                يعمل بالتكامل مع <strong className="text-[#F8FAFC]">{activeProvider?.name || 'AuraFFX'}</strong> لإثراء أسماء الأزياء والأسلحة والأيقونات الموثقة عند نقصها فقط. حالة Health OK لا تُعدّ دليلاً على نجاح Lookup.
               </p>
             </div>
 
@@ -975,7 +1452,7 @@ export function AdminApiManagerPanel({
                     ) : (
                       <Activity className="h-3.5 w-3.5" />
                     )}
-                    <span>Test Connection</span>
+                    <span>Lookup Test</span>
                   </button>
 
                   {confirmRemoveNexff ? (
@@ -1011,44 +1488,47 @@ export function AdminApiManagerPanel({
             </div>
           </div>
 
-          {/* Telemetry & Health Readout */}
+          {/* Honest Health vs Lookup Readout */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 font-mono-tabular text-[11px]">
             <div className="rounded-lg border border-white/10 bg-[#171717] p-3">
-              <div className="text-[#94A3B8]">Connection Status</div>
-              <div
-                className={`mt-1 font-bold ${
-                  !supplementaryNexff.installed
-                    ? 'text-[#94A3B8]'
-                    : !supplementaryNexff.enabled
-                    ? 'text-amber-300'
-                    : supplementaryNexff.lastStatus === 'ok'
-                    ? 'text-emerald-400'
-                    : supplementaryNexff.lastStatus === 'error'
-                    ? 'text-red-400'
-                    : 'text-[#F5F1E6]'
-                }`}
-              >
-                {!supplementaryNexff.installed
-                  ? 'Removed (Zero Requests)'
-                  : !supplementaryNexff.enabled
-                  ? 'Disabled (Zero Requests)'
-                  : supplementaryNexff.lastStatus === 'ok'
-                  ? `Online · HTTP ${supplementaryNexff.lastHttpStatus ?? 200}`
-                  : supplementaryNexff.lastStatus === 'error'
-                  ? `Error · HTTP ${supplementaryNexff.lastHttpStatus ?? 'ERR'}`
-                  : 'Ready (Standby)'}
+              <div className="text-[#94A3B8]">Health vs Lookup</div>
+              <div className="mt-1 space-y-0.5 font-bold">
+                <div className={supplementaryNexff.healthStatus === 'ok' ? 'text-emerald-400' : supplementaryNexff.healthStatus === 'error' ? 'text-red-400' : 'text-[#94A3B8]'}>
+                  Health: {supplementaryNexff.healthStatus || 'untested'}
+                </div>
+                <div
+                  className={
+                    supplementaryNexff.lookupStatus === 'ok'
+                      ? 'text-emerald-400'
+                      : supplementaryNexff.lookupStatus === 'timeout'
+                      ? 'text-amber-300'
+                      : supplementaryNexff.lookupStatus === 'error'
+                      ? 'text-red-400'
+                      : 'text-[#94A3B8]'
+                  }
+                >
+                  Lookup:{' '}
+                  {supplementaryNexff.lookupStatus === 'timeout'
+                    ? 'Timeout (504)'
+                    : supplementaryNexff.lookupStatus || 'untested'}
+                </div>
               </div>
             </div>
 
             <div className="rounded-lg border border-white/10 bg-[#171717] p-3">
-              <div className="text-[#94A3B8]">Response Time</div>
+              <div className="text-[#94A3B8]">Response Time & Cooldown</div>
               <div className="mt-1 font-bold text-[#F8FAFC]">
                 Last: {supplementaryNexff.lastLatencyMs ?? '—'}ms · Avg: {supplementaryNexff.avgLatencyMs}ms
               </div>
+              {supplementaryNexff.cooldownUntil && (
+                <div className="mt-0.5 text-[10px] text-amber-300">
+                  Cooldown active until {supplementaryNexff.cooldownUntil.slice(11, 19)} UTC
+                </div>
+              )}
             </div>
 
             <div className="rounded-lg border border-white/10 bg-[#171717] p-3">
-              <div className="text-[#94A3B8]">Last Successful Request</div>
+              <div className="text-[#94A3B8]">Last Success / Sync</div>
               <div className="mt-1 font-bold text-[#D4AF37] truncate">
                 {supplementaryNexff.lastSuccessAt
                   ? supplementaryNexff.lastSuccessAt.slice(0, 19).replace('T', ' ')
@@ -1183,6 +1663,7 @@ export function AdminApiManagerPanel({
           )}
         </div>
       )}
+      </div>
 
       {/* Live Connection Diagnostics Box */}
       {diagResult && (
