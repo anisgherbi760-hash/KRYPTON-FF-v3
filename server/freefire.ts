@@ -11,13 +11,22 @@ import type {
   ApiResponseMapping,
   CheckerRegion,
   FreeFireAccountProfile,
+  LookupErrorCode,
+  LookupProviderDiagnostics,
+  ProviderAttemptDiagnostic,
   ProviderDiagnosticsResult,
+  ProviderStatusType,
 } from '../src/types/krypton.ts';
 import {
   encryptSecret,
   extractApiKeyLast4,
   getProviderEncryptionStatus,
 } from './crypto.ts';
+import {
+  clearGameskinboProviderCache,
+  lookupGameskinboAccount,
+  testGameskinboConnection,
+} from './providers/gameskinbo-provider.ts';
 import {
   assertSafeCustomProviderUrl,
   clearGenericProviderCache,
@@ -62,6 +71,9 @@ import {
 
 export function clearProviderCache(providerId?: string): void {
   clearGenericProviderCache(providerId);
+  if (!providerId || providerId === 'gameskinbo-ff-api') {
+    clearGameskinboProviderCache();
+  }
   if (!providerId || providerId === NFTOKEN_PROVIDER_ID) {
     clearNftokenCache();
   }
@@ -89,6 +101,7 @@ export interface ApiProviderMutationInput {
   responseMapping?: Partial<ApiResponseMapping>;
   supportedRegions?: ApiRegionCode[];
   timeoutMs?: number;
+  retryCount?: number;
   cacheTtlSeconds?: number;
   rateLimitPerMinute?: number;
   status?: ApiProviderStatus;
@@ -233,6 +246,24 @@ export async function isFreeFireApiConfiguredAsync(): Promise<boolean> {
   return isConfigValidAndEnabled(cfg);
 }
 
+export async function getAvailableCheckerRegions(): Promise<ApiRegionCode[]> {
+  const reg = await loadRegistry();
+  const enabledProviders = reg.providers.filter((p) => isConfigValidAndEnabled(p));
+  if (enabledProviders.length === 0) {
+    return [...NFTOKEN_CONFIRMED_REGIONS];
+  }
+  const regionSet = new Set<ApiRegionCode>();
+  for (const prov of enabledProviders) {
+    for (const r of prov.supportedRegions || []) {
+      regionSet.add(r);
+    }
+  }
+  if (regionSet.size === 0) {
+    return [...NFTOKEN_CONFIRMED_REGIONS];
+  }
+  return ALL_PROVIDER_REGIONS.filter((r) => regionSet.has(r));
+}
+
 function applyMutationToProvider(
   base: StoredApiProviderConfig,
   input: ApiProviderMutationInput,
@@ -353,7 +384,11 @@ function applyMutationToProvider(
 
   const merged = normalizeStoredProviderConfig({
     ...base,
-    providerType: isNativeNftoken ? 'nftoken' : 'custom_json',
+    providerType: isNativeNftoken
+      ? 'nftoken'
+      : base.providerType === 'gameskinbo'
+      ? 'gameskinbo'
+      : 'custom_json',
     name: input.name !== undefined && input.name.trim() ? input.name.trim() : base.name,
     baseUrl: nextBaseUrl,
     endpoint: nextEndpoint,
@@ -375,6 +410,10 @@ function applyMutationToProvider(
       typeof input.timeoutMs === 'number'
         ? Math.min(30_000, Math.max(1500, Math.round(input.timeoutMs)))
         : base.timeoutMs,
+    retryCount:
+      typeof input.retryCount === 'number'
+        ? Math.min(3, Math.max(0, Math.round(input.retryCount)))
+        : base.retryCount ?? 1,
     cacheTtlSeconds:
       typeof input.cacheTtlSeconds === 'number'
         ? Math.min(3600, Math.max(0, Math.round(input.cacheTtlSeconds)))
@@ -748,6 +787,12 @@ export async function testApiProviderById(
     result = await testNftokenConnection(effectiveCfg, {
       fetchImpl: options.fetchImpl,
     });
+  } else if (effectiveCfg.providerType === 'gameskinbo') {
+    result = await testGameskinboConnection(effectiveCfg, {
+      testUid: options.testUid,
+      region: options.region,
+      fetchImpl: options.fetchImpl,
+    });
   } else {
     result = await testGenericProviderConnection(effectiveCfg, {
       testUid: options.testUid,
@@ -1024,20 +1069,41 @@ export async function resetActiveProviderConfig(): Promise<{
   return { ok: true, config: fresh.providers[0] };
 }
 
+function mapErrorCodeToProviderStatus(code: LookupErrorCode): ProviderStatusType {
+  switch (code) {
+    case 'ACCOUNT_NOT_FOUND':
+      return 'account_not_found';
+    case 'REGION_UNSUPPORTED':
+      return 'region_unsupported';
+    case 'INVALID_UID':
+      return 'invalid_uid';
+    case 'TIMEOUT':
+      return 'timeout';
+    case 'PROVIDER_UNAVAILABLE':
+    default:
+      return 'unavailable';
+  }
+}
+
 async function executeSingleProviderLookup(
   uid: string,
   region: ApiRegionCode,
   cfg: StoredApiProviderConfig,
-  options: { fetchImpl?: FetchLike; bypassCache?: boolean } = {}
+  options: { fetchImpl?: FetchLike; bypassCache?: boolean; timeoutMs?: number } = {}
 ) {
+  const effectiveCfg =
+    typeof options.timeoutMs === 'number' && options.timeoutMs > 0
+      ? { ...cfg, timeoutMs: options.timeoutMs }
+      : cfg;
 
-  if (isNftokenNativeProvider(cfg)) {
-    const nftRegion = (
-      NFTOKEN_CONFIRMED_REGIONS.includes(region as CheckerRegion) ? region : 'AUTO'
-    ) as CheckerRegion;
-    return lookupNftokenAccount(uid, nftRegion, cfg, options);
+  // Always preserve the exact requested UID and region across primary and fallback attempts.
+  if (isNftokenNativeProvider(effectiveCfg)) {
+    return lookupNftokenAccount(uid, region, effectiveCfg, options);
   }
-  return lookupGenericProviderAccount(uid, region, cfg, options);
+  if (effectiveCfg.providerType === 'gameskinbo') {
+    return lookupGameskinboAccount(uid, region, effectiveCfg, options);
+  }
+  return lookupGenericProviderAccount(uid, region, effectiveCfg, options);
 }
 
 function recordProviderTelemetryOnRegistry(
@@ -1088,12 +1154,139 @@ function recordProviderTelemetryOnRegistry(
   };
 }
 
+async function executeProviderWithRetries(
+  uid: string,
+  region: ApiRegionCode,
+  cfg: StoredApiProviderConfig,
+  options: {
+    fetchImpl?: FetchLike;
+    bypassCache?: boolean;
+    timeoutMs?: number;
+    retryCount?: number;
+  }
+): Promise<{
+  result: Awaited<ReturnType<typeof executeSingleProviderLookup>>;
+  attempts: ProviderAttemptDiagnostic[];
+}> {
+  const configuredRetries =
+    typeof options.retryCount === 'number'
+      ? options.retryCount
+      : typeof cfg.retryCount === 'number'
+      ? cfg.retryCount
+      : 1;
+  const maxRetries = Math.min(3, Math.max(0, Math.round(configuredRetries)));
+  const maxAttempts = 1 + maxRetries;
+  const attempts: ProviderAttemptDiagnostic[] = [];
+
+  let lastResult!: Awaited<ReturnType<typeof executeSingleProviderLookup>>;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    lastResult = await executeSingleProviderLookup(uid, region, cfg, {
+      fetchImpl: options.fetchImpl,
+      bypassCache: options.bypassCache,
+      timeoutMs: options.timeoutMs,
+    });
+
+    const errCode: LookupErrorCode | undefined = lastResult.ok
+      ? undefined
+      : lastResult.errorCode || 'PROVIDER_UNAVAILABLE';
+
+    attempts.push({
+      providerId: cfg.id,
+      providerName: cfg.name,
+      endpoint:
+        lastResult.endpointTested ||
+        `${(cfg.baseUrl || '').replace(/\/+$/, '')}${cfg.endpoint || ''}`,
+      regionRequested: region,
+      uidRequested: uid,
+      attempt,
+      maxAttempts,
+      ok: lastResult.ok,
+      httpStatus: lastResult.ok ? lastResult.httpStatus : lastResult.status,
+      errorCode: errCode,
+      providerStatus: lastResult.ok
+        ? 'ok'
+        : mapErrorCodeToProviderStatus(errCode || 'PROVIDER_UNAVAILABLE'),
+      latencyMs: lastResult.latencyMs ?? 1,
+      detail: lastResult.ok
+        ? 'OK'
+        : lastResult.diagnosticDetail || lastResult.error,
+    });
+
+    if (lastResult.ok) {
+      return { result: lastResult, attempts };
+    }
+
+    const isRetryable =
+      errCode === 'PROVIDER_UNAVAILABLE' || errCode === 'TIMEOUT';
+    if (!isRetryable || attempt >= maxAttempts) {
+      break;
+    }
+
+    const backoffMs = options.fetchImpl ? 15 : Math.min(300, 120 * attempt);
+    await new Promise((resolve) => setTimeout(resolve, backoffMs));
+  }
+
+  return { result: lastResult, attempts };
+}
+
+function buildFallbackCandidates(
+  reg: StoredApiProvidersRegistry,
+  activeCfg: StoredApiProviderConfig,
+  region: ApiRegionCode
+): StoredApiProviderConfig[] {
+  const candidates: StoredApiProviderConfig[] = [];
+  const seen = new Set<string>([activeCfg.id]);
+
+  // 1. Explicitly configured fallback provider always goes first
+  if (reg.fallbackProviderId) {
+    const explicitFb = reg.providers.find(
+      (p) =>
+        p.id === reg.fallbackProviderId &&
+        !seen.has(p.id) &&
+        isConfigValidAndEnabled(p)
+    );
+    if (explicitFb) {
+      seen.add(explicitFb.id);
+      candidates.push(explicitFb);
+    }
+  }
+
+  // 2. Remaining enabled providers (skip providers marked failed in Admin tests unless untested/ok)
+  const others = reg.providers.filter(
+    (p) =>
+      !seen.has(p.id) &&
+      isConfigValidAndEnabled(p) &&
+      p.lastStatus !== 'error'
+  );
+
+  // Prioritize providers that explicitly support the requested region, and healthy ('ok') before 'untested'
+  others.sort((a, b) => {
+    const aSupports = a.supportedRegions?.includes(region) ? 1 : 0;
+    const bSupports = b.supportedRegions?.includes(region) ? 1 : 0;
+    if (aSupports !== bSupports) return bSupports - aSupports;
+    const aHealthy = a.lastStatus === 'ok' ? 1 : 0;
+    const bHealthy = b.lastStatus === 'ok' ? 1 : 0;
+    return bHealthy - aHealthy;
+  });
+
+  for (const prov of others) {
+    seen.add(prov.id);
+    candidates.push(prov);
+  }
+
+  return candidates;
+}
+
 export async function lookupFreeFireAccount(
   uid: string,
   region: ApiRegionCode,
   options: {
     fetchImpl?: FetchLike;
     onProgress?: (stage: 'fetching' | 'processing') => void;
+    timeoutMs?: number;
+    retryCount?: number;
+    bypassCache?: boolean;
   } = {}
 ): Promise<
   | {
@@ -1103,24 +1296,73 @@ export async function lookupFreeFireAccount(
       contentType?: string;
       latencyMs?: number;
       usedFallback?: boolean;
+      providerStatus: ProviderStatusType;
+      providerDiagnostics: LookupProviderDiagnostics;
     }
   | {
       ok: false;
       status: number;
       error: string;
+      errorCode: LookupErrorCode;
+      providerStatus: ProviderStatusType;
+      providerDiagnostics: LookupProviderDiagnostics;
       httpStatus?: number;
       contentType?: string;
       diagnosticDetail?: string;
       latencyMs?: number;
     }
 > {
+  const cleanUid = String(uid || '').trim();
+  const cleanRegion = String(region || 'AUTO').trim().toUpperCase() as ApiRegionCode;
   const reg = await loadRegistry();
   const activeCfg =
     reg.providers.find((p) => p.id === reg.activeProviderId) ||
     reg.providers[0] ||
     getEnvProviderConfig();
 
+  const startedAt = Date.now();
+  const allAttempts: ProviderAttemptDiagnostic[] = [];
+
+  if (!/^\d{6,12}$/.test(cleanUid)) {
+    const diagnostics: LookupProviderDiagnostics = {
+      requestedUid: cleanUid,
+      requestedRegion: cleanRegion,
+      providerStatus: 'invalid_uid',
+      activeProviderId: activeCfg.id,
+      activeProviderName: activeCfg.name,
+      usedFallback: false,
+      errorCode: 'INVALID_UID',
+      totalAttempts: 0,
+      totalLatencyMs: 0,
+      attempts: [],
+    };
+    return {
+      ok: false,
+      status: 400,
+      httpStatus: 400,
+      contentType: 'application/json',
+      latencyMs: 0,
+      error: 'أدخل معرف Free Fire UID صحيح (6 إلى 12 رقماً).',
+      errorCode: 'INVALID_UID',
+      providerStatus: 'invalid_uid',
+      providerDiagnostics: diagnostics,
+      diagnosticDetail: `Invalid UID format: "${cleanUid}".`,
+    };
+  }
+
   if (!isConfigValidAndEnabled(activeCfg)) {
+    const diagnostics: LookupProviderDiagnostics = {
+      requestedUid: cleanUid,
+      requestedRegion: cleanRegion,
+      providerStatus: 'disabled',
+      activeProviderId: activeCfg.id,
+      activeProviderName: activeCfg.name,
+      usedFallback: false,
+      errorCode: 'PROVIDER_UNAVAILABLE',
+      totalAttempts: 0,
+      totalLatencyMs: 0,
+      attempts: [],
+    };
     return {
       ok: false,
       status: 503,
@@ -1128,46 +1370,99 @@ export async function lookupFreeFireAccount(
       contentType: 'none',
       latencyMs: 0,
       error: `خدمة فحص حسابات Free Fire (${activeCfg.name}) موقوفة حالياً من الإدارة.`,
+      errorCode: 'PROVIDER_UNAVAILABLE',
+      providerStatus: 'disabled',
+      providerDiagnostics: diagnostics,
       diagnosticDetail: `Provider ${activeCfg.id} is disabled or invalid.`,
     };
   }
 
   options.onProgress?.('fetching');
-  const startedAt = Date.now();
-  const primaryRes = await executeSingleProviderLookup(
-    uid,
-    region,
+  const primaryExec = await executeProviderWithRetries(
+    cleanUid,
+    cleanRegion,
     activeCfg,
-    { fetchImpl: options.fetchImpl }
+    {
+      fetchImpl: options.fetchImpl,
+      bypassCache: options.bypassCache,
+      timeoutMs: options.timeoutMs,
+      retryCount: options.retryCount,
+    }
   );
-  const latencyMs = primaryRes.latencyMs ?? Math.max(1, Date.now() - startedAt);
+  allAttempts.push(...primaryExec.attempts);
+  const primaryRes = primaryExec.result;
+  const primaryLatency =
+    primaryRes.latencyMs ?? Math.max(1, Date.now() - startedAt);
   recordProviderTelemetryOnRegistry(reg, activeCfg.id, {
     ...primaryRes,
-    latencyMs,
+    latencyMs: primaryLatency,
   });
 
-  const isUpstreamOutage =
-    !primaryRes.ok &&
-    Boolean(
-      primaryRes.upstreamOutage ??
-        (primaryRes.status >= 500 ||
-          primaryRes.status === 429 ||
-          (primaryRes.contentType || '').includes('html'))
+  if (primaryRes.ok) {
+    options.onProgress?.('processing');
+    await persistRegistry(reg).catch(() => {});
+    const diagnostics: LookupProviderDiagnostics = {
+      requestedUid: cleanUid,
+      requestedRegion: cleanRegion,
+      providerStatus: 'ok',
+      activeProviderId: activeCfg.id,
+      activeProviderName: activeCfg.name,
+      servedByProviderId: activeCfg.id,
+      servedByProviderName: activeCfg.name,
+      usedFallback: false,
+      totalAttempts: allAttempts.length,
+      totalLatencyMs: Math.max(1, Date.now() - startedAt),
+      attempts: allAttempts,
+    };
+    return {
+      ...primaryRes,
+      usedFallback: false,
+      providerStatus: 'ok',
+      providerDiagnostics: diagnostics,
+      profile: {
+        ...primaryRes.profile,
+        providerStatus: 'ok',
+        providerDiagnostics: diagnostics,
+      },
+    };
+  }
+
+  // Stop immediately only on invalid UID or a verified 404/PLAYER_NOT_FOUND JSON response.
+  // Never treat HTTP 503, timeouts, or unsupported regions as non-existent accounts — trigger fallback!
+  const shouldFallback =
+    primaryRes.errorCode === 'PROVIDER_UNAVAILABLE' ||
+    primaryRes.errorCode === 'TIMEOUT' ||
+    primaryRes.errorCode === 'REGION_UNSUPPORTED';
+
+  const failureRecords: Array<{
+    provider: StoredApiProviderConfig;
+    res: Extract<
+      Awaited<ReturnType<typeof executeSingleProviderLookup>>,
+      { ok: false }
+    >;
+  }> = [{ provider: activeCfg, res: primaryRes }];
+
+  if (shouldFallback) {
+    const fallbackCandidates = buildFallbackCandidates(
+      reg,
+      activeCfg,
+      cleanRegion
     );
 
-  // Automatic Fallback only on upstream outage / network / 5xx / 429 / auth outage
-  if (!primaryRes.ok && isUpstreamOutage && reg.fallbackProviderId) {
-    const fallbackCfg = reg.providers.find(
-      (p) =>
-        p.id === reg.fallbackProviderId &&
-        p.id !== activeCfg.id &&
-        isConfigValidAndEnabled(p) &&
-        p.lastStatus === 'ok'
-    );
-    if (fallbackCfg) {
-      const fbRes = await executeSingleProviderLookup(uid, region, fallbackCfg, {
-        fetchImpl: options.fetchImpl,
-      });
+    for (const fallbackCfg of fallbackCandidates) {
+      const fbExec = await executeProviderWithRetries(
+        cleanUid,
+        cleanRegion,
+        fallbackCfg,
+        {
+          fetchImpl: options.fetchImpl,
+          bypassCache: options.bypassCache,
+          timeoutMs: options.timeoutMs,
+          retryCount: options.retryCount,
+        }
+      );
+      allAttempts.push(...fbExec.attempts);
+      const fbRes = fbExec.result;
       recordProviderTelemetryOnRegistry(reg, fallbackCfg.id, fbRes);
 
       if (fbRes.ok) {
@@ -1177,27 +1472,137 @@ export async function lookupFreeFireAccount(
           providerId: fallbackCfg.id,
           providerName: fallbackCfg.name,
           actorEmail: 'system-failover',
-          details: `Primary "${activeCfg.name}" failed (${primaryRes.status}); served via Fallback "${fallbackCfg.name}".`,
+          details: `Primary "${activeCfg.name}" failed (${primaryRes.errorCode} · HTTP ${primaryRes.status}); served via Fallback "${fallbackCfg.name}" with region "${cleanRegion}".`,
           httpStatus: fbRes.httpStatus,
           latencyMs: fbRes.latencyMs,
           ok: true,
         });
         await persistRegistry(reg).catch(() => {});
+
+        const diagnostics: LookupProviderDiagnostics = {
+          requestedUid: cleanUid,
+          requestedRegion: cleanRegion,
+          providerStatus: 'degraded',
+          activeProviderId: activeCfg.id,
+          activeProviderName: activeCfg.name,
+          servedByProviderId: fallbackCfg.id,
+          servedByProviderName: fallbackCfg.name,
+          usedFallback: true,
+          totalAttempts: allAttempts.length,
+          totalLatencyMs: Math.max(1, Date.now() - startedAt),
+          attempts: allAttempts,
+        };
+
         return {
           ...fbRes,
           usedFallback: true,
+          providerStatus: 'degraded',
+          providerDiagnostics: diagnostics,
           profile: {
             ...fbRes.profile,
             providerName: `${fallbackCfg.name} (Fallback)`,
+            providerStatus: 'degraded',
+            providerDiagnostics: diagnostics,
           },
         };
       }
+
+      failureRecords.push({ provider: fallbackCfg, res: fbRes });
     }
   }
 
   options.onProgress?.('processing');
   await persistRegistry(reg).catch(() => {});
-  return primaryRes;
+
+  // Classify final aggregate error deterministically:
+  const notFoundHit = failureRecords.find(
+    (f) => f.res.errorCode === 'ACCOUNT_NOT_FOUND'
+  );
+  const outageHit = failureRecords.find(
+    (f) => f.res.errorCode === 'PROVIDER_UNAVAILABLE'
+  );
+  const timeoutHit = failureRecords.find(
+    (f) => f.res.errorCode === 'TIMEOUT'
+  );
+  const regionHit = failureRecords.find(
+    (f) => f.res.errorCode === 'REGION_UNSUPPORTED'
+  );
+  const invalidHit = failureRecords.find(
+    (f) => f.res.errorCode === 'INVALID_UID'
+  );
+
+  let finalErrorCode: LookupErrorCode = primaryRes.errorCode;
+  let finalStatus = primaryRes.status;
+  let finalMessage = primaryRes.error;
+  let finalDetail = primaryRes.diagnosticDetail;
+
+  if (invalidHit) {
+    finalErrorCode = 'INVALID_UID';
+    finalStatus = 400;
+    finalMessage = invalidHit.res.error;
+    finalDetail = invalidHit.res.diagnosticDetail;
+  } else if (notFoundHit) {
+    finalErrorCode = 'ACCOUNT_NOT_FOUND';
+    finalStatus = 404;
+    finalMessage = notFoundHit.res.error;
+    finalDetail = notFoundHit.res.diagnosticDetail;
+  } else if (
+    timeoutHit &&
+    !outageHit &&
+    failureRecords.every(
+      (f) =>
+        f.res.errorCode === 'TIMEOUT' ||
+        f.res.errorCode === 'REGION_UNSUPPORTED'
+    )
+  ) {
+    finalErrorCode = 'TIMEOUT';
+    finalStatus = 504;
+    finalMessage =
+      failureRecords.length > 1
+        ? `انتهت مهلة الاتصال بجميع مزوّدي الفحص (${failureRecords.map((f) => f.provider.name).join('، ')}) أثناء فحص المنطقة ${cleanRegion}.`
+        : timeoutHit.res.error;
+    finalDetail = timeoutHit.res.diagnosticDetail;
+  } else if (outageHit || timeoutHit) {
+    finalErrorCode = 'PROVIDER_UNAVAILABLE';
+    finalStatus = 503;
+    finalMessage =
+      failureRecords.length > 1
+        ? `جميع مزوّدي الفحص (${failureRecords.map((f) => f.provider.name).join(' → ')}) غير متاحين حالياً أو متعطلون مؤقتاً للمنطقة ${cleanRegion}. لم يتم اعتبار الحساب غير موجود.`
+        : outageHit?.res.error || timeoutHit!.res.error;
+    finalDetail = outageHit?.res.diagnosticDetail || timeoutHit?.res.diagnosticDetail;
+  } else if (regionHit) {
+    finalErrorCode = 'REGION_UNSUPPORTED';
+    finalStatus = 400;
+    finalMessage = `المنطقة (${cleanRegion}) غير مدعومة حالياً من المزوّدات المتاحة (${failureRecords.map((f) => f.provider.name).join('، ')}).`;
+    finalDetail = regionHit.res.diagnosticDetail;
+  }
+
+  const finalProviderStatus = mapErrorCodeToProviderStatus(finalErrorCode);
+  const diagnostics: LookupProviderDiagnostics = {
+    requestedUid: cleanUid,
+    requestedRegion: cleanRegion,
+    providerStatus: finalProviderStatus,
+    activeProviderId: activeCfg.id,
+    activeProviderName: activeCfg.name,
+    usedFallback: failureRecords.length > 1,
+    errorCode: finalErrorCode,
+    totalAttempts: allAttempts.length,
+    totalLatencyMs: Math.max(1, Date.now() - startedAt),
+    attempts: allAttempts,
+  };
+
+  return {
+    ok: false,
+    status: finalStatus,
+    httpStatus: finalStatus,
+    contentType: primaryRes.contentType,
+    latencyMs: Math.max(1, Date.now() - startedAt),
+    error: finalMessage,
+    errorCode: finalErrorCode,
+    providerStatus: finalProviderStatus,
+    providerDiagnostics: diagnostics,
+    diagnosticDetail: finalDetail,
+  };
 }
 
 export async function fetchActiveProviderImage(params: {

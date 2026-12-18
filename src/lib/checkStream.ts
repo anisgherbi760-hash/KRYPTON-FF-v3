@@ -1,4 +1,9 @@
-import type { FreeFireLikesOrderResult } from '../types/krypton.ts';
+import type {
+  FreeFireLikesOrderResult,
+  LookupErrorCode,
+  LookupProviderDiagnostics,
+  ProviderStatusType,
+} from '../types/krypton.ts';
 import { apiUrl } from './api.ts';
 
 export type AccountCheckStage =
@@ -26,6 +31,9 @@ interface StreamAccountCheckResult<TProfile> {
   status: number;
   profile?: TProfile;
   error?: string;
+  errorCode?: LookupErrorCode;
+  providerStatus?: ProviderStatusType;
+  providerDiagnostics?: LookupProviderDiagnostics;
 }
 
 type NdjsonEvent<TProfile> =
@@ -39,11 +47,16 @@ type NdjsonEvent<TProfile> =
       stage?: 'completed';
       percent?: number;
       profile: TProfile;
+      providerStatus?: ProviderStatusType;
+      providerDiagnostics?: LookupProviderDiagnostics;
     }
   | {
       type: 'error';
       status?: number;
       error?: string;
+      errorCode?: LookupErrorCode;
+      providerStatus?: ProviderStatusType;
+      providerDiagnostics?: LookupProviderDiagnostics;
     };
 
 export async function streamAccountCheck<TProfile>({
@@ -100,9 +113,23 @@ export async function streamAccountCheck<TProfile>({
 
     if (!contentType.includes('application/x-ndjson') || !res.body) {
       const rawText = await res.text();
-      let parsed: { profile?: TProfile; error?: string } | null = null;
+      let parsed: {
+        profile?: TProfile;
+        error?: string;
+        errorCode?: LookupErrorCode;
+        providerStatus?: ProviderStatusType;
+        providerDiagnostics?: LookupProviderDiagnostics;
+      } | null = null;
       try {
-        parsed = rawText ? (JSON.parse(rawText) as { profile?: TProfile; error?: string }) : null;
+        parsed = rawText
+          ? (JSON.parse(rawText) as {
+              profile?: TProfile;
+              error?: string;
+              errorCode?: LookupErrorCode;
+              providerStatus?: ProviderStatusType;
+              providerDiagnostics?: LookupProviderDiagnostics;
+            })
+          : null;
       } catch {
         parsed = null;
       }
@@ -116,6 +143,8 @@ export async function streamAccountCheck<TProfile>({
           ok: true,
           status: res.status,
           profile: parsed.profile,
+          providerStatus: parsed.providerStatus,
+          providerDiagnostics: parsed.providerDiagnostics,
         };
       }
 
@@ -124,6 +153,9 @@ export async function streamAccountCheck<TProfile>({
         ok: false,
         status: res.status,
         error: parsed?.error,
+        errorCode: parsed?.errorCode,
+        providerStatus: parsed?.providerStatus,
+        providerDiagnostics: parsed?.providerDiagnostics,
       };
     }
 
@@ -161,6 +193,8 @@ export async function streamAccountCheck<TProfile>({
           ok: true,
           status: 200,
           profile: event.profile,
+          providerStatus: event.providerStatus,
+          providerDiagnostics: event.providerDiagnostics,
         };
       } else if (event.type === 'error') {
         stopTicker();
@@ -170,6 +204,9 @@ export async function streamAccountCheck<TProfile>({
           ok: false,
           status: typeof event.status === 'number' ? event.status : 500,
           error: event.error,
+          errorCode: event.errorCode,
+          providerStatus: event.providerStatus,
+          providerDiagnostics: event.providerDiagnostics,
         };
       }
     };

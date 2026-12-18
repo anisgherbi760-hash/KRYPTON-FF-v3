@@ -2,6 +2,7 @@ import type {
   ApiRegionCode,
   BanCheckStatus,
   FreeFireAccountProfile,
+  LookupErrorCode,
   ProviderDiagnosticsResult,
 } from '../../src/types/krypton.ts';
 import { decryptSecret } from '../crypto.ts';
@@ -144,6 +145,15 @@ function asNonEmptyString(val: unknown): string | undefined {
   return undefined;
 }
 
+function asCleanOptionalField(val: unknown): string | undefined {
+  const s = asNonEmptyString(val);
+  if (!s) return undefined;
+  if (/^(none|null|undefined|n\/a|no signature set)$/i.test(s)) {
+    return undefined;
+  }
+  return s;
+}
+
 function asNumberOrUndefined(val: unknown): number | undefined {
   if (val === null || val === undefined || String(val).trim() === '') return undefined;
   const n = Number(val);
@@ -279,6 +289,7 @@ async function fetchJsonWithGuard(
       latencyMs: number;
       endpointTested: string;
       error: string;
+      errorCode: LookupErrorCode;
       diagnosticDetail: string;
       upstreamOutage: boolean;
     }
@@ -303,6 +314,7 @@ async function fetchJsonWithGuard(
             latencyMs: Math.max(1, Date.now() - startedAt),
             endpointTested: safeEndpoint,
             error: ssrf.error,
+            errorCode: 'PROVIDER_UNAVAILABLE',
             diagnosticDetail: ssrf.error,
             upstreamOutage: false,
           };
@@ -327,6 +339,7 @@ async function fetchJsonWithGuard(
             latencyMs: Math.max(1, Date.now() - startedAt),
             endpointTested: safeEndpoint,
             error: 'تم حظر إعادة التوجيه المتكررة من مزود API.',
+            errorCode: 'PROVIDER_UNAVAILABLE',
             diagnosticDetail: 'Excessive HTTP redirects from API provider.',
             upstreamOutage: true,
           };
@@ -342,6 +355,7 @@ async function fetchJsonWithGuard(
               latencyMs: Math.max(1, Date.now() - startedAt),
               endpointTested: safeEndpoint,
               error: hopCheck.error,
+              errorCode: 'PROVIDER_UNAVAILABLE',
               diagnosticDetail: `Redirect SSRF block: ${hopCheck.error}`,
               upstreamOutage: false,
             };
@@ -354,6 +368,9 @@ async function fetchJsonWithGuard(
       const latencyMs = Math.max(1, Date.now() - startedAt);
       const rawCt = response.headers.get('content-type') || '';
       const contentType = rawCt.split(';')[0].trim().toLowerCase() || 'unknown';
+      const isRenderNoServer = Boolean(
+        response.headers.get('x-render-routing')?.toLowerCase().includes('no-server')
+      );
 
       const clHeader = response.headers.get('content-length');
       if (clHeader && Number(clHeader) > maxBytes) {
@@ -364,6 +381,7 @@ async function fetchJsonWithGuard(
           latencyMs,
           endpointTested: safeEndpoint,
           error: 'تجاوزت استجابة مزود API الحجم الأقصى المسموح به.',
+          errorCode: 'PROVIDER_UNAVAILABLE',
           diagnosticDetail: 'Provider response exceeded 1MB size limit.',
           upstreamOutage: true,
         };
@@ -378,6 +396,7 @@ async function fetchJsonWithGuard(
           latencyMs,
           endpointTested: safeEndpoint,
           error: 'تجاوزت استجابة مزود API الحجم الأقصى المسموح به.',
+          errorCode: 'PROVIDER_UNAVAILABLE',
           diagnosticDetail: 'Provider response exceeded 1MB size limit.',
           upstreamOutage: true,
         };
@@ -399,6 +418,7 @@ async function fetchJsonWithGuard(
           latencyMs,
           endpointTested: safeEndpoint,
           error: `أعاد مزود API صفحة HTML بدلاً من JSON (HTTP ${response.status}).`,
+          errorCode: statusOut === 504 ? 'TIMEOUT' : 'PROVIDER_UNAVAILABLE',
           diagnosticDetail: `Expected JSON from ${safeEndpoint}, received HTML (${contentType}, HTTP ${response.status}).`,
           upstreamOutage: true,
         };
@@ -409,16 +429,26 @@ async function fetchJsonWithGuard(
         contentType.endsWith('+json') ||
         contentType === 'unknown';
 
-      if (!isJsonCt) {
-        const statusOut = response.status >= 400 ? response.status : 502;
+      if (!isJsonCt || isRenderNoServer) {
+        const statusOut =
+          isRenderNoServer || response.status === 404
+            ? 503
+            : response.status >= 400
+            ? response.status
+            : 502;
         return {
           ok: false,
           status: statusOut,
           contentType,
           latencyMs,
           endpointTested: safeEndpoint,
-          error: `نوع المحتوى المُرجع من المزود ليس JSON (${contentType}).`,
-          diagnosticDetail: `Expected JSON, got Content-Type "${contentType}" [HTTP ${response.status}].`,
+          error: isRenderNoServer
+            ? 'خدمة مزود API متوقفة أو غير منشورة حالياً على الخادم المستضيف (503).'
+            : `نوع المحتوى المُرجع من المزود ليس JSON (${contentType}).`,
+          errorCode: statusOut === 504 ? 'TIMEOUT' : 'PROVIDER_UNAVAILABLE',
+          diagnosticDetail: isRenderNoServer
+            ? `Host returned Render no-server routing (${response.status}) at ${safeEndpoint}.`
+            : `Expected JSON, got Content-Type "${contentType}" [HTTP ${response.status}].`,
           upstreamOutage: true,
         };
       }
@@ -432,6 +462,7 @@ async function fetchJsonWithGuard(
           latencyMs,
           endpointTested: safeEndpoint,
           error: `أعاد مزود API استجابة فارغة (HTTP ${response.status}).`,
+          errorCode: statusOut === 504 ? 'TIMEOUT' : 'PROVIDER_UNAVAILABLE',
           diagnosticDetail: `Empty response body [HTTP ${response.status}].`,
           upstreamOutage: true,
         };
@@ -449,6 +480,7 @@ async function fetchJsonWithGuard(
           latencyMs,
           endpointTested: safeEndpoint,
           error: `أعاد مزود API استجابة JSON غير صالحة (HTTP ${response.status}).`,
+          errorCode: statusOut === 504 ? 'TIMEOUT' : 'PROVIDER_UNAVAILABLE',
           diagnosticDetail: `Invalid JSON syntax [HTTP ${response.status}].`,
           upstreamOutage: true,
         };
@@ -463,13 +495,18 @@ async function fetchJsonWithGuard(
           latencyMs,
           endpointTested: safeEndpoint,
           error: `هيكل JSON المرجع من المزود غير متوافق (HTTP ${response.status}).`,
+          errorCode: statusOut === 504 ? 'TIMEOUT' : 'PROVIDER_UNAVAILABLE',
           diagnosticDetail: `Expected JSON object [HTTP ${response.status}].`,
           upstreamOutage: true,
         };
       }
 
-      if (!response.ok) {
-        const obj = parsed as Record<string, unknown>;
+      const obj = parsed as Record<string, unknown>;
+      const hasJsonErrorStatus =
+        obj.status === 'error' ||
+        typeof obj.error === 'string';
+
+      if (!response.ok || hasJsonErrorStatus) {
         const upstreamMsg = redactSecretStrings(
           asNonEmptyString(obj.error) ||
             asNonEmptyString(obj.message) ||
@@ -477,21 +514,72 @@ async function fetchJsonWithGuard(
             `HTTP ${response.status}`,
           reqSpec.secretUsed
         );
-        const isNotFound = response.status === 404;
-        const isAuthFail = response.status === 401 || response.status === 403;
+        const isBusyOrOutageMsg =
+          /busy|rate.?limit|try again|unavailable|timeout|overloaded|too many|maintenance|failed to fetch/i.test(
+            upstreamMsg
+          );
+        const statusOut = response.ok
+          ? isBusyOrOutageMsg
+            ? 503
+            : /not found/i.test(upstreamMsg)
+            ? 404
+            : /region|server/i.test(upstreamMsg)
+            ? 400
+            : /uid/i.test(upstreamMsg)
+            ? 400
+            : 503
+          : isBusyOrOutageMsg && response.status === 400
+          ? 503
+          : response.status;
+
+        const isNotFound =
+          !isBusyOrOutageMsg &&
+          (statusOut === 404 || (statusOut === 400 && /not found/i.test(upstreamMsg))) &&
+          !isRenderNoServer;
+        const isAuthFail = statusOut === 401 || statusOut === 403;
+        const isRegionUnsupported =
+          !isBusyOrOutageMsg &&
+          !isNotFound &&
+          statusOut === 400 &&
+          /region|server/i.test(upstreamMsg);
+        const isInvalidUid =
+          !isBusyOrOutageMsg &&
+          !isNotFound &&
+          statusOut === 400 &&
+          !isRegionUnsupported;
+        const isTimeout = statusOut === 504;
+
+        const errorCode: LookupErrorCode = isBusyOrOutageMsg
+          ? 'PROVIDER_UNAVAILABLE'
+          : isNotFound
+          ? 'ACCOUNT_NOT_FOUND'
+          : isRegionUnsupported
+          ? 'REGION_UNSUPPORTED'
+          : isInvalidUid
+          ? 'INVALID_UID'
+          : isTimeout
+          ? 'TIMEOUT'
+          : 'PROVIDER_UNAVAILABLE';
+
         return {
           ok: false,
-          status: response.status,
+          status: isNotFound ? 404 : statusOut,
           contentType,
           latencyMs,
           endpointTested: safeEndpoint,
           error: isAuthFail
-            ? `فشل التحقق من مفتاح API للمزود (HTTP ${response.status}): ${upstreamMsg}`
+            ? `فشل التحقق من مفتاح API للمزود (HTTP ${statusOut}): ${upstreamMsg}`
             : isNotFound
             ? `الحساب غير موجود لدى المزود (HTTP 404): ${upstreamMsg}`
-            : `خطأ من مزود API (HTTP ${response.status}): ${upstreamMsg}`,
-          diagnosticDetail: `HTTP ${response.status} from ${safeEndpoint}: ${upstreamMsg}`,
-          upstreamOutage: response.status >= 500 || response.status === 429 || isAuthFail,
+            : isRegionUnsupported
+            ? `المنطقة المختارة غير مدعومة لدى المزود (HTTP 400): ${upstreamMsg}`
+            : isTimeout
+            ? `انتهت مهلة الاتصال بمزود API (HTTP 504 Timeout): ${upstreamMsg}`
+            : `تعذّر تلبية الطلب من مزود API (HTTP ${statusOut}): ${upstreamMsg}`,
+          errorCode,
+          diagnosticDetail: `HTTP ${statusOut} from ${safeEndpoint} [${errorCode}]: ${upstreamMsg}`,
+          upstreamOutage:
+            errorCode === 'PROVIDER_UNAVAILABLE' || errorCode === 'TIMEOUT',
         };
       }
 
@@ -512,27 +600,34 @@ async function fetchJsonWithGuard(
       latencyMs: Math.max(1, Date.now() - startedAt),
       endpointTested: safeEndpoint,
       error: 'حلقة إعادة توجيه غير منتهية من المزود.',
+      errorCode: 'PROVIDER_UNAVAILABLE',
       diagnosticDetail: 'Redirect loop blocked.',
       upstreamOutage: true,
     };
   } catch (err) {
     const latencyMs = Math.max(1, Date.now() - startedAt);
+    const errWithCode = err as { code?: string; cause?: { code?: string } };
     const isTimeout =
       err instanceof Error &&
-      (err.name === 'TimeoutError' || err.name === 'AbortError');
+      (err.name === 'TimeoutError' ||
+        err.name === 'AbortError' ||
+        errWithCode?.code === 'ETIMEDOUT' ||
+        errWithCode?.cause?.code === 'ETIMEDOUT' ||
+        errWithCode?.cause?.code === 'UND_ERR_CONNECT_TIMEOUT');
     const detail = redactSecretStrings(
       err instanceof Error ? err.message : 'Network error',
       reqSpec.secretUsed
     );
     return {
       ok: false,
-      status: isTimeout ? 504 : 502,
+      status: isTimeout ? 504 : 503,
       contentType: 'none',
       latencyMs,
       endpointTested: safeEndpoint,
       error: isTimeout
         ? `انتهت مهلة الاتصال بمزود API (${effectiveTimeout}ms Timeout).`
         : `تعذّر الاتصال بمزود API: ${detail}`,
+      errorCode: isTimeout ? 'TIMEOUT' : 'PROVIDER_UNAVAILABLE',
       diagnosticDetail: detail,
       upstreamOutage: true,
     };
@@ -589,27 +684,27 @@ function mapJsonToProfile(
   const likesNum = asNumberOrUndefined(
     extractJsonByPath(rootObj, mapping.likesPath)
   );
-  const accountRegion = asNonEmptyString(
+  const accountRegion = asCleanOptionalField(
     extractJsonByPath(rootObj, mapping.regionPath)
   )?.toUpperCase();
-  const brRank = asNonEmptyString(extractJsonByPath(rootObj, mapping.rankPath));
-  const brMaxRank = asNonEmptyString(
+  const brRank = asCleanOptionalField(extractJsonByPath(rootObj, mapping.rankPath));
+  const brMaxRank = asCleanOptionalField(
     extractJsonByPath(rootObj, mapping.maxRankPath)
   );
   const brPoints = asNumberOrUndefined(
     extractJsonByPath(rootObj, mapping.rankingPointsPath)
   );
-  const csRank = asNonEmptyString(extractJsonByPath(rootObj, mapping.csRankPath));
-  const csMaxRank = asNonEmptyString(
+  const csRank = asCleanOptionalField(extractJsonByPath(rootObj, mapping.csRankPath));
+  const csMaxRank = asCleanOptionalField(
     extractJsonByPath(rootObj, mapping.csMaxRankPath)
   );
   const csStars = asNumberOrUndefined(
     extractJsonByPath(rootObj, mapping.csPointsPath)
   );
-  const guildName = asNonEmptyString(
+  const guildName = asCleanOptionalField(
     extractJsonByPath(rootObj, mapping.guildNamePath)
   );
-  const guildId = asNonEmptyString(
+  const guildId = asCleanOptionalField(
     extractJsonByPath(rootObj, mapping.guildIdPath)
   );
   const guildLevel = asNumberOrUndefined(
@@ -620,13 +715,13 @@ function mapJsonToProfile(
   );
   const rawBan = extractJsonByPath(rootObj, mapping.banStatusPath);
   const banStatus: BanCheckStatus = normalizeBanStatus(rawBan);
-  const avatarUrl = asNonEmptyString(
+  const avatarUrl = asCleanOptionalField(
     extractJsonByPath(rootObj, mapping.avatarUrlPath)
   );
-  const bannerUrl = asNonEmptyString(
+  const bannerUrl = asCleanOptionalField(
     extractJsonByPath(rootObj, mapping.bannerUrlPath)
   );
-  const signature = asNonEmptyString(
+  const signature = asCleanOptionalField(
     extractJsonByPath(rootObj, mapping.signaturePath)
   );
   const accountCreatedAt = parseTimestampIso(
@@ -638,6 +733,41 @@ function mapJsonToProfile(
   const creditScore = asNumberOrUndefined(
     extractJsonByPath(rootObj, mapping.creditScorePath)
   );
+
+  // Extract optional AuraFFX-compatible exp / pet / equipment metadata when present
+  const rootRecord = rootObj as Record<string, unknown>;
+  const expNum = asNumberOrUndefined(rootRecord.exp);
+  const petObj =
+    rootRecord.pet && typeof rootRecord.pet === 'object'
+      ? (rootRecord.pet as Record<string, unknown>)
+      : null;
+  const petName = asCleanOptionalField(petObj?.name ?? rootRecord.pet_name);
+  const petLevel = asNumberOrUndefined(petObj?.level ?? rootRecord.pet_level);
+  const petExp = asNumberOrUndefined(petObj?.exp ?? rootRecord.pet_exp);
+  const petId = asCleanOptionalField(petObj?.id ?? rootRecord.pet_id);
+  const eqObj =
+    rootRecord.equipment && typeof rootRecord.equipment === 'object'
+      ? (rootRecord.equipment as Record<string, unknown>)
+      : null;
+  const equippedItems: FreeFireAccountProfile['equippedItems'] = [];
+  if (eqObj) {
+    const avId = asNumberOrUndefined(eqObj.avatar_id);
+    const bnId = asNumberOrUndefined(eqObj.banner_id);
+    if (avId) equippedItems.push({ id: String(avId), category: 'Avatar', name: `Avatar #${avId}`, imageUrl: '' });
+    if (bnId) equippedItems.push({ id: String(bnId), category: 'Banner', name: `Banner #${bnId}`, imageUrl: '' });
+    if (Array.isArray(eqObj.weapons)) {
+      for (const w of eqObj.weapons) {
+        const n = asNumberOrUndefined(w);
+        if (n) equippedItems.push({ id: String(n), category: 'Weapon Skin', name: `Weapon #${n}`, imageUrl: '' });
+      }
+    }
+    if (Array.isArray(eqObj.outfits)) {
+      for (const o of eqObj.outfits) {
+        const n = asNumberOrUndefined(o);
+        if (n) equippedItems.push({ id: String(n), category: 'Outfit', name: `Outfit #${n}`, imageUrl: '' });
+      }
+    }
+  }
 
   // Validate any mapped avatar/banner URLs so only safe HTTPS or local relative URLs are passed to UI
   const safeAvatarUrl =
@@ -666,6 +796,7 @@ function mapJsonToProfile(
     accountRegion,
     nickname,
     level: levelNum !== undefined && levelNum > 0 ? Math.trunc(levelNum) : null,
+    exp: expNum !== undefined && expNum >= 0 ? Math.trunc(expNum) : undefined,
     likes: likesNum !== undefined && likesNum >= 0 ? Math.trunc(likesNum) : null,
     brRank,
     brMaxRank,
@@ -684,6 +815,11 @@ function mapJsonToProfile(
       : undefined,
     lastLogin,
     creditScore,
+    petName,
+    petLevel,
+    petExp,
+    petId,
+    equippedItems: equippedItems.length > 0 ? equippedItems : undefined,
     avatarUrl: safeAvatarUrl,
     bannerUrl: safeBannerUrl,
     banStatus,
@@ -720,6 +856,7 @@ export async function lookupGenericProviderAccount(
       httpStatus: number;
       contentType: string;
       latencyMs: number;
+      endpointTested: string;
     }
   | {
       ok: false;
@@ -727,11 +864,16 @@ export async function lookupGenericProviderAccount(
       httpStatus: number;
       contentType: string;
       latencyMs: number;
+      endpointTested: string;
       error: string;
+      errorCode: LookupErrorCode;
       diagnosticDetail?: string;
       upstreamOutage?: boolean;
     }
 > {
+  const endpointTested = sanitizeEndpointForDisplay(
+    `${(config.baseUrl || '').replace(/\/+$/, '')}${config.endpoint || '/'}`
+  );
   const cleanUid = uid.trim();
   if (!/^\d{6,12}$/.test(cleanUid)) {
     return {
@@ -740,8 +882,11 @@ export async function lookupGenericProviderAccount(
       httpStatus: 400,
       contentType: 'application/json',
       latencyMs: 0,
+      endpointTested,
+      errorCode: 'INVALID_UID',
       upstreamOutage: false,
       error: 'أدخل معرف Free Fire UID صحيح (6 إلى 12 رقماً).',
+      diagnosticDetail: `Invalid UID format: "${cleanUid}".`,
     };
   }
 
@@ -756,8 +901,11 @@ export async function lookupGenericProviderAccount(
       httpStatus: 400,
       contentType: 'application/json',
       latencyMs: 0,
+      endpointTested,
+      errorCode: 'REGION_UNSUPPORTED',
       upstreamOutage: false,
       error: `المنطقة (${region}) غير مدعومة من مزود ${config.name}. المناطق المدعومة: ${config.supportedRegions.join('، ')}.`,
+      diagnosticDetail: `Requested region "${region}" not in ${config.name} supportedRegions.`,
     };
   }
 
@@ -775,6 +923,7 @@ export async function lookupGenericProviderAccount(
         httpStatus: 200,
         contentType: 'application/json (cached)',
         latencyMs: 1,
+        endpointTested,
         profile: {
           ...cached.profile,
           cached: true,
@@ -795,6 +944,8 @@ export async function lookupGenericProviderAccount(
         httpStatus: 400,
         contentType: 'none',
         latencyMs: 0,
+        endpointTested,
+        errorCode: 'PROVIDER_UNAVAILABLE',
         upstreamOutage: false,
         error: baseCheck.error,
         diagnosticDetail: baseCheck.error,
@@ -816,7 +967,9 @@ export async function lookupGenericProviderAccount(
       httpStatus: fetchRes.status,
       contentType: fetchRes.contentType,
       latencyMs: fetchRes.latencyMs,
+      endpointTested: fetchRes.endpointTested,
       error: fetchRes.error,
+      errorCode: fetchRes.errorCode,
       diagnosticDetail: fetchRes.diagnosticDetail,
       upstreamOutage: fetchRes.upstreamOutage,
     };
@@ -830,7 +983,9 @@ export async function lookupGenericProviderAccount(
       httpStatus: fetchRes.status,
       contentType: fetchRes.contentType,
       latencyMs: fetchRes.latencyMs,
+      endpointTested: fetchRes.endpointTested,
       error: mapped.error,
+      errorCode: 'PROVIDER_UNAVAILABLE',
       diagnosticDetail: mapped.diagnosticDetail,
       upstreamOutage: true,
     };
@@ -852,6 +1007,7 @@ export async function lookupGenericProviderAccount(
     httpStatus: fetchRes.status,
     contentType: fetchRes.contentType,
     latencyMs: fetchRes.latencyMs,
+    endpointTested: fetchRes.endpointTested,
   };
 }
 

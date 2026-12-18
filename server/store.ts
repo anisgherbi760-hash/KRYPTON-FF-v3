@@ -47,6 +47,14 @@ import type {
   UserNotification,
   WebsiteContentConfig,
 } from '../src/types/krypton.ts';
+import {
+  ANSH_FF_PROVIDER_ID,
+  AURAFFX_FF_PROVIDER_ID,
+  getAnshFfProviderPreset,
+  getAuraFfProviderPreset,
+  getGameskinboFfProviderPreset,
+  getJinix6FfProviderPreset,
+} from './providers/external-presets.ts';
 
 export interface StoredApiProviderConfig extends ApiProviderPublicConfig {
   apiKey: string | null;
@@ -755,6 +763,12 @@ export function inferProviderTypeAndEndpoint(
       endpoint: NFTOKEN_ENDPOINT,
     };
   }
+  if (host === 'gameskinbo.com' || host.endsWith('.gameskinbo.com')) {
+    return {
+      providerType: 'gameskinbo',
+      endpoint: cleanEp ? (cleanEp.startsWith('/') ? cleanEp : `/${cleanEp}`) : '/api/ff_id_checker',
+    };
+  }
   return {
     providerType: 'custom_json',
     endpoint: cleanEp ? (cleanEp.startsWith('/') ? cleanEp : `/${cleanEp}`) : '/player-info',
@@ -794,6 +808,7 @@ export function getEnvProviderConfig(): StoredApiProviderConfig {
     userAgent: NFTOKEN_USER_AGENT,
     supportedRegions: [...NFTOKEN_CONFIRMED_CHECKER_REGIONS],
     timeoutMs: 8000,
+    retryCount: 1,
     cacheTtlSeconds: 300,
     rateLimitPerMinute: 30,
     lastStatus: 'untested',
@@ -841,6 +856,8 @@ export function normalizeStoredProviderConfig(
   const providerType: FreeFireProviderType =
     raw?.providerType === 'nftoken' && rawBaseUrl === NFTOKEN_BASE_URL
       ? 'nftoken'
+      : raw?.providerType === 'gameskinbo'
+      ? 'gameskinbo'
       : raw?.providerType === 'custom_json'
       ? 'custom_json'
       : inferred.providerType;
@@ -1022,6 +1039,10 @@ export function normalizeStoredProviderConfig(
       typeof raw?.timeoutMs === 'number' && Number.isFinite(raw.timeoutMs)
         ? Math.min(30_000, Math.max(1500, Math.round(raw.timeoutMs)))
         : 8000,
+    retryCount:
+      typeof raw?.retryCount === 'number' && Number.isFinite(raw.retryCount)
+        ? Math.min(3, Math.max(0, Math.round(raw.retryCount)))
+        : 1,
     cacheTtlSeconds:
       typeof raw?.cacheTtlSeconds === 'number' && Number.isFinite(raw.cacheTtlSeconds)
         ? Math.min(3600, Math.max(0, Math.round(raw.cacheTtlSeconds)))
@@ -1066,10 +1087,14 @@ export function createDefaultProvidersRegistry(
     seedProvider ? { ...seedProvider, id: NFTOKEN_PROVIDER_ID, isDefault: true } : undefined,
     getEnvProviderConfig()
   );
+  const auraffxProv = normalizeStoredProviderConfig(getAuraFfProviderPreset());
+  const gameskinboProv = normalizeStoredProviderConfig(getGameskinboFfProviderPreset());
+  const anshProv = normalizeStoredProviderConfig(getAnshFfProviderPreset());
+  const jinix6Prov = normalizeStoredProviderConfig(getJinix6FfProviderPreset());
   return {
     activeProviderId: nftokenProv.id,
-    fallbackProviderId: null,
-    providers: [nftokenProv],
+    fallbackProviderId: AURAFFX_FF_PROVIDER_ID,
+    providers: [nftokenProv, auraffxProv, gameskinboProv, anshProv, jinix6Prov],
     changeLogs: [],
   };
 }
@@ -1112,6 +1137,22 @@ export function normalizeStoredProvidersRegistry(
 
   if (providers.length === 0) {
     return createDefaultProvidersRegistry(safeLegacy);
+  }
+
+  // Upgrade legacy single-provider snapshots (only nftoken-default with no fallback configured)
+  if (
+    providers.length === 1 &&
+    providers[0].id === NFTOKEN_PROVIDER_ID &&
+    !raw?.fallbackProviderId
+  ) {
+    const recoveredDefaults = createDefaultProvidersRegistry(providers[0]);
+    const changeLogs = Array.isArray(raw?.changeLogs)
+      ? raw.changeLogs.slice(0, 200)
+      : [];
+    return {
+      ...recoveredDefaults,
+      changeLogs,
+    };
   }
 
   const rawActive = typeof raw?.activeProviderId === 'string' ? raw.activeProviderId : '';

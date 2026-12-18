@@ -157,14 +157,64 @@ export interface FreeFireAccountProfile {
   banNote?: string;
   statsNote?: string;
   providerName?: string;
+  providerStatus?: ProviderStatusType;
+  providerDiagnostics?: LookupProviderDiagnostics;
   cached?: boolean;
   dataSource: 'live-api';
   checkedAt: string;
 }
 
+export type LookupErrorCode =
+  | 'ACCOUNT_NOT_FOUND'
+  | 'PROVIDER_UNAVAILABLE'
+  | 'REGION_UNSUPPORTED'
+  | 'INVALID_UID'
+  | 'TIMEOUT';
+
+export type ProviderStatusType =
+  | 'ok'
+  | 'degraded'
+  | 'unavailable'
+  | 'region_unsupported'
+  | 'timeout'
+  | 'account_not_found'
+  | 'invalid_uid'
+  | 'disabled';
+
+export interface ProviderAttemptDiagnostic {
+  providerId: string;
+  providerName: string;
+  endpoint: string;
+  regionRequested: string;
+  uidRequested: string;
+  attempt: number;
+  maxAttempts: number;
+  ok: boolean;
+  httpStatus: number;
+  errorCode?: LookupErrorCode;
+  providerStatus: ProviderStatusType;
+  latencyMs: number;
+  detail?: string;
+}
+
+export interface LookupProviderDiagnostics {
+  requestedUid: string;
+  requestedRegion: string;
+  providerStatus: ProviderStatusType;
+  activeProviderId: string;
+  activeProviderName: string;
+  servedByProviderId?: string;
+  servedByProviderName?: string;
+  usedFallback: boolean;
+  errorCode?: LookupErrorCode;
+  totalAttempts: number;
+  totalLatencyMs: number;
+  attempts: ProviderAttemptDiagnostic[];
+}
+
 export type ApiRegionCode = CheckerRegion | ServerRegion;
 
-export type FreeFireProviderType = 'nftoken' | 'custom_json';
+export type FreeFireProviderType = 'nftoken' | 'custom_json' | 'gameskinbo';
 
 export type ApiHttpMethod = 'GET' | 'POST';
 
@@ -228,6 +278,7 @@ export interface ApiProviderPublicConfig {
   userAgent: string;
   supportedRegions: ApiRegionCode[];
   timeoutMs: number;
+  retryCount?: number;
   cacheTtlSeconds: number;
   rateLimitPerMinute: number;
   lastStatus: 'untested' | 'ok' | 'degraded' | 'error';

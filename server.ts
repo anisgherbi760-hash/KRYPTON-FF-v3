@@ -73,6 +73,7 @@ import {
   deleteApiProviderById,
   fetchActiveProviderImage,
   getApiManagerOverview,
+  getAvailableCheckerRegions,
   isFreeFireApiConfiguredAsync,
   lookupFreeFireAccount,
   resetActiveProviderConfig,
@@ -358,6 +359,7 @@ const ApiProviderMutationSchema = z.object({
     .optional(),
   supportedRegions: z.array(ApiRegionEnum).min(1).max(9).optional(),
   timeoutMs: z.number().min(1500).max(30_000).optional(),
+  retryCount: z.number().int().min(0).max(3).optional(),
   cacheTtlSeconds: z.number().min(0).max(3600).optional(),
   rateLimitPerMinute: z.number().min(1).max(300).optional(),
   status: z.enum(['active', 'disabled']).optional(),
@@ -900,6 +902,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     const [
       ffConfigured,
       activeProvider,
+      availableCheckerRegions,
       likesConfig,
       pubgConfigured,
       activePubgProvider,
@@ -908,6 +911,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     ] = await Promise.all([
       isFreeFireApiConfiguredAsync(),
       resolveActiveProviderConfig(),
+      getAvailableCheckerRegions(),
       isLikesServiceConfiguredAsync(),
       isPubgApiConfiguredAsync(),
       resolveActivePubgProviderConfig(),
@@ -925,9 +929,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       freeFireApiConfigured: ffConfigured,
       activeProviderName: activeProvider.name,
       activeCheckerRegions:
-        Array.isArray(activeProvider.supportedRegions) &&
-        activeProvider.supportedRegions.length > 0
-          ? activeProvider.supportedRegions
+        availableCheckerRegions.length > 0
+          ? availableCheckerRegions
           : NFTOKEN_CONFIRMED_CHECKER_REGIONS,
       likesApiConfigured: likesConfig.configured,
       likesProviderName: likesConfig.providerName,
@@ -1082,10 +1085,13 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     res.json({ ok: true, result: outcome.result });
   });
 
-  app.post('/api/freefire/check-account', checkerLimiter, optionalAuth, async (req, res) => {
+  app.get('/api/info', checkerLimiter, optionalAuth, async (req, res) => {
     const sys = await getSystemSettings();
     if (sys.maintenanceMode && !req.adminAccess) {
       res.status(503).json({
+        ok: false,
+        errorCode: 'PROVIDER_UNAVAILABLE',
+        providerStatus: 'unavailable',
         error: sys.maintenanceMessage || 'المنصة في وضع الصيانة المجدولة حالياً.',
         maintenanceMode: true,
       });
@@ -1093,16 +1099,129 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     }
     if (!sys.freeFireEnabled && !req.adminAccess) {
       res.status(503).json({
+        ok: false,
+        errorCode: 'PROVIDER_UNAVAILABLE',
+        providerStatus: 'disabled',
         error: 'قسم فحص حسابات Free Fire متوقف مؤقتاً من قبل الإدارة.',
+      });
+      return;
+    }
+
+    const rawUid = typeof req.query.uid === 'string' ? req.query.uid.trim() : '';
+    const rawRegion =
+      typeof req.query.region === 'string' && req.query.region.trim()
+        ? req.query.region.trim().toUpperCase()
+        : 'AUTO';
+
+    if (!/^\d{6,12}$/.test(rawUid)) {
+      res.status(400).json({
+        ok: false,
+        errorCode: 'INVALID_UID',
+        providerStatus: 'invalid_uid',
+        error: 'أدخل معرف Free Fire UID صحيح (6 إلى 12 رقماً).',
+        providerDiagnostics: {
+          requestedUid: rawUid,
+          requestedRegion: rawRegion,
+          providerStatus: 'invalid_uid',
+          usedFallback: false,
+          errorCode: 'INVALID_UID',
+          totalAttempts: 0,
+          totalLatencyMs: 0,
+          attempts: [],
+        },
+      });
+      return;
+    }
+
+    const regionParsed = ApiRegionEnum.safeParse(rawRegion);
+    if (!regionParsed.success) {
+      res.status(400).json({
+        ok: false,
+        errorCode: 'REGION_UNSUPPORTED',
+        providerStatus: 'region_unsupported',
+        error: `المنطقة (${rawRegion}) غير مدعومة. المناطق المدعومة: ${ApiRegionEnum.options.join(', ')}.`,
+        providerDiagnostics: {
+          requestedUid: rawUid,
+          requestedRegion: rawRegion,
+          providerStatus: 'region_unsupported',
+          usedFallback: false,
+          errorCode: 'REGION_UNSUPPORTED',
+          totalAttempts: 0,
+          totalLatencyMs: 0,
+          attempts: [],
+        },
+      });
+      return;
+    }
+
+    const result = await lookupFreeFireAccount(rawUid, regionParsed.data);
+    if (!result.ok) {
+      res.status(result.status).json({
+        ok: false,
+        errorCode: result.errorCode,
+        providerStatus: result.providerStatus,
+        error: result.error,
+        httpStatus: result.httpStatus ?? result.status,
+        contentType: result.contentType,
+        diagnosticDetail: result.diagnosticDetail,
+        providerDiagnostics: result.providerDiagnostics,
+      });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      providerStatus: result.providerStatus,
+      usedFallback: Boolean(result.usedFallback),
+      profile: result.profile,
+      providerDiagnostics: result.providerDiagnostics,
+    });
+  });
+
+  app.post('/api/freefire/check-account', checkerLimiter, optionalAuth, async (req, res) => {
+    const sys = await getSystemSettings();
+    if (sys.maintenanceMode && !req.adminAccess) {
+      res.status(503).json({
+        error: sys.maintenanceMessage || 'المنصة في وضع الصيانة المجدولة حالياً.',
+        errorCode: 'PROVIDER_UNAVAILABLE',
+        providerStatus: 'unavailable',
+        maintenanceMode: true,
+      });
+      return;
+    }
+    if (!sys.freeFireEnabled && !req.adminAccess) {
+      res.status(503).json({
+        error: 'قسم فحص حسابات Free Fire متوقف مؤقتاً من قبل الإدارة.',
+        errorCode: 'PROVIDER_UNAVAILABLE',
+        providerStatus: 'disabled',
       });
       return;
     }
 
     const parsed = AccountCheckSchema.safeParse(req.body);
     if (!parsed.success) {
+      const rawUid = typeof req.body?.uid === 'string' ? req.body.uid.trim() : '';
+      const rawRegion =
+        typeof req.body?.region === 'string' ? req.body.region.trim().toUpperCase() : 'AUTO';
+      const isUidBad = !/^\d{6,12}$/.test(rawUid);
+      const errorCode = isUidBad ? 'INVALID_UID' : 'REGION_UNSUPPORTED';
+      const providerStatus = isUidBad ? 'invalid_uid' : 'region_unsupported';
       res.status(400).json({
-        error:
-          'أدخل معرف Free Fire UID صحيح (6 إلى 12 رقماً) واختر منطقة مدعومة.',
+        errorCode,
+        providerStatus,
+        error: isUidBad
+          ? 'أدخل معرف Free Fire UID صحيح (6 إلى 12 رقماً).'
+          : `المنطقة (${rawRegion}) غير مدعومة حالياً.`,
+        providerDiagnostics: {
+          requestedUid: rawUid,
+          requestedRegion: rawRegion,
+          providerStatus,
+          usedFallback: false,
+          errorCode,
+          totalAttempts: 0,
+          totalLatencyMs: 0,
+          attempts: [],
+        },
       });
       return;
     }
@@ -1143,7 +1262,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       nickname: result.ok ? result.profile.nickname : 'Lookup Failed',
       level: result.ok ? result.profile.level ?? 0 : 0,
       success: result.ok,
-      errorMessage: result.ok ? undefined : result.error,
+      errorMessage: result.ok ? undefined : `[${result.errorCode}] ${result.error}`,
       checkedAt: new Date().toISOString(),
     };
 
@@ -1162,6 +1281,9 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
           type: 'error',
           status: result.status,
           error: result.error,
+          errorCode: result.errorCode,
+          providerStatus: result.providerStatus,
+          providerDiagnostics: result.providerDiagnostics,
           httpStatus: result.httpStatus ?? result.status,
           contentType: result.contentType,
         });
@@ -1170,6 +1292,9 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       }
       res.status(result.status).json({
         error: result.error,
+        errorCode: result.errorCode,
+        providerStatus: result.providerStatus,
+        providerDiagnostics: result.providerDiagnostics,
         httpStatus: result.httpStatus ?? result.status,
         contentType: result.contentType,
       });
@@ -1182,12 +1307,19 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         stage: 'completed',
         percent: 100,
         profile: result.profile,
+        providerStatus: result.providerStatus,
+        providerDiagnostics: result.providerDiagnostics,
       });
       res.end();
       return;
     }
 
-    res.json({ profile: result.profile });
+    res.json({
+      profile: result.profile,
+      providerStatus: result.providerStatus,
+      usedFallback: Boolean(result.usedFallback),
+      providerDiagnostics: result.providerDiagnostics,
+    });
   });
 
   app.get('/api/freefire/image', async (req, res) => {

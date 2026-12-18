@@ -507,3 +507,385 @@ test('5. Automatic Fallback switches seamlessly when active provider experiences
     'Secret API key must never appear in changeLogs'
   );
 });
+
+test('6. NFTOKEN 503 (LOOKUP_INCOMPLETE) never maps to ACCOUNT_NOT_FOUND and preserves UID+region across Ansh/Jinix6 fallback', async () => {
+  const { lookupNftokenAccount } = await import('./providers/nftoken-provider.ts');
+  const { getEnvProviderConfig } = await import('./store.ts');
+  const { getAnshFfProviderPreset, getJinix6FfProviderPreset } = await import(
+    './providers/external-presets.ts'
+  );
+  const { clearProviderCache } = await import('./freefire.ts');
+
+  clearProviderCache();
+
+  // 6a. Direct NFTOKEN 503 LOOKUP_INCOMPLETE must classify as PROVIDER_UNAVAILABLE, NEVER ACCOUNT_NOT_FOUND
+  const nft503 = await lookupNftokenAccount('1633864660', 'AUTO', getEnvProviderConfig(), {
+    bypassCache: true,
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({
+          code: 'LOOKUP_INCOMPLETE',
+          error: 'Some login gateways are unavailable. Player lookup could not be completed; try again later or specify a region.',
+        }),
+        { status: 503, headers: { 'content-type': 'application/json' } }
+      ),
+  });
+  assert.equal(nft503.ok, false);
+  if (!nft503.ok) {
+    assert.equal(nft503.errorCode, 'PROVIDER_UNAVAILABLE');
+    assert.equal(nft503.status, 503);
+    assert.equal(nft503.upstreamOutage, true);
+    assert.equal(/الحساب غير موجود/.test(nft503.error), false);
+  }
+
+  // 6b. NFTOKEN MajorLogin 503 wrapped in HTTP 502 must also classify as PROVIDER_UNAVAILABLE
+  const nft502 = await lookupNftokenAccount('1633864660', 'IND', getEnvProviderConfig(), {
+    bypassCache: true,
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({
+          code: 'UPSTREAM_HTTP_ERROR',
+          error: 'MajorLogin returned HTTP 503. Please try again later.',
+        }),
+        { status: 502, headers: { 'content-type': 'application/json' } }
+      ),
+  });
+  assert.equal(nft502.ok, false);
+  if (!nft502.ok) {
+    assert.equal(nft502.errorCode, 'PROVIDER_UNAVAILABLE');
+    assert.equal(nft502.upstreamOutage, true);
+  }
+
+  // 6c. NFTOKEN confirmed 404 PLAYER_NOT_FOUND -> ACCOUNT_NOT_FOUND
+  const nft404 = await lookupNftokenAccount('999999999', 'IND', getEnvProviderConfig(), {
+    bypassCache: true,
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({
+          code: 'PLAYER_NOT_FOUND',
+          error: 'Player not found',
+        }),
+        { status: 404, headers: { 'content-type': 'application/json' } }
+      ),
+  });
+  assert.equal(nft404.ok, false);
+  if (!nft404.ok) {
+    assert.equal(nft404.errorCode, 'ACCOUNT_NOT_FOUND');
+    assert.equal(nft404.status, 404);
+  }
+
+  // 6d. End-to-end fallback preserving UID & ME region: NFTOKEN (unsupported ME) -> Ansh (503 No accounts) -> Jinix6 (200 ME)
+  const db = getDb();
+  const anshCfg = getAnshFfProviderPreset();
+  const jinixCfg = getJinix6FfProviderPreset();
+  const { normalizeStoredProviderConfig } = await import('./store.ts');
+  db.apiProvidersRegistry = {
+    activeProviderId: 'nftoken-default',
+    fallbackProviderId: 'ansh-ff-api',
+    providers: [
+      normalizeStoredProviderConfig(getEnvProviderConfig()),
+      normalizeStoredProviderConfig(anshCfg),
+      normalizeStoredProviderConfig(jinixCfg),
+    ],
+    changeLogs: [],
+  };
+  saveDb();
+
+  const seenRequests: Array<{ host: string; uid: string | null; region: string | null }> = [];
+  const multiFallbackRes = await lookupFreeFireAccount('1633864660', 'ME', {
+    bypassCache: true,
+    retryCount: 0,
+    fetchImpl: async (input) => {
+      const u = new URL(typeof input === 'string' ? input : input.toString());
+      seenRequests.push({
+        host: u.hostname,
+        uid: u.searchParams.get('uid'),
+        region: u.searchParams.get('region'),
+      });
+      if (u.hostname === 'ansh-ff-api.vercel.app') {
+        return new Response(
+          JSON.stringify({ status: 'error', message: 'No accounts', powered_by: 'ANSH' }),
+          { status: 503, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (u.hostname === 'free-ff-api-src-5plp.onrender.com') {
+        return new Response(
+          JSON.stringify({
+            basicInfo: {
+              accountId: '1633864660',
+              nickname: 'KryptonME_Player',
+              level: 75,
+              liked: 20500,
+              region: 'ME',
+              rank: 'Grandmaster',
+              csRank: 'Heroic',
+            },
+            clanBasicInfo: { clanName: 'ME_LEGENDS' },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      throw new Error(`Unexpected host: ${u.hostname}`);
+    },
+  });
+
+  assert.equal(multiFallbackRes.ok, true);
+  assert.equal(multiFallbackRes.providerStatus, 'degraded');
+  assert.equal(multiFallbackRes.usedFallback, true);
+  if (multiFallbackRes.ok) {
+    assert.equal(multiFallbackRes.profile.nickname, 'KryptonME_Player');
+    assert.equal(multiFallbackRes.profile.region, 'ME');
+    assert.equal(multiFallbackRes.profile.accountRegion, 'ME');
+    assert.equal(multiFallbackRes.providerDiagnostics.requestedUid, '1633864660');
+    assert.equal(multiFallbackRes.providerDiagnostics.requestedRegion, 'ME');
+    assert.equal(multiFallbackRes.providerDiagnostics.servedByProviderId, 'jinix6-free-ff-api');
+    assert.equal(multiFallbackRes.providerDiagnostics.attempts.length, 3);
+  }
+  // Verify UID and ME region were strictly preserved across every network fallback attempt
+  assert.deepEqual(seenRequests, [
+    { host: 'ansh-ff-api.vercel.app', uid: '1633864660', region: 'ME' },
+    { host: 'free-ff-api-src-5plp.onrender.com', uid: '1633864660', region: 'ME' },
+  ]);
+});
+
+test('7. Retry handling, TIMEOUT classification, INVALID_UID, and Render 404 non-JSON outage distinction', async () => {
+  const { clearProviderCache } = await import('./freefire.ts');
+  const { getEnvProviderConfig, normalizeStoredProviderConfig } = await import('./store.ts');
+  const { getJinix6FfProviderPreset } = await import('./providers/external-presets.ts');
+
+  clearProviderCache();
+  const db = getDb();
+  db.apiProvidersRegistry = {
+    activeProviderId: 'nftoken-default',
+    fallbackProviderId: 'jinix6-free-ff-api',
+    providers: [
+      normalizeStoredProviderConfig({ ...getEnvProviderConfig(), retryCount: 1 }),
+      normalizeStoredProviderConfig({ ...getJinix6FfProviderPreset(), retryCount: 0 }),
+    ],
+    changeLogs: [],
+  };
+  saveDb();
+
+  // 7a. Invalid UID returns INVALID_UID with zero upstream calls
+  const invalidRes = await lookupFreeFireAccount('bad-uid', 'ME', {
+    fetchImpl: async () => {
+      throw new Error('Should not call upstream on INVALID_UID');
+    },
+  });
+  assert.equal(invalidRes.ok, false);
+  if (!invalidRes.ok) {
+    assert.equal(invalidRes.errorCode, 'INVALID_UID');
+    assert.equal(invalidRes.providerStatus, 'invalid_uid');
+    assert.equal(invalidRes.status, 400);
+    assert.equal(invalidRes.providerDiagnostics.totalAttempts, 0);
+  }
+
+  // 7b. NFTOKEN transient 503 retries once (2 attempts) then succeeds on retry #2
+  let nftAttempts = 0;
+  const retryRecoverRes = await lookupFreeFireAccount('1633864660', 'IND', {
+    bypassCache: true,
+    retryCount: 1,
+    fetchImpl: async () => {
+      nftAttempts += 1;
+      if (nftAttempts === 1) {
+        return new Response(
+          JSON.stringify({ code: 'LOOKUP_INCOMPLETE', error: 'Transient 503' }),
+          { status: 503, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          basicInfo: {
+            accountId: '1633864660',
+            nickname: 'RecoveredPlayer',
+            level: 70,
+            liked: 1500,
+            region: 'IND',
+          },
+          isBanned: 0,
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    },
+  });
+  assert.equal(retryRecoverRes.ok, true);
+  assert.equal(nftAttempts, 2);
+  assert.equal(retryRecoverRes.providerStatus, 'ok');
+  assert.equal(retryRecoverRes.providerDiagnostics.attempts.length, 2);
+
+  // 7c. All providers timing out -> TIMEOUT (504)
+  clearProviderCache();
+  const timeoutRes = await lookupFreeFireAccount('1633864660', 'IND', {
+    bypassCache: true,
+    retryCount: 0,
+    fetchImpl: async () => {
+      const err = new Error('The operation timed out');
+      err.name = 'TimeoutError';
+      throw err;
+    },
+  });
+  assert.equal(timeoutRes.ok, false);
+  if (!timeoutRes.ok) {
+    assert.equal(timeoutRes.errorCode, 'TIMEOUT');
+    assert.equal(timeoutRes.providerStatus, 'timeout');
+    assert.equal(timeoutRes.status, 504);
+    assert.equal(timeoutRes.providerDiagnostics.attempts.length, 2);
+  }
+
+  // 7d. Render 404 text/plain ("x-render-routing: no-server") must be PROVIDER_UNAVAILABLE, NEVER ACCOUNT_NOT_FOUND
+  clearProviderCache();
+  const renderDownRes = await lookupFreeFireAccount('1633864660', 'ME', {
+    bypassCache: true,
+    retryCount: 0,
+    fetchImpl: async () =>
+      new Response('Not Found', {
+        status: 404,
+        headers: {
+          'content-type': 'text/plain; charset=utf-8',
+          'x-render-routing': 'no-server',
+        },
+      }),
+  });
+  assert.equal(renderDownRes.ok, false);
+  if (!renderDownRes.ok) {
+    assert.equal(renderDownRes.errorCode, 'PROVIDER_UNAVAILABLE');
+    assert.equal(renderDownRes.providerStatus, 'unavailable');
+    assert.equal(renderDownRes.status, 503);
+  }
+
+  // 7e. HTTP API routes /api/info and /api/freefire/check-account distinguish INVALID_UID & REGION_UNSUPPORTED
+  const invalidHttp = await fetch(`${appBaseUrl}/api/info?uid=abc&region=ME`);
+  assert.equal(invalidHttp.status, 400);
+  const invalidHttpJson = (await invalidHttp.json()) as {
+    ok: boolean;
+    errorCode: string;
+    providerStatus: string;
+    providerDiagnostics: { requestedRegion: string };
+  };
+  assert.equal(invalidHttpJson.ok, false);
+  assert.equal(invalidHttpJson.errorCode, 'INVALID_UID');
+  assert.equal(invalidHttpJson.providerStatus, 'invalid_uid');
+  assert.equal(invalidHttpJson.providerDiagnostics.requestedRegion, 'ME');
+
+  const badRegionHttp = await fetch(`${appBaseUrl}/api/info?uid=1633864660&region=MARS`);
+  assert.equal(badRegionHttp.status, 400);
+  const badRegionJson = (await badRegionHttp.json()) as {
+    ok: boolean;
+    errorCode: string;
+    providerStatus: string;
+  };
+  assert.equal(badRegionJson.ok, false);
+  assert.equal(badRegionJson.errorCode, 'REGION_UNSUPPORTED');
+  assert.equal(badRegionJson.providerStatus, 'region_unsupported');
+});
+
+test('8. AuraFFX busy-400 falls back to GameSkinbo 3-step checker, cleans "None" placeholders, and upgrades legacy registries', async () => {
+  const { clearProviderCache } = await import('./freefire.ts');
+  const {
+    getEnvProviderConfig,
+    normalizeStoredProvidersRegistry,
+  } = await import('./store.ts');
+
+  clearProviderCache();
+
+  // 8a. Legacy single-provider registry automatically recovers new fallback pipeline
+  const upgraded = normalizeStoredProvidersRegistry({
+    activeProviderId: 'nftoken-default',
+    fallbackProviderId: null,
+    providers: [getEnvProviderConfig()],
+    changeLogs: [],
+  });
+  assert.equal(upgraded.activeProviderId, 'nftoken-default');
+  assert.equal(upgraded.fallbackProviderId, 'auraffx-ff-api');
+  assert.ok(upgraded.providers.some((p) => p.id === 'auraffx-ff-api'));
+  assert.ok(upgraded.providers.some((p) => p.id === 'gameskinbo-ff-api'));
+
+  // 8b. Install recovered registry and simulate:
+  // NFTOKEN (ME unsupported) -> AuraFFX (HTTP 400 "Provider busy") -> GameSkinbo (3-step CSRF+session+check 200 OK)
+  const db = getDb();
+  db.apiProvidersRegistry = upgraded;
+  saveDb();
+
+  let sawGameskinboCsrf = false;
+  let sawGameskinboSession = false;
+  let sawGameskinboChecker = false;
+
+  const recoveryRes = await lookupFreeFireAccount('608823917', 'ME', {
+    bypassCache: true,
+    retryCount: 0,
+    fetchImpl: async (input, init) => {
+      const u = new URL(typeof input === 'string' ? input : input.toString());
+      if (u.hostname === 'auraffxserverinfocheckerapi.onrender.com') {
+        return new Response(
+          JSON.stringify({
+            success: false,
+            error: 'Provider busy. Please wait a few seconds and try again.',
+          }),
+          { status: 400, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (u.hostname === 'gameskinbo.com' && u.pathname === '/api/csrf-token') {
+        sawGameskinboCsrf = true;
+        return new Response(JSON.stringify({ csrfToken: 'csrf-tok-123' }), {
+          status: 200,
+          headers: {
+            'content-type': 'application/json',
+            'set-cookie': 'csrf=abc; Path=/',
+          },
+        });
+      }
+      if (u.hostname === 'gameskinbo.com' && u.pathname === '/api/ff_id_checker/session') {
+        sawGameskinboSession = true;
+        return new Response(JSON.stringify({ token: 'sess-tok-456' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (u.hostname === 'gameskinbo.com' && u.pathname === '/api/ff_id_checker') {
+        sawGameskinboChecker = true;
+        const headers = init?.headers as Record<string, string> | undefined;
+        assert.equal(headers?.['x-csrf-token'], 'csrf-tok-123');
+        assert.equal(headers?.['x-ff-id-checker-token'], 'sess-tok-456');
+        return new Response(
+          JSON.stringify({
+            uid: '608823917',
+            name: 'RecoveredMENA',
+            region: 'ME',
+            level: 84,
+            likes: '457127',
+            br_rank: 'None',
+            cs_rank: 'None',
+            guild_name: 'GREAT_WALL',
+            guild_id: 'None',
+            signature: 'No signature set',
+            created_at: '2018-12-31 09:15 UTC',
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      throw new Error(`Unexpected host ${u.hostname}${u.pathname}`);
+    },
+  });
+
+  assert.equal(sawGameskinboCsrf, true);
+  assert.equal(sawGameskinboSession, true);
+  assert.equal(sawGameskinboChecker, true);
+  assert.equal(recoveryRes.ok, true);
+  if (recoveryRes.ok) {
+    assert.equal(recoveryRes.usedFallback, true);
+    assert.equal(recoveryRes.providerStatus, 'degraded');
+    assert.equal(recoveryRes.profile.nickname, 'RecoveredMENA');
+    assert.equal(recoveryRes.profile.accountRegion, 'ME');
+    assert.equal(recoveryRes.profile.brRank, undefined);
+    assert.equal(recoveryRes.profile.csRank, undefined);
+    assert.equal(recoveryRes.profile.guildId, undefined);
+    assert.equal(recoveryRes.profile.signature, undefined);
+    assert.equal(recoveryRes.profile.guildName, 'GREAT_WALL');
+    assert.equal(
+      recoveryRes.providerDiagnostics.servedByProviderId,
+      'gameskinbo-ff-api'
+    );
+  }
+});
+
+

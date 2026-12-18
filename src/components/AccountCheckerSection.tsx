@@ -181,20 +181,30 @@ export function AccountCheckerSection({
 
       if (!result.ok || !result.profile) {
         if (result.error) {
-          setError(result.error);
-        } else if (result.status === 403) {
-          setError('تم رفض الوصول من خادم الفحص (403 Forbidden).');
-        } else if (result.status === 404) {
+          setError(
+            result.errorCode ? `[${result.errorCode}] ${result.error}` : result.error
+          );
+        } else if (result.errorCode === 'INVALID_UID') {
+          setError('معرّف اللاعب (UID) غير صالح. أدخل 6 إلى 12 رقماً.');
+        } else if (result.errorCode === 'REGION_UNSUPPORTED') {
+          setError(`المنطقة المختارة غير مدعومة لدى المزوّدين المتاحين حالياً.`);
+        } else if (result.errorCode === 'TIMEOUT' || result.status === 504) {
+          setError(
+            `انتهت مهلة الاتصال بمزوّدات ${activeProviderLabel} (TIMEOUT). يرجى المحاولة لاحقاً.`
+          );
+        } else if (result.errorCode === 'ACCOUNT_NOT_FOUND' || result.status === 404) {
           setError(
             `لم يتم العثور على الحساب لهذا الـ UID في ${activeProviderLabel} (404 Not Found).`
           );
+        } else if (result.status === 403) {
+          setError('تم رفض الوصول من خادم الفحص (403 Forbidden).');
         } else if (result.status === 429) {
           setError(
             `تم تجاوز حد الطلبات المسموح به في ${activeProviderLabel}، يرجى الانتظار قليلاً (429).`
           );
-        } else if (result.status >= 500) {
+        } else if (result.errorCode === 'PROVIDER_UNAVAILABLE' || result.status >= 500) {
           setError(
-            `خطأ من خادم ${activeProviderLabel} (${result.status}) · يرجى المحاولة بعد لحظات.`
+            `المزوّدات متعطلة مؤقتاً (${result.status || 503}) · هذا خلل مؤقت في الخدمة وليس دليلاً على عدم وجود الحساب.`
           );
         } else {
           setError(

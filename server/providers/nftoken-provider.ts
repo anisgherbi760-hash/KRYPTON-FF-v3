@@ -1,10 +1,12 @@
 import dns from 'dns/promises';
 import net from 'net';
 import type {
+  ApiRegionCode,
   BanCheckStatus,
   CheckerRegion,
   FreeFireAccountProfile,
   FreeFireEquippedItem,
+  LookupErrorCode,
   ProviderDiagnosticsResult,
 } from '../../src/types/krypton.ts';
 import type { StoredApiProviderConfig } from '../store.ts';
@@ -349,6 +351,7 @@ type FetchJsonResult =
       error: string;
       diagnosticDetail: string;
       code?: string;
+      errorCode: LookupErrorCode;
       upstreamOutage?: boolean;
     };
 
@@ -377,7 +380,7 @@ function describeNftokenHttpError(
     if (upstreamMsg && /unsupported region/i.test(upstreamMsg)) {
       return `المنطقة المختارة غير مدعومة من NFTOKEN API (${upstreamMsg}). المناطق المؤكدة: AUTO و IND و BD.`;
     }
-    return 'معرّف اللاعب أو المنطقة غير صالحة في طلب NFTOKEN API (HTTP 400).';
+    return 'معرّف اللاعب (UID) غير صالح في طلب NFTOKEN API (HTTP 400).';
   }
   if (status === 404 || upstreamCode === 'PLAYER_NOT_FOUND') {
     return 'لم يتم العثور على هذا الحساب في NFTOKEN API (HTTP 404 Not Found).';
@@ -386,11 +389,11 @@ function describeNftokenHttpError(
     const waitHint = retryAfter ? ` يرجى الانتظار ${retryAfter} ثانية.` : '';
     return `تم تجاوز الحد المسموح للطلبات من مزوّد NFTOKEN API (HTTP 429 Rate Limited).${waitHint}`;
   }
-  if (upstreamCode === 'LOOKUP_INCOMPLETE') {
-    return 'تعذّر إكمال فحص هذا الـ UID: الحساب غير موجود أو بوابة المنطقة غير متاحة حالياً في NFTOKEN API (503).';
+  if (upstreamCode === 'LOOKUP_INCOMPLETE' || status === 503) {
+    return 'بوابة تسجيل الدخول الإقليمية في NFTOKEN API متعطلة مؤقتاً (HTTP 503). هذا خلل مؤقت في المزوّد وليس دليلاً على عدم وجود الحساب.';
   }
-  if (upstreamCode === 'UPSTREAM_HTTP_ERROR' && upstreamMsg?.includes('400')) {
-    return 'الحساب غير موجود في المنطقة المحددة أو رفض خادم Free Fire الـ UID (HTTP 400 / 502). جرّب وضع AUTO أو تأكد من صحة الـ UID.';
+  if (upstreamCode === 'UPSTREAM_HTTP_ERROR') {
+    return `تعذّر الوصول إلى خادم Garena عبر NFTOKEN API (${upstreamMsg || `HTTP ${status}`}). المزوّد الخارجي متعطل مؤقتاً.`;
   }
   if (status === 504) {
     return 'انتهت مهلة الاستجابة من خادم NFTOKEN API (HTTP 504 Timeout).';
@@ -441,6 +444,7 @@ async function fetchNftokenJsonSafe(
         latencyMs,
         endpointTested: safeEndpoint,
         isHtml: true,
+        errorCode: statusOut === 504 ? 'TIMEOUT' : 'PROVIDER_UNAVAILABLE',
         upstreamOutage: true,
         error:
           statusOut === 404
@@ -465,6 +469,7 @@ async function fetchNftokenJsonSafe(
         latencyMs,
         endpointTested: safeEndpoint,
         isHtml: false,
+        errorCode: statusOut === 504 ? 'TIMEOUT' : 'PROVIDER_UNAVAILABLE',
         upstreamOutage: true,
         error: `استجابة غير متوقعة من NFTOKEN API: نوع المحتوى ليس JSON (${contentType}).`,
         diagnosticDetail: `Expected application/json, received "${contentType}" [HTTP ${response.status}].`,
@@ -480,6 +485,7 @@ async function fetchNftokenJsonSafe(
         latencyMs,
         endpointTested: safeEndpoint,
         isHtml: false,
+        errorCode: statusOut === 504 ? 'TIMEOUT' : 'PROVIDER_UNAVAILABLE',
         upstreamOutage: true,
         error: `أعاد خادم NFTOKEN API استجابة فارغة (HTTP ${response.status}).`,
         diagnosticDetail: `Empty response body [HTTP ${response.status}].`,
@@ -505,6 +511,7 @@ async function fetchNftokenJsonSafe(
         latencyMs,
         endpointTested: safeEndpoint,
         isHtml: false,
+        errorCode: statusOut === 504 ? 'TIMEOUT' : 'PROVIDER_UNAVAILABLE',
         upstreamOutage: true,
         error: `أعاد NFTOKEN API بيانات JSON غير صالحة (HTTP ${response.status}).`,
         diagnosticDetail: `Invalid JSON body [HTTP ${response.status}, Content-Type: ${contentType}].`,
@@ -520,12 +527,31 @@ async function fetchNftokenJsonSafe(
           : typeof parsed.message === 'string' && parsed.message.trim()
           ? parsed.message.trim()
           : `HTTP ${response.status}`;
-      const statusOut = response.ok ? 400 : response.status;
+      const statusOut = response.ok ? 502 : response.status;
       const retryAfter = response.headers.get('retry-after');
-      const isMissingAccountError =
-        errCode === 'PLAYER_NOT_FOUND' ||
-        errCode === 'LOOKUP_INCOMPLETE' ||
-        (errCode === 'UPSTREAM_HTTP_ERROR' && /\b400\b/.test(errMsg));
+
+      // HTTP 503 / LOOKUP_INCOMPLETE / UPSTREAM_HTTP_ERROR are ALWAYS provider or gateway outages,
+      // NEVER evidence that the account does not exist or that the UID is invalid.
+      const isConfirmedNotFound =
+        statusOut === 404 || errCode === 'PLAYER_NOT_FOUND';
+      const isUnsupportedRegion =
+        statusOut === 400 && /unsupported region/i.test(errMsg);
+      const isInvalidUid = statusOut === 400 && !isUnsupportedRegion;
+      const isTimeout = statusOut === 504;
+
+      const errorCode: LookupErrorCode = isConfirmedNotFound
+        ? 'ACCOUNT_NOT_FOUND'
+        : isUnsupportedRegion
+        ? 'REGION_UNSUPPORTED'
+        : isInvalidUid
+        ? 'INVALID_UID'
+        : isTimeout
+        ? 'TIMEOUT'
+        : 'PROVIDER_UNAVAILABLE';
+
+      const upstreamOutage =
+        errorCode === 'PROVIDER_UNAVAILABLE' || errorCode === 'TIMEOUT';
+
       return {
         ok: false,
         status: statusOut,
@@ -534,10 +560,10 @@ async function fetchNftokenJsonSafe(
         endpointTested: safeEndpoint,
         isHtml: false,
         code: errCode,
-        upstreamOutage:
-          !isMissingAccountError && (statusOut >= 500 || statusOut === 429),
+        errorCode,
+        upstreamOutage,
         error: describeNftokenHttpError(statusOut, errCode, errMsg, retryAfter),
-        diagnosticDetail: `HTTP ${statusOut} [${errCode || 'API_ERROR'}]: ${errMsg}`,
+        diagnosticDetail: `HTTP ${statusOut} [${errCode || 'API_ERROR'} -> ${errorCode}]: ${errMsg}`,
       };
     }
 
@@ -566,11 +592,12 @@ async function fetchNftokenJsonSafe(
       : 'Network error reaching NFTOKEN API';
     return {
       ok: false,
-      status: isTimeout ? 504 : 502,
+      status: isTimeout ? 504 : 503,
       contentType: 'none',
       latencyMs,
       endpointTested: safeEndpoint,
       isHtml: false,
+      errorCode: isTimeout ? 'TIMEOUT' : 'PROVIDER_UNAVAILABLE',
       upstreamOutage: true,
       error: isTimeout
         ? 'انتهت مهلة الاتصال بخادم NFTOKEN API (Timeout). يرجى المحاولة مجدداً.'
@@ -665,7 +692,7 @@ async function resolveNftokenBanStatus(
 
 export async function lookupNftokenAccount(
   uid: string,
-  region: CheckerRegion,
+  region: ApiRegionCode,
   config: StoredApiProviderConfig,
   options: { fetchImpl?: FetchLike; bypassCache?: boolean } = {}
 ): Promise<
@@ -675,6 +702,7 @@ export async function lookupNftokenAccount(
       httpStatus: number;
       contentType: string;
       latencyMs: number;
+      endpointTested: string;
     }
   | {
       ok: false;
@@ -682,11 +710,14 @@ export async function lookupNftokenAccount(
       httpStatus: number;
       contentType: string;
       latencyMs: number;
+      endpointTested: string;
       error: string;
+      errorCode: LookupErrorCode;
       diagnosticDetail?: string;
       upstreamOutage?: boolean;
     }
 > {
+  const endpointTested = `${NFTOKEN_BASE_URL}${NFTOKEN_PLAYER_ENDPOINT}`;
   const cleanUid = uid.trim();
   if (!/^\d{6,12}$/.test(cleanUid)) {
     return {
@@ -695,20 +726,26 @@ export async function lookupNftokenAccount(
       httpStatus: 400,
       contentType: 'application/json',
       latencyMs: 0,
+      endpointTested,
+      errorCode: 'INVALID_UID',
       upstreamOutage: false,
       error: 'أدخل معرف Free Fire UID صحيح (6 إلى 12 رقماً).',
+      diagnosticDetail: `Invalid UID format: "${cleanUid}".`,
     };
   }
 
-  if (!NFTOKEN_CONFIRMED_REGIONS.includes(region)) {
+  if (!NFTOKEN_CONFIRMED_REGIONS.includes(region as CheckerRegion)) {
     return {
       ok: false,
       status: 400,
       httpStatus: 400,
       contentType: 'application/json',
       latencyMs: 0,
+      endpointTested,
+      errorCode: 'REGION_UNSUPPORTED',
       upstreamOutage: false,
       error: `المنطقة (${region}) غير مدعومة من NFTOKEN API. المناطق المؤكدة فقط هي: AUTO، IND، BD.`,
+      diagnosticDetail: `Requested region "${region}" is unsupported by NFTOKEN API.`,
     };
   }
 
@@ -726,6 +763,7 @@ export async function lookupNftokenAccount(
         httpStatus: 200,
         contentType: 'application/json (cached)',
         latencyMs: 1,
+        endpointTested,
         profile: {
           ...cached.profile,
           cached: true,
@@ -745,6 +783,8 @@ export async function lookupNftokenAccount(
       httpStatus: 503,
       contentType: 'none',
       latencyMs: 0,
+      endpointTested,
+      errorCode: 'PROVIDER_UNAVAILABLE',
       upstreamOutage: true,
       error: baseCheck.error,
       diagnosticDetail: baseCheck.error,
@@ -771,6 +811,8 @@ export async function lookupNftokenAccount(
       httpStatus: infoRes.status,
       contentType: infoRes.contentType,
       latencyMs: infoRes.latencyMs,
+      endpointTested: infoRes.endpointTested,
+      errorCode: infoRes.errorCode,
       upstreamOutage: infoRes.upstreamOutage,
       error: infoRes.error,
       diagnosticDetail: infoRes.diagnosticDetail,
@@ -790,6 +832,8 @@ export async function lookupNftokenAccount(
       httpStatus: infoRes.status,
       contentType: infoRes.contentType,
       latencyMs: infoRes.latencyMs,
+      endpointTested: infoRes.endpointTested,
+      errorCode: 'PROVIDER_UNAVAILABLE',
       upstreamOutage: true,
       error: 'استجابة NFTOKEN API لا تحتوي على حقل basicInfo المتوقع.',
       diagnosticDetail: 'Missing basicInfo object in NFTOKEN JSON payload.',
@@ -808,9 +852,11 @@ export async function lookupNftokenAccount(
       httpStatus: 404,
       contentType: infoRes.contentType,
       latencyMs: infoRes.latencyMs,
+      endpointTested: infoRes.endpointTested,
+      errorCode: 'ACCOUNT_NOT_FOUND',
       upstreamOutage: false,
       error: `لم يتم العثور على اسم لاعب صالح لهذا الـ UID (${cleanUid}) في NFTOKEN API.`,
-      diagnosticDetail: 'Missing basicInfo.nickname in NFTOKEN JSON payload.',
+      diagnosticDetail: 'Missing basicInfo.nickname in NFTOKEN HTTP 200 JSON payload.',
     };
   }
 
@@ -1007,6 +1053,7 @@ export async function lookupNftokenAccount(
     httpStatus: infoRes.status,
     contentType: infoRes.contentType,
     latencyMs: infoRes.latencyMs,
+    endpointTested: infoRes.endpointTested,
   };
 }
 
