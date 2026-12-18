@@ -2,6 +2,9 @@ import type {
   ApiRegionCode,
   BanCheckStatus,
   FreeFireAccountProfile,
+  FreeFireBadgeItem,
+  FreeFireDecorationItem,
+  FreeFireEquippedItem,
   LookupErrorCode,
   ProviderDiagnosticsResult,
 } from '../../src/types/krypton.ts';
@@ -11,6 +14,7 @@ import {
   validateExternalHttpsUrlSyntax,
 } from '../security.ts';
 import type { StoredApiProviderConfig } from '../store.ts';
+import { isSafeDisplayImageUrl } from './image-validator.ts';
 import { normalizeBanStatus, type FetchLike } from './nftoken-provider.ts';
 
 interface CachedGenericEntry {
@@ -19,6 +23,31 @@ interface CachedGenericEntry {
 }
 
 const genericProfileCache = new Map<string, CachedGenericEntry>();
+const inFlightGenericLookups = new Map<
+  string,
+  Promise<
+    | {
+        ok: true;
+        profile: FreeFireAccountProfile;
+        httpStatus: number;
+        contentType: string;
+        latencyMs: number;
+        endpointTested: string;
+      }
+    | {
+        ok: false;
+        status: number;
+        httpStatus: number;
+        contentType: string;
+        latencyMs: number;
+        endpointTested: string;
+        error: string;
+        errorCode: LookupErrorCode;
+        diagnosticDetail?: string;
+        upstreamOutage?: boolean;
+      }
+  >
+>();
 
 export function clearGenericProviderCache(providerId?: string): void {
   if (!providerId) {
@@ -734,9 +763,86 @@ function mapJsonToProfile(
     extractJsonByPath(rootObj, mapping.creditScorePath)
   );
 
-  // Extract optional AuraFFX-compatible exp / pet / equipment metadata when present
+  const parseIdList = (val: unknown): string[] => {
+    if (Array.isArray(val)) {
+      return val
+        .map((v) => asNonEmptyString(v))
+        .filter((s): s is string => Boolean(s && /^\d+$/.test(s) && Number(s) > 0));
+    }
+    if (typeof val === 'string' && val.trim().startsWith('[')) {
+      try {
+        const parsed = JSON.parse(val);
+        if (Array.isArray(parsed)) {
+          return parsed
+            .map((v) => asNonEmptyString(v))
+            .filter((s): s is string => Boolean(s && /^\d+$/.test(s) && Number(s) > 0));
+        }
+      } catch {
+        return [];
+      }
+    }
+    return [];
+  };
+
+  // Extract optional AuraFFX-compatible extended profile, pet, skills, badges & equipment metadata
   const rootRecord = rootObj as Record<string, unknown>;
+  let rawDataParsed: Record<string, unknown> | null = null;
+  if (typeof rootRecord.raw_data === 'string' && rootRecord.raw_data.trim().startsWith('{')) {
+    try {
+      rawDataParsed = JSON.parse(rootRecord.raw_data) as Record<string, unknown>;
+    } catch {
+      rawDataParsed = null;
+    }
+  }
+  const eqRawInfo =
+    rawDataParsed?.EquippedItemsInfo && typeof rawDataParsed.EquippedItemsInfo === 'object'
+      ? (rawDataParsed.EquippedItemsInfo as Record<string, unknown>)
+      : null;
+
   const expNum = asNumberOrUndefined(rootRecord.exp);
+  const seasonId = asNumberOrUndefined(rootRecord.season_id ?? rawDataParsed?.SeasonId);
+  const releaseVersion = asCleanOptionalField(rootRecord.release_version ?? rawDataParsed?.ReleaseVersion);
+  const regionName = asCleanOptionalField(rootRecord.region_name);
+  const regionFlag = asCleanOptionalField(rootRecord.region_flag);
+  const booyahPassBadges = asNumberOrUndefined(
+    rootRecord.bp_badges ?? rootRecord.equipped_bp_badges ?? eqRawInfo?.EquippedBPBadges
+  );
+  const hasBooyahPass =
+    rootRecord.has_elite_pass === true ||
+    rootRecord.fire_pass === true ||
+    /active|true|yes/i.test(String(rootRecord.booyah_pass || ''))
+      ? true
+      : rootRecord.has_elite_pass === false && rootRecord.booyah_pass === 'None'
+      ? false
+      : undefined;
+  const primeLevel = asNumberOrUndefined(rootRecord.prime_level);
+  const titleId = asCleanOptionalField(rootRecord.title);
+  const diamondCost = asNumberOrUndefined(rootRecord.diamond_cost);
+  const guildCapacity = asNumberOrUndefined(rootRecord.guild_capacity);
+  const characterId = asCleanOptionalField(
+    rootRecord.avatar_id ?? rootRecord.character_id
+  );
+  const characterName = asCleanOptionalField(rootRecord.character_name);
+
+  const equippedSkillsRaw = parseIdList(
+    rootRecord.equipped_skills ?? eqRawInfo?.EquippedSkills
+  );
+  const equippedSkills =
+    equippedSkillsRaw.length > 0 ? Array.from(new Set(equippedSkillsRaw)) : undefined;
+
+  const valObj =
+    rootRecord.valuation && typeof rootRecord.valuation === 'object'
+      ? (rootRecord.valuation as Record<string, unknown>)
+      : null;
+  const valuation =
+    valObj && (valObj.usd || valObj.bdt || valObj.rarity_tier)
+      ? {
+          usd: asCleanOptionalField(valObj.usd),
+          bdt: asCleanOptionalField(valObj.bdt),
+          rarityTier: asCleanOptionalField(valObj.rarity_tier),
+        }
+      : undefined;
+
   const petObj =
     rootRecord.pet && typeof rootRecord.pet === 'object'
       ? (rootRecord.pet as Record<string, unknown>)
@@ -745,40 +851,99 @@ function mapJsonToProfile(
   const petLevel = asNumberOrUndefined(petObj?.level ?? rootRecord.pet_level);
   const petExp = asNumberOrUndefined(petObj?.exp ?? rootRecord.pet_exp);
   const petId = asCleanOptionalField(petObj?.id ?? rootRecord.pet_id);
+  const petSkinId = asCleanOptionalField(petObj?.skin_id ?? rootRecord.pet_skin_id);
+  const petSkillId = asCleanOptionalField(petObj?.skill_id ?? rootRecord.pet_selected_skill_id);
+
   const eqObj =
     rootRecord.equipment && typeof rootRecord.equipment === 'object'
       ? (rootRecord.equipment as Record<string, unknown>)
       : null;
-  const equippedItems: FreeFireAccountProfile['equippedItems'] = [];
-  if (eqObj) {
-    const avId = asNumberOrUndefined(eqObj.avatar_id);
-    const bnId = asNumberOrUndefined(eqObj.banner_id);
-    if (avId) equippedItems.push({ id: String(avId), category: 'Avatar', name: `Avatar #${avId}`, imageUrl: '' });
-    if (bnId) equippedItems.push({ id: String(bnId), category: 'Banner', name: `Banner #${bnId}`, imageUrl: '' });
-    if (Array.isArray(eqObj.weapons)) {
-      for (const w of eqObj.weapons) {
-        const n = asNumberOrUndefined(w);
-        if (n) equippedItems.push({ id: String(n), category: 'Weapon Skin', name: `Weapon #${n}`, imageUrl: '' });
-      }
+
+  const itemMap = new Map<string, FreeFireEquippedItem>();
+  const decoMap = new Map<string, FreeFireDecorationItem>();
+  const badgeMap = new Map<string, FreeFireBadgeItem>();
+  const sourceTag = config.id === 'auraffx-ff-api' ? 'auraffx' : 'primary';
+
+  const addEqItem = (id: string | undefined, category: string, name: string) => {
+    if (!id || !/^\d+$/.test(id) || Number(id) <= 0) return;
+    if (!itemMap.has(id)) {
+      itemMap.set(id, { id, category, name, imageUrl: '', source: sourceTag });
     }
-    if (Array.isArray(eqObj.outfits)) {
-      for (const o of eqObj.outfits) {
-        const n = asNumberOrUndefined(o);
-        if (n) equippedItems.push({ id: String(n), category: 'Outfit', name: `Outfit #${n}`, imageUrl: '' });
-      }
+  };
+  const addDeco = (id: string | undefined, category: string, name: string) => {
+    if (!id || !/^\d+$/.test(id) || Number(id) <= 0) return;
+    if (!decoMap.has(id)) {
+      decoMap.set(id, { id, category, name });
     }
+  };
+  const addBadge = (id: string | undefined, name: string) => {
+    if (!id || !/^\d+$/.test(id) || Number(id) <= 0) return;
+    if (!badgeMap.has(id)) {
+      badgeMap.set(id, { id, name });
+    }
+  };
+
+  const avId = asCleanOptionalField(
+    eqObj?.avatar_id ?? rootRecord.equipped_avatar_id ?? eqRawInfo?.EquippedAvatarId
+  );
+  const bnId = asCleanOptionalField(
+    eqObj?.banner_id ?? rootRecord.equipped_banner_id ?? eqRawInfo?.EquippedBannerId
+  );
+  if (avId) {
+    addEqItem(avId, 'أفاتار / Avatar', `Avatar #${avId}`);
+    addDeco(avId, 'أفاتار / Avatar', `Avatar #${avId}`);
+  }
+  if (bnId) {
+    addEqItem(bnId, 'بانر / Banner', `Banner #${bnId}`);
+    addDeco(bnId, 'بانر / Banner', `Banner #${bnId}`);
   }
 
-  // Validate any mapped avatar/banner URLs so only safe HTTPS or local relative URLs are passed to UI
+  const pinId = asCleanOptionalField(rootRecord.pin_id);
+  if (pinId) addDeco(pinId, 'دبوس / Pin', `Pin #${pinId}`);
+
+  const badgeId = asCleanOptionalField(rootRecord.badge_id);
+  if (badgeId) addBadge(badgeId, `Badge #${badgeId}`);
+
+  const bpId = asCleanOptionalField(rootRecord.equipped_bp_id ?? eqRawInfo?.EquippedBPID);
+  if (bpId) addBadge(bpId, `Booyah Pass #${bpId}`);
+
+  const facePaintId = asCleanOptionalField(rootRecord.face_paint_id);
+  if (facePaintId) addEqItem(facePaintId, 'طلاء وجه / Face Paint', `Face Paint #${facePaintId}`);
+
+  const headId = asCleanOptionalField(rootRecord.head_id);
+  if (headId) addEqItem(headId, 'خوذة / Headgear', `Headgear #${headId}`);
+
+  const maskId = asCleanOptionalField(rootRecord.mask_id);
+  if (maskId) addEqItem(maskId, 'قناع / Mask', `Mask #${maskId}`);
+
+  const bottomId = asCleanOptionalField(rootRecord.bottom_id);
+  if (bottomId) addEqItem(bottomId, 'بنطال / Bottom', `Bottom #${bottomId}`);
+
+  const shoeId = asCleanOptionalField(rootRecord.shoe_id);
+  if (shoeId) addEqItem(shoeId, 'حذاء / Shoes', `Shoes #${shoeId}`);
+
+  for (const w of parseIdList(
+    eqObj?.weapons ?? rootRecord.equipped_weapon ?? eqRawInfo?.EquippedWeapon ?? rootRecord.equipped_gun_id
+  )) {
+    addEqItem(w, 'سكن سلاح / Weapon Skin', `Weapon #${w}`);
+  }
+  for (const o of parseIdList(
+    eqObj?.outfits ?? rootRecord.equipped_outfit ?? eqRawInfo?.EquippedOutfit
+  )) {
+    addEqItem(o, 'أزياء / Outfit', `Outfit #${o}`);
+  }
+
+  const equippedItems = Array.from(itemMap.values());
+  const decorations = Array.from(decoMap.values());
+  const badges = Array.from(badgeMap.values());
+
+  // Validate any mapped avatar/banner URLs so broken or unsafe URLs are never passed to UI
+  const mappedOrRawBanner = bannerUrl ?? asCleanOptionalField(rootRecord.banner_image);
   const safeAvatarUrl =
-    avatarUrl &&
-    (avatarUrl.startsWith('/') || validateExternalHttpsUrlSyntax(avatarUrl).valid)
-      ? avatarUrl
-      : undefined;
+    avatarUrl && isSafeDisplayImageUrl(avatarUrl) ? avatarUrl : undefined;
   const safeBannerUrl =
-    bannerUrl &&
-    (bannerUrl.startsWith('/') || validateExternalHttpsUrlSyntax(bannerUrl).valid)
-      ? bannerUrl
+    mappedOrRawBanner && isSafeDisplayImageUrl(mappedOrRawBanner)
+      ? mappedOrRawBanner
       : undefined;
 
   const validatedFields: string[] = ['nickname'];
@@ -790,10 +955,25 @@ function mapJsonToProfile(
   if (guildName) validatedFields.push('guildName');
   if (banStatus !== 'Unknown') validatedFields.push('banStatus');
 
+  const fieldSources: Record<string, 'primary' | 'auraffx' | 'nexff' | 'fallback'> = {
+    nickname: sourceTag,
+  };
+  if (levelNum !== undefined) fieldSources.level = sourceTag;
+  if (likesNum !== undefined) fieldSources.likes = sourceTag;
+  if (brRank) fieldSources.brRank = sourceTag;
+  if (csRank) fieldSources.csRank = sourceTag;
+  if (guildName) fieldSources.guildName = sourceTag;
+  if (accountCreatedAt) fieldSources.accountCreatedAt = sourceTag;
+  if (equippedItems.length > 0) fieldSources.equippedItems = sourceTag;
+
   const profile: FreeFireAccountProfile = {
     uid: resolvedUid,
     region,
     accountRegion,
+    regionName,
+    regionFlag,
+    seasonId: seasonId !== undefined ? Math.trunc(seasonId) : undefined,
+    releaseVersion,
     nickname,
     level: levelNum !== undefined && levelNum > 0 ? Math.trunc(levelNum) : null,
     exp: expNum !== undefined && expNum >= 0 ? Math.trunc(expNum) : undefined,
@@ -808,6 +988,12 @@ function mapJsonToProfile(
     guildId,
     guildLevel,
     guildMembers,
+    guildCapacity,
+    booyahPassBadges: booyahPassBadges !== undefined ? Math.trunc(booyahPassBadges) : undefined,
+    hasBooyahPass,
+    primeLevel: primeLevel !== undefined ? Math.trunc(primeLevel) : undefined,
+    titleId,
+    diamondCost: diamondCost !== undefined ? Math.trunc(diamondCost) : undefined,
     signature,
     accountCreatedAt,
     accountCreatedYear: accountCreatedAt
@@ -815,15 +1001,24 @@ function mapJsonToProfile(
       : undefined,
     lastLogin,
     creditScore,
+    characterId,
+    characterName,
+    equippedSkills,
     petName,
     petLevel,
     petExp,
     petId,
+    petSkinId,
+    petSkillId,
     equippedItems: equippedItems.length > 0 ? equippedItems : undefined,
+    badges: badges.length > 0 ? badges : undefined,
+    decorations: decorations.length > 0 ? decorations : undefined,
+    valuation,
     avatarUrl: safeAvatarUrl,
     bannerUrl: safeBannerUrl,
     banStatus,
     providerName: config.name,
+    fieldSources,
     cached: false,
     dataSource: 'live-api',
     checkedAt: new Date().toISOString(),
@@ -953,62 +1148,83 @@ export async function lookupGenericProviderAccount(
     }
   }
 
-  const reqSpec = buildOutgoingRequest(config, cleanUid, region);
-  const fetchRes = await fetchJsonWithGuard(
-    reqSpec,
-    config.timeoutMs || 8000,
-    options.fetchImpl
-  );
-
-  if (!fetchRes.ok) {
-    return {
-      ok: false,
-      status: fetchRes.status,
-      httpStatus: fetchRes.status,
-      contentType: fetchRes.contentType,
-      latencyMs: fetchRes.latencyMs,
-      endpointTested: fetchRes.endpointTested,
-      error: fetchRes.error,
-      errorCode: fetchRes.errorCode,
-      diagnosticDetail: fetchRes.diagnosticDetail,
-      upstreamOutage: fetchRes.upstreamOutage,
-    };
-  }
-
-  const mapped = mapJsonToProfile(fetchRes.json, cleanUid, region, config);
-  if (!mapped.ok) {
-    return {
-      ok: false,
-      status: 502,
-      httpStatus: fetchRes.status,
-      contentType: fetchRes.contentType,
-      latencyMs: fetchRes.latencyMs,
-      endpointTested: fetchRes.endpointTested,
-      error: mapped.error,
-      errorCode: 'PROVIDER_UNAVAILABLE',
-      diagnosticDetail: mapped.diagnosticDetail,
-      upstreamOutage: true,
-    };
-  }
-
-  if (!options.bypassCache && cacheTtlSeconds > 0) {
-    if (genericProfileCache.size > 500) {
-      genericProfileCache.clear();
+  // Deduplicate simultaneous identical live requests
+  const shouldDedupe = !options.fetchImpl && !options.bypassCache;
+  if (shouldDedupe) {
+    const existingFlight = inFlightGenericLookups.get(cacheKey);
+    if (existingFlight) {
+      return existingFlight;
     }
-    genericProfileCache.set(cacheKey, {
-      profile: mapped.profile,
-      expiresAt: Date.now() + cacheTtlSeconds * 1000,
-    });
   }
 
-  return {
-    ok: true,
-    profile: mapped.profile,
-    httpStatus: fetchRes.status,
-    contentType: fetchRes.contentType,
-    latencyMs: fetchRes.latencyMs,
-    endpointTested: fetchRes.endpointTested,
+  const runLookup = async () => {
+    const reqSpec = buildOutgoingRequest(config, cleanUid, region);
+    const fetchRes = await fetchJsonWithGuard(
+      reqSpec,
+      config.timeoutMs || 8000,
+      options.fetchImpl
+    );
+
+    if (!fetchRes.ok) {
+      return {
+        ok: false as const,
+        status: fetchRes.status,
+        httpStatus: fetchRes.status,
+        contentType: fetchRes.contentType,
+        latencyMs: fetchRes.latencyMs,
+        endpointTested: fetchRes.endpointTested,
+        error: fetchRes.error,
+        errorCode: fetchRes.errorCode,
+        diagnosticDetail: fetchRes.diagnosticDetail,
+        upstreamOutage: fetchRes.upstreamOutage,
+      };
+    }
+
+    const mapped = mapJsonToProfile(fetchRes.json, cleanUid, region, config);
+    if (!mapped.ok) {
+      return {
+        ok: false as const,
+        status: 502,
+        httpStatus: fetchRes.status,
+        contentType: fetchRes.contentType,
+        latencyMs: fetchRes.latencyMs,
+        endpointTested: fetchRes.endpointTested,
+        error: mapped.error,
+        errorCode: 'PROVIDER_UNAVAILABLE' as const,
+        diagnosticDetail: mapped.diagnosticDetail,
+        upstreamOutage: true,
+      };
+    }
+
+    if (!options.bypassCache && cacheTtlSeconds > 0) {
+      if (genericProfileCache.size > 500) {
+        genericProfileCache.clear();
+      }
+      genericProfileCache.set(cacheKey, {
+        profile: mapped.profile,
+        expiresAt: Date.now() + cacheTtlSeconds * 1000,
+      });
+    }
+
+    return {
+      ok: true as const,
+      profile: mapped.profile,
+      httpStatus: fetchRes.status,
+      contentType: fetchRes.contentType,
+      latencyMs: fetchRes.latencyMs,
+      endpointTested: fetchRes.endpointTested,
+    };
   };
+
+  if (!shouldDedupe) {
+    return runLookup();
+  }
+
+  const promise = runLookup().finally(() => {
+    inFlightGenericLookups.delete(cacheKey);
+  });
+  inFlightGenericLookups.set(cacheKey, promise);
+  return promise;
 }
 
 export async function testGenericProviderConnection(

@@ -5,14 +5,18 @@ import {
   CheckCircle2,
   Clock,
   Coins,
+  Crown,
   Dna,
+  Gem,
   Globe,
   Heart,
+  Layers,
   Loader2,
   Search,
   Server,
   Shield,
   Sparkles,
+  Swords,
   UserCheck,
   Users,
   X,
@@ -106,7 +110,8 @@ export function AccountCheckerSection({
       ? publicConfig.likesSupportedCounts
       : [25, 50, 100];
 
-  const activeProviderLabel = publicConfig?.activeProviderName || 'NFTOKEN API';
+  const activeProviderLabel =
+    publicConfig?.activeProviderName || 'AuraFFX (DevYasinX) FF API';
   const sectionDisabled = publicConfig?.freeFireEnabled === false;
 
   const [uid, setUid] = useState(initialUid || '');
@@ -118,6 +123,7 @@ export function AccountCheckerSection({
   const [progress, setProgress] = useState<CheckProgressState>({ stage: 'idle', percent: 0 });
   const [charImgError, setCharImgError] = useState(false);
   const [bannerImgError, setBannerImgError] = useState(false);
+  const [brokenAssetKeys, setBrokenAssetKeys] = useState<Record<string, boolean>>({});
 
   // Single inline Free Fire Likes panel inside inspected checker result
   const [likesDrawerOpen, setLikesDrawerOpen] = useState(false);
@@ -148,6 +154,7 @@ export function AccountCheckerSection({
   }, [likesRetryAfterSec]);
 
   const runCheck = async (targetUid: string, targetRegion: ApiRegionCode) => {
+    if (loading) return;
     const cleanUid = targetUid.trim();
     if (!/^\d{6,12}$/.test(cleanUid)) {
       setProgress({ stage: 'idle', percent: 0 });
@@ -162,6 +169,7 @@ export function AccountCheckerSection({
     setProfile(null);
     setCharImgError(false);
     setBannerImgError(false);
+    setBrokenAssetKeys({});
     setLikesDrawerOpen(false);
     setLikesResult(null);
     setLikesError(null);
@@ -503,17 +511,39 @@ export function AccountCheckerSection({
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-[#171717] via-[#171717]/60 to-[#171717]/30" />
 
-                  <div className="relative z-10 flex flex-wrap items-center justify-end gap-2">
-                    {profile.accountRegion && (
-                      <span className="rounded-lg border border-white/15 bg-[#171717]/85 px-2.5 py-1 text-[11px] font-mono-tabular font-semibold text-[#F5F1E6] backdrop-blur-sm">
-                        Region: {profile.accountRegion}
+                  <div className="relative z-10 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono-tabular">
+                      <span className="rounded-lg border border-white/15 bg-[#171717]/85 px-2.5 py-1 text-[#D4AF37] backdrop-blur-sm">
+                        {profile.providerName}
+                        {profile.supplementaryEnriched ? ' + NexFF' : ''}
                       </span>
-                    )}
-                    {profile.cached && (
-                      <span className="rounded-lg border border-[#D4AF37]/35 bg-[#171717]/85 px-2.5 py-1 text-[11px] font-mono-tabular text-[#D4AF37] backdrop-blur-sm">
-                        Cached (5m)
-                      </span>
-                    )}
+                      {profile.releaseVersion && (
+                        <span className="rounded-lg border border-white/10 bg-[#171717]/85 px-2.5 py-1 text-[#F5F1E6] backdrop-blur-sm">
+                          {profile.releaseVersion}
+                          {profile.seasonId ? ` · S${profile.seasonId}` : ''}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {(profile.accountRegion || profile.regionName) && (
+                        <span className="rounded-lg border border-white/15 bg-[#171717]/85 px-2.5 py-1 text-[11px] font-mono-tabular font-semibold text-[#F5F1E6] backdrop-blur-sm">
+                          {profile.regionFlag ? `${profile.regionFlag} ` : ''}
+                          {profile.regionName
+                            ? `${profile.regionName} (${profile.accountRegion || profile.region})`
+                            : `Region: ${profile.accountRegion}`}
+                        </span>
+                      )}
+                      {typeof profile.primeLevel === 'number' && (
+                        <span className="rounded-lg border border-[#D4AF37]/35 bg-[#171717]/85 px-2.5 py-1 text-[11px] font-mono-tabular text-[#D4AF37] backdrop-blur-sm">
+                          Prime Lv.{profile.primeLevel}
+                        </span>
+                      )}
+                      {profile.cached && (
+                        <span className="rounded-lg border border-[#D4AF37]/35 bg-[#171717]/85 px-2.5 py-1 text-[11px] font-mono-tabular text-[#D4AF37] backdrop-blur-sm">
+                          Cached
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   <div className="relative z-10 flex flex-col lg:flex-row lg:items-end justify-between gap-3">
@@ -806,7 +836,7 @@ export function AccountCheckerSection({
                     )}
                   </div>
 
-                  {/* Likes */}
+                  {/* Likes & Valuation */}
                   <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 space-y-1 hover:border-[#D4AF37]/35 transition-colors">
                     <div className="text-xs text-[#94A3B8] inline-flex items-center gap-1.5">
                       <Heart className="h-3.5 w-3.5 text-[#D4AF37]" />
@@ -817,6 +847,20 @@ export function AccountCheckerSection({
                         ? profile.likes.toLocaleString()
                         : 'غير متاح'}
                     </div>
+                    {(typeof profile.diamondCost === 'number' || profile.valuation?.rarityTier) && (
+                      <div className="text-[11px] font-mono-tabular text-[#94A3B8] flex items-center gap-1.5">
+                        <Gem className="h-3 w-3 text-[#D4AF37] shrink-0" />
+                        <span>
+                          {typeof profile.diamondCost === 'number'
+                            ? `${profile.diamondCost.toLocaleString()} Diamonds`
+                            : ''}
+                          {typeof profile.diamondCost === 'number' && profile.valuation?.rarityTier
+                            ? ' · '
+                            : ''}
+                          {profile.valuation?.rarityTier || ''}
+                        </span>
+                      </div>
+                    )}
                   </div>
 
                   {/* Ranks (BR & CS) */}
@@ -835,16 +879,18 @@ export function AccountCheckerSection({
                                 : ''
                             }`
                           : 'غير متاح'}
+                        {profile.brMaxRank ? ` · Max #${profile.brMaxRank}` : ''}
                       </div>
                       <div className="text-xs text-[#94A3B8]">
                         CS:{' '}
                         {profile.csRank
                           ? `#${profile.csRank}${
                               typeof profile.csStars === 'number'
-                                ? ` (${profile.csStars} ★)`
+                                ? ` (${profile.csStars} pts)`
                                 : ''
                             }`
                           : 'غير متاح'}
+                        {profile.csMaxRank ? ` · Max #${profile.csMaxRank}` : ''}
                       </div>
                     </div>
                   </div>
@@ -863,15 +909,19 @@ export function AccountCheckerSection({
                         {typeof profile.guildLevel === 'number'
                           ? `Lv.${profile.guildLevel}`
                           : ''}
-                        {typeof profile.guildMembers === 'number' &&
-                        typeof profile.guildCapacity === 'number'
-                          ? ` · ${profile.guildMembers}/${profile.guildCapacity} members`
+                        {typeof profile.guildMembers === 'number'
+                          ? ` · ${profile.guildMembers}${
+                              typeof profile.guildCapacity === 'number'
+                                ? `/${profile.guildCapacity}`
+                                : ''
+                            } members`
                           : ''}
+                        {profile.guildId ? ` · ID ${profile.guildId}` : ''}
                       </div>
                     )}
                   </div>
 
-                  {/* Account Created Date */}
+                  {/* Account Created Date + Booyah Pass */}
                   <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 space-y-1 hover:border-[#D4AF37]/35 transition-colors">
                     <div className="text-xs text-[#94A3B8] inline-flex items-center gap-1.5">
                       <Calendar className="h-3.5 w-3.5 text-[#D4AF37]" />
@@ -885,13 +935,24 @@ export function AccountCheckerSection({
                         Last Login: {formatDateReadable(profile.lastLogin)}
                       </div>
                     )}
+                    {(profile.hasBooyahPass !== undefined || typeof profile.booyahPassBadges === 'number') && (
+                      <div className="text-[11px] font-mono-tabular text-[#D4AF37] flex items-center gap-1">
+                        <Crown className="h-3 w-3 shrink-0" />
+                        <span>
+                          {profile.hasBooyahPass ? 'Booyah Pass Active' : 'Free Pass'}
+                          {typeof profile.booyahPassBadges === 'number'
+                            ? ` · ${profile.booyahPassBadges} BP Badges`
+                            : ''}
+                        </span>
+                      </div>
+                    )}
                   </div>
 
-                  {/* Ban Status */}
+                  {/* Ban & Credit Status */}
                   <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 space-y-1 hover:border-[#D4AF37]/35 transition-colors">
                     <div className="text-xs text-[#94A3B8] inline-flex items-center gap-1.5">
                       <UserCheck className="h-3.5 w-3.5 text-[#F5F1E6]" />
-                      <span>حالة الحظر / Ban Status</span>
+                      <span>حالة الحساب / Credit & Status</span>
                     </div>
                     <div
                       className={`inline-flex items-center gap-1.5 text-sm font-bold ${
@@ -915,10 +976,20 @@ export function AccountCheckerSection({
                       ) : (
                         <>
                           <Shield className="h-4 w-4 shrink-0" />
-                          <span>غير متاح من المزوّد</span>
+                          <span>
+                            {typeof profile.creditScore === 'number'
+                              ? `Credit Score: ${profile.creditScore}`
+                              : 'غير متاح من المزوّد'}
+                          </span>
                         </>
                       )}
                     </div>
+                    {typeof profile.creditScore === 'number' &&
+                      (profile.banStatus === 'Clean' || profile.banStatus === 'Banned') && (
+                        <div className="text-[11px] font-mono-tabular text-[#94A3B8]">
+                          Credit Score: {profile.creditScore}
+                        </div>
+                      )}
                     {profile.banNote && (
                       <div className="text-[11px] text-[#94A3B8] leading-snug">
                         {profile.banNote}
@@ -934,67 +1005,197 @@ export function AccountCheckerSection({
                   </div>
                 )}
 
-                {(profile.characterName || profile.petName) && (
-                  <div className="px-4 sm:px-6 py-3 border-t border-white/10 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                    {profile.characterName && (
-                      <div className="rounded-lg border border-white/10 bg-[#171717] p-3">
-                        <span className="text-[#94A3B8] block mb-0.5">الشخصية المفضلة / Character</span>
-                        <span className="font-bold text-[#F8FAFC]">{profile.characterName}</span>
+                {(profile.characterName ||
+                  profile.characterId ||
+                  (profile.equippedSkills && profile.equippedSkills.length > 0) ||
+                  profile.petName ||
+                  profile.petId) && (
+                  <div className="px-4 sm:px-6 py-3.5 border-t border-white/10 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    {(profile.characterName ||
+                      profile.characterId ||
+                      (profile.equippedSkills && profile.equippedSkills.length > 0)) && (
+                      <div className="rounded-lg border border-white/10 bg-[#171717] p-3 space-y-1.5">
+                        <span className="text-[#94A3B8] inline-flex items-center gap-1.5">
+                          <Swords className="h-3.5 w-3.5 text-[#D4AF37]" />
+                          <span>الشخصية والمهارات / Character & Skills</span>
+                        </span>
+                        <div className="font-bold text-[#F8FAFC]">
+                          {profile.characterName ||
+                            (profile.characterId ? `Character #${profile.characterId}` : 'غير محدد')}
+                        </div>
+                        {profile.equippedSkills && profile.equippedSkills.length > 0 && (
+                          <div className="text-[11px] font-mono-tabular text-[#94A3B8]">
+                            Skills IDs: {profile.equippedSkills.join(' · ')}
+                          </div>
+                        )}
                       </div>
                     )}
-                    {profile.petName && (
-                      <div className="rounded-lg border border-white/10 bg-[#171717] p-3">
-                        <span className="text-[#94A3B8] block mb-0.5">الأليف / Pet (Lv.{profile.petLevel ?? 1})</span>
-                        <span className="font-bold text-[#F8FAFC]">{profile.petName}</span>
+                    {(profile.petName || profile.petId) && (
+                      <div className="rounded-lg border border-white/10 bg-[#171717] p-3 space-y-1.5">
+                        <span className="text-[#94A3B8] block">
+                          الأليف / Pet · Lv.{profile.petLevel ?? 1}
+                        </span>
+                        <div className="font-bold text-[#F8FAFC]">
+                          {profile.petName || `Pet #${profile.petId}`}
+                        </div>
+                        <div className="text-[11px] font-mono-tabular text-[#94A3B8]">
+                          {[
+                            profile.petId ? `ID: ${profile.petId}` : null,
+                            typeof profile.petExp === 'number'
+                              ? `EXP: ${profile.petExp.toLocaleString()}`
+                              : null,
+                            profile.petSkinId ? `Skin: ${profile.petSkinId}` : null,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </div>
                       </div>
                     )}
+                  </div>
+                )}
+
+                {((profile.badges && profile.badges.length > 0) ||
+                  (profile.decorations && profile.decorations.length > 0)) && (
+                  <div className="px-4 sm:px-6 pb-4 border-t border-white/10 pt-3 space-y-2.5">
+                    <div className="flex items-center justify-between text-xs font-bold text-[#F5F1E6] uppercase tracking-wider">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Layers className="h-3.5 w-3.5 text-[#D4AF37]" />
+                        <span>الشارات وزينة الملف / Badges & Profile Decorations</span>
+                      </span>
+                      <span className="text-[11px] text-[#94A3B8] font-mono-tabular">
+                        {(profile.badges?.length || 0) + (profile.decorations?.length || 0)} عناصر
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
+                      {[
+                        ...(profile.decorations || []).map((d, idx) => ({
+                          key: `deco-${d.id}-${idx}`,
+                          id: d.id,
+                          name: d.name,
+                          category: d.category,
+                          rarity: d.rarity,
+                          imageUrl: d.imageUrl,
+                        })),
+                        ...(profile.badges || []).map((b, idx) => ({
+                          key: `badge-${b.id}-${idx}`,
+                          id: b.id,
+                          name: b.name,
+                          category: 'Badge',
+                          rarity: b.rarity,
+                          imageUrl: b.imageUrl,
+                        })),
+                      ].map((entry) => {
+                        const showImg = Boolean(entry.imageUrl) && !brokenAssetKeys[entry.key];
+                        return (
+                          <div
+                            key={entry.key}
+                            className="rounded-xl border border-white/10 bg-[#171717] p-2.5 flex items-center gap-2.5"
+                          >
+                            {showImg ? (
+                              <img
+                                src={entry.imageUrl}
+                                alt={entry.name}
+                                className="h-10 w-10 object-contain rounded-lg bg-black/40 p-1 shrink-0 border border-white/5"
+                                referrerPolicy="no-referrer"
+                                onError={() =>
+                                  setBrokenAssetKeys((prev) => ({ ...prev, [entry.key]: true }))
+                                }
+                              />
+                            ) : (
+                              <div className="h-10 w-10 rounded-lg bg-white/5 flex items-center justify-center text-[10px] font-mono-tabular text-[#94A3B8] shrink-0">
+                                {entry.category.slice(0, 4)}
+                              </div>
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <div className="text-xs font-semibold text-[#F8FAFC] truncate">
+                                {entry.name}
+                              </div>
+                              <div className="text-[10px] text-[#94A3B8] truncate">
+                                {entry.rarity ? `${entry.rarity} · ` : ''}
+                                {entry.category}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
 
                 {profile.equippedItems && profile.equippedItems.length > 0 && (
                   <div className="px-4 sm:px-6 pb-4 border-t border-white/10 pt-3 space-y-2.5">
                     <div className="flex items-center justify-between text-xs font-bold text-[#D4AF37] uppercase tracking-wider">
-                      <span>العناصر والأزياء المجهزة / Equipped Items & Outfits</span>
+                      <span>العناصر والأزياء المجهزة / Equipped Outfits & Weapons</span>
                       <span className="text-[11px] text-[#F5F1E6] font-mono-tabular">
                         {profile.equippedItems.length} عناصر
                       </span>
                     </div>
                     <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
-                      {profile.equippedItems.map((item, i) => (
-                        <div
-                          key={item.id || i}
-                          className="rounded-xl border border-white/10 bg-[#171717] hover:border-[#D4AF37]/50 p-2.5 flex items-center gap-2.5 transition-colors"
-                        >
-                          {item.imageUrl ? (
-                            <img
-                              src={item.imageUrl}
-                              alt={item.name || item.category || 'Item'}
-                              className="h-11 w-11 object-contain rounded-lg bg-black/40 p-1 shrink-0 border border-white/5"
-                              referrerPolicy="no-referrer"
-                            />
-                          ) : (
-                            <div className="h-11 w-11 rounded-lg bg-white/5 flex items-center justify-center text-[10px] text-[#94A3B8] shrink-0">
-                              Item
-                            </div>
-                          )}
-                          <div className="min-w-0 flex-1">
-                            <div className="text-xs font-semibold text-[#FFFFFF] truncate">
-                              {item.name || item.category || `Item #${i + 1}`}
-                            </div>
-                            <div className="flex items-center gap-1.5 mt-0.5">
-                              <span className="text-[10px] text-[#D4AF37] font-medium">
-                                {item.rarity || 'عادي'}
-                              </span>
-                              <span className="text-[10px] text-[#94A3B8] truncate">
-                                · {item.category}
-                              </span>
+                      {profile.equippedItems.map((item, i) => {
+                        const assetKey = `item-${item.id || i}`;
+                        const showItemImg = Boolean(item.imageUrl) && !brokenAssetKeys[assetKey];
+                        return (
+                          <div
+                            key={assetKey}
+                            className="rounded-xl border border-white/10 bg-[#171717] hover:border-[#D4AF37]/50 p-2.5 flex items-center gap-2.5 transition-colors"
+                          >
+                            {showItemImg ? (
+                              <img
+                                src={item.imageUrl}
+                                alt={item.name || item.category || 'Item'}
+                                className="h-11 w-11 object-contain rounded-lg bg-black/40 p-1 shrink-0 border border-white/5"
+                                referrerPolicy="no-referrer"
+                                onError={() =>
+                                  setBrokenAssetKeys((prev) => ({ ...prev, [assetKey]: true }))
+                                }
+                              />
+                            ) : (
+                              <div className="h-11 w-11 rounded-lg bg-white/5 flex items-center justify-center text-[10px] font-mono-tabular text-[#94A3B8] shrink-0">
+                                ID
+                              </div>
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <div className="text-xs font-semibold text-[#FFFFFF] truncate">
+                                {item.name || item.category || `Item #${i + 1}`}
+                              </div>
+                              <div className="flex items-center gap-1.5 mt-0.5">
+                                {item.rarity && (
+                                  <span className="text-[10px] text-[#D4AF37] font-medium">
+                                    {item.rarity}
+                                  </span>
+                                )}
+                                <span className="text-[10px] text-[#94A3B8] truncate">
+                                  {item.rarity ? `· ${item.category}` : item.category}
+                                </span>
+                              </div>
                             </div>
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
                 )}
+              </div>
+            ) : loading ? (
+              <div
+                data-testid="account-checker-skeleton"
+                className="rounded-xl border border-white/10 bg-[#171717]/90 overflow-hidden animate-pulse"
+              >
+                <div className="h-44 bg-[#1F1F1F] border-b border-white/10 p-6 flex items-end justify-between">
+                  <div className="flex items-center gap-3">
+                    <div className="h-14 w-14 rounded-xl bg-white/10" />
+                    <div className="space-y-2">
+                      <div className="h-3 w-36 rounded bg-white/10" />
+                      <div className="h-5 w-48 rounded bg-white/15" />
+                    </div>
+                  </div>
+                  <div className="h-9 w-36 rounded-xl bg-white/10 hidden sm:block" />
+                </div>
+                <div className="p-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                  {Array.from({ length: 6 }).map((_, idx) => (
+                    <div key={idx} className="h-20 rounded-xl border border-white/5 bg-[#1F1F1F]" />
+                  ))}
+                </div>
               </div>
             ) : (
               <div className="rounded-xl border border-white/10 bg-[#171717]/70 p-6 text-xs sm:text-sm text-[#94A3B8] text-center">
@@ -1060,10 +1261,12 @@ export function AccountCheckerSection({
                 </div>
                 <div className="divide-y divide-white/10">
                   {recentChecks.slice(0, 4).map((item) => {
-                    const resolvedRegion: CheckerRegion =
-                      item.region === 'IND' || item.region === 'BD'
-                        ? item.region
-                        : 'AUTO';
+                    const normalizedItemRegion = String(item.region || '').toUpperCase() as ApiRegionCode;
+                    const resolvedRegion: ApiRegionCode = activeRegions.includes(
+                      normalizedItemRegion
+                    )
+                      ? normalizedItemRegion
+                      : 'AUTO';
                     return (
                       <button
                         key={item.id}

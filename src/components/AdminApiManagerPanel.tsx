@@ -4,6 +4,8 @@ import {
   CheckCircle2,
   Edit3,
   KeyRound,
+  Layers,
+  Link2,
   Loader2,
   Plus,
   Power,
@@ -26,6 +28,7 @@ import type {
   ApiRegionCode,
   ApiResponseMapping,
   FreeFireAccountProfile,
+  NexffSupplementaryConfig,
   ProviderDiagnosticsResult,
 } from '../types/krypton.ts';
 
@@ -181,6 +184,26 @@ export function AdminApiManagerPanel({
   const [diagProviderName, setDiagProviderName] = useState<string | null>(null);
   const [diagResult, setDiagResult] = useState<ProviderDiagnosticsResult | null>(null);
 
+  // Optional NexFF Supplementary Engine State
+  const [nexffDraft, setNexffDraft] = useState<{
+    baseUrl: string;
+    endpoint: string;
+    bannerEndpoint: string;
+    healthEndpoint: string;
+    timeoutMs: number;
+    cacheTtlSeconds: number;
+  }>({
+    baseUrl: 'https://nexff.vercel.app',
+    endpoint: '/api/freefire/get',
+    bannerEndpoint: '/api/banner',
+    healthEndpoint: '/api/health',
+    timeoutMs: 5500,
+    cacheTtlSeconds: 300,
+  });
+  const [nexffTestUid, setNexffTestUid] = useState('608823917');
+  const [nexffTestRegion, setNexffTestRegion] = useState<ApiRegionCode>('ME');
+  const [confirmRemoveNexff, setConfirmRemoveNexff] = useState(false);
+
   // Live Account Test Console
   const [selectedTestProviderId, setSelectedTestProviderId] = useState<string>('');
   const [accountTestUid, setAccountTestUid] = useState('338277714');
@@ -209,6 +232,17 @@ export function AdminApiManagerPanel({
         return;
       }
       setManager(parsed.data.manager);
+      if (parsed.data.manager.supplementaryNexff) {
+        const nx = parsed.data.manager.supplementaryNexff;
+        setNexffDraft({
+          baseUrl: nx.baseUrl || 'https://nexff.vercel.app',
+          endpoint: nx.endpoint || '/api/freefire/get',
+          bannerEndpoint: nx.bannerEndpoint || '/api/banner',
+          healthEndpoint: nx.healthEndpoint || '/api/health',
+          timeoutMs: nx.timeoutMs || 5500,
+          cacheTtlSeconds: typeof nx.cacheTtlSeconds === 'number' ? nx.cacheTtlSeconds : 300,
+        });
+      }
       setSelectedTestProviderId((prev) =>
         prev && parsed.data!.manager!.providers.some((p) => p.id === prev)
           ? prev
@@ -505,7 +539,151 @@ export function AdminApiManagerPanel({
       }
       await loadManager();
       onProviderChanged();
-      onNotice('تمت إعادة تعيين نظام المزودات إلى الإعداد الافتراضي.');
+      onNotice('تمت إعادة تعيين نظام المزودات إلى الإعداد الافتراضي (AuraFFX Primary).');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  // Optional NexFF Supplementary Actions
+  const supplementaryNexff: NexffSupplementaryConfig | null =
+    manager?.supplementaryNexff || null;
+
+  const handleSaveNexffConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    onError(null);
+    setBusyAction('nexff-save');
+    try {
+      const res = await fetch(apiUrl('/api/admin/api-manager/nexff'), {
+        method: 'PUT',
+        headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
+        credentials: 'include',
+        body: JSON.stringify({
+          baseUrl: nexffDraft.baseUrl.trim(),
+          endpoint: nexffDraft.endpoint.trim(),
+          bannerEndpoint: nexffDraft.bannerEndpoint.trim(),
+          healthEndpoint: nexffDraft.healthEndpoint.trim(),
+          timeoutMs: Math.min(20000, Math.max(1500, Number(nexffDraft.timeoutMs) || 5500)),
+          cacheTtlSeconds: Math.min(3600, Math.max(0, Number(nexffDraft.cacheTtlSeconds) || 0)),
+        }),
+      });
+      const parsed = await readJsonSafe<{ manager?: ApiManagerOverview; error?: string }>(res);
+      if (!parsed.ok || !parsed.data?.manager) {
+        onError(parsed.error || 'تعذّر حفظ إعدادات NexFF الإضافية.');
+        return;
+      }
+      setManager(parsed.data.manager);
+      onNotice('تم حفظ إعدادات مزود NexFF الإضافي بنجاح.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleToggleNexffStatus = async (enabled: boolean) => {
+    onError(null);
+    setBusyAction('nexff-status');
+    try {
+      const res = await fetch(apiUrl('/api/admin/api-manager/nexff/status'), {
+        method: 'POST',
+        headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
+        credentials: 'include',
+        body: JSON.stringify({ enabled }),
+      });
+      const parsed = await readJsonSafe<{ manager?: ApiManagerOverview; error?: string }>(res);
+      if (!parsed.ok || !parsed.data?.manager) {
+        onError(parsed.error || 'تعذّر تغيير حالة NexFF.');
+        return;
+      }
+      setManager(parsed.data.manager);
+      onNotice(
+        enabled
+          ? 'تم تفعيل الإثراء الاختياري عبر NexFF.'
+          : 'تم تعطيل NexFF — لن يتم إرسال أي طلبات إليه.'
+      );
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleTestNexff = async () => {
+    onError(null);
+    setBusyAction('nexff-test');
+    try {
+      const res = await fetch(apiUrl('/api/admin/api-manager/nexff/test'), {
+        method: 'POST',
+        headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
+        credentials: 'include',
+        body: JSON.stringify({
+          testUid: /^\d{6,12}$/.test(nexffTestUid.trim()) ? nexffTestUid.trim() : undefined,
+          region: nexffTestRegion,
+        }),
+      });
+      const parsed = await readJsonSafe<{
+        test?: ProviderDiagnosticsResult;
+        manager?: ApiManagerOverview;
+        error?: string;
+      }>(res);
+      if (parsed.data?.manager) {
+        setManager(parsed.data.manager);
+      }
+      if (parsed.data?.test) {
+        setDiagProviderName('NexFF Supplementary');
+        setDiagResult(parsed.data.test);
+        if (parsed.data.test.ok) {
+          onNotice(`نجح اختبار الاتصال بمزود NexFF الإضافي (${parsed.data.test.latencyMs}ms).`);
+        } else {
+          onError(`فشل اختبار NexFF الإضافي: ${parsed.data.test.message}`);
+        }
+      } else {
+        onError(parsed.error || 'تعذّر اختبار NexFF.');
+      }
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleRemoveNexff = async () => {
+    setConfirmRemoveNexff(false);
+    onError(null);
+    setBusyAction('nexff-remove');
+    try {
+      const res = await fetch(apiUrl('/api/admin/api-manager/nexff'), {
+        method: 'DELETE',
+        headers: getAuthHeaders(authToken),
+        credentials: 'include',
+      });
+      const parsed = await readJsonSafe<{ manager?: ApiManagerOverview; error?: string }>(res);
+      if (!parsed.ok || !parsed.data?.manager) {
+        onError(parsed.error || 'تعذّر إزالة مزود NexFF.');
+        return;
+      }
+      setManager(parsed.data.manager);
+      onNotice('تمت إزالة مزود NexFF بالكامل دون التأثير على AuraFFX أو سجلات قاعدة البيانات.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleReconnectNexff = async () => {
+    onError(null);
+    setBusyAction('nexff-reconnect');
+    try {
+      const res = await fetch(apiUrl('/api/admin/api-manager/nexff/reconnect'), {
+        method: 'POST',
+        headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
+        credentials: 'include',
+        body: JSON.stringify({
+          baseUrl: nexffDraft.baseUrl.trim() || 'https://nexff.vercel.app',
+          enabled: true,
+        }),
+      });
+      const parsed = await readJsonSafe<{ manager?: ApiManagerOverview; error?: string }>(res);
+      if (!parsed.ok || !parsed.data?.manager) {
+        onError(parsed.error || 'تعذّر إعادة ربط NexFF.');
+        return;
+      }
+      setManager(parsed.data.manager);
+      onNotice('تمت إعادة ربط مزود NexFF الإضافي بنجاح.');
     } finally {
       setBusyAction(null);
     }
@@ -713,7 +891,7 @@ export function AdminApiManagerPanel({
       {confirmResetDefault && (
         <div className="rounded-xl border border-amber-400/40 bg-amber-500/10 p-3.5 flex flex-wrap items-center justify-between gap-3 text-amber-100">
           <span>
-            هل تريد إعادة تعيين سجل المزودات بالكامل إلى المزود الافتراضي (NFTOKEN API)؟ سيتم حذف المزودات المضافة.
+            هل تريد إعادة تعيين سجل المزودات بالكامل إلى الإعداد الافتراضي (AuraFFX Primary + GameSkinbo Fallback + NexFF Supplementary)؟
           </span>
           <div className="flex gap-2">
             <button
@@ -732,6 +910,277 @@ export function AdminApiManagerPanel({
               إلغاء
             </button>
           </div>
+        </div>
+      )}
+
+      {/* Optional & Removable NexFF Supplementary Enrichment Engine */}
+      {supplementaryNexff && (
+        <div
+          data-testid="nexff-supplementary-panel"
+          className="rounded-xl border border-white/15 bg-[#1F1F1F] p-5 space-y-4"
+        >
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-white/10 pb-3.5">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <Layers className="h-4 w-4 text-[#D4AF37] shrink-0" />
+                <h4 className="font-display text-sm font-bold text-[#F8FAFC]">
+                  {supplementaryNexff.name}
+                </h4>
+                <span className="text-[11px] font-mono-tabular text-[#94A3B8]">
+                  · Optional Supplementary Only (Never Primary)
+                </span>
+              </div>
+              <p className="text-[11px] text-[#94A3B8]">
+                يعمل بالتكامل مع <strong className="text-[#F8FAFC]">{activeProvider?.name || 'AuraFFX'}</strong> لإثراء أسماء الأزياء والأسلحة والأيقونات الموثقة عند نقصها فقط، ولا يستبدل بيانات المزوّد الأساسي أبداً.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {!supplementaryNexff.installed ? (
+                <button
+                  type="button"
+                  disabled={busyAction === 'nexff-reconnect'}
+                  onClick={() => void handleReconnectNexff()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#D4AF37] px-3.5 py-2 font-bold text-[#171717] hover:bg-[#E5C158] disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                >
+                  <Link2 className="h-3.5 w-3.5" />
+                  <span>
+                    {busyAction === 'nexff-reconnect' ? 'Reconnecting...' : 'Reconnect NexFF'}
+                  </span>
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    disabled={busyAction === 'nexff-status'}
+                    onClick={() => void handleToggleNexffStatus(!supplementaryNexff.enabled)}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-semibold cursor-pointer whitespace-nowrap ${
+                      supplementaryNexff.enabled
+                        ? 'border-[#D4AF37]/50 bg-[#D4AF37]/15 text-[#D4AF37]'
+                        : 'border-white/15 bg-[#171717] text-[#94A3B8]'
+                    }`}
+                  >
+                    <Power className="h-3.5 w-3.5" />
+                    <span>{supplementaryNexff.enabled ? 'Enabled (Active)' : 'Disabled'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={busyAction === 'nexff-test'}
+                    onClick={() => void handleTestNexff()}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#F5F1E6] px-3 py-1.5 font-bold text-[#171717] hover:bg-[#FFFDF9] disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                  >
+                    {busyAction === 'nexff-test' ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Activity className="h-3.5 w-3.5" />
+                    )}
+                    <span>Test Connection</span>
+                  </button>
+
+                  {confirmRemoveNexff ? (
+                    <div className="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={busyAction === 'nexff-remove'}
+                        onClick={() => void handleRemoveNexff()}
+                        className="rounded-lg bg-red-500 px-3 py-1.5 font-bold text-white cursor-pointer whitespace-nowrap"
+                      >
+                        Confirm Remove
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmRemoveNexff(false)}
+                        className="rounded-lg border border-white/15 px-2.5 py-1.5 text-[#94A3B8] cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmRemoveNexff(true)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-red-400/35 px-3 py-1.5 text-red-300 hover:bg-red-500/10 cursor-pointer whitespace-nowrap"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>Remove Provider</span>
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* Telemetry & Health Readout */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 font-mono-tabular text-[11px]">
+            <div className="rounded-lg border border-white/10 bg-[#171717] p-3">
+              <div className="text-[#94A3B8]">Connection Status</div>
+              <div
+                className={`mt-1 font-bold ${
+                  !supplementaryNexff.installed
+                    ? 'text-[#94A3B8]'
+                    : !supplementaryNexff.enabled
+                    ? 'text-amber-300'
+                    : supplementaryNexff.lastStatus === 'ok'
+                    ? 'text-emerald-400'
+                    : supplementaryNexff.lastStatus === 'error'
+                    ? 'text-red-400'
+                    : 'text-[#F5F1E6]'
+                }`}
+              >
+                {!supplementaryNexff.installed
+                  ? 'Removed (Zero Requests)'
+                  : !supplementaryNexff.enabled
+                  ? 'Disabled (Zero Requests)'
+                  : supplementaryNexff.lastStatus === 'ok'
+                  ? `Online · HTTP ${supplementaryNexff.lastHttpStatus ?? 200}`
+                  : supplementaryNexff.lastStatus === 'error'
+                  ? `Error · HTTP ${supplementaryNexff.lastHttpStatus ?? 'ERR'}`
+                  : 'Ready (Standby)'}
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-white/10 bg-[#171717] p-3">
+              <div className="text-[#94A3B8]">Response Time</div>
+              <div className="mt-1 font-bold text-[#F8FAFC]">
+                Last: {supplementaryNexff.lastLatencyMs ?? '—'}ms · Avg: {supplementaryNexff.avgLatencyMs}ms
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-white/10 bg-[#171717] p-3">
+              <div className="text-[#94A3B8]">Last Successful Request</div>
+              <div className="mt-1 font-bold text-[#D4AF37] truncate">
+                {supplementaryNexff.lastSuccessAt
+                  ? supplementaryNexff.lastSuccessAt.slice(0, 19).replace('T', ' ')
+                  : 'Never'}
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-white/10 bg-[#171717] p-3">
+              <div className="text-[#94A3B8]">Error Statistics</div>
+              <div className="mt-1 font-bold">
+                <span className="text-emerald-400">{supplementaryNexff.successCount} OK</span>
+                {' · '}
+                <span className="text-red-400">{supplementaryNexff.errorsTotal} Errors</span>
+                <span className="text-[#94A3B8]"> ({supplementaryNexff.requestsTotal} Total)</span>
+              </div>
+            </div>
+          </div>
+
+          {supplementaryNexff.lastError && supplementaryNexff.installed && (
+            <div className="rounded-lg border border-red-400/30 bg-red-500/10 px-3 py-2 text-[11px] font-mono-tabular text-red-200 break-words">
+              Last NexFF Diagnostic (Non-blocking — AuraFFX unaffected): {supplementaryNexff.lastError}
+            </div>
+          )}
+
+          {supplementaryNexff.installed ? (
+            <form onSubmit={(e) => void handleSaveNexffConfig(e)} className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
+                <div className="lg:col-span-2">
+                  <label className="block text-[10px] text-[#94A3B8] mb-1">NexFF Base URL (HTTPS)</label>
+                  <input
+                    type="url"
+                    required
+                    value={nexffDraft.baseUrl}
+                    onChange={(e) => setNexffDraft({ ...nexffDraft, baseUrl: e.target.value })}
+                    className="w-full rounded-lg border border-white/15 bg-[#171717] px-2.5 py-1.5 font-mono-tabular text-[#F5F1E6]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] text-[#94A3B8] mb-1">Items Endpoint</label>
+                  <input
+                    type="text"
+                    required
+                    value={nexffDraft.endpoint}
+                    onChange={(e) => setNexffDraft({ ...nexffDraft, endpoint: e.target.value })}
+                    className="w-full rounded-lg border border-white/15 bg-[#171717] px-2.5 py-1.5 font-mono-tabular text-[#F8FAFC]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] text-[#94A3B8] mb-1">Banner Endpoint</label>
+                  <input
+                    type="text"
+                    value={nexffDraft.bannerEndpoint}
+                    onChange={(e) =>
+                      setNexffDraft({ ...nexffDraft, bannerEndpoint: e.target.value })
+                    }
+                    className="w-full rounded-lg border border-white/15 bg-[#171717] px-2.5 py-1.5 font-mono-tabular text-[#F8FAFC]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] text-[#94A3B8] mb-1">Timeout (ms)</label>
+                  <input
+                    type="number"
+                    min={1500}
+                    max={20000}
+                    value={nexffDraft.timeoutMs}
+                    onChange={(e) =>
+                      setNexffDraft({
+                        ...nexffDraft,
+                        timeoutMs: Number(e.target.value) || 5500,
+                      })
+                    }
+                    className="w-full rounded-lg border border-white/15 bg-[#171717] px-2.5 py-1.5 font-mono-tabular text-[#F8FAFC]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] text-[#94A3B8] mb-1">Cache TTL (sec)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={3600}
+                    value={nexffDraft.cacheTtlSeconds}
+                    onChange={(e) =>
+                      setNexffDraft({
+                        ...nexffDraft,
+                        cacheTtlSeconds: Number(e.target.value) || 0,
+                      })
+                    }
+                    className="w-full rounded-lg border border-white/15 bg-[#171717] px-2.5 py-1.5 font-mono-tabular text-[#F8FAFC]"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] text-[#94A3B8]">Test UID & Region:</span>
+                  <input
+                    type="text"
+                    value={nexffTestUid}
+                    onChange={(e) =>
+                      setNexffTestUid(e.target.value.replace(/\D/g, '').slice(0, 12))
+                    }
+                    placeholder="608823917"
+                    className="w-28 rounded-lg border border-white/15 bg-[#171717] px-2.5 py-1 font-mono-tabular text-[11px] text-[#F8FAFC]"
+                  />
+                  <select
+                    value={nexffTestRegion}
+                    onChange={(e) => setNexffTestRegion(e.target.value as ApiRegionCode)}
+                    className="rounded-lg border border-white/15 bg-[#171717] px-2 py-1 text-[11px] text-[#F8FAFC]"
+                  >
+                    {REGION_OPTIONS.filter((r) => r.code !== 'AUTO').map((r) => (
+                      <option key={r.code} value={r.code}>
+                        {r.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={busyAction === 'nexff-save'}
+                  className="rounded-lg bg-[#D4AF37] px-4 py-1.5 font-bold text-[#171717] hover:bg-[#E5C158] disabled:opacity-60 cursor-pointer"
+                >
+                  {busyAction === 'nexff-save' ? 'Saving...' : 'Save Configuration'}
+                </button>
+              </div>
+            </form>
+          ) : (
+            <div className="rounded-lg border border-white/10 bg-[#171717] p-3 text-[11px] text-[#94A3B8]">
+              تمت إزالة مزوّد NexFF الإضافي بالكامل. يستمر فحص حسابات Free Fire عبر{' '}
+              <strong className="text-[#F8FAFC]">{activeProvider?.name || 'AuraFFX'}</strong> مع الحفاظ الكامل على جميع سجلات قاعدة البيانات.
+            </div>
+          )}
         </div>
       )}
 

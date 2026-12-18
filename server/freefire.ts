@@ -13,6 +13,7 @@ import type {
   FreeFireAccountProfile,
   LookupErrorCode,
   LookupProviderDiagnostics,
+  NexffSupplementaryConfig,
   ProviderAttemptDiagnostic,
   ProviderDiagnosticsResult,
   ProviderStatusType,
@@ -22,6 +23,9 @@ import {
   extractApiKeyLast4,
   getProviderEncryptionStatus,
 } from './crypto.ts';
+import {
+  AURAFFX_FF_PROVIDER_ID,
+} from './providers/external-presets.ts';
 import {
   clearGameskinboProviderCache,
   lookupGameskinboAccount,
@@ -36,6 +40,22 @@ import {
   validateCustomProviderEndpoint,
 } from './providers/generic-provider.ts';
 import {
+  clearImageValidationCache,
+  type ImageProbeFn,
+} from './providers/image-validator.ts';
+import {
+  clearNexffCache,
+  enrichPrimaryProfileImages,
+  fetchNexffSupplementaryData,
+  getDefaultNexffConfig,
+  mergeNexffIntoProfile,
+  NEXFF_DEFAULT_BANNER_ENDPOINT,
+  NEXFF_DEFAULT_ENDPOINT,
+  NEXFF_DEFAULT_HEALTH_ENDPOINT,
+  NEXFF_SUPPLEMENTARY_ID,
+  testNexffConnection,
+} from './providers/nexff-provider.ts';
+import {
   clearProviderCache as clearNftokenCache,
   fetchNftokenImage,
   lookupNftokenAccount,
@@ -46,6 +66,10 @@ import {
   testNftokenConnection,
   type FetchLike,
 } from './providers/nftoken-provider.ts';
+import {
+  assertSafeExternalHttpsUrl,
+  validateExternalHttpsUrlSyntax,
+} from './security.ts';
 import {
   ALL_PROVIDER_REGIONS,
   createDefaultProvidersRegistry,
@@ -76,6 +100,12 @@ export function clearProviderCache(providerId?: string): void {
   }
   if (!providerId || providerId === NFTOKEN_PROVIDER_ID) {
     clearNftokenCache();
+  }
+  if (!providerId || providerId === NEXFF_SUPPLEMENTARY_ID) {
+    clearNexffCache();
+  }
+  if (!providerId) {
+    clearImageValidationCache();
   }
 }
 
@@ -174,6 +204,7 @@ async function persistRegistry(
     activeProviderId: norm.activeProviderId,
     fallbackProviderId: norm.fallbackProviderId,
     providers: sanitizedProviders,
+    supplementaryNexff: norm.supplementaryNexff,
     changeLogs: norm.changeLogs.slice(0, 200),
   };
 
@@ -213,6 +244,7 @@ export async function getApiManagerOverview(): Promise<ApiManagerOverview> {
     activeProviderId: reg.activeProviderId,
     fallbackProviderId: reg.fallbackProviderId,
     providers: reg.providers.map((p) => toPublicProviderConfig(p)),
+    supplementaryNexff: reg.supplementaryNexff,
     changeLogs: (reg.changeLogs || []).slice(0, 100),
     encryptionConfigured: enc.encryptionConfigured,
     encryptionSource: enc.encryptionSource,
@@ -451,6 +483,16 @@ export async function createApiProvider(
     return { ok: false, error: 'اسم مزود API مطلوب (حرفان على الأقل).' };
   }
   const baseUrl = input.baseUrl?.trim() || '';
+  if (
+    baseUrl.toLowerCase().includes('nexff.vercel.app') ||
+    name.toLowerCase().includes('nexff')
+  ) {
+    return {
+      ok: false,
+      error:
+        'لا يمكن إضافة NexFF كمزود أساسي أو بديل. أدر NexFF من قسم المزوّد الإضافي (Supplementary Engine) للحفاظ على AuraFFX كمزود أساسي.',
+    };
+  }
   const urlCheck = options.skipDnsCheck
     ? validateCustomProviderBaseUrl(baseUrl)
     : await assertSafeCustomProviderUrl(baseUrl);
@@ -625,10 +667,14 @@ export async function deleteApiProviderById(
       error: 'لا يمكن حذف المزود الأساسي النشط حالياً. فعّل مزوداً آخر أولاً.',
     };
   }
-  if (target.isDefault || target.id === NFTOKEN_PROVIDER_ID) {
+  if (
+    target.isDefault ||
+    target.id === NFTOKEN_PROVIDER_ID ||
+    target.id === AURAFFX_FF_PROVIDER_ID
+  ) {
     return {
       ok: false,
-      error: 'لا يمكن حذف المزود الافتراضي للنظام (NFTOKEN API). يمكنك تعطيله بعد تفعيل مزود بديل.',
+      error: `لا يمكن حذف مزود النظام المحمي (${target.name}). يمكنك تعطيله بعد تفعيل مزود بديل.`,
     };
   }
 
@@ -868,6 +914,13 @@ export async function activateApiProviderById(
     }
   | { ok: false; error: string }
 > {
+  if (id === NEXFF_SUPPLEMENTARY_ID || id === 'nexff-default') {
+    return {
+      ok: false,
+      error:
+        'لا يمكن ترقية NexFF إلى مزود أساسي. AuraFFX يظل المزود الأساسي الدائم.',
+    };
+  }
   const reg = await loadRegistry();
   const target = reg.providers.find((p) => p.id === id);
   if (!target) {
@@ -936,6 +989,14 @@ export async function setFallbackProviderById(
     const saved = await persistRegistry(reg);
     if (!saved.ok) return { ok: false, error: saved.error || 'Failed to update fallback.' };
     return { ok: true, overview: await getApiManagerOverview() };
+  }
+
+  if (fallbackId === NEXFF_SUPPLEMENTARY_ID || fallbackId === 'nexff-default') {
+    return {
+      ok: false,
+      error:
+        'NexFF مخصص للإثراء الاختياري فقط ولا يمكن تعيينه كمزود أساسي أو احتياطي بديل.',
+    };
   }
 
   if (fallbackId === reg.activeProviderId) {
@@ -1278,11 +1339,155 @@ function buildFallbackCandidates(
   return candidates;
 }
 
+function isPlaceholderName(name?: string): boolean {
+  if (!name) return true;
+  return /^(avatar|banner|outfit|weapon|pet|badge|pin|headgear|mask|face paint|bottom|shoes|item)\s*#\d+$/i.test(
+    name.trim()
+  );
+}
+
+function recordNexffTelemetryOnRegistry(
+  reg: StoredApiProvidersRegistry,
+  outcome: {
+    ok: boolean;
+    httpStatus?: number;
+    contentType?: string;
+    latencyMs?: number;
+    error?: string;
+    detail?: string;
+  }
+) {
+  const cur = getDefaultNexffConfig(reg.supplementaryNexff);
+  const latency = outcome.latencyMs ?? 1;
+  const total = (cur.requestsTotal ?? 0) + 1;
+  const avg = Math.round(((cur.avgLatencyMs ?? 0) * (cur.requestsTotal ?? 0) + latency) / total);
+  const now = new Date().toISOString();
+
+  reg.supplementaryNexff = {
+    ...cur,
+    lastStatus: outcome.ok ? 'ok' : 'error',
+    lastError: outcome.ok ? null : outcome.error || cur.lastError,
+    lastHttpStatus: outcome.httpStatus ?? (outcome.ok ? 200 : cur.lastHttpStatus),
+    lastContentType: outcome.contentType ?? cur.lastContentType ?? null,
+    lastDiagnosticDetail: outcome.ok ? null : outcome.detail ?? outcome.error ?? null,
+    requestsTotal: total,
+    errorsTotal: outcome.ok ? cur.errorsTotal ?? 0 : (cur.errorsTotal ?? 0) + 1,
+    successCount: outcome.ok ? (cur.successCount ?? 0) + 1 : cur.successCount ?? 0,
+    failedCount: outcome.ok ? cur.failedCount ?? 0 : (cur.failedCount ?? 0) + 1,
+    lastLatencyMs: latency,
+    avgLatencyMs: avg,
+    lastSuccessAt: outcome.ok ? now : cur.lastSuccessAt ?? null,
+    updatedAt: now,
+  };
+}
+
+async function applySmartSupplementaryEnrichment(
+  profile: FreeFireAccountProfile,
+  reg: StoredApiProvidersRegistry,
+  cleanUid: string,
+  cleanRegion: ApiRegionCode,
+  primaryLabel: 'auraffx' | 'primary' | 'fallback',
+  options: {
+    fetchImpl?: FetchLike;
+    imageProbeImpl?: ImageProbeFn;
+    skipImageLiveProbe?: boolean;
+    bypassCache?: boolean;
+  }
+): Promise<FreeFireAccountProfile> {
+  const skipImageLiveProbe =
+    options.skipImageLiveProbe ?? Boolean(options.fetchImpl && !options.imageProbeImpl);
+
+  // Step 1: Resolve/verify primary avatar, banner & equipped item CDN URLs cleanly even without NexFF
+  let enriched = await enrichPrimaryProfileImages(profile, {
+    imageProbeImpl: options.imageProbeImpl,
+    skipImageLiveProbe,
+  });
+
+  // Step 2: Check if NexFF supplementary provider is installed & enabled
+  const nexffCfg = reg.supplementaryNexff;
+  if (!nexffCfg || !nexffCfg.installed || !nexffCfg.enabled) {
+    return enriched;
+  }
+
+  // Step 3: Only call NexFF when supported enrichment fields are missing or placeholder-named
+  const needsEnrichment =
+    !enriched.avatarUrl ||
+    !enriched.bannerUrl ||
+    !enriched.characterName ||
+    enriched.primeLevel === undefined ||
+    !(enriched.equippedItems && enriched.equippedItems.length > 0) ||
+    !enriched.badges ||
+    enriched.badges.length === 0 ||
+    !enriched.decorations ||
+    enriched.decorations.length === 0 ||
+    (enriched.equippedItems || []).some(
+      (it) => isPlaceholderName(it.name) || !it.imageUrl
+    );
+
+  if (!needsEnrichment) {
+    return enriched;
+  }
+
+  const effectiveRegion =
+    enriched.accountRegion && enriched.accountRegion.toUpperCase() !== 'AUTO'
+      ? enriched.accountRegion.toUpperCase()
+      : cleanRegion !== 'AUTO'
+      ? cleanRegion
+      : 'ME';
+
+  try {
+    const nexffRes = await fetchNexffSupplementaryData(
+      cleanUid,
+      effectiveRegion,
+      nexffCfg,
+      {
+        fetchImpl: options.fetchImpl,
+        imageProbeImpl: options.imageProbeImpl,
+        bypassCache: options.bypassCache,
+        needsMedia: !enriched.avatarUrl || !enriched.bannerUrl,
+        skipImageLiveProbe,
+      }
+    );
+
+    if (nexffRes.ok) {
+      recordNexffTelemetryOnRegistry(reg, {
+        ok: true,
+        httpStatus: nexffRes.data.httpStatus,
+        contentType: nexffRes.data.contentType,
+        latencyMs: nexffRes.data.latencyMs,
+      });
+      enriched = mergeNexffIntoProfile(enriched, nexffRes.data, primaryLabel);
+    } else {
+      recordNexffTelemetryOnRegistry(reg, {
+        ok: false,
+        httpStatus: nexffRes.status,
+        contentType: nexffRes.contentType,
+        latencyMs: nexffRes.latencyMs,
+        error: nexffRes.error,
+        detail: nexffRes.detail,
+      });
+    }
+  } catch (err) {
+    recordNexffTelemetryOnRegistry(reg, {
+      ok: false,
+      httpStatus: 503,
+      contentType: 'none',
+      latencyMs: 1,
+      error: err instanceof Error ? err.message : 'NexFF enrichment error',
+      detail: err instanceof Error ? err.message : 'Unexpected NexFF failure',
+    });
+  }
+
+  return enriched;
+}
+
 export async function lookupFreeFireAccount(
   uid: string,
   region: ApiRegionCode,
   options: {
     fetchImpl?: FetchLike;
+    imageProbeImpl?: ImageProbeFn;
+    skipImageLiveProbe?: boolean;
     onProgress?: (stage: 'fetching' | 'processing') => void;
     timeoutMs?: number;
     retryCount?: number;
@@ -1400,6 +1605,16 @@ export async function lookupFreeFireAccount(
 
   if (primaryRes.ok) {
     options.onProgress?.('processing');
+    const primaryLabel =
+      activeCfg.id === AURAFFX_FF_PROVIDER_ID ? 'auraffx' : 'primary';
+    const enrichedProfile = await applySmartSupplementaryEnrichment(
+      primaryRes.profile,
+      reg,
+      cleanUid,
+      cleanRegion,
+      primaryLabel,
+      options
+    );
     await persistRegistry(reg).catch(() => {});
     const diagnostics: LookupProviderDiagnostics = {
       requestedUid: cleanUid,
@@ -1420,7 +1635,7 @@ export async function lookupFreeFireAccount(
       providerStatus: 'ok',
       providerDiagnostics: diagnostics,
       profile: {
-        ...primaryRes.profile,
+        ...enrichedProfile,
         providerStatus: 'ok',
         providerDiagnostics: diagnostics,
       },
@@ -1467,6 +1682,14 @@ export async function lookupFreeFireAccount(
 
       if (fbRes.ok) {
         options.onProgress?.('processing');
+        const enrichedFallback = await applySmartSupplementaryEnrichment(
+          fbRes.profile,
+          reg,
+          cleanUid,
+          cleanRegion,
+          'fallback',
+          options
+        );
         appendChangeLog(reg, {
           action: 'PROVIDER_FAILOVER_USED',
           providerId: fallbackCfg.id,
@@ -1499,7 +1722,7 @@ export async function lookupFreeFireAccount(
           providerStatus: 'degraded',
           providerDiagnostics: diagnostics,
           profile: {
-            ...fbRes.profile,
+            ...enrichedFallback,
             providerName: `${fallbackCfg.name} (Fallback)`,
             providerStatus: 'degraded',
             providerDiagnostics: diagnostics,
@@ -1708,4 +1931,308 @@ export async function adminTestAccountLookup(params: {
     bypassCache: true,
     fetchImpl: params.fetchImpl,
   });
+}
+
+// ============================================================
+// SUPER ADMIN CONTROLS FOR OPTIONAL NEXFF SUPPLEMENTARY ENGINE
+// ============================================================
+
+export interface NexffSupplementaryMutationInput {
+  enabled?: boolean;
+  name?: string;
+  baseUrl?: string;
+  endpoint?: string;
+  bannerEndpoint?: string;
+  healthEndpoint?: string;
+  timeoutMs?: number;
+  cacheTtlSeconds?: number;
+}
+
+export async function updateNexffSupplementaryConfig(
+  input: NexffSupplementaryMutationInput,
+  actorEmail = 'super_admin',
+  options: { skipDnsCheck?: boolean } = {}
+): Promise<
+  | { ok: true; supplementaryNexff: NexffSupplementaryConfig; overview: ApiManagerOverview }
+  | { ok: false; error: string }
+> {
+  const reg = await loadRegistry();
+  const current = getDefaultNexffConfig(reg.supplementaryNexff);
+
+  let nextBaseUrl = current.baseUrl;
+  if (input.baseUrl !== undefined && input.baseUrl.trim()) {
+    const cleanUrl = input.baseUrl.trim().replace(/\/+$/, '');
+    const check = options.skipDnsCheck
+      ? validateExternalHttpsUrlSyntax(cleanUrl)
+      : await assertSafeExternalHttpsUrl(cleanUrl);
+    if (!check.valid) {
+      return { ok: false, error: check.error };
+    }
+    nextBaseUrl = cleanUrl;
+  }
+
+  for (const [label, val] of [
+    ['Items Endpoint', input.endpoint],
+    ['Banner Endpoint', input.bannerEndpoint],
+    ['Health Endpoint', input.healthEndpoint],
+  ] as const) {
+    if (val !== undefined) {
+      const ep = validateCustomProviderEndpoint(val);
+      if (!ep.valid) {
+        return { ok: false, error: `${label}: ${ep.error}` };
+      }
+    }
+  }
+
+  const next = getDefaultNexffConfig({
+    ...current,
+    installed: true,
+    enabled: input.enabled !== undefined ? Boolean(input.enabled) : current.enabled,
+    name: input.name !== undefined && input.name.trim() ? input.name.trim() : current.name,
+    baseUrl: nextBaseUrl,
+    endpoint: input.endpoint ?? current.endpoint ?? NEXFF_DEFAULT_ENDPOINT,
+    bannerEndpoint:
+      input.bannerEndpoint ?? current.bannerEndpoint ?? NEXFF_DEFAULT_BANNER_ENDPOINT,
+    healthEndpoint:
+      input.healthEndpoint ?? current.healthEndpoint ?? NEXFF_DEFAULT_HEALTH_ENDPOINT,
+    timeoutMs:
+      typeof input.timeoutMs === 'number' ? input.timeoutMs : current.timeoutMs,
+    cacheTtlSeconds:
+      typeof input.cacheTtlSeconds === 'number'
+        ? input.cacheTtlSeconds
+        : current.cacheTtlSeconds,
+    updatedAt: new Date().toISOString(),
+  });
+
+  reg.supplementaryNexff = next;
+  appendChangeLog(reg, {
+    action: 'NEXFF_SUPPLEMENTARY_UPDATED',
+    providerId: NEXFF_SUPPLEMENTARY_ID,
+    providerName: next.name,
+    actorEmail,
+    details: `Updated NexFF Supplementary config (${next.baseUrl}${next.endpoint} · Timeout ${next.timeoutMs}ms · Enabled: ${next.enabled}).`,
+    ok: true,
+  });
+
+  const saved = await persistRegistry(reg);
+  if (!saved.ok) {
+    return { ok: false, error: saved.error || 'تعذّر حفظ إعدادات NexFF.' };
+  }
+  clearNexffCache();
+  return {
+    ok: true,
+    supplementaryNexff: next,
+    overview: await getApiManagerOverview(),
+  };
+}
+
+export async function setNexffSupplementaryStatus(
+  enabled: boolean,
+  actorEmail = 'super_admin'
+): Promise<
+  | { ok: true; supplementaryNexff: NexffSupplementaryConfig; overview: ApiManagerOverview }
+  | { ok: false; error: string }
+> {
+  const reg = await loadRegistry();
+  const current = getDefaultNexffConfig(reg.supplementaryNexff);
+  if (!current.installed && enabled) {
+    return {
+      ok: false,
+      error: 'مزود NexFF تمت إزالته. استخدم Reconnect NexFF لإعادة ربطه أولاً.',
+    };
+  }
+
+  const next: NexffSupplementaryConfig = {
+    ...current,
+    enabled: Boolean(enabled),
+    updatedAt: new Date().toISOString(),
+  };
+  reg.supplementaryNexff = next;
+
+  appendChangeLog(reg, {
+    action: enabled ? 'NEXFF_SUPPLEMENTARY_ENABLED' : 'NEXFF_SUPPLEMENTARY_DISABLED',
+    providerId: NEXFF_SUPPLEMENTARY_ID,
+    providerName: next.name,
+    actorEmail,
+    details: enabled
+      ? 'Enabled optional NexFF supplementary enrichment.'
+      : 'Disabled optional NexFF supplementary enrichment (zero requests will be sent).',
+    ok: true,
+  });
+
+  const saved = await persistRegistry(reg);
+  if (!saved.ok) {
+    return { ok: false, error: saved.error || 'تعذّر تغيير حالة NexFF.' };
+  }
+  if (!enabled) clearNexffCache();
+  return {
+    ok: true,
+    supplementaryNexff: next,
+    overview: await getApiManagerOverview(),
+  };
+}
+
+export async function testNexffSupplementaryConnection(
+  options: {
+    draft?: NexffSupplementaryMutationInput;
+    testUid?: string;
+    region?: ApiRegionCode;
+    fetchImpl?: FetchLike;
+    actorEmail?: string;
+  } = {}
+): Promise<{
+  supplementaryNexff: NexffSupplementaryConfig;
+  test: ProviderDiagnosticsResult;
+  overview: ApiManagerOverview;
+}> {
+  const reg = await loadRegistry();
+  const current = getDefaultNexffConfig(reg.supplementaryNexff);
+  const effectiveCfg = options.draft
+    ? getDefaultNexffConfig({
+        ...current,
+        ...options.draft,
+        installed: true,
+      })
+    : current;
+
+  const result = await testNexffConnection(effectiveCfg, {
+    testUid: options.testUid,
+    region: options.region,
+    fetchImpl: options.fetchImpl,
+  });
+
+  const testedAt = result.testedAt || new Date().toISOString();
+  if (!options.draft) {
+    reg.supplementaryNexff = {
+      ...current,
+      lastStatus: result.ok ? 'ok' : result.status === 'degraded' ? 'degraded' : 'error',
+      lastError: result.ok ? null : result.message,
+      lastTestedAt: testedAt,
+      lastSuccessAt: result.ok ? testedAt : current.lastSuccessAt,
+      lastHttpStatus: result.httpStatus,
+      lastContentType: result.contentType,
+      lastDiagnosticDetail: result.diagnosticDetail ?? null,
+      lastLatencyMs: result.latencyMs,
+      errorsTotal: result.ok ? current.errorsTotal : (current.errorsTotal ?? 0) + 1,
+      updatedAt: testedAt,
+    };
+
+    appendChangeLog(reg, {
+      action: 'NEXFF_SUPPLEMENTARY_TESTED',
+      providerId: NEXFF_SUPPLEMENTARY_ID,
+      providerName: current.name,
+      actorEmail: options.actorEmail || 'super_admin',
+      details: result.ok
+        ? `NexFF test passed (HTTP ${result.httpStatus} · ${result.latencyMs}ms)`
+        : `NexFF test failed (${result.statusLabel})`,
+      httpStatus: result.httpStatus,
+      latencyMs: result.latencyMs,
+      ok: result.ok,
+    });
+    await persistRegistry(reg).catch(() => {});
+  }
+
+  return {
+    supplementaryNexff: reg.supplementaryNexff,
+    test: result,
+    overview: await getApiManagerOverview(),
+  };
+}
+
+export async function removeNexffSupplementaryProvider(
+  actorEmail = 'super_admin'
+): Promise<
+  | { ok: true; supplementaryNexff: NexffSupplementaryConfig; overview: ApiManagerOverview }
+  | { ok: false; error: string }
+> {
+  const reg = await loadRegistry();
+  const current = getDefaultNexffConfig(reg.supplementaryNexff);
+  const next: NexffSupplementaryConfig = {
+    ...current,
+    installed: false,
+    enabled: false,
+    lastStatus: 'untested',
+    lastError: null,
+    lastDiagnosticDetail: 'Removed by Super Admin (AuraFFX Primary unaffected).',
+    updatedAt: new Date().toISOString(),
+  };
+  reg.supplementaryNexff = next;
+
+  appendChangeLog(reg, {
+    action: 'NEXFF_SUPPLEMENTARY_REMOVED',
+    providerId: NEXFF_SUPPLEMENTARY_ID,
+    providerName: next.name,
+    actorEmail,
+    details:
+      'Removed optional NexFF supplementary provider completely. Zero outgoing requests will occur and all DB records remain intact.',
+    ok: true,
+  });
+
+  const saved = await persistRegistry(reg);
+  if (!saved.ok) {
+    return { ok: false, error: saved.error || 'تعذّر إزالة مزود NexFF.' };
+  }
+  clearNexffCache();
+  return {
+    ok: true,
+    supplementaryNexff: next,
+    overview: await getApiManagerOverview(),
+  };
+}
+
+export async function reconnectNexffSupplementaryProvider(
+  input: NexffSupplementaryMutationInput = {},
+  actorEmail = 'super_admin',
+  options: { skipDnsCheck?: boolean } = {}
+): Promise<
+  | { ok: true; supplementaryNexff: NexffSupplementaryConfig; overview: ApiManagerOverview }
+  | { ok: false; error: string }
+> {
+  const reg = await loadRegistry();
+  const current = getDefaultNexffConfig(reg.supplementaryNexff);
+
+  let nextBaseUrl = current.baseUrl;
+  if (input.baseUrl !== undefined && input.baseUrl.trim()) {
+    const cleanUrl = input.baseUrl.trim().replace(/\/+$/, '');
+    const check = options.skipDnsCheck
+      ? validateExternalHttpsUrlSyntax(cleanUrl)
+      : await assertSafeExternalHttpsUrl(cleanUrl);
+    if (!check.valid) {
+      return { ok: false, error: check.error };
+    }
+    nextBaseUrl = cleanUrl;
+  }
+
+  const next = getDefaultNexffConfig({
+    ...current,
+    ...input,
+    baseUrl: nextBaseUrl,
+    installed: true,
+    enabled: input.enabled ?? true,
+    lastStatus: 'untested',
+    lastError: null,
+    lastDiagnosticDetail: null,
+    updatedAt: new Date().toISOString(),
+  });
+
+  reg.supplementaryNexff = next;
+  appendChangeLog(reg, {
+    action: 'NEXFF_SUPPLEMENTARY_RECONNECTED',
+    providerId: NEXFF_SUPPLEMENTARY_ID,
+    providerName: next.name,
+    actorEmail,
+    details: `Reconnected optional NexFF supplementary provider (${next.baseUrl}${next.endpoint}).`,
+    ok: true,
+  });
+
+  const saved = await persistRegistry(reg);
+  if (!saved.ok) {
+    return { ok: false, error: saved.error || 'تعذّر إعادة ربط NexFF.' };
+  }
+  clearNexffCache();
+  return {
+    ok: true,
+    supplementaryNexff: next,
+    overview: await getApiManagerOverview(),
+  };
 }

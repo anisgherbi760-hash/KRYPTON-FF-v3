@@ -1,0 +1,970 @@
+import type {
+  ApiRegionCode,
+  FreeFireAccountProfile,
+  FreeFireBadgeItem,
+  FreeFireDecorationItem,
+  FreeFireEquippedItem,
+  NexffSupplementaryConfig,
+  ProviderDiagnosticsResult,
+} from '../../src/types/krypton.ts';
+import {
+  assertSafeExternalHttpsUrl,
+  validateExternalHttpsUrlSyntax,
+} from '../security.ts';
+import {
+  isKnownBrokenImageUrl,
+  isSafeDisplayImageUrl,
+  resolveVerifiedItemIconUrl,
+  verifyLiveImageUrl,
+  type ImageProbeFn,
+} from './image-validator.ts';
+import type { FetchLike } from './nftoken-provider.ts';
+
+export const NEXFF_SUPPLEMENTARY_ID = 'nexff-supplementary' as const;
+export const NEXFF_DEFAULT_NAME = 'NexFF Supplementary Enrichment';
+export const NEXFF_DEFAULT_BASE_URL = 'https://nexff.vercel.app';
+export const NEXFF_DEFAULT_ENDPOINT = '/api/freefire/get';
+export const NEXFF_DEFAULT_BANNER_ENDPOINT = '/api/banner';
+export const NEXFF_DEFAULT_HEALTH_ENDPOINT = '/api/health';
+
+export interface NexffSupplementaryData {
+  uid: string;
+  region: string;
+  avatarId?: string;
+  bannerId?: string;
+  avatarUrl?: string;
+  bannerUrl?: string;
+  characterId?: string;
+  characterName?: string;
+  petId?: string;
+  petName?: string;
+  petLevel?: number;
+  primeLevel?: number;
+  itemsById: Record<string, FreeFireEquippedItem>;
+  equippedItems: FreeFireEquippedItem[];
+  badges: FreeFireBadgeItem[];
+  decorations: FreeFireDecorationItem[];
+  latencyMs: number;
+  httpStatus: number;
+  contentType: string;
+}
+
+interface CachedNexffEntry {
+  data: NexffSupplementaryData;
+  expiresAt: number;
+}
+
+const nexffCache = new Map<string, CachedNexffEntry>();
+
+export function clearNexffCache(): void {
+  nexffCache.clear();
+}
+
+export function resolveNexffEnvBaseUrl(): string {
+  const envUrl = process.env.NEXFF_API_BASE_URL?.trim();
+  if (envUrl && /^https:\/\//i.test(envUrl)) {
+    return envUrl.replace(/\/+$/, '');
+  }
+  return NEXFF_DEFAULT_BASE_URL;
+}
+
+export function getDefaultNexffConfig(
+  overrides?: Partial<NexffSupplementaryConfig>
+): NexffSupplementaryConfig {
+  const now = new Date().toISOString();
+  return {
+    id: NEXFF_SUPPLEMENTARY_ID,
+    installed: overrides?.installed ?? true,
+    enabled: overrides?.enabled ?? true,
+    name: overrides?.name?.trim() || NEXFF_DEFAULT_NAME,
+    baseUrl: overrides?.baseUrl?.trim().replace(/\/+$/, '') || resolveNexffEnvBaseUrl(),
+    endpoint: normalizeRelPath(overrides?.endpoint, NEXFF_DEFAULT_ENDPOINT),
+    bannerEndpoint: normalizeRelPath(overrides?.bannerEndpoint, NEXFF_DEFAULT_BANNER_ENDPOINT),
+    healthEndpoint: normalizeRelPath(overrides?.healthEndpoint, NEXFF_DEFAULT_HEALTH_ENDPOINT),
+    timeoutMs: clampInt(overrides?.timeoutMs, 5500, 1500, 20000),
+    cacheTtlSeconds: clampInt(overrides?.cacheTtlSeconds, 300, 0, 3600),
+    lastStatus:
+      overrides?.lastStatus === 'ok' ||
+      overrides?.lastStatus === 'degraded' ||
+      overrides?.lastStatus === 'error'
+        ? overrides.lastStatus
+        : 'untested',
+    lastError: overrides?.lastError ?? null,
+    lastTestedAt: overrides?.lastTestedAt ?? null,
+    lastSuccessAt: overrides?.lastSuccessAt ?? null,
+    lastHttpStatus: overrides?.lastHttpStatus ?? null,
+    lastContentType: overrides?.lastContentType ?? null,
+    lastDiagnosticDetail: overrides?.lastDiagnosticDetail ?? null,
+    requestsTotal: Number(overrides?.requestsTotal ?? 0) || 0,
+    errorsTotal: Number(overrides?.errorsTotal ?? 0) || 0,
+    successCount: Number(overrides?.successCount ?? 0) || 0,
+    failedCount: Number(overrides?.failedCount ?? 0) || 0,
+    lastLatencyMs:
+      typeof overrides?.lastLatencyMs === 'number' ? overrides.lastLatencyMs : null,
+    avgLatencyMs: Number(overrides?.avgLatencyMs ?? 0) || 0,
+    updatedAt: overrides?.updatedAt || now,
+  };
+}
+
+function normalizeRelPath(val: unknown, fallback: string): string {
+  if (typeof val !== 'string' || !val.trim()) return fallback;
+  const trimmed = val.trim();
+  if (/[\r\n\0]/.test(trimmed) || trimmed.includes('..') || /^[a-zA-Z]+:/.test(trimmed)) {
+    return fallback;
+  }
+  return trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+}
+
+function clampInt(val: unknown, fallback: number, min: number, max: number): number {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(val)));
+}
+
+function asNonEmptyStr(val: unknown): string | undefined {
+  if (typeof val === 'string') {
+    const t = val.trim();
+    return t || undefined;
+  }
+  if (typeof val === 'number' && Number.isFinite(val)) {
+    return String(val);
+  }
+  return undefined;
+}
+
+function asNum(val: unknown): number | undefined {
+  if (val === null || val === undefined || String(val).trim() === '') return undefined;
+  const n = Number(val);
+  return Number.isFinite(n) ? n : undefined;
+}
+
+async function fetchNexffJsonSafe(
+  url: string,
+  timeoutMs: number,
+  fetchImpl?: FetchLike
+): Promise<
+  | { ok: true; status: number; contentType: string; latencyMs: number; json: Record<string, unknown> }
+  | { ok: false; status: number; contentType: string; latencyMs: number; error: string; detail: string }
+> {
+  const started = Date.now();
+  const effectiveTimeout = Math.min(Math.max(timeoutMs || 5500, 300), 20_000);
+  const doFetch = fetchImpl ?? globalThis.fetch;
+
+  if (!fetchImpl) {
+    const ssrf = await assertSafeExternalHttpsUrl(url);
+    if (!ssrf.valid) {
+      return {
+        ok: false,
+        status: 400,
+        contentType: 'none',
+        latencyMs: Math.max(1, Date.now() - started),
+        error: ssrf.error,
+        detail: ssrf.error,
+      };
+    }
+  }
+
+  try {
+    const res = await doFetch(url, {
+      method: 'GET',
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'KRYPTON-FF-Enrichment/1.0',
+      },
+      redirect: 'manual',
+      signal: AbortSignal.timeout(effectiveTimeout),
+    });
+
+    const latencyMs = Math.max(1, Date.now() - started);
+    const rawCt = res.headers.get('content-type') || '';
+    const contentType = rawCt.split(';')[0].trim().toLowerCase() || 'unknown';
+
+    if ([301, 302, 303, 307, 308].includes(res.status)) {
+      return {
+        ok: false,
+        status: 502,
+        contentType,
+        latencyMs,
+        error: 'رفض المزود الإضافي بسبب إعادة توجيه غير متوقعة.',
+        detail: `Unexpected HTTP redirect (${res.status}) from NexFF.`,
+      };
+    }
+
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.byteLength > 1024 * 1024) {
+      return {
+        ok: false,
+        status: 502,
+        contentType,
+        latencyMs,
+        error: 'حجم استجابة NexFF يتجاوز الحد الأقصى المسموح به.',
+        detail: 'NexFF response exceeded 1MB.',
+      };
+    }
+
+    const text = buf.toString('utf8').trim();
+    const looksLikeHtml =
+      contentType.includes('text/html') ||
+      contentType.includes('application/xhtml') ||
+      /^<!doctype\s+html/i.test(text) ||
+      /^<(html|head|body|title|h1|div)/i.test(text);
+
+    if (looksLikeHtml) {
+      return {
+        ok: false,
+        status: res.status >= 400 ? res.status : 502,
+        contentType,
+        latencyMs,
+        error: `أعاد NexFF صفحة HTML بدلاً من JSON (HTTP ${res.status}).`,
+        detail: `Expected JSON from NexFF, received HTML (${contentType}, HTTP ${res.status}).`,
+      };
+    }
+
+    if (!text) {
+      return {
+        ok: false,
+        status: res.status >= 400 ? res.status : 502,
+        contentType,
+        latencyMs,
+        error: `أعاد NexFF استجابة فارغة (HTTP ${res.status}).`,
+        detail: `Empty response body from NexFF (HTTP ${res.status}).`,
+      };
+    }
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      return {
+        ok: false,
+        status: res.status >= 400 ? res.status : 502,
+        contentType,
+        latencyMs,
+        error: `أعاد NexFF استجابة JSON غير صالحة (HTTP ${res.status}).`,
+        detail: `Invalid JSON syntax from NexFF (HTTP ${res.status}).`,
+      };
+    }
+
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {
+        ok: false,
+        status: 502,
+        contentType,
+        latencyMs,
+        error: 'هيكل استجابة NexFF غير صالح.',
+        detail: 'Expected JSON object from NexFF.',
+      };
+    }
+
+    const jsonObj = parsed as Record<string, unknown>;
+    if (!res.ok || jsonObj.ok === false || typeof jsonObj.error === 'string') {
+      const msg =
+        asNonEmptyStr(jsonObj.error) ||
+        asNonEmptyStr(jsonObj.message) ||
+        `HTTP ${res.status}`;
+      return {
+        ok: false,
+        status: res.status >= 400 ? res.status : 502,
+        contentType,
+        latencyMs,
+        error: `تعذّر إثراء البيانات عبر NexFF: ${msg}`,
+        detail: `NexFF error HTTP ${res.status}: ${msg}`,
+      };
+    }
+
+    return {
+      ok: true,
+      status: res.status,
+      contentType,
+      latencyMs,
+      json: jsonObj,
+    };
+  } catch (err) {
+    const latencyMs = Math.max(1, Date.now() - started);
+    const errWithCode = err as { code?: string; cause?: { code?: string } };
+    const isTimeout =
+      err instanceof Error &&
+      (err.name === 'TimeoutError' ||
+        err.name === 'AbortError' ||
+        errWithCode?.code === 'ETIMEDOUT' ||
+        errWithCode?.cause?.code === 'UND_ERR_CONNECT_TIMEOUT');
+    const detail = err instanceof Error ? err.message : 'Network error';
+    return {
+      ok: false,
+      status: isTimeout ? 504 : 503,
+      contentType: 'none',
+      latencyMs,
+      error: isTimeout
+        ? `انتهت مهلة الاتصال بـ NexFF (${effectiveTimeout}ms).`
+        : `تعذّر الاتصال بخدمة NexFF: ${detail}`,
+      detail,
+    };
+  }
+}
+
+function classifyAssetKind(
+  typeStr?: string,
+  typeCode?: string
+): 'avatar' | 'banner' | 'weapon' | 'pet' | 'badge' | 'pin' | 'outfit' {
+  const t = `${typeStr || ''} ${typeCode || ''}`.toLowerCase();
+  if (t.includes('أفاتار') || t.includes('avatar') || typeCode === 'A') return 'avatar';
+  if (t.includes('بانر') || t.includes('banner') || typeCode === 'B') return 'banner';
+  if (t.includes('سلاح') || t.includes('weapon') || t.includes('gun') || typeCode === 'W') {
+    return 'weapon';
+  }
+  if (t.includes('حيوان') || t.includes('pet')) return 'pet';
+  if (t.includes('شارة') || t.includes('badge')) return 'badge';
+  if (t.includes('دبوس') || t.includes('pin')) return 'pin';
+  return 'outfit';
+}
+
+function normalizeDisplayCategory(typeStr?: string, kind?: string): string {
+  if (typeStr && typeStr.trim()) return typeStr.trim();
+  switch (kind) {
+    case 'avatar':
+      return 'أفاتار / Avatar';
+    case 'banner':
+      return 'بانر / Banner';
+    case 'weapon':
+      return 'سكن سلاح / Weapon Skin';
+    case 'pet':
+      return 'أليف / Pet';
+    case 'badge':
+      return 'شارة / Badge';
+    case 'pin':
+      return 'دبوس / Pin';
+    default:
+      return 'أزياء / Outfit';
+  }
+}
+
+function isMockNexffBannerPayload(data: Record<string, unknown>, uid: string): boolean {
+  const nick = asNonEmptyStr(data.nickname) || '';
+  const level = asNum(data.level);
+  const likes = asNum(data.likes);
+  const suffix = uid.slice(-4);
+  if (nick === `Player_${suffix}` && level === 50 && likes === 1000) {
+    return true;
+  }
+  return false;
+}
+
+export async function testNexffConnection(
+  cfg: NexffSupplementaryConfig,
+  options: {
+    testUid?: string;
+    region?: ApiRegionCode;
+    fetchImpl?: FetchLike;
+  } = {}
+): Promise<ProviderDiagnosticsResult> {
+  const testedAt = new Date().toISOString();
+  const baseUrl = cfg.baseUrl.replace(/\/+$/, '');
+
+  if (!options.fetchImpl) {
+    const ssrf = await assertSafeExternalHttpsUrl(baseUrl);
+    if (!ssrf.valid) {
+      return {
+        ok: false,
+        status: 'error',
+        statusLabel: 'Blocked Provider URL',
+        httpStatus: 400,
+        contentType: 'none',
+        latencyMs: 0,
+        endpointTested: baseUrl,
+        message: ssrf.error,
+        diagnosticDetail: ssrf.error,
+        capabilities: [],
+        testedAt,
+      };
+    }
+  } else if (!validateExternalHttpsUrlSyntax(baseUrl).valid) {
+    return {
+      ok: false,
+      status: 'error',
+      statusLabel: 'Invalid Provider URL',
+      httpStatus: 400,
+      contentType: 'none',
+      latencyMs: 0,
+      endpointTested: baseUrl,
+      message: 'رابط NexFF غير صالح (يجب أن يبدأ بـ HTTPS).',
+      diagnosticDetail: 'Invalid NexFF baseUrl syntax.',
+      capabilities: [],
+      testedAt,
+    };
+  }
+
+  const healthUrl = `${baseUrl}${cfg.healthEndpoint || NEXFF_DEFAULT_HEALTH_ENDPOINT}`;
+  const healthRes = await fetchNexffJsonSafe(healthUrl, cfg.timeoutMs, options.fetchImpl);
+
+  if (!healthRes.ok) {
+    return {
+      ok: false,
+      status: 'error',
+      statusLabel:
+        healthRes.status === 504 ? 'Timeout (504)' : `HTTP Error (${healthRes.status})`,
+      httpStatus: healthRes.status,
+      contentType: healthRes.contentType,
+      latencyMs: healthRes.latencyMs,
+      endpointTested: healthUrl,
+      message: healthRes.error,
+      diagnosticDetail: healthRes.detail,
+      capabilities: [],
+      testedAt,
+    };
+  }
+
+  let sampleFields: Record<string, string | number | null> = {
+    directEngineReady: String(Boolean(healthRes.json.directEngineReady ?? true)),
+  };
+  let endpointTested = healthUrl;
+
+  if (options.testUid && /^\d{6,12}$/.test(options.testUid.trim())) {
+    const region =
+      options.region && options.region !== 'AUTO' ? options.region : 'ME';
+    const lookupUrl = `${baseUrl}${cfg.endpoint || NEXFF_DEFAULT_ENDPOINT}?uid=${encodeURIComponent(
+      options.testUid.trim()
+    )}&region=${encodeURIComponent(region)}`;
+    endpointTested = lookupUrl;
+    const lookupRes = await fetchNexffJsonSafe(lookupUrl, cfg.timeoutMs, options.fetchImpl);
+    if (!lookupRes.ok) {
+      return {
+        ok: false,
+        status: 'degraded',
+        statusLabel: `Health OK · Lookup ${lookupRes.status}`,
+        httpStatus: lookupRes.status,
+        contentType: lookupRes.contentType,
+        latencyMs: lookupRes.latencyMs,
+        endpointTested,
+        message: lookupRes.error,
+        diagnosticDetail: lookupRes.detail,
+        capabilities: ['healthCheck'],
+        testedAt,
+      };
+    }
+    const dataObj = (lookupRes.json.data || {}) as Record<string, unknown>;
+    const itemsObj =
+      dataObj.items && typeof dataObj.items === 'object'
+        ? (dataObj.items as Record<string, unknown>)
+        : {};
+    sampleFields = {
+      uid: options.testUid.trim(),
+      region,
+      itemsResolved: Object.keys(itemsObj).length,
+    };
+  }
+
+  return {
+    ok: true,
+    status: 'ok',
+    statusLabel: 'Online (Supplementary Ready)',
+    httpStatus: healthRes.status,
+    contentType: healthRes.contentType,
+    latencyMs: healthRes.latencyMs,
+    endpointTested,
+    message: `تم الاتصال بنجاح بمزود NexFF الإضافي (${healthRes.latencyMs}ms).`,
+    diagnosticDetail: `Verified NexFF enrichment endpoint cleanly.`,
+    capabilities: ['itemCatalog', 'rarityTags', 'iconEnrichment', 'optionalOnly'],
+    sampleMappedFields: sampleFields,
+    testedAt,
+  };
+}
+
+export async function fetchNexffSupplementaryData(
+  uid: string,
+  region: string,
+  cfg: NexffSupplementaryConfig,
+  options: {
+    fetchImpl?: FetchLike;
+    imageProbeImpl?: ImageProbeFn;
+    bypassCache?: boolean;
+    needsMedia?: boolean;
+    skipImageLiveProbe?: boolean;
+  } = {}
+): Promise<
+  | { ok: true; data: NexffSupplementaryData }
+  | { ok: false; status: number; contentType: string; latencyMs: number; error: string; detail: string }
+> {
+  // CRITICAL: Never send ANY request when disabled or removed
+  if (!cfg.installed || !cfg.enabled) {
+    return {
+      ok: false,
+      status: 503,
+      contentType: 'none',
+      latencyMs: 0,
+      error: 'NexFF supplementary provider is disabled or removed.',
+      detail: 'NexFF skipped (installed=false or enabled=false).',
+    };
+  }
+
+  const cleanUid = uid.trim();
+  const cleanRegion =
+    region && region.toUpperCase() !== 'AUTO' ? region.trim().toUpperCase() : 'ME';
+  const baseUrl = cfg.baseUrl.replace(/\/+$/, '');
+  const cacheKey = `${baseUrl}:${cleanUid}:${cleanRegion}`;
+
+  if (!options.bypassCache && cfg.cacheTtlSeconds > 0) {
+    const cached = nexffCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return { ok: true, data: { ...cached.data, latencyMs: 1 } };
+    }
+    if (cached) nexffCache.delete(cacheKey);
+  }
+
+  const getUrl = `${baseUrl}${cfg.endpoint || NEXFF_DEFAULT_ENDPOINT}?uid=${encodeURIComponent(
+    cleanUid
+  )}&region=${encodeURIComponent(cleanRegion)}`;
+
+  const res = await fetchNexffJsonSafe(getUrl, cfg.timeoutMs, options.fetchImpl);
+  if (!res.ok) {
+    return res;
+  }
+
+  const payload = res.json;
+  const dataObj =
+    payload.data && typeof payload.data === 'object'
+      ? (payload.data as Record<string, unknown>)
+      : payload;
+
+  const rawItemsMap =
+    dataObj.items && typeof dataObj.items === 'object' && !Array.isArray(dataObj.items)
+      ? (dataObj.items as Record<string, Record<string, unknown>>)
+      : {};
+
+  const itemsById: Record<string, FreeFireEquippedItem> = {};
+  const equippedItems: FreeFireEquippedItem[] = [];
+  const badges: FreeFireBadgeItem[] = [];
+  const decorations: FreeFireDecorationItem[] = [];
+
+  const skipProbe = options.skipImageLiveProbe ?? Boolean(options.fetchImpl);
+
+  await Promise.all(
+    Object.entries(rawItemsMap).map(async ([keyId, rawItem]) => {
+      if (!rawItem || typeof rawItem !== 'object') return;
+      const itemId = asNonEmptyStr(rawItem.id) || keyId;
+      if (!itemId) return;
+
+      const typeStr = asNonEmptyStr(rawItem.type);
+      const typeCode = asNonEmptyStr(rawItem.typeCode);
+      const kind = classifyAssetKind(typeStr, typeCode);
+      const category = normalizeDisplayCategory(typeStr, kind);
+      const name = asNonEmptyStr(rawItem.name);
+      const rarity = asNonEmptyStr(rawItem.rarity);
+      const rarityCode = asNonEmptyStr(rawItem.rarityCode);
+
+      const directImg = asNonEmptyStr(rawItem.imageUrl ?? rawItem.image_url);
+      const verifiedImage = await resolveVerifiedItemIconUrl(itemId, kind, {
+        preferredUrl:
+          directImg && !isKnownBrokenImageUrl(directImg) ? directImg : undefined,
+        fetchImpl: options.imageProbeImpl,
+        skipLiveProbe: skipProbe,
+      });
+
+      const normalizedItem: FreeFireEquippedItem = {
+        id: itemId,
+        category,
+        name: name || `${category} #${itemId}`,
+        rarity,
+        typeCode,
+        rarityCode,
+        imageUrl: verifiedImage || '',
+        source: 'nexff',
+      };
+      itemsById[itemId] = normalizedItem;
+
+      if (kind === 'badge') {
+        badges.push({
+          id: itemId,
+          name: normalizedItem.name,
+          imageUrl: verifiedImage,
+          rarity,
+        });
+      } else if (kind === 'avatar' || kind === 'banner' || kind === 'pin') {
+        decorations.push({
+          id: itemId,
+          category,
+          name: normalizedItem.name,
+          imageUrl: verifiedImage,
+          rarity,
+        });
+      } else {
+        equippedItems.push(normalizedItem);
+      }
+    })
+  );
+
+  let avatarId: string | undefined;
+  let bannerId: string | undefined;
+  let avatarUrl: string | undefined;
+  let bannerUrl: string | undefined;
+  let characterId: string | undefined;
+  let characterName: string | undefined;
+  let petId: string | undefined;
+  let petName: string | undefined;
+  let petLevel: number | undefined;
+  let primeLevel: number | undefined;
+
+  const rawInner =
+    dataObj.raw && typeof dataObj.raw === 'object'
+      ? (dataObj.raw as Record<string, unknown>)
+      : null;
+
+  if (rawInner) {
+    avatarId = asNonEmptyStr(rawInner.equipped_avatar_id);
+    bannerId = asNonEmptyStr(rawInner.equipped_banner_id);
+    characterId = asNonEmptyStr(rawInner.avatar_id);
+    petId = asNonEmptyStr(rawInner.pet_id);
+    petName = asNonEmptyStr(rawInner.pet_name);
+    petLevel = asNum(rawInner.pet_level);
+    primeLevel = asNum(rawInner.prime_level);
+
+    if (characterId && itemsById[characterId]) {
+      characterName = itemsById[characterId].name;
+    }
+  }
+
+  // Filter known broken gameskinbo banner URL from NexFF response
+  const rawBannerUrl = asNonEmptyStr(dataObj.bannerUrl);
+  if (rawBannerUrl && isSafeDisplayImageUrl(rawBannerUrl)) {
+    const checked = await verifyLiveImageUrl(rawBannerUrl, {
+      fetchImpl: options.imageProbeImpl,
+      skipLiveProbe: skipProbe,
+    });
+    if (checked) bannerUrl = checked;
+  }
+
+  // Resolve verified avatar/banner URLs from IDs when present
+  if (!avatarUrl && avatarId) {
+    avatarUrl = await resolveVerifiedItemIconUrl(avatarId, 'avatar', {
+      fetchImpl: options.imageProbeImpl,
+      skipLiveProbe: skipProbe,
+    });
+  }
+  if (!bannerUrl && bannerId) {
+    bannerUrl = await resolveVerifiedItemIconUrl(bannerId, 'banner', {
+      fetchImpl: options.imageProbeImpl,
+      skipLiveProbe: skipProbe,
+    });
+  }
+
+  // Optional secondary /api/banner GET call ONLY if still missing avatarUrl/bannerUrl and endpoint configured
+  if (options.needsMedia && (!avatarUrl || !bannerUrl) && cfg.bannerEndpoint) {
+    const bannerEndpointUrl = `${baseUrl}${cfg.bannerEndpoint}?uid=${encodeURIComponent(
+      cleanUid
+    )}&region=${encodeURIComponent(cleanRegion)}`;
+    const bannerRes = await fetchNexffJsonSafe(
+      bannerEndpointUrl,
+      Math.min(cfg.timeoutMs, 4000),
+      options.fetchImpl
+    );
+    if (bannerRes.ok) {
+      const bData =
+        bannerRes.json.data && typeof bannerRes.json.data === 'object'
+          ? (bannerRes.json.data as Record<string, unknown>)
+          : bannerRes.json;
+      // Ignore synthetic placeholder fallback responses returned by NexFF /api/banner
+      if (!isMockNexffBannerPayload(bData, cleanUid)) {
+        const bAv = asNonEmptyStr(bData.avatarUrl);
+        const bBn = asNonEmptyStr(bData.bannerUrl);
+        if (!avatarUrl && bAv && isSafeDisplayImageUrl(bAv)) {
+          avatarUrl = await verifyLiveImageUrl(bAv, {
+            fetchImpl: options.imageProbeImpl,
+            skipLiveProbe: skipProbe,
+          });
+        }
+        if (!bannerUrl && bBn && isSafeDisplayImageUrl(bBn)) {
+          bannerUrl = await verifyLiveImageUrl(bBn, {
+            fetchImpl: options.imageProbeImpl,
+            skipLiveProbe: skipProbe,
+          });
+        }
+      }
+    }
+  }
+
+  const out: NexffSupplementaryData = {
+    uid: cleanUid,
+    region: cleanRegion,
+    avatarId,
+    bannerId,
+    avatarUrl,
+    bannerUrl,
+    characterId,
+    characterName,
+    petId,
+    petName,
+    petLevel,
+    primeLevel,
+    itemsById,
+    equippedItems,
+    badges,
+    decorations,
+    latencyMs: res.latencyMs,
+    httpStatus: res.status,
+    contentType: res.contentType,
+  };
+
+  if (!options.bypassCache && cfg.cacheTtlSeconds > 0) {
+    if (nexffCache.size > 400) nexffCache.clear();
+    nexffCache.set(cacheKey, {
+      data: out,
+      expiresAt: Date.now() + cfg.cacheTtlSeconds * 1000,
+    });
+  }
+
+  return { ok: true, data: out };
+}
+
+function isPlaceholderItemName(name?: string): boolean {
+  if (!name) return true;
+  return /^(avatar|banner|outfit|weapon|pet|badge|pin|item)\s*#\d+$/i.test(name.trim());
+}
+
+/**
+ * Ensures any media/equipped items returned by the primary provider have valid,
+ * verified CDN URLs even when NexFF is disabled or removed.
+ */
+export async function enrichPrimaryProfileImages(
+  profile: FreeFireAccountProfile,
+  options: {
+    imageProbeImpl?: ImageProbeFn;
+    skipImageLiveProbe?: boolean;
+  } = {}
+): Promise<FreeFireAccountProfile> {
+  const skipProbe = options.skipImageLiveProbe ?? false;
+
+  let avatarUrl = profile.avatarUrl;
+  if (avatarUrl && !isSafeDisplayImageUrl(avatarUrl)) {
+    avatarUrl = undefined;
+  } else if (avatarUrl && avatarUrl.startsWith('https://')) {
+    avatarUrl = await verifyLiveImageUrl(avatarUrl, {
+      fetchImpl: options.imageProbeImpl,
+      skipLiveProbe: skipProbe,
+    });
+  }
+
+  let bannerUrl = profile.bannerUrl;
+  if (bannerUrl && !isSafeDisplayImageUrl(bannerUrl)) {
+    bannerUrl = undefined;
+  } else if (bannerUrl && bannerUrl.startsWith('https://')) {
+    bannerUrl = await verifyLiveImageUrl(bannerUrl, {
+      fetchImpl: options.imageProbeImpl,
+      skipLiveProbe: skipProbe,
+    });
+  }
+
+  const nextEquipped = Array.isArray(profile.equippedItems)
+    ? await Promise.all(
+        profile.equippedItems.map(async (item) => {
+          const kind = classifyAssetKind(item.category, item.typeCode);
+          if (!avatarUrl && kind === 'avatar' && item.id) {
+            avatarUrl = await resolveVerifiedItemIconUrl(item.id, 'avatar', {
+              preferredUrl: item.imageUrl || undefined,
+              fetchImpl: options.imageProbeImpl,
+              skipLiveProbe: skipProbe,
+            });
+          }
+          if (!bannerUrl && kind === 'banner' && item.id) {
+            bannerUrl = await resolveVerifiedItemIconUrl(item.id, 'banner', {
+              preferredUrl: item.imageUrl || undefined,
+              fetchImpl: options.imageProbeImpl,
+              skipLiveProbe: skipProbe,
+            });
+          }
+          const validImg =
+            item.imageUrl && isSafeDisplayImageUrl(item.imageUrl)
+              ? item.imageUrl.startsWith('/')
+                ? item.imageUrl
+                : await verifyLiveImageUrl(item.imageUrl, {
+                    fetchImpl: options.imageProbeImpl,
+                    skipLiveProbe: skipProbe,
+                  })
+              : await resolveVerifiedItemIconUrl(item.id, kind, {
+                  fetchImpl: options.imageProbeImpl,
+                  skipLiveProbe: skipProbe,
+                });
+          return {
+            ...item,
+            imageUrl: validImg || '',
+          };
+        })
+      )
+    : undefined;
+
+  return {
+    ...profile,
+    avatarUrl,
+    bannerUrl,
+    equippedItems: nextEquipped,
+  };
+}
+
+/**
+ * Merges NexFF supplementary data into the primary profile.
+ * Rules:
+ * - Primary / AuraFFX is ALWAYS authoritative.
+ * - NEVER overwrite valid primary values (nickname, uid, level, likes, rank, guild, dates, existing valid media).
+ * - Only fill missing fields and enrich placeholder item names/rarities/types/icons.
+ * - Deduplicate items cleanly by id and preserve source tracking in fieldSources.
+ */
+export function mergeNexffIntoProfile(
+  primary: FreeFireAccountProfile,
+  nexff: NexffSupplementaryData,
+  primaryLabel: 'auraffx' | 'primary' | 'fallback' = 'auraffx'
+): FreeFireAccountProfile {
+  const fieldSources: Record<string, 'primary' | 'auraffx' | 'nexff' | 'fallback'> = {
+    ...(primary.fieldSources || {}),
+  };
+
+  if (!fieldSources.nickname) fieldSources.nickname = primaryLabel;
+  if (primary.level != null && !fieldSources.level) fieldSources.level = primaryLabel;
+  if (primary.likes != null && !fieldSources.likes) fieldSources.likes = primaryLabel;
+  if (primary.brRank && !fieldSources.brRank) fieldSources.brRank = primaryLabel;
+  if (primary.csRank && !fieldSources.csRank) fieldSources.csRank = primaryLabel;
+  if (primary.guildName && !fieldSources.guildName) fieldSources.guildName = primaryLabel;
+
+  let avatarUrl = primary.avatarUrl;
+  if (!avatarUrl && nexff.avatarUrl && isSafeDisplayImageUrl(nexff.avatarUrl)) {
+    avatarUrl = nexff.avatarUrl;
+    fieldSources.avatarUrl = 'nexff';
+  } else if (avatarUrl && !fieldSources.avatarUrl) {
+    fieldSources.avatarUrl = primaryLabel;
+  }
+
+  let bannerUrl = primary.bannerUrl;
+  if (!bannerUrl && nexff.bannerUrl && isSafeDisplayImageUrl(nexff.bannerUrl)) {
+    bannerUrl = nexff.bannerUrl;
+    fieldSources.bannerUrl = 'nexff';
+  } else if (bannerUrl && !fieldSources.bannerUrl) {
+    fieldSources.bannerUrl = primaryLabel;
+  }
+
+  let characterId = primary.characterId;
+  if (!characterId && nexff.characterId) {
+    characterId = nexff.characterId;
+    fieldSources.characterId = 'nexff';
+  }
+
+  let characterName = primary.characterName;
+  if (!characterName && nexff.characterName) {
+    characterName = nexff.characterName;
+    fieldSources.characterName = 'nexff';
+  } else if (!characterName && characterId && nexff.itemsById[characterId]?.name) {
+    characterName = nexff.itemsById[characterId].name;
+    fieldSources.characterName = 'nexff';
+  }
+
+  let petName = primary.petName;
+  if (!petName && nexff.petName) {
+    petName = nexff.petName;
+    fieldSources.petName = 'nexff';
+  } else if (!petName && primary.petId && nexff.itemsById[primary.petId]?.name) {
+    petName = nexff.itemsById[primary.petId].name;
+    fieldSources.petName = 'nexff';
+  }
+
+  const petId = primary.petId || nexff.petId;
+  const petLevel = primary.petLevel ?? nexff.petLevel;
+  const primeLevel = primary.primeLevel ?? nexff.primeLevel;
+  if (primary.primeLevel == null && nexff.primeLevel != null) {
+    fieldSources.primeLevel = 'nexff';
+  }
+
+  // Merge & deduplicate equippedItems by id
+  const itemMap = new Map<string, FreeFireEquippedItem>();
+  let enrichedFromNexff = false;
+
+  for (const item of primary.equippedItems || []) {
+    const id = String(item.id || '').trim();
+    if (!id) continue;
+    const nexffMatch = nexff.itemsById[id];
+    if (nexffMatch) {
+      enrichedFromNexff = true;
+      itemMap.set(id, {
+        ...item,
+        name:
+          !isPlaceholderItemName(item.name) && item.name
+            ? item.name
+            : nexffMatch.name || item.name,
+        category:
+          nexffMatch.category && !isPlaceholderItemName(nexffMatch.category)
+            ? nexffMatch.category
+            : item.category,
+        rarity: item.rarity || nexffMatch.rarity,
+        typeCode: item.typeCode || nexffMatch.typeCode,
+        rarityCode: item.rarityCode || nexffMatch.rarityCode,
+        imageUrl: item.imageUrl || nexffMatch.imageUrl || '',
+        source: item.source || primaryLabel,
+      });
+    } else {
+      itemMap.set(id, { ...item, source: item.source || primaryLabel });
+    }
+  }
+
+  for (const nItem of nexff.equippedItems) {
+    if (!nItem.id || itemMap.has(nItem.id)) continue;
+    enrichedFromNexff = true;
+    itemMap.set(nItem.id, { ...nItem, source: 'nexff' });
+  }
+
+  // Deduplicate & enrich badges
+  const badgeMap = new Map<string, FreeFireBadgeItem>();
+  for (const b of primary.badges || []) {
+    if (!b.id) continue;
+    const nMatch = nexff.itemsById[b.id];
+    badgeMap.set(b.id, {
+      ...b,
+      name: !isPlaceholderItemName(b.name) ? b.name : nMatch?.name || b.name,
+      rarity: b.rarity || nMatch?.rarity,
+      imageUrl: b.imageUrl || nMatch?.imageUrl,
+    });
+  }
+  for (const nb of nexff.badges) {
+    if (!nb.id || badgeMap.has(nb.id)) continue;
+    enrichedFromNexff = true;
+    badgeMap.set(nb.id, nb);
+  }
+
+  // Deduplicate & enrich decorations (avatar, banner, pin, animation, face paint)
+  const decoMap = new Map<string, FreeFireDecorationItem>();
+  for (const d of primary.decorations || []) {
+    if (!d.id) continue;
+    const nMatch = nexff.itemsById[d.id];
+    decoMap.set(d.id, {
+      ...d,
+      name: !isPlaceholderItemName(d.name) ? d.name : nMatch?.name || d.name,
+      rarity: d.rarity || nMatch?.rarity,
+      imageUrl: d.imageUrl || nMatch?.imageUrl,
+    });
+  }
+  for (const nd of nexff.decorations) {
+    if (!nd.id || decoMap.has(nd.id)) continue;
+    enrichedFromNexff = true;
+    decoMap.set(nd.id, nd);
+  }
+
+  if (enrichedFromNexff) {
+    fieldSources.equippedItems =
+      (primary.equippedItems?.length ?? 0) > 0 ? primaryLabel : 'nexff';
+    if (nexff.equippedItems.length > 0) fieldSources.supplementaryItems = 'nexff';
+  }
+
+  const mergedItems = Array.from(itemMap.values());
+  const mergedBadges = Array.from(badgeMap.values());
+  const mergedDecorations = Array.from(decoMap.values());
+
+  return {
+    ...primary,
+    avatarUrl,
+    bannerUrl,
+    characterId,
+    characterName,
+    petId,
+    petName,
+    petLevel,
+    primeLevel,
+    equippedItems: mergedItems.length > 0 ? mergedItems : primary.equippedItems,
+    badges: mergedBadges.length > 0 ? mergedBadges : primary.badges,
+    decorations: mergedDecorations.length > 0 ? mergedDecorations : primary.decorations,
+    supplementaryEnriched: true,
+    fieldSources,
+  };
+}

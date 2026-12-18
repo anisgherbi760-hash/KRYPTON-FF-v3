@@ -579,6 +579,7 @@ test('6. NFTOKEN 503 (LOOKUP_INCOMPLETE) never maps to ACCOUNT_NOT_FOUND and pre
   const anshCfg = getAnshFfProviderPreset();
   const jinixCfg = getJinix6FfProviderPreset();
   const { normalizeStoredProviderConfig } = await import('./store.ts');
+  const { getDefaultNexffConfig } = await import('./providers/nexff-provider.ts');
   db.apiProvidersRegistry = {
     activeProviderId: 'nftoken-default',
     fallbackProviderId: 'ansh-ff-api',
@@ -587,6 +588,7 @@ test('6. NFTOKEN 503 (LOOKUP_INCOMPLETE) never maps to ACCOUNT_NOT_FOUND and pre
       normalizeStoredProviderConfig(anshCfg),
       normalizeStoredProviderConfig(jinixCfg),
     ],
+    supplementaryNexff: getDefaultNexffConfig({ enabled: false }),
     changeLogs: [],
   };
   saveDb();
@@ -652,6 +654,7 @@ test('7. Retry handling, TIMEOUT classification, INVALID_UID, and Render 404 non
   const { clearProviderCache } = await import('./freefire.ts');
   const { getEnvProviderConfig, normalizeStoredProviderConfig } = await import('./store.ts');
   const { getJinix6FfProviderPreset } = await import('./providers/external-presets.ts');
+  const { getDefaultNexffConfig } = await import('./providers/nexff-provider.ts');
 
   clearProviderCache();
   const db = getDb();
@@ -662,6 +665,7 @@ test('7. Retry handling, TIMEOUT classification, INVALID_UID, and Render 404 non
       normalizeStoredProviderConfig({ ...getEnvProviderConfig(), retryCount: 1 }),
       normalizeStoredProviderConfig({ ...getJinix6FfProviderPreset(), retryCount: 0 }),
     ],
+    supplementaryNexff: getDefaultNexffConfig({ enabled: false }),
     changeLogs: [],
   };
   saveDb();
@@ -779,7 +783,7 @@ test('7. Retry handling, TIMEOUT classification, INVALID_UID, and Render 404 non
   assert.equal(badRegionJson.providerStatus, 'region_unsupported');
 });
 
-test('8. AuraFFX busy-400 falls back to GameSkinbo 3-step checker, cleans "None" placeholders, and upgrades legacy registries', async () => {
+test('8. AuraFFX busy-400 falls back to GameSkinbo 3-step checker, cleans "None" placeholders, and upgrades legacy registries to AuraFFX Primary', async () => {
   const { clearProviderCache } = await import('./freefire.ts');
   const {
     getEnvProviderConfig,
@@ -788,22 +792,29 @@ test('8. AuraFFX busy-400 falls back to GameSkinbo 3-step checker, cleans "None"
 
   clearProviderCache();
 
-  // 8a. Legacy single-provider registry automatically recovers new fallback pipeline
+  // 8a. Legacy single-provider registry automatically upgrades to AuraFFX Primary + GameSkinbo Fallback
   const upgraded = normalizeStoredProvidersRegistry({
     activeProviderId: 'nftoken-default',
     fallbackProviderId: null,
     providers: [getEnvProviderConfig()],
     changeLogs: [],
   });
-  assert.equal(upgraded.activeProviderId, 'nftoken-default');
-  assert.equal(upgraded.fallbackProviderId, 'auraffx-ff-api');
+  assert.equal(upgraded.activeProviderId, 'auraffx-ff-api');
+  assert.equal(upgraded.fallbackProviderId, 'gameskinbo-ff-api');
   assert.ok(upgraded.providers.some((p) => p.id === 'auraffx-ff-api'));
   assert.ok(upgraded.providers.some((p) => p.id === 'gameskinbo-ff-api'));
 
-  // 8b. Install recovered registry and simulate:
-  // NFTOKEN (ME unsupported) -> AuraFFX (HTTP 400 "Provider busy") -> GameSkinbo (3-step CSRF+session+check 200 OK)
+  // 8b. Install upgraded registry and simulate:
+  // AuraFFX (HTTP 400 "Provider busy") -> GameSkinbo (3-step CSRF+session+check 200 OK)
   const db = getDb();
-  db.apiProvidersRegistry = upgraded;
+  db.apiProvidersRegistry = {
+    ...upgraded,
+    supplementaryNexff: {
+      ...upgraded.supplementaryNexff,
+      installed: false,
+      enabled: false,
+    },
+  };
   saveDb();
 
   let sawGameskinboCsrf = false;
@@ -887,5 +898,462 @@ test('8. AuraFFX busy-400 falls back to GameSkinbo 3-step checker, cleans "None"
     );
   }
 });
+
+test('9. AuraFFX extracts all full fields cleanly and sends ZERO NexFF requests when NexFF is disabled', async () => {
+  const { clearProviderCache, resetActiveProviderConfig, setNexffSupplementaryStatus } = await import(
+    './freefire.ts'
+  );
+  clearProviderCache();
+  await resetActiveProviderConfig();
+  await setNexffSupplementaryStatus(false, 'superadmin@krypton-ff.test');
+
+  let nexffCalled = false;
+  const res = await lookupFreeFireAccount('608823917', 'ME', {
+    bypassCache: true,
+    retryCount: 0,
+    fetchImpl: async (input) => {
+      const u = new URL(typeof input === 'string' ? input : input.toString());
+      if (u.hostname === 'nexff.vercel.app') {
+        nexffCalled = true;
+        throw new Error('NexFF must NOT be called when disabled');
+      }
+      if (u.hostname === 'auraffxserverinfocheckerapi.onrender.com') {
+        return new Response(
+          JSON.stringify({
+            uid: '608823917',
+            name: 'AuraLegend',
+            level: 85,
+            exp: 9876543,
+            likes: 120500,
+            region: 'ME',
+            region_name: 'Middle East',
+            region_flag: '🇸🇦',
+            release_version: 'OB56',
+            season_id: 54,
+            has_elite_pass: true,
+            bp_badges: 320,
+            br_rank: '316',
+            br_max_rank: '316',
+            br_rank_point: 5890,
+            cs_rank: '315',
+            cs_max_rank: '315',
+            cs_points: 4200,
+            guild_name: 'KRYPTON_ELITE',
+            guild_id: '300112233',
+            guild_level: 6,
+            guild_members: 48,
+            guild_capacity: 50,
+            credit_score: 100,
+            diamond_cost: 45000,
+            prime_level: 6,
+            valuation: { usd: 420, bdt: 51000, rarity_tier: 'Mythic' },
+            avatar_id: '102000039',
+            equipped_avatar_id: '902000305',
+            equipped_banner_id: '901000250',
+            equipped_outfit: JSON.stringify([211000101, 203000202]),
+            equipped_weapon: JSON.stringify([907100101]),
+            equipped_skills: JSON.stringify([102000039, 102000004]),
+            pet: { id: 130000001, name: 'Ottero', level: 7, exp: 3200, skin_id: 131000001 },
+            banner_image: 'https://gameskinbo.com/api/banner/broken/608823917',
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      throw new Error(`Unexpected host: ${u.hostname}`);
+    },
+  });
+
+  assert.equal(nexffCalled, false);
+  assert.equal(res.ok, true);
+  if (res.ok) {
+    assert.equal(res.profile.nickname, 'AuraLegend');
+    assert.equal(res.profile.exp, 9876543);
+    assert.equal(res.profile.brPoints, 5890);
+    assert.equal(res.profile.csStars, 4200);
+    assert.equal(res.profile.guildCapacity, 50);
+    assert.equal(res.profile.petName, 'Ottero');
+    assert.equal(res.profile.primeLevel, 6);
+    assert.equal(res.profile.diamondCost, 45000);
+    assert.equal(res.profile.valuation?.rarityTier, 'Mythic');
+    assert.deepEqual(res.profile.equippedSkills, ['102000039', '102000004']);
+    // Broken gameskinbo banner URL from AuraFFX must be rejected and replaced with verified CDN banner URL
+    assert.equal(res.profile.bannerUrl?.includes('gameskinbo.com/api/banner'), false);
+    assert.ok(res.profile.bannerUrl?.includes('901000250'));
+    assert.ok(res.profile.avatarUrl?.includes('902000305'));
+    assert.equal(res.profile.supplementaryEnriched, undefined);
+  }
+});
+
+test('10. NexFF optional enrichment enhances missing item names/decorations without overwriting AuraFFX data', async () => {
+  const { clearProviderCache, resetActiveProviderConfig, setNexffSupplementaryStatus } = await import(
+    './freefire.ts'
+  );
+  clearProviderCache();
+  await resetActiveProviderConfig();
+  await setNexffSupplementaryStatus(true, 'superadmin@krypton-ff.test');
+
+  const res = await lookupFreeFireAccount('608823917', 'ME', {
+    bypassCache: true,
+    retryCount: 0,
+    imageProbeImpl: async (url) => {
+      if (url.includes('90xExe/FreeFireAllIconBy90x@main/icons/')) {
+        return {
+          ok: false,
+          status: 403,
+          headers: { get: () => 'text/plain' },
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => 'image/png' },
+      };
+    },
+    fetchImpl: async (input) => {
+      const u = new URL(typeof input === 'string' ? input : input.toString());
+      if (u.hostname === 'auraffxserverinfocheckerapi.onrender.com') {
+        return new Response(
+          JSON.stringify({
+            uid: '608823917',
+            name: 'AuraAuthoritative',
+            level: 84,
+            likes: 457127,
+            region: 'ME',
+            br_rank: '316',
+            cs_rank: '315',
+            guild_name: 'AUTHORITY_GUILD',
+            avatar_id: '102000039',
+            equipped_avatar_id: '902000305',
+            equipped_banner_id: '901000250',
+            equipped_outfit: JSON.stringify([203000202]),
+            equipped_weapon: JSON.stringify([907100101]),
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (u.hostname === 'nexff.vercel.app' && u.pathname === '/api/freefire/get') {
+        assert.equal(u.searchParams.get('region'), 'ME');
+        return new Response(
+          JSON.stringify({
+            data: {
+              bannerUrl: 'https://gameskinbo.com/api/banner/dead.png',
+              items: {
+                '203000202': {
+                  id: '203000202',
+                  name: 'حزمة الظل الذهبي',
+                  type: 'قميص',
+                  typeCode: 'T',
+                  rarity: 'أسطوري',
+                  rarityCode: 'ORANGE',
+                },
+                '907100101': {
+                  id: '907100101',
+                  name: 'AK47 التنين المشتعل',
+                  type: 'سلاح',
+                  typeCode: 'W',
+                  rarity: 'خرافي',
+                  rarityCode: 'RED',
+                },
+                '102000039': {
+                  id: '102000039',
+                  name: 'Tatsuya',
+                  type: 'شخصية',
+                  rarity: 'ملحمي',
+                },
+                '200000099': {
+                  id: '200000099',
+                  name: 'شارة المجد',
+                  type: 'شارة',
+                  rarity: 'ملحمي',
+                },
+              },
+              raw: {
+                nickname: 'SHOULD_NOT_OVERWRITE_AURAFFX',
+                level: 1,
+                likes: 0,
+                avatar_id: '102000039',
+                prime_level: 7,
+              },
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      throw new Error(`Unexpected host: ${u.hostname}${u.pathname}`);
+    },
+  });
+
+  assert.equal(res.ok, true);
+  if (res.ok) {
+    assert.equal(res.profile.nickname, 'AuraAuthoritative');
+    assert.equal(res.profile.level, 84);
+    assert.equal(res.profile.likes, 457127);
+    assert.equal(res.profile.guildName, 'AUTHORITY_GUILD');
+    assert.equal(res.profile.characterName, 'Tatsuya');
+    assert.equal(res.profile.primeLevel, 7);
+    assert.equal(res.profile.supplementaryEnriched, true);
+    assert.equal(res.profile.fieldSources?.nickname, 'auraffx');
+    assert.equal(res.profile.fieldSources?.characterName, 'nexff');
+    const shirt = res.profile.equippedItems?.find((i) => i.id === '203000202');
+    assert.equal(shirt?.name, 'حزمة الظل الذهبي');
+    assert.equal(shirt?.rarity, 'أسطوري');
+    // Verify deduplication: 203000202 appears once
+    assert.equal(
+      res.profile.equippedItems?.filter((i) => i.id === '203000202').length,
+      1
+    );
+    assert.equal(res.profile.badges?.length, 1);
+    assert.equal(res.profile.badges?.[0].name, 'شارة المجد');
+    // Broken 403 CDN URL skipped in favor of working TSun/AfnanTawsif CDN
+    assert.equal(
+      res.profile.avatarUrl,
+      'https://cdn.jsdelivr.net/gh/TSun-FreeFire/TSun-FF-Avatar-And-Banners@main/icons/902000305.png'
+    );
+  }
+});
+
+test('11. NexFF failure (503 / HTML / invalid JSON / timeout) isolates gracefully without breaking AuraFFX', async () => {
+  const { clearProviderCache, resetActiveProviderConfig } = await import('./freefire.ts');
+  await resetActiveProviderConfig();
+
+  const modes: Array<'503' | 'html' | 'invalid_json' | 'timeout'> = [
+    '503',
+    'html',
+    'invalid_json',
+    'timeout',
+  ];
+
+  for (const mode of modes) {
+    clearProviderCache();
+    const res = await lookupFreeFireAccount('1633864660', 'IND', {
+      bypassCache: true,
+      retryCount: 0,
+      fetchImpl: async (input) => {
+        const u = new URL(typeof input === 'string' ? input : input.toString());
+        if (u.hostname === 'auraffxserverinfocheckerapi.onrender.com') {
+          return new Response(
+            JSON.stringify({
+              uid: '1633864660',
+              name: `StablePrimary_${mode}`,
+              level: 78,
+              likes: 50200,
+              region: 'IND',
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+        if (u.hostname === 'nexff.vercel.app') {
+          if (mode === '503') {
+            return new Response(JSON.stringify({ error: 'Upstream unavailable' }), {
+              status: 503,
+              headers: { 'content-type': 'application/json' },
+            });
+          }
+          if (mode === 'html') {
+            return new Response('<html><body>502 Bad Gateway</body></html>', {
+              status: 502,
+              headers: { 'content-type': 'text/html' },
+            });
+          }
+          if (mode === 'invalid_json') {
+            return new Response('{broken json...', {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+            });
+          }
+          const timeoutErr = new Error('Timeout');
+          timeoutErr.name = 'TimeoutError';
+          throw timeoutErr;
+        }
+        throw new Error(`Unexpected host: ${u.hostname}`);
+      },
+    });
+
+    assert.equal(res.ok, true, `AuraFFX must succeed even when NexFF returns ${mode}`);
+    if (res.ok) {
+      assert.equal(res.profile.nickname, `StablePrimary_${mode}`);
+      assert.equal(res.providerStatus, 'ok');
+    }
+  }
+
+  const mgr = await getApiManagerOverview();
+  assert.ok(mgr.supplementaryNexff.errorsTotal >= 4);
+  assert.equal(mgr.activeProviderId, 'auraffx-ff-api');
+});
+
+test('12. Synthetic NexFF /api/banner Player_<last4> mock payloads are filtered and never contaminate results', async () => {
+  const { fetchNexffSupplementaryData, getDefaultNexffConfig } = await import(
+    './providers/nexff-provider.ts'
+  );
+  const cfg = getDefaultNexffConfig();
+
+  const res = await fetchNexffSupplementaryData('608823917', 'ME', cfg, {
+    bypassCache: true,
+    needsMedia: true,
+    fetchImpl: async (input) => {
+      const u = new URL(typeof input === 'string' ? input : input.toString());
+      if (u.pathname === '/api/freefire/get') {
+        return new Response(
+          JSON.stringify({
+            data: {
+              bannerUrl: 'https://gameskinbo.com/api/banner/dead',
+              items: {},
+              raw: {},
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (u.pathname === '/api/banner') {
+        return new Response(
+          JSON.stringify({
+            data: {
+              nickname: 'Player_3917',
+              level: 50,
+              likes: 1000,
+              avatarUrl: 'https://fake.example.com/mock-avatar.png',
+              bannerUrl: 'https://fake.example.com/mock-banner.png',
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      throw new Error(`Unexpected path: ${u.pathname}`);
+    },
+  });
+
+  assert.equal(res.ok, true);
+  if (res.ok) {
+    assert.equal(res.data.avatarUrl, undefined);
+    assert.equal(res.data.bannerUrl, undefined);
+  }
+});
+
+test('13. Super Admin NexFF lifecycle: update, disable, remove (zero DB loss & zero requests), reconnect, and block NexFF primary promotion', async () => {
+  const superToken = tokenFor(superAdminId, 'admin', 'superadmin@krypton-ff.test');
+  const subAdminToken = tokenFor(normalAdminId, 'admin', 'subadmin@krypton-ff.test');
+  const { resetActiveProviderConfig, clearProviderCache } = await import('./freefire.ts');
+  await resetActiveProviderConfig();
+
+  // Seed a checkLog record that must survive NexFF removal untouched
+  const db = getDb();
+  db.checkLogs.unshift({
+    id: 'chk-preserve-1',
+    userId: regularUserId,
+    uid: '608823917',
+    region: 'ME',
+    nickname: 'PreservedAccount',
+    level: 84,
+    success: true,
+    checkedAt: new Date().toISOString(),
+  });
+  saveDb();
+
+  // Non-super admin cannot mutate NexFF
+  const denied = await fetch(`${appBaseUrl}/api/admin/api-manager/nexff/status`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${subAdminToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ enabled: false }),
+  });
+  assert.equal(denied.status, 403);
+
+  // Attempting to add NexFF as a switchable primary provider is rejected
+  const blockedAdd = await fetch(`${appBaseUrl}/api/admin/api-manager/providers`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${superToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      name: 'NexFF API',
+      baseUrl: 'https://nexff.vercel.app',
+      endpoint: '/api/freefire/get',
+    }),
+  });
+  assert.equal(blockedAdd.status, 400);
+
+  // Super Admin updates NexFF timeout & cache
+  const updateRes = await fetch(`${appBaseUrl}/api/admin/api-manager/nexff`, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${superToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ timeoutMs: 4200, cacheTtlSeconds: 180 }),
+  });
+  assert.equal(updateRes.status, 200);
+  const updateJson = (await updateRes.json()) as {
+    ok: boolean;
+    supplementaryNexff: { timeoutMs: number; cacheTtlSeconds: number; installed: boolean };
+  };
+  assert.equal(updateJson.supplementaryNexff.timeoutMs, 4200);
+  assert.equal(updateJson.supplementaryNexff.cacheTtlSeconds, 180);
+
+  // Super Admin removes NexFF completely
+  const removeRes = await fetch(`${appBaseUrl}/api/admin/api-manager/nexff`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${superToken}` },
+  });
+  assert.equal(removeRes.status, 200);
+  const removeJson = (await removeRes.json()) as {
+    ok: boolean;
+    supplementaryNexff: { installed: boolean; enabled: boolean };
+    manager: { activeProviderId: string };
+  };
+  assert.equal(removeJson.supplementaryNexff.installed, false);
+  assert.equal(removeJson.supplementaryNexff.enabled, false);
+  assert.equal(removeJson.manager.activeProviderId, 'auraffx-ff-api');
+
+  // Existing DB checkLogs must remain completely intact
+  assert.ok(getDb().checkLogs.some((c) => c.id === 'chk-preserve-1'));
+
+  // Zero outgoing requests to NexFF after removal
+  clearProviderCache();
+  let sawNexffAfterRemoval = false;
+  const afterRemovalLookup = await lookupFreeFireAccount('608823917', 'ME', {
+    bypassCache: true,
+    retryCount: 0,
+    fetchImpl: async (input) => {
+      const u = new URL(typeof input === 'string' ? input : input.toString());
+      if (u.hostname === 'nexff.vercel.app') {
+        sawNexffAfterRemoval = true;
+        throw new Error('NexFF must NEVER be called after removal');
+      }
+      return new Response(
+        JSON.stringify({
+          uid: '608823917',
+          name: 'AuraStillWorksAlone',
+          level: 84,
+          region: 'ME',
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    },
+  });
+  assert.equal(sawNexffAfterRemoval, false);
+  assert.equal(afterRemovalLookup.ok, true);
+
+  // Super Admin reconnects NexFF cleanly
+  const reconnectRes = await fetch(`${appBaseUrl}/api/admin/api-manager/nexff/reconnect`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${superToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ enabled: true }),
+  });
+  assert.equal(reconnectRes.status, 200);
+  const reconnectJson = (await reconnectRes.json()) as {
+    supplementaryNexff: { installed: boolean; enabled: boolean };
+    manager: { activeProviderId: string };
+  };
+  assert.equal(reconnectJson.supplementaryNexff.installed, true);
+  assert.equal(reconnectJson.supplementaryNexff.enabled, true);
+  assert.equal(reconnectJson.manager.activeProviderId, 'auraffx-ff-api');
+});
+
 
 

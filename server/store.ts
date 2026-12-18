@@ -30,6 +30,7 @@ import type {
   HumanVerificationSettings,
   KryptonChallengeType,
   LoginAttemptRecord,
+  NexffSupplementaryConfig,
   PointTransaction,
   PubgApiProviderPublicConfig,
   PubgCheckLog,
@@ -50,11 +51,13 @@ import type {
 import {
   ANSH_FF_PROVIDER_ID,
   AURAFFX_FF_PROVIDER_ID,
+  GAMESKINBO_FF_PROVIDER_ID,
   getAnshFfProviderPreset,
   getAuraFfProviderPreset,
   getGameskinboFfProviderPreset,
   getJinix6FfProviderPreset,
 } from './providers/external-presets.ts';
+import { getDefaultNexffConfig } from './providers/nexff-provider.ts';
 
 export interface StoredApiProviderConfig extends ApiProviderPublicConfig {
   apiKey: string | null;
@@ -66,6 +69,7 @@ export interface StoredApiProvidersRegistry {
   activeProviderId: string;
   fallbackProviderId: string | null;
   providers: StoredApiProviderConfig[];
+  supplementaryNexff: NexffSupplementaryConfig;
   changeLogs: ApiProviderChangeLogEntry[];
 }
 
@@ -1083,18 +1087,19 @@ export function normalizeStoredProviderConfig(
 export function createDefaultProvidersRegistry(
   seedProvider?: Partial<StoredApiProviderConfig>
 ): StoredApiProvidersRegistry {
-  const nftokenProv = normalizeStoredProviderConfig(
-    seedProvider ? { ...seedProvider, id: NFTOKEN_PROVIDER_ID, isDefault: true } : undefined,
-    getEnvProviderConfig()
-  );
   const auraffxProv = normalizeStoredProviderConfig(getAuraFfProviderPreset());
   const gameskinboProv = normalizeStoredProviderConfig(getGameskinboFfProviderPreset());
+  const nftokenProv = normalizeStoredProviderConfig(
+    seedProvider ? { ...seedProvider, id: NFTOKEN_PROVIDER_ID, isDefault: false } : undefined,
+    getEnvProviderConfig()
+  );
   const anshProv = normalizeStoredProviderConfig(getAnshFfProviderPreset());
   const jinix6Prov = normalizeStoredProviderConfig(getJinix6FfProviderPreset());
   return {
-    activeProviderId: nftokenProv.id,
-    fallbackProviderId: AURAFFX_FF_PROVIDER_ID,
-    providers: [nftokenProv, auraffxProv, gameskinboProv, anshProv, jinix6Prov],
+    activeProviderId: AURAFFX_FF_PROVIDER_ID,
+    fallbackProviderId: GAMESKINBO_FF_PROVIDER_ID,
+    providers: [auraffxProv, gameskinboProv, nftokenProv, anshProv, jinix6Prov],
+    supplementaryNexff: getDefaultNexffConfig(),
     changeLogs: [],
   };
 }
@@ -1106,8 +1111,10 @@ function isForbiddenLegacyNexffProvider(
   const id = String(item.id || '').toLowerCase();
   const baseUrl = String(item.baseUrl || '').toLowerCase();
   const name = String(item.name || '').toLowerCase();
+  // Never allow NexFF inside the primary/fallback switchable providers list
   return (
     id === 'nexff-default' ||
+    id === 'nexff-supplementary' ||
     baseUrl.includes('nexff.vercel.app') ||
     name.includes('nexff')
   );
@@ -1135,8 +1142,13 @@ export function normalizeStoredProvidersRegistry(
     ? undefined
     : legacySingleProvider;
 
+  const supplementaryNexff = getDefaultNexffConfig(raw?.supplementaryNexff);
+
   if (providers.length === 0) {
-    return createDefaultProvidersRegistry(safeLegacy);
+    return {
+      ...createDefaultProvidersRegistry(safeLegacy),
+      supplementaryNexff,
+    };
   }
 
   // Upgrade legacy single-provider snapshots (only nftoken-default with no fallback configured)
@@ -1151,6 +1163,7 @@ export function normalizeStoredProvidersRegistry(
       : [];
     return {
       ...recoveredDefaults,
+      supplementaryNexff,
       changeLogs,
     };
   }
@@ -1159,6 +1172,8 @@ export function normalizeStoredProvidersRegistry(
   const activeProviderId =
     rawActive && seenIds.has(rawActive)
       ? rawActive
+      : seenIds.has(AURAFFX_FF_PROVIDER_ID)
+      ? AURAFFX_FF_PROVIDER_ID
       : seenIds.has(NFTOKEN_PROVIDER_ID)
       ? NFTOKEN_PROVIDER_ID
       : providers[0].id;
@@ -1177,6 +1192,7 @@ export function normalizeStoredProvidersRegistry(
     activeProviderId,
     fallbackProviderId,
     providers,
+    supplementaryNexff,
     changeLogs,
   };
 }

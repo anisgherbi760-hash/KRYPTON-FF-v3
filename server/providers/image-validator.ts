@@ -1,0 +1,193 @@
+import { validateExternalHttpsUrlSyntax } from '../security.ts';
+
+export type ImageProbeFn = (
+  url: string,
+  init?: RequestInit
+) => Promise<{ ok: boolean; status: number; headers: { get(name: string): string | null } }>;
+
+interface ImageCacheEntry {
+  valid: boolean;
+  expiresAt: number;
+}
+
+const imageValidationCache = new Map<string, ImageCacheEntry>();
+const VALID_CACHE_TTL_MS = 30 * 60 * 1000;
+const INVALID_CACHE_TTL_MS = 5 * 60 * 1000;
+
+const BROKEN_IMAGE_PATTERNS = [
+  /^https?:\/\/(?:www\.)?gameskinbo\.com\/api\/banner\//i,
+];
+
+export function clearImageValidationCache(): void {
+  imageValidationCache.clear();
+}
+
+export function isKnownBrokenImageUrl(rawUrl?: string | null): boolean {
+  if (!rawUrl || typeof rawUrl !== 'string') return true;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return true;
+  return BROKEN_IMAGE_PATTERNS.some((re) => re.test(trimmed));
+}
+
+export function isSafeDisplayImageUrl(rawUrl?: string | null): boolean {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || isKnownBrokenImageUrl(trimmed)) return false;
+  if (trimmed.startsWith('/api/freefire/image?') || trimmed.startsWith('/assets/')) {
+    return true;
+  }
+  return validateExternalHttpsUrlSyntax(trimmed).valid;
+}
+
+export async function verifyLiveImageUrl(
+  rawUrl: string,
+  options: {
+    fetchImpl?: ImageProbeFn;
+    timeoutMs?: number;
+    skipLiveProbe?: boolean;
+  } = {}
+): Promise<string | undefined> {
+  if (!isSafeDisplayImageUrl(rawUrl)) return undefined;
+  const trimmed = rawUrl.trim();
+
+  if (trimmed.startsWith('/')) {
+    return trimmed;
+  }
+
+  if (options.skipLiveProbe) {
+    return trimmed;
+  }
+
+  const cached = imageValidationCache.get(trimmed);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.valid ? trimmed : undefined;
+  }
+
+  const probe = options.fetchImpl ?? globalThis.fetch;
+  const timeoutMs = Math.min(Math.max(options.timeoutMs ?? 2200, 300), 6000);
+
+  try {
+    let res = await probe(trimmed, {
+      method: 'HEAD',
+      redirect: 'follow',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+
+    if (res.status === 405 || res.status === 501) {
+      res = await probe(trimmed, {
+        method: 'GET',
+        headers: { Range: 'bytes=0-1023' },
+        redirect: 'follow',
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    }
+
+    const ct = (res.headers.get('content-type') || '').toLowerCase();
+    const isImage =
+      res.ok &&
+      (ct.startsWith('image/') ||
+        ct === 'application/octet-stream' ||
+        /\.(png|webp|jpg|jpeg|gif)(\?|$)/i.test(trimmed));
+
+    if (imageValidationCache.size > 1500) {
+      imageValidationCache.clear();
+    }
+    imageValidationCache.set(trimmed, {
+      valid: isImage,
+      expiresAt: Date.now() + (isImage ? VALID_CACHE_TTL_MS : INVALID_CACHE_TTL_MS),
+    });
+
+    return isImage ? trimmed : undefined;
+  } catch {
+    if (imageValidationCache.size > 1500) {
+      imageValidationCache.clear();
+    }
+    imageValidationCache.set(trimmed, {
+      valid: false,
+      expiresAt: Date.now() + INVALID_CACHE_TTL_MS,
+    });
+    return undefined;
+  }
+}
+
+export async function resolveFirstVerifiedImageUrl(
+  candidates: string[],
+  options: {
+    fetchImpl?: ImageProbeFn;
+    timeoutMs?: number;
+    skipLiveProbe?: boolean;
+  } = {}
+): Promise<string | undefined> {
+  const unique = Array.from(
+    new Set(candidates.map((c) => c.trim()).filter((c) => isSafeDisplayImageUrl(c)))
+  );
+  if (unique.length === 0) return undefined;
+
+  if (options.skipLiveProbe) {
+    return unique[0];
+  }
+
+  for (const url of unique) {
+    const okUrl = await verifyLiveImageUrl(url, options);
+    if (okUrl) return okUrl;
+  }
+  return undefined;
+}
+
+export type FreeFireAssetKind =
+  | 'avatar'
+  | 'banner'
+  | 'outfit'
+  | 'weapon'
+  | 'pet'
+  | 'badge'
+  | 'pin'
+  | 'character';
+
+export function buildCandidateCdnUrlsForItemId(
+  itemId: string | number,
+  kind: FreeFireAssetKind
+): string[] {
+  const id = String(itemId || '').trim();
+  if (!/^\d{4,12}$/.test(id)) return [];
+
+  if (kind === 'avatar') {
+    return [
+      `https://cdn.jsdelivr.net/gh/TSun-FreeFire/TSun-FF-Avatar-And-Banners@main/icons/${id}.png`,
+      `https://cdn.jsdelivr.net/gh/90xExe/FreeFireAllIconBy90x@main/icons/${id}.png`,
+      `https://cdn.jsdelivr.net/gh/AfnanTawsif/ff-catalog@main/Item-icons/${id}.webp`,
+    ];
+  }
+
+  if (kind === 'banner') {
+    return [
+      `https://cdn.jsdelivr.net/gh/90xExe/FreeFireAllIconBy90x@main/BANNERS/${id}.png`,
+      `https://cdn.jsdelivr.net/gh/TSun-FreeFire/TSun-FF-Avatar-And-Banners@main/BANNERS/${id}.png`,
+      `https://cdn.jsdelivr.net/gh/AfnanTawsif/ff-catalog@main/Item-icons/${id}.webp`,
+    ];
+  }
+
+  return [
+    `https://cdn.jsdelivr.net/gh/AfnanTawsif/ff-catalog@main/Item-icons/${id}.webp`,
+    `https://cdn.jsdelivr.net/gh/90xExe/FreeFireAllIconBy90x@main/icons/${id}.png`,
+    `https://cdn.jsdelivr.net/gh/TSun-FreeFire/TSun-FF-Avatar-And-Banners@main/icons/${id}.png`,
+  ];
+}
+
+export async function resolveVerifiedItemIconUrl(
+  itemId: string | number,
+  kind: FreeFireAssetKind,
+  options: {
+    preferredUrl?: string;
+    fetchImpl?: ImageProbeFn;
+    timeoutMs?: number;
+    skipLiveProbe?: boolean;
+  } = {}
+): Promise<string | undefined> {
+  const candidates: string[] = [];
+  if (options.preferredUrl && isSafeDisplayImageUrl(options.preferredUrl)) {
+    candidates.push(options.preferredUrl);
+  }
+  candidates.push(...buildCandidateCdnUrlsForItemId(itemId, kind));
+  return resolveFirstVerifiedImageUrl(candidates, options);
+}

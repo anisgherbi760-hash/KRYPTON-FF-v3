@@ -112,13 +112,35 @@ export interface FreeFireEquippedItem {
   imageUrl: string;
   name?: string;
   rarity?: string;
+  typeCode?: string;
+  rarityCode?: string;
+  source?: 'auraffx' | 'nexff' | 'primary' | 'fallback';
+}
+
+export interface FreeFireDecorationItem {
+  id: string;
+  category: string;
+  name?: string;
+  imageUrl?: string;
+  rarity?: string;
+}
+
+export interface FreeFireBadgeItem {
+  id: string;
+  name?: string;
+  imageUrl?: string;
+  rarity?: string;
+  count?: number;
 }
 
 export interface FreeFireAccountProfile {
   uid: string;
   region: CheckerRegion | ServerRegion;
   accountRegion?: string;
+  regionName?: string;
+  regionFlag?: string;
   seasonId?: number;
+  releaseVersion?: string;
   nickname: string;
   level?: number | null;
   exp?: number;
@@ -136,20 +158,33 @@ export interface FreeFireAccountProfile {
   guildCapacity?: number;
   booyahPassBadges?: number;
   hasBooyahPass?: boolean;
+  primeLevel?: number;
+  titleId?: string;
   creditScore?: number;
   diamondCost?: number;
   accountCreatedAt?: string;
   accountCreatedYear?: number;
   lastLogin?: string;
   signature?: string;
+  characterId?: string;
   characterName?: string;
+  equippedSkills?: string[];
   petName?: string;
   petLevel?: number;
   petExp?: number;
   petId?: string;
+  petSkinId?: string;
+  petSkillId?: string;
   avatarUrl?: string;
   bannerUrl?: string;
   equippedItems?: FreeFireEquippedItem[];
+  badges?: FreeFireBadgeItem[];
+  decorations?: FreeFireDecorationItem[];
+  valuation?: {
+    usd?: string;
+    bdt?: string;
+    rarityTier?: string;
+  };
   brStats?: FreeFireModeStats[];
   csStatsSummary?: Record<string, string | number>;
   banStatus: BanCheckStatus;
@@ -159,6 +194,8 @@ export interface FreeFireAccountProfile {
   providerName?: string;
   providerStatus?: ProviderStatusType;
   providerDiagnostics?: LookupProviderDiagnostics;
+  supplementaryEnriched?: boolean;
+  fieldSources?: Record<string, 'primary' | 'auraffx' | 'nexff' | 'fallback'>;
   cached?: boolean;
   dataSource: 'live-api';
   checkedAt: string;
@@ -315,6 +352,33 @@ export interface ProviderDiagnosticsResult {
   testedAt?: string;
 }
 
+export interface NexffSupplementaryConfig {
+  id: 'nexff-supplementary';
+  installed: boolean;
+  enabled: boolean;
+  name: string;
+  baseUrl: string;
+  endpoint: string;
+  bannerEndpoint: string;
+  healthEndpoint: string;
+  timeoutMs: number;
+  cacheTtlSeconds: number;
+  lastStatus: 'untested' | 'ok' | 'degraded' | 'error';
+  lastError: string | null;
+  lastTestedAt: string | null;
+  lastSuccessAt: string | null;
+  lastHttpStatus: number | null;
+  lastContentType: string | null;
+  lastDiagnosticDetail: string | null;
+  requestsTotal: number;
+  errorsTotal: number;
+  successCount: number;
+  failedCount: number;
+  lastLatencyMs: number | null;
+  avgLatencyMs: number;
+  updatedAt: string;
+}
+
 export interface ApiProviderChangeLogEntry {
   id: string;
   action:
@@ -326,7 +390,13 @@ export interface ApiProviderChangeLogEntry {
     | 'PROVIDER_DISABLED'
     | 'PROVIDER_ENABLED'
     | 'PROVIDER_DELETED'
-    | 'PROVIDER_FAILOVER_USED';
+    | 'PROVIDER_FAILOVER_USED'
+    | 'NEXFF_SUPPLEMENTARY_UPDATED'
+    | 'NEXFF_SUPPLEMENTARY_TESTED'
+    | 'NEXFF_SUPPLEMENTARY_ENABLED'
+    | 'NEXFF_SUPPLEMENTARY_DISABLED'
+    | 'NEXFF_SUPPLEMENTARY_REMOVED'
+    | 'NEXFF_SUPPLEMENTARY_RECONNECTED';
   providerId: string;
   providerName: string;
   actorEmail: string;
@@ -341,6 +411,7 @@ export interface ApiManagerOverview {
   activeProviderId: string;
   fallbackProviderId: string | null;
   providers: ApiProviderPublicConfig[];
+  supplementaryNexff: NexffSupplementaryConfig;
   changeLogs: ApiProviderChangeLogEntry[];
   encryptionConfigured: boolean;
   encryptionSource: 'provider_env' | 'session_fallback';

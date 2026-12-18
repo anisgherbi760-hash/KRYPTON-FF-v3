@@ -76,14 +76,19 @@ import {
   getAvailableCheckerRegions,
   isFreeFireApiConfiguredAsync,
   lookupFreeFireAccount,
+  reconnectNexffSupplementaryProvider,
+  removeNexffSupplementaryProvider,
   resetActiveProviderConfig,
   resolveActiveProviderConfig,
   setApiProviderStatusById,
   setFallbackProviderById,
+  setNexffSupplementaryStatus,
   testActiveProviderConnection,
   testApiProviderById,
+  testNexffSupplementaryConnection,
   updateActiveProviderConfig,
   updateApiProviderById,
+  updateNexffSupplementaryConfig,
 } from './server/freefire.ts';
 import {
   ALLOWED_LIKES_COUNTS,
@@ -1333,8 +1338,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       typeof req.query.region === 'string'
         ? req.query.region.trim().toUpperCase()
         : undefined;
-    const region =
-      regionParam === 'IND' || regionParam === 'BD' ? regionParam : undefined;
+    const regionParse = ApiRegionEnum.safeParse(regionParam);
+    const region = regionParse.success ? regionParse.data : undefined;
 
     if (!kind || !uid) {
       res.status(400).json({ error: 'Invalid image request parameters.' });
@@ -4852,6 +4857,180 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       });
     }
   );
+
+  // Admin: Optional NexFF Supplementary Engine Lifecycle (Super Admin Only — Never Primary)
+  const NexffMutationSchema = z.object({
+    enabled: z.boolean().optional(),
+    name: z.string().trim().min(2).max(80).optional(),
+    baseUrl: z.string().trim().min(8).max(300).optional(),
+    endpoint: z.string().trim().min(1).max(160).optional(),
+    bannerEndpoint: z.string().trim().min(1).max(160).optional(),
+    healthEndpoint: z.string().trim().min(1).max(160).optional(),
+    timeoutMs: z.number().int().min(1500).max(20000).optional(),
+    cacheTtlSeconds: z.number().int().min(0).max(3600).optional(),
+  });
+
+  app.put('/api/admin/api-manager/nexff', requireSuperAdmin, async (req, res) => {
+    const parsed = NexffMutationSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: 'بيانات إعدادات NexFF الإضافية غير صالحة.',
+        details: parsed.error.issues.slice(0, 4).map((i) => `${i.path.join('.')}: ${i.message}`),
+      });
+      return;
+    }
+    const actor = req.userRecord?.email ?? 'super_admin';
+    const updated = await updateNexffSupplementaryConfig(parsed.data, actor);
+    if (!updated.ok) {
+      res.status(400).json({ error: updated.error });
+      return;
+    }
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: actor,
+      actorRole: 'super_admin',
+      action: 'NEXFF_SUPPLEMENTARY_UPDATED',
+      targetType: 'api_provider',
+      targetId: 'nexff-supplementary',
+      details: {
+        enabled: updated.supplementaryNexff.enabled,
+        baseUrl: updated.supplementaryNexff.baseUrl,
+        timeoutMs: updated.supplementaryNexff.timeoutMs,
+      },
+      ipAddress: getClientIp(req),
+    });
+    res.json({
+      ok: true,
+      supplementaryNexff: updated.supplementaryNexff,
+      manager: updated.overview,
+    });
+  });
+
+  app.post('/api/admin/api-manager/nexff/status', requireSuperAdmin, async (req, res) => {
+    if (typeof req.body?.enabled !== 'boolean') {
+      res.status(400).json({ error: 'Expected boolean "enabled" property.' });
+      return;
+    }
+    const actor = req.userRecord?.email ?? 'super_admin';
+    const updated = await setNexffSupplementaryStatus(req.body.enabled, actor);
+    if (!updated.ok) {
+      res.status(400).json({ error: updated.error });
+      return;
+    }
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: actor,
+      actorRole: 'super_admin',
+      action: req.body.enabled ? 'NEXFF_SUPPLEMENTARY_ENABLED' : 'NEXFF_SUPPLEMENTARY_DISABLED',
+      targetType: 'api_provider',
+      targetId: 'nexff-supplementary',
+      ipAddress: getClientIp(req),
+    });
+    res.json({
+      ok: true,
+      supplementaryNexff: updated.supplementaryNexff,
+      manager: updated.overview,
+    });
+  });
+
+  app.post('/api/admin/api-manager/nexff/test', requireSuperAdmin, async (req, res) => {
+    const actor = req.userRecord?.email ?? 'super_admin';
+    let draftInput: z.infer<typeof NexffMutationSchema> | undefined;
+    if (req.body && typeof req.body.draft === 'object' && req.body.draft !== null) {
+      const draftParsed = NexffMutationSchema.safeParse(req.body.draft);
+      if (!draftParsed.success) {
+        res.status(400).json({ error: 'بيانات مسودة اختبار NexFF غير صالحة.' });
+        return;
+      }
+      draftInput = draftParsed.data;
+    }
+    const testUid =
+      typeof req.body?.testUid === 'string' && /^\d{6,12}$/.test(req.body.testUid.trim())
+        ? req.body.testUid.trim()
+        : undefined;
+    const regionParse = ApiRegionEnum.safeParse(
+      typeof req.body?.region === 'string' ? req.body.region.trim().toUpperCase() : undefined
+    );
+
+    const tested = await testNexffSupplementaryConnection({
+      draft: draftInput,
+      testUid,
+      region: regionParse.success ? regionParse.data : undefined,
+      actorEmail: actor,
+    });
+
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: actor,
+      actorRole: 'super_admin',
+      action: 'NEXFF_SUPPLEMENTARY_TESTED',
+      targetType: 'api_provider',
+      targetId: 'nexff-supplementary',
+      details: {
+        ok: tested.test.ok,
+        httpStatus: tested.test.httpStatus,
+        latencyMs: tested.test.latencyMs,
+      },
+      ipAddress: getClientIp(req),
+    });
+
+    res.json({
+      supplementaryNexff: tested.supplementaryNexff,
+      test: tested.test,
+      manager: tested.overview,
+    });
+  });
+
+  app.delete('/api/admin/api-manager/nexff', requireSuperAdmin, async (req, res) => {
+    const actor = req.userRecord?.email ?? 'super_admin';
+    const removed = await removeNexffSupplementaryProvider(actor);
+    if (!removed.ok) {
+      res.status(400).json({ error: removed.error });
+      return;
+    }
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: actor,
+      actorRole: 'super_admin',
+      action: 'NEXFF_SUPPLEMENTARY_REMOVED',
+      targetType: 'api_provider',
+      targetId: 'nexff-supplementary',
+      ipAddress: getClientIp(req),
+    });
+    res.json({
+      ok: true,
+      supplementaryNexff: removed.supplementaryNexff,
+      manager: removed.overview,
+    });
+  });
+
+  app.post('/api/admin/api-manager/nexff/reconnect', requireSuperAdmin, async (req, res) => {
+    const parsed = NexffMutationSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      res.status(400).json({ error: 'بيانات إعادة ربط NexFF غير صالحة.' });
+      return;
+    }
+    const actor = req.userRecord?.email ?? 'super_admin';
+    const reconnected = await reconnectNexffSupplementaryProvider(parsed.data, actor);
+    if (!reconnected.ok) {
+      res.status(400).json({ error: reconnected.error });
+      return;
+    }
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: actor,
+      actorRole: 'super_admin',
+      action: 'NEXFF_SUPPLEMENTARY_RECONNECTED',
+      targetType: 'api_provider',
+      targetId: 'nexff-supplementary',
+      ipAddress: getClientIp(req),
+    });
+    res.json({
+      ok: true,
+      supplementaryNexff: reconnected.supplementaryNexff,
+      manager: reconnected.overview,
+    });
+  });
 
   // Admin: Free Fire Likes Provider Configuration & Logs (Super Admin Only)
   app.get('/api/admin/likes-provider', requireSuperAdmin, async (_req, res) => {
