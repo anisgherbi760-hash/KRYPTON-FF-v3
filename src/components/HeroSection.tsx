@@ -1,8 +1,8 @@
 import { CheckCircle2, Crosshair, Dna, Heart, Search, ShieldCheck } from 'lucide-react';
-import { useState } from 'react';
 import { useI18n } from '../lib/i18n.ts';
 import type { PublicAppConfig, WebsiteContentConfig } from '../types/krypton.ts';
 import { BrandLogo } from './BrandLogo.tsx';
+import { KryptonHeroShowcase } from './KryptonHeroShowcase.tsx';
 
 interface HeroSectionProps {
   onGoToChecker: () => void;
@@ -17,8 +17,6 @@ export function HeroSection({
   content,
   publicConfig,
 }: HeroSectionProps) {
-  const [heroImgError, setHeroImgError] = useState(false);
-  const [heroImgLoaded, setHeroImgLoaded] = useState(false);
   const { t, lang } = useI18n();
 
   const eyebrow = content?.heroEyebrow?.trim() || t.hero.eyebrow;
@@ -100,24 +98,14 @@ export function HeroSection({
 
           {/* Right/End Arena Visual Showcase */}
           <div className="lg:col-span-5 relative rounded-2xl overflow-hidden border border-[#D4AF37]/30 bg-[#1F1F1F] min-h-[260px] sm:min-h-[300px] lg:min-h-full">
-            {!heroImgError ? (
-              <img
-                src="/assets/freefire/ff_event_1.jpg"
-                alt="KRYPTON FF — Free Fire & PUBG Arena Visual"
-                fetchPriority="high"
-                decoding="async"
-                referrerPolicy="no-referrer"
-                onLoad={() => setHeroImgLoaded(true)}
-                onError={() => setHeroImgError(true)}
-                className={`h-full w-full object-cover object-center transition-opacity duration-300 ${
-                  heroImgLoaded ? 'opacity-100' : 'opacity-0'
-                }`}
-              />
-            ) : (
-              <div className="h-full w-full min-h-[280px] bg-[radial-gradient(circle_at_65%_35%,rgba(212,175,55,0.24),transparent_60%),linear-gradient(135deg,#171717,#1F1F1F)] flex items-center justify-center p-8">
-                <BrandLogo size="xl" />
-              </div>
-            )}
+            <img
+              src="/assets/freefire/ff_event_1.jpg"
+              alt="KRYPTON FF — Free Fire & PUBG Arena Visual"
+              fetchPriority="high"
+              decoding="async"
+              referrerPolicy="no-referrer"
+              className="h-full w-full object-cover object-center"
+            />
             <div className="absolute inset-0 bg-gradient-to-t from-[#171717] via-[#171717]/45 to-transparent" />
 
             <div className="absolute bottom-0 inset-x-0 p-5 sm:p-7 space-y-3">

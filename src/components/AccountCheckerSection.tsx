@@ -331,7 +331,7 @@ export function AccountCheckerSection({
     }
   };
 
-  const defaultBannerSrc = '/assets/freefire/ff_hero_bg.jpg';
+  const defaultBannerSrc = '/assets/aistudio/1797592627903_d8ac7841.jpg';
   const resolvedBannerSrc =
     profile?.bannerUrl && !bannerImgError
       ? apiUrl(profile.bannerUrl)

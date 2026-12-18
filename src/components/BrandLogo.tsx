@@ -27,7 +27,7 @@ export function BrandLogo({
       >
         {!imgError ? (
           <img
-            src="/assets/aistudio/image_d15e3a7d.png"
+            src="/assets/aistudio/1797592627903_d8ac7841.jpg"
             alt="KRYPTON FF Official Logo"
             referrerPolicy="no-referrer"
             onError={() => setImgError(true)}
