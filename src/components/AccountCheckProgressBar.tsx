@@ -80,24 +80,7 @@ export function AccountCheckProgressBar({
   const activeIdx = STAGES_ORDER.indexOf(stage);
   const labels = getStageLabels(game, lang);
 
-  const isPubg = game === 'pubg';
-  const accentText = isComplete
-    ? 'text-[#D4AF37]'
-    : isPubg
-    ? 'text-amber-300'
-    : 'text-[#F5F1E6]';
-
-  const borderTone = isComplete
-    ? 'border-[#D4AF37]/50'
-    : isPubg
-    ? 'border-amber-400/40'
-    : 'border-[#D4AF37]/40';
-
-  const barGradient = isComplete
-    ? 'bg-gradient-to-r from-[#D4AF37] to-[#F5F1E6]'
-    : isPubg
-    ? 'bg-gradient-to-r from-amber-500 via-amber-400 to-[#F5F1E6]'
-    : 'bg-gradient-to-r from-[#D4AF37] via-[#F5F1E6] to-[#D4AF37]';
+  const accentText = isComplete ? 'text-[#00FF87]' : 'text-[#00E5FF]';
 
   const currentStageLabel =
     stage === 'connecting'
@@ -120,12 +103,12 @@ export function AccountCheckProgressBar({
       role="status"
       aria-live="polite"
       data-testid="account-check-progress"
-      className={`rounded-xl border ${borderTone} bg-[#171717]/95 p-4 sm:p-5 space-y-3.5 transition-colors`}
+      className="rounded-xl border border-[#00E5FF]/40 bg-[#080B16]/95 p-4 sm:p-5 space-y-3.5 transition-colors shadow-[0_0_28px_-12px_rgba(0,229,255,0.45),0_0_18px_-10px_rgba(147,51,234,0.45)]"
     >
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
           {isComplete ? (
-            <CheckCircle2 className="h-4 w-4 text-[#D4AF37] shrink-0" />
+            <CheckCircle2 className="h-4 w-4 text-[#00FF87] shrink-0 drop-shadow-[0_0_8px_rgba(0,255,135,0.75)]" />
           ) : (
             <Loader2 className={`h-4 w-4 animate-spin shrink-0 ${accentText}`} />
           )}
@@ -142,7 +125,7 @@ export function AccountCheckProgressBar({
         </div>
 
         <div
-          className={`font-mono-tabular text-base sm:text-lg font-extrabold tracking-tight shrink-0 ${accentText}`}
+          className="font-mono-tabular text-base sm:text-lg font-extrabold tracking-tight shrink-0 bg-gradient-to-r from-[#00FF87] via-[#00E5FF] to-[#9333EA] bg-clip-text text-transparent"
         >
           {clampedPercent}%
         </div>
@@ -153,14 +136,16 @@ export function AccountCheckProgressBar({
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={clampedPercent}
-        className="relative h-3 w-full overflow-hidden rounded-full border border-white/10 bg-[#1F1F1F]"
+        className="relative h-3.5 w-full overflow-hidden rounded-full border border-[#00E5FF]/30 bg-[#0E1326] shadow-inner"
       >
         <div
           style={{ width: `${clampedPercent}%` }}
-          className={`relative h-full rounded-full ${barGradient} transition-[width] duration-300 ease-out overflow-hidden`}
+          className={`relative h-full rounded-full transition-[width] duration-300 ease-out overflow-hidden ${
+            isComplete ? 'krypton-neon-bar-done' : 'krypton-neon-bar-flow'
+          }`}
         >
           {!isComplete && (
-            <div className="krypton-progress-sheen pointer-events-none absolute inset-y-0 w-1/2 bg-gradient-to-r from-transparent via-white/35 to-transparent" />
+            <div className="krypton-progress-sheen pointer-events-none absolute inset-y-0 w-1/2 bg-gradient-to-r from-transparent via-white/55 to-transparent" />
           )}
         </div>
       </div>
@@ -172,15 +157,15 @@ export function AccountCheckProgressBar({
           const stepActive = !isComplete && idx === activeIdx;
 
           const cardStyle = stepDone
-            ? 'border-[#D4AF37]/40 bg-[#D4AF37]/12 text-[#F8FAFC]'
+            ? 'border-[#00FF87]/45 bg-[#00FF87]/10 text-[#F8FAFC]'
             : stepActive
-            ? 'border-[#F5F1E6]/50 bg-[#F5F1E6]/10 text-[#F8FAFC]'
-            : 'border-white/5 bg-[#1F1F1F]/70 text-[#94A3B8]/70';
+            ? 'border-[#00E5FF]/60 bg-gradient-to-r from-[#2563EB]/20 via-[#00E5FF]/15 to-[#9333EA]/20 text-[#F8FAFC] shadow-[0_0_16px_-6px_rgba(0,229,255,0.5)]'
+            : 'border-white/8 bg-[#0E1326]/75 text-[#94A3B8]/70';
 
           const iconColor = stepDone
-            ? 'text-[#D4AF37]'
+            ? 'text-[#00FF87]'
             : stepActive
-            ? 'text-[#F5F1E6]'
+            ? 'text-[#00E5FF]'
             : 'text-[#94A3B8]/50';
 
           return (

@@ -448,10 +448,6 @@ function KryptonApp() {
     }
   }
 
-  if (!enteredPlatform) {
-    return <WelcomeGate onEnterPlatform={handleEnterPlatform} />;
-  }
-
   const dnaEnabled = publicConfig?.dnaEnabled !== false;
   const dnaCardCost = publicConfig?.dnaCardCost ?? 5;
 
@@ -461,6 +457,7 @@ function KryptonApp() {
         theme === 'light' ? 'bg-[#F4F6FB] text-[#0F172A]' : 'bg-[#080B16] text-[#F8FAFC]'
       }`}
     >
+      {!enteredPlatform && <WelcomeGate onEnterPlatform={handleEnterPlatform} />}
       <DnaBackground3D />
 
       <div className="relative z-10 flex min-h-dvh w-full flex-col">
