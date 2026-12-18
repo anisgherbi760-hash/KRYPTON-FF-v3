@@ -62,7 +62,7 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
             <span className="text-[#F8FAFC] font-medium">فحص حقيقي لـ Free Fire &amp; PUBG</span>
           </div>
           <div className="rounded-xl border border-[#00FF87]/20 bg-[#0A1318]/90 p-3.5 flex items-center gap-2.5">
-            <Coins className="h-4 w-4 text-[#D4AF37] shrink-0" />
+            <Coins className="h-4 w-4 text-[#00E5FF] shrink-0" />
             <span className="text-[#F8FAFC] font-medium">محافظ نقاط منفصلة + دعوات (+10)</span>
           </div>
           <div className="rounded-xl border border-[#00FF87]/20 bg-[#0A1318]/90 p-3.5 flex items-center gap-2.5">
@@ -75,13 +75,13 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
           <button
             type="button"
             onClick={onEnterPlatform}
-            className="w-full sm:w-auto sm:min-w-[260px] min-h-[48px] inline-flex items-center justify-center gap-3 rounded-xl bg-[#D4AF37] px-5 sm:px-8 py-3.5 sm:py-4 text-base font-extrabold text-[#171717] hover:bg-[#E5C158] transition-colors shadow-lg cursor-pointer"
+            className="w-full sm:w-auto sm:min-w-[260px] min-h-[48px] inline-flex items-center justify-center gap-3 rounded-xl bg-[#00E5FF] px-5 sm:px-8 py-3.5 sm:py-4 text-base font-extrabold text-[#080B16] hover:bg-[#38EEFF] transition-colors shadow-lg cursor-pointer"
           >
             <span>دخول إلى المنصة</span>
             <ArrowLeft className="h-5 w-5" />
           </button>
           <p className="text-xs text-[#94A3B8] inline-flex items-center gap-1.5">
-            <ShieldCheck className="h-3.5 w-3.5 text-[#D4AF37]" />
+            <ShieldCheck className="h-3.5 w-3.5 text-[#00E5FF]" />
             <span>آمن 100% · لا يُطلب أبداً كلمة مرور الحساب أو رمز OTP</span>
           </p>
         </div>

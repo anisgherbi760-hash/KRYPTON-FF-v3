@@ -1091,6 +1091,40 @@ export interface HumanChallenge {
   options: KryptonChallengeOption[];
 }
 
+export type ServiceLiveState = 'ONLINE' | 'DEGRADED' | 'OFFLINE' | 'CHECKING';
+
+export interface ServiceStatusNode {
+  id: 'backend' | 'database' | 'auraffx' | 'mobileverso' | 'nexff' | 'pubg';
+  name: string;
+  role: 'core' | 'primary' | 'supplementary';
+  status: ServiceLiveState;
+  enabled: boolean;
+  configured: boolean;
+  endpointLabel?: string;
+  latencyMs: number | null;
+  httpStatus: number | null;
+  healthHttpStatus?: number | null;
+  healthStatus?: 'ok' | 'error' | 'untested';
+  lookupStatus?: 'ok' | 'timeout' | 'error' | 'blocked' | 'untested';
+  lastCheckedAt: string;
+  lastConnectedAt: string | null;
+  reason: string | null;
+  cooldownUntil?: string | null;
+  cacheHit?: boolean;
+}
+
+export interface AdminSystemStatusReport {
+  checkedAt: string;
+  cacheHit: boolean;
+  uptimeSeconds: number;
+  overallPrimaryState: ServiceLiveState;
+  backend: ServiceStatusNode;
+  database: ServiceStatusNode;
+  primaryProvider: ServiceStatusNode;
+  supplementaryProviders: ServiceStatusNode[];
+  pubgProvider: ServiceStatusNode;
+}
+
 export interface AdminOverviewData {
   stats: {
     totalAccountChecks: number;
@@ -1129,9 +1163,10 @@ export interface AdminOverviewData {
   supabaseConnected: boolean;
   recentUsers: AdminUserSummary[];
   recentAuditLogs: AdminAuditLog[];
+  liveStatus?: AdminSystemStatusReport;
   systemHealth: {
-    freeFireApi: 'healthy' | 'untested' | 'unconfigured' | 'error';
-    pubgApi: 'healthy' | 'untested' | 'unconfigured' | 'error';
+    freeFireApi: 'healthy' | 'degraded' | 'untested' | 'unconfigured' | 'error';
+    pubgApi: 'healthy' | 'degraded' | 'untested' | 'unconfigured' | 'error';
     supabase: 'healthy' | 'unconfigured' | 'error';
     resendMail: 'healthy' | 'unconfigured';
     aiAssistant: 'healthy' | 'unconfigured';

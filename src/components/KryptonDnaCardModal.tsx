@@ -122,8 +122,8 @@ async function drawFreeFireDnaCanvas(
   canvas.width = W;
   canvas.height = H;
 
-  // 1. Base Obsidian Backdrop (#171717)
-  ctx.fillStyle = '#171717';
+  // 1. Base Obsidian Backdrop (#080B16)
+  ctx.fillStyle = '#080B16';
   ctx.fillRect(0, 0, W, H);
 
   // 2. Real Account Banner as Background (if available)
@@ -132,7 +132,7 @@ async function drawFreeFireDnaCanvas(
     if (bannerImg) {
       ctx.save();
       ctx.drawImage(bannerImg, 0, 0, W, H);
-      // High-contrast Obsidian Scrim (#171717 with smooth gradient)
+      // High-contrast Obsidian Scrim (#080B16 with smooth gradient)
       const scrim = ctx.createLinearGradient(0, 0, W, H);
       scrim.addColorStop(0, 'rgba(23, 23, 23, 0.88)');
       scrim.addColorStop(0.5, 'rgba(23, 23, 23, 0.82)');
@@ -143,7 +143,7 @@ async function drawFreeFireDnaCanvas(
     }
   }
 
-  // 3. Luxurious Gold Ambient Glow (#D4AF37)
+  // 3. Luxurious Gold Ambient Glow (#00E5FF)
   const glowGold = ctx.createRadialGradient(200, 140, 20, 200, 140, 560);
   glowGold.addColorStop(0, 'rgba(212, 175, 55, 0.22)');
   glowGold.addColorStop(1, 'rgba(212, 175, 55, 0)');
@@ -174,8 +174,8 @@ async function drawFreeFireDnaCanvas(
   }
   ctx.restore();
 
-  // 5. Golden DNA Helix Accent (#D4AF37 & #F5F1E6)
-  drawDnaHelixAccent(ctx, 1115, 110, 500, '#D4AF37', '#F5F1E6');
+  // 5. Golden DNA Helix Accent (#00E5FF & #E2E8F0)
+  drawDnaHelixAccent(ctx, 1115, 110, 500, '#00E5FF', '#E2E8F0');
 
   // 6. Master Outer Frame with Gold Trim
   drawRoundedRect(ctx, 28, 28, W - 56, H - 56, 24);
@@ -184,7 +184,7 @@ async function drawFreeFireDnaCanvas(
   ctx.stroke();
 
   // Tactical Corner Marks
-  ctx.strokeStyle = '#D4AF37';
+  ctx.strokeStyle = '#00E5FF';
   ctx.lineWidth = 3;
   // Top-left
   ctx.beginPath();
@@ -212,7 +212,7 @@ async function drawFreeFireDnaCanvas(
   ctx.stroke();
 
   // 7. Top Header Bar
-  ctx.fillStyle = '#D4AF37';
+  ctx.fillStyle = '#00E5FF';
   ctx.font = 'bold 13px monospace';
   ctx.fillText('KRYPTON // ESPORTS DIGITAL IDENTITY CERTIFICATE', 64, 76);
 
@@ -224,10 +224,10 @@ async function drawFreeFireDnaCanvas(
   drawRoundedRect(ctx, 840, 54, 296, 56, 12);
   ctx.fillStyle = 'rgba(23, 23, 23, 0.85)';
   ctx.fill();
-  ctx.strokeStyle = '#D4AF37';
+  ctx.strokeStyle = '#00E5FF';
   ctx.lineWidth = 1.5;
   ctx.stroke();
-  ctx.fillStyle = '#D4AF37';
+  ctx.fillStyle = '#00E5FF';
   ctx.font = 'bold 15px monospace';
   ctx.fillText(`CERT: ${certificateCode}`, 860, 88);
 
@@ -253,7 +253,7 @@ async function drawFreeFireDnaCanvas(
 
       // Golden Avatar Border
       drawRoundedRect(ctx, 88, 172, 138, 138, 16);
-      ctx.strokeStyle = '#D4AF37';
+      ctx.strokeStyle = '#00E5FF';
       ctx.lineWidth = 2;
       ctx.stroke();
     }
@@ -261,7 +261,7 @@ async function drawFreeFireDnaCanvas(
 
   const textStartX = avatarLoaded ? 246 : 96;
 
-  ctx.fillStyle = '#F5F1E6';
+  ctx.fillStyle = '#E2E8F0';
   ctx.font = '600 12px monospace';
   ctx.fillText('PLAYER NICKNAME', textStartX, 186);
 
@@ -270,11 +270,11 @@ async function drawFreeFireDnaCanvas(
   const nick = (profile.nickname || `Player_${profile.uid}`).slice(0, 20);
   ctx.fillText(nick, textStartX, 226);
 
-  ctx.fillStyle = '#D4AF37';
+  ctx.fillStyle = '#00E5FF';
   ctx.font = 'bold 20px monospace';
   ctx.fillText(`UID: ${profile.uid}`, textStartX, 268);
 
-  ctx.fillStyle = '#F5F1E6';
+  ctx.fillStyle = '#E2E8F0';
   ctx.font = 'bold 14px monospace';
   ctx.fillText(
     `SERVER: ${(profile.accountRegion || profile.region || 'AUTO').toUpperCase()}`,
@@ -283,7 +283,7 @@ async function drawFreeFireDnaCanvas(
   );
 
   if (profile.characterName) {
-    ctx.fillStyle = '#D4AF37';
+    ctx.fillStyle = '#00E5FF';
     ctx.font = '600 12px monospace';
     ctx.fillText(`OPERATIVE: ${profile.characterName.slice(0, 16)}`, textStartX + 200, 300);
   }
@@ -296,7 +296,7 @@ async function drawFreeFireDnaCanvas(
   ctx.lineWidth = 1.5;
   ctx.stroke();
 
-  ctx.fillStyle = '#F5F1E6';
+  ctx.fillStyle = '#E2E8F0';
   ctx.font = '600 12px monospace';
   ctx.fillText('LEVEL & INTEGRITY', 790, 186);
 
@@ -305,7 +305,7 @@ async function drawFreeFireDnaCanvas(
   ctx.fillText(`LV. ${profile.level ?? '--'}`, 790, 240);
 
   const isBanned = profile.banStatus === 'Banned';
-  ctx.fillStyle = isBanned ? '#EF4444' : '#D4AF37';
+  ctx.fillStyle = isBanned ? '#EF4444' : '#00E5FF';
   ctx.font = 'bold 16px monospace';
   ctx.fillText(
     isBanned ? 'STATUS: BANNED' : 'STATUS: VERIFIED CLEAN',
@@ -313,7 +313,7 @@ async function drawFreeFireDnaCanvas(
     280
   );
 
-  ctx.fillStyle = '#F5F1E6';
+  ctx.fillStyle = '#E2E8F0';
   ctx.font = '600 12px monospace';
   ctx.fillText(
     `LIKES: ${(profile.likes ?? 0).toLocaleString('en-US')}`,
@@ -327,25 +327,25 @@ async function drawFreeFireDnaCanvas(
       label: 'BR RANK',
       value: profile.brRank || 'Unranked',
       sub: profile.brPoints ? `${profile.brPoints.toLocaleString()} RP` : 'Battle Royale',
-      accent: '#D4AF37',
+      accent: '#00E5FF',
     },
     {
       label: 'CS RANK',
       value: profile.csRank || 'Unranked',
       sub: typeof profile.csStars === 'number' ? `${profile.csStars} Stars` : 'Clash Squad',
-      accent: '#D4AF37',
+      accent: '#00E5FF',
     },
     {
       label: 'GUILD / CLAN',
       value: (profile.guildName || 'Independent').slice(0, 16),
       sub: profile.guildLevel ? `Level ${profile.guildLevel}` : 'No Guild',
-      accent: '#F5F1E6',
+      accent: '#E2E8F0',
     },
     {
       label: 'HONOR / CREDITS',
       value: typeof profile.creditScore === 'number' ? `${profile.creditScore}` : '100',
       sub: 'Behavioral Score',
-      accent: '#D4AF37',
+      accent: '#00E5FF',
     },
   ];
 
@@ -362,7 +362,7 @@ async function drawFreeFireDnaCanvas(
     ctx.fillStyle = st.accent;
     ctx.fillRect(x + 18, y + 18, 32, 3);
 
-    ctx.fillStyle = '#F5F1E6';
+    ctx.fillStyle = '#E2E8F0';
     ctx.font = 'bold 11px monospace';
     ctx.fillText(st.label, x + 18, y + 46);
 
@@ -370,7 +370,7 @@ async function drawFreeFireDnaCanvas(
     ctx.font = 'bold 22px system-ui, -apple-system, sans-serif';
     ctx.fillText(st.value.slice(0, 16), x + 18, y + 92);
 
-    ctx.fillStyle = '#D4AF37';
+    ctx.fillStyle = '#00E5FF';
     ctx.font = '600 12px monospace';
     ctx.fillText(st.sub.slice(0, 22), x + 18, y + 130);
   });
@@ -384,7 +384,7 @@ async function drawFreeFireDnaCanvas(
   ctx.lineWidth = 1.2;
   ctx.stroke();
 
-  ctx.fillStyle = '#D4AF37';
+  ctx.fillStyle = '#00E5FF';
   ctx.font = 'bold 11px monospace';
   ctx.fillText('EQUIPPED OUTFITS & ITEMS // BATTLE LOADOUT', 84, 554);
 
@@ -413,12 +413,12 @@ async function drawFreeFireDnaCanvas(
       ctx.font = 'bold 11px system-ui, -apple-system, sans-serif';
       ctx.fillText((item.name || item.category || 'Item').slice(0, 11), ix + 60, iy + 28);
 
-      ctx.fillStyle = '#D4AF37';
+      ctx.fillStyle = '#00E5FF';
       ctx.font = '600 10px monospace';
       ctx.fillText((item.rarity || 'Default').slice(0, 12), ix + 60, iy + 48);
     }
   } else {
-    ctx.fillStyle = '#F5F1E6';
+    ctx.fillStyle = '#E2E8F0';
     ctx.font = '600 12px monospace';
     ctx.fillText('STANDARD TACTICAL SURVIVOR GEAR', 84, 595);
   }
@@ -432,7 +432,7 @@ async function drawFreeFireDnaCanvas(
     668
   );
 
-  ctx.fillStyle = '#D4AF37';
+  ctx.fillStyle = '#00E5FF';
   ctx.font = 'bold 13px monospace';
   ctx.fillText('KRYPTON DNA // FREE FIRE ELITE DIVISION', 810, 668);
 }

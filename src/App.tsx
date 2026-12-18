@@ -428,8 +428,8 @@ function KryptonApp() {
   if (isAdminRoute) {
     if (!authChecked) {
       return (
-        <div className="min-h-dvh bg-[#171717] text-white flex items-center justify-center gap-3 text-sm px-4">
-          <Loader2 className="h-5 w-5 animate-spin text-[#D4AF37]" />
+        <div className="min-h-dvh bg-[#080B16] text-[#F8FAFC] flex items-center justify-center gap-3 text-sm px-4">
+          <Loader2 className="h-5 w-5 animate-spin text-[#00E5FF]" />
           <span>Verifying session...</span>
         </div>
       );
@@ -458,7 +458,7 @@ function KryptonApp() {
   return (
     <div
       className={`relative min-h-dvh w-full overflow-x-clip transition-colors duration-200 ${
-        theme === 'light' ? 'bg-[#F5F1E6] text-[#171717]' : 'bg-[#171717] text-white'
+        theme === 'light' ? 'bg-[#F4F6FB] text-[#0F172A]' : 'bg-[#080B16] text-[#F8FAFC]'
       }`}
     >
       <DnaBackground3D />

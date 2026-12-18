@@ -955,15 +955,15 @@ export function AdminApiManagerPanel({
     <div className="space-y-5 text-xs">
       {/* Top Runtime Overview Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 font-mono-tabular">
-        <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 space-y-1">
+        <div className="rounded-xl border border-white/10 bg-[#0E1326] p-4 space-y-1">
           <div className="text-[#94A3B8] flex items-center justify-between">
             <span>Active Primary Provider</span>
-            <Zap className="h-3.5 w-3.5 text-[#D4AF37]" />
+            <Zap className="h-3.5 w-3.5 text-[#00E5FF]" />
           </div>
           <div className="font-bold text-sm text-[#F8FAFC] truncate">
             {activeProvider?.name || 'Loading...'}
           </div>
-          <div className="text-[11px] text-[#F5F1E6] truncate">
+          <div className="text-[11px] text-[#E2E8F0] truncate">
             {activeProvider ? `${activeProvider.httpMethod} ${activeProvider.baseUrl}${activeProvider.endpoint || ''}` : '—'}
           </div>
           <div className="text-[10px] text-[#94A3B8] pt-0.5">
@@ -975,17 +975,17 @@ export function AdminApiManagerPanel({
           </div>
         </div>
 
-        <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 space-y-1.5">
+        <div className="rounded-xl border border-white/10 bg-[#0E1326] p-4 space-y-1.5">
           <div className="text-[#94A3B8] flex items-center justify-between">
             <span>Automatic Fallback Provider</span>
-            <Activity className="h-3.5 w-3.5 text-[#F5F1E6]" />
+            <Activity className="h-3.5 w-3.5 text-[#E2E8F0]" />
           </div>
           <select
             aria-label="Fallback Provider Selector"
             disabled={busyAction === 'fallback'}
             value={manager?.fallbackProviderId || ''}
             onChange={(e) => void handleSetFallback(e.target.value || null)}
-            className="w-full rounded-lg border border-white/15 bg-[#171717] px-2.5 py-1.5 text-xs text-[#F8FAFC]"
+            className="w-full rounded-lg border border-white/15 bg-[#080B16] px-2.5 py-1.5 text-xs text-[#F8FAFC]"
           >
             <option value="">None (No automatic failover)</option>
             {eligibleFallbacks.map((p) => (
@@ -1003,13 +1003,13 @@ export function AdminApiManagerPanel({
           </div>
         </div>
 
-        <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 space-y-1">
+        <div className="rounded-xl border border-white/10 bg-[#0E1326] p-4 space-y-1">
           <div className="text-[#94A3B8] flex items-center justify-between">
             <span>Server-Side Key Vault</span>
-            <ShieldCheck className="h-3.5 w-3.5 text-[#D4AF37]" />
+            <ShieldCheck className="h-3.5 w-3.5 text-[#00E5FF]" />
           </div>
           <div className="font-bold text-[#F8FAFC]">AES-256-GCM Encrypted</div>
-          <div className="text-[11px] text-[#D4AF37]">
+          <div className="text-[11px] text-[#00E5FF]">
             {manager?.encryptionConfigured
               ? 'PROVIDER_ENCRYPTION_SECRET Active'
               : 'Session Key Fallback Active'}
@@ -1019,7 +1019,7 @@ export function AdminApiManagerPanel({
           </div>
         </div>
 
-        <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 space-y-1">
+        <div className="rounded-xl border border-white/10 bg-[#0E1326] p-4 space-y-1">
           <div className="text-[#94A3B8] flex items-center justify-between">
             <span>Registry & Traffic</span>
             <Server className="h-3.5 w-3.5 text-[#94A3B8]" />
@@ -1028,7 +1028,7 @@ export function AdminApiManagerPanel({
             {manager?.providers.length ?? 0} Providers Configured
           </div>
           <div className="text-[11px]">
-            <span className="text-[#D4AF37]">
+            <span className="text-[#00E5FF]">
               {activeProvider?.successCount ?? 0} OK
             </span>
             {' · '}
@@ -1047,7 +1047,7 @@ export function AdminApiManagerPanel({
       </div>
 
       {/* Action Toolbar */}
-      <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="rounded-xl border border-white/10 bg-[#0E1326] p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 className="font-display text-sm font-bold text-[#F8FAFC]">
             API Manager · Multi-Provider Switching & Health Control
@@ -1060,7 +1060,7 @@ export function AdminApiManagerPanel({
           <button
             type="button"
             onClick={() => setEditorDraft(emptyDraft())}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[#D4AF37] px-3.5 py-2 font-bold text-[#171717] hover:bg-[#E5C158] cursor-pointer whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#00E5FF] px-3.5 py-2 font-bold text-[#080B16] hover:bg-[#38EEFF] cursor-pointer whitespace-nowrap shrink-0"
           >
             <Plus className="h-3.5 w-3.5" />
             <span>Add API Provider</span>
@@ -1069,7 +1069,7 @@ export function AdminApiManagerPanel({
             type="button"
             disabled={loading}
             onClick={() => void loadManager()}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-[#171717] px-3 py-2 text-[#F8FAFC] hover:bg-white/5 cursor-pointer whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-[#080B16] px-3 py-2 text-[#F8FAFC] hover:bg-white/5 cursor-pointer whitespace-nowrap shrink-0"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
@@ -1095,7 +1095,7 @@ export function AdminApiManagerPanel({
               type="button"
               disabled={busyAction === 'reset'}
               onClick={() => void handleResetDefault()}
-              className="rounded-lg bg-amber-400 px-3 py-1.5 font-bold text-[#171717] cursor-pointer"
+              className="rounded-lg bg-amber-400 px-3 py-1.5 font-bold text-[#080B16] cursor-pointer"
             >
               تأكيد إعادة التعيين
             </button>
@@ -1114,7 +1114,7 @@ export function AdminApiManagerPanel({
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
           <div className="flex items-center gap-2">
-            <Layers className="h-4 w-4 text-[#D4AF37]" />
+            <Layers className="h-4 w-4 text-[#00E5FF]" />
             <h4 className="font-display text-sm font-bold text-[#F8FAFC]">
               Supplementary Providers
             </h4>
@@ -1131,7 +1131,7 @@ export function AdminApiManagerPanel({
         {supplementaryMv && (
           <div
             data-testid="mobileverso-supplementary-panel"
-            className="rounded-xl border border-white/15 bg-[#1F1F1F] p-5 space-y-4"
+            className="rounded-xl border border-white/15 bg-[#0E1326] p-5 space-y-4"
           >
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-white/10 pb-3.5">
               <div className="space-y-1">
@@ -1139,7 +1139,7 @@ export function AdminApiManagerPanel({
                   <h5 className="font-display text-sm font-bold text-[#F8FAFC]">
                     {supplementaryMv.name}
                   </h5>
-                  <span className="text-[11px] font-mono-tabular text-[#D4AF37]">
+                  <span className="text-[11px] font-mono-tabular text-[#00E5FF]">
                     · Priority 2 (Profile · Images · BR/CS Stats)
                   </span>
                 </div>
@@ -1154,7 +1154,7 @@ export function AdminApiManagerPanel({
                     type="button"
                     disabled={busyAction === 'mv-reconnect'}
                     onClick={() => void handleReconnectMv()}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#D4AF37] px-3.5 py-2 font-bold text-[#171717] hover:bg-[#E5C158] disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#00E5FF] px-3.5 py-2 font-bold text-[#080B16] hover:bg-[#38EEFF] disabled:opacity-60 cursor-pointer whitespace-nowrap"
                   >
                     <Link2 className="h-3.5 w-3.5" />
                     <span>{busyAction === 'mv-reconnect' ? 'Reconnecting...' : 'Reconnect MobileVerso'}</span>
@@ -1167,8 +1167,8 @@ export function AdminApiManagerPanel({
                       onClick={() => void handleToggleMvStatus(!supplementaryMv.enabled)}
                       className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-semibold cursor-pointer whitespace-nowrap ${
                         supplementaryMv.enabled
-                          ? 'border-[#D4AF37]/50 bg-[#D4AF37]/15 text-[#D4AF37]'
-                          : 'border-white/15 bg-[#171717] text-[#94A3B8]'
+                          ? 'border-[#00E5FF]/50 bg-[#00E5FF]/15 text-[#00E5FF]'
+                          : 'border-white/15 bg-[#080B16] text-[#94A3B8]'
                       }`}
                     >
                       <Power className="h-3.5 w-3.5" />
@@ -1179,7 +1179,7 @@ export function AdminApiManagerPanel({
                       type="button"
                       disabled={busyAction === 'mv-test'}
                       onClick={() => void handleTestMvLookup()}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#F5F1E6] px-3 py-1.5 font-bold text-[#171717] hover:bg-[#FFFDF9] disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#E2E8F0] px-3 py-1.5 font-bold text-[#080B16] hover:bg-[#FFFDF9] disabled:opacity-60 cursor-pointer whitespace-nowrap"
                     >
                       {busyAction === 'mv-test' ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1193,12 +1193,12 @@ export function AdminApiManagerPanel({
                       type="button"
                       disabled={busyAction === 'mv-img-test'}
                       onClick={() => void handleTestMvImages()}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-white/20 bg-[#171717] px-3 py-1.5 font-semibold text-[#F8FAFC] hover:border-[#D4AF37]/50 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-white/20 bg-[#080B16] px-3 py-1.5 font-semibold text-[#F8FAFC] hover:border-[#00E5FF]/50 disabled:opacity-60 cursor-pointer whitespace-nowrap"
                     >
                       {busyAction === 'mv-img-test' ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
                       ) : (
-                        <ImageIcon className="h-3.5 w-3.5 text-[#D4AF37]" />
+                        <ImageIcon className="h-3.5 w-3.5 text-[#00E5FF]" />
                       )}
                       <span>Image Test</span>
                     </button>
@@ -1237,7 +1237,7 @@ export function AdminApiManagerPanel({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 font-mono-tabular text-[11px]">
-              <div className="rounded-lg border border-white/10 bg-[#171717] p-3">
+              <div className="rounded-lg border border-white/10 bg-[#080B16] p-3">
                 <div className="text-[#94A3B8]">Health / Policy Status</div>
                 <div
                   className={`mt-1 font-bold ${
@@ -1251,7 +1251,7 @@ export function AdminApiManagerPanel({
                       ? 'text-amber-300'
                       : supplementaryMv.lastStatus === 'error'
                       ? 'text-red-400'
-                      : 'text-[#F5F1E6]'
+                      : 'text-[#E2E8F0]'
                   }`}
                 >
                   {!supplementaryMv.installed
@@ -1268,16 +1268,16 @@ export function AdminApiManagerPanel({
                 </div>
               </div>
 
-              <div className="rounded-lg border border-white/10 bg-[#171717] p-3">
+              <div className="rounded-lg border border-white/10 bg-[#080B16] p-3">
                 <div className="text-[#94A3B8]">Response Time</div>
                 <div className="mt-1 font-bold text-[#F8FAFC]">
                   Last: {supplementaryMv.lastLatencyMs ?? '—'}ms · Avg: {supplementaryMv.avgLatencyMs}ms
                 </div>
               </div>
 
-              <div className="rounded-lg border border-white/10 bg-[#171717] p-3">
+              <div className="rounded-lg border border-white/10 bg-[#080B16] p-3">
                 <div className="text-[#94A3B8]">Last Success / Sync</div>
-                <div className="mt-1 font-bold text-[#D4AF37] truncate">
+                <div className="mt-1 font-bold text-[#00E5FF] truncate">
                   {supplementaryMv.lastSyncAt
                     ? supplementaryMv.lastSyncAt.slice(0, 19).replace('T', ' ')
                     : supplementaryMv.lastSuccessAt
@@ -1286,7 +1286,7 @@ export function AdminApiManagerPanel({
                 </div>
               </div>
 
-              <div className="rounded-lg border border-white/10 bg-[#171717] p-3">
+              <div className="rounded-lg border border-white/10 bg-[#080B16] p-3">
                 <div className="text-[#94A3B8]">Checks & Errors</div>
                 <div className="mt-1 font-bold">
                   <span className="text-emerald-400">{supplementaryMv.successCount} OK</span>
@@ -1315,7 +1315,7 @@ export function AdminApiManagerPanel({
                       required
                       value={mvDraft.baseUrl}
                       onChange={(e) => setMvDraft({ ...mvDraft, baseUrl: e.target.value })}
-                      className="w-full rounded-lg border border-white/15 bg-[#171717] px-2.5 py-1.5 font-mono-tabular text-[#F5F1E6]"
+                      className="w-full rounded-lg border border-white/15 bg-[#080B16] px-2.5 py-1.5 font-mono-tabular text-[#E2E8F0]"
                     />
                   </div>
                   <div>
@@ -1327,7 +1327,7 @@ export function AdminApiManagerPanel({
                       onChange={(e) =>
                         setMvDraft({ ...mvDraft, playerPathTemplate: e.target.value })
                       }
-                      className="w-full rounded-lg border border-white/15 bg-[#171717] px-2.5 py-1.5 font-mono-tabular text-[#F8FAFC]"
+                      className="w-full rounded-lg border border-white/15 bg-[#080B16] px-2.5 py-1.5 font-mono-tabular text-[#F8FAFC]"
                     />
                   </div>
                   <div>
@@ -1340,7 +1340,7 @@ export function AdminApiManagerPanel({
                       onChange={(e) =>
                         setMvDraft({ ...mvDraft, timeoutMs: Number(e.target.value) || 6000 })
                       }
-                      className="w-full rounded-lg border border-white/15 bg-[#171717] px-2.5 py-1.5 font-mono-tabular text-[#F8FAFC]"
+                      className="w-full rounded-lg border border-white/15 bg-[#080B16] px-2.5 py-1.5 font-mono-tabular text-[#F8FAFC]"
                     />
                   </div>
                   <div>
@@ -1356,7 +1356,7 @@ export function AdminApiManagerPanel({
                           cacheTtlSeconds: Number(e.target.value) || 0,
                         })
                       }
-                      className="w-full rounded-lg border border-white/15 bg-[#171717] px-2.5 py-1.5 font-mono-tabular text-[#F8FAFC]"
+                      className="w-full rounded-lg border border-white/15 bg-[#080B16] px-2.5 py-1.5 font-mono-tabular text-[#F8FAFC]"
                     />
                   </div>
                 </div>
@@ -1370,20 +1370,20 @@ export function AdminApiManagerPanel({
                         setMvTestUid(e.target.value.replace(/\D/g, '').slice(0, 12))
                       }
                       placeholder="3969086595"
-                      className="w-32 rounded-lg border border-white/15 bg-[#171717] px-2.5 py-1 font-mono-tabular text-[11px] text-[#F8FAFC]"
+                      className="w-32 rounded-lg border border-white/15 bg-[#080B16] px-2.5 py-1 font-mono-tabular text-[11px] text-[#F8FAFC]"
                     />
                   </div>
                   <button
                     type="submit"
                     disabled={busyAction === 'mv-save'}
-                    className="rounded-lg bg-[#D4AF37] px-4 py-1.5 font-bold text-[#171717] hover:bg-[#E5C158] disabled:opacity-60 cursor-pointer"
+                    className="rounded-lg bg-[#00E5FF] px-4 py-1.5 font-bold text-[#080B16] hover:bg-[#38EEFF] disabled:opacity-60 cursor-pointer"
                   >
                     {busyAction === 'mv-save' ? 'Saving...' : 'Save MobileVerso'}
                   </button>
                 </div>
               </form>
             ) : (
-              <div className="rounded-lg border border-white/10 bg-[#171717] p-3 text-[11px] text-[#94A3B8]">
+              <div className="rounded-lg border border-white/10 bg-[#080B16] p-3 text-[11px] text-[#94A3B8]">
                 تمت إزالة مزود MobileVerso بالكامل. يستمر فحص الحسابات عبر{' '}
                 <strong className="text-[#F8FAFC]">{activeProvider?.name || 'AuraFFX'}</strong> دون أي فقدان للبيانات.
               </div>
@@ -1395,7 +1395,7 @@ export function AdminApiManagerPanel({
       {supplementaryNexff && (
         <div
           data-testid="nexff-supplementary-panel"
-          className="rounded-xl border border-white/15 bg-[#1F1F1F] p-5 space-y-4"
+          className="rounded-xl border border-white/15 bg-[#0E1326] p-5 space-y-4"
         >
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-white/10 pb-3.5">
             <div className="space-y-1">
@@ -1418,7 +1418,7 @@ export function AdminApiManagerPanel({
                   type="button"
                   disabled={busyAction === 'nexff-reconnect'}
                   onClick={() => void handleReconnectNexff()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#D4AF37] px-3.5 py-2 font-bold text-[#171717] hover:bg-[#E5C158] disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#00E5FF] px-3.5 py-2 font-bold text-[#080B16] hover:bg-[#38EEFF] disabled:opacity-60 cursor-pointer whitespace-nowrap"
                 >
                   <Link2 className="h-3.5 w-3.5" />
                   <span>
@@ -1433,8 +1433,8 @@ export function AdminApiManagerPanel({
                     onClick={() => void handleToggleNexffStatus(!supplementaryNexff.enabled)}
                     className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-semibold cursor-pointer whitespace-nowrap ${
                       supplementaryNexff.enabled
-                        ? 'border-[#D4AF37]/50 bg-[#D4AF37]/15 text-[#D4AF37]'
-                        : 'border-white/15 bg-[#171717] text-[#94A3B8]'
+                        ? 'border-[#00E5FF]/50 bg-[#00E5FF]/15 text-[#00E5FF]'
+                        : 'border-white/15 bg-[#080B16] text-[#94A3B8]'
                     }`}
                   >
                     <Power className="h-3.5 w-3.5" />
@@ -1445,7 +1445,7 @@ export function AdminApiManagerPanel({
                     type="button"
                     disabled={busyAction === 'nexff-test'}
                     onClick={() => void handleTestNexff()}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#F5F1E6] px-3 py-1.5 font-bold text-[#171717] hover:bg-[#FFFDF9] disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#E2E8F0] px-3 py-1.5 font-bold text-[#080B16] hover:bg-[#FFFDF9] disabled:opacity-60 cursor-pointer whitespace-nowrap"
                   >
                     {busyAction === 'nexff-test' ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1490,7 +1490,7 @@ export function AdminApiManagerPanel({
 
           {/* Honest Health vs Lookup Readout */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 font-mono-tabular text-[11px]">
-            <div className="rounded-lg border border-white/10 bg-[#171717] p-3">
+            <div className="rounded-lg border border-white/10 bg-[#080B16] p-3">
               <div className="text-[#94A3B8]">Health vs Lookup</div>
               <div className="mt-1 space-y-0.5 font-bold">
                 <div className={supplementaryNexff.healthStatus === 'ok' ? 'text-emerald-400' : supplementaryNexff.healthStatus === 'error' ? 'text-red-400' : 'text-[#94A3B8]'}>
@@ -1515,7 +1515,7 @@ export function AdminApiManagerPanel({
               </div>
             </div>
 
-            <div className="rounded-lg border border-white/10 bg-[#171717] p-3">
+            <div className="rounded-lg border border-white/10 bg-[#080B16] p-3">
               <div className="text-[#94A3B8]">Response Time & Cooldown</div>
               <div className="mt-1 font-bold text-[#F8FAFC]">
                 Last: {supplementaryNexff.lastLatencyMs ?? '—'}ms · Avg: {supplementaryNexff.avgLatencyMs}ms
@@ -1527,16 +1527,16 @@ export function AdminApiManagerPanel({
               )}
             </div>
 
-            <div className="rounded-lg border border-white/10 bg-[#171717] p-3">
+            <div className="rounded-lg border border-white/10 bg-[#080B16] p-3">
               <div className="text-[#94A3B8]">Last Success / Sync</div>
-              <div className="mt-1 font-bold text-[#D4AF37] truncate">
+              <div className="mt-1 font-bold text-[#00E5FF] truncate">
                 {supplementaryNexff.lastSuccessAt
                   ? supplementaryNexff.lastSuccessAt.slice(0, 19).replace('T', ' ')
                   : 'Never'}
               </div>
             </div>
 
-            <div className="rounded-lg border border-white/10 bg-[#171717] p-3">
+            <div className="rounded-lg border border-white/10 bg-[#080B16] p-3">
               <div className="text-[#94A3B8]">Error Statistics</div>
               <div className="mt-1 font-bold">
                 <span className="text-emerald-400">{supplementaryNexff.successCount} OK</span>
@@ -1563,7 +1563,7 @@ export function AdminApiManagerPanel({
                     required
                     value={nexffDraft.baseUrl}
                     onChange={(e) => setNexffDraft({ ...nexffDraft, baseUrl: e.target.value })}
-                    className="w-full rounded-lg border border-white/15 bg-[#171717] px-2.5 py-1.5 font-mono-tabular text-[#F5F1E6]"
+                    className="w-full rounded-lg border border-white/15 bg-[#080B16] px-2.5 py-1.5 font-mono-tabular text-[#E2E8F0]"
                   />
                 </div>
                 <div>
@@ -1573,7 +1573,7 @@ export function AdminApiManagerPanel({
                     required
                     value={nexffDraft.endpoint}
                     onChange={(e) => setNexffDraft({ ...nexffDraft, endpoint: e.target.value })}
-                    className="w-full rounded-lg border border-white/15 bg-[#171717] px-2.5 py-1.5 font-mono-tabular text-[#F8FAFC]"
+                    className="w-full rounded-lg border border-white/15 bg-[#080B16] px-2.5 py-1.5 font-mono-tabular text-[#F8FAFC]"
                   />
                 </div>
                 <div>
@@ -1584,7 +1584,7 @@ export function AdminApiManagerPanel({
                     onChange={(e) =>
                       setNexffDraft({ ...nexffDraft, bannerEndpoint: e.target.value })
                     }
-                    className="w-full rounded-lg border border-white/15 bg-[#171717] px-2.5 py-1.5 font-mono-tabular text-[#F8FAFC]"
+                    className="w-full rounded-lg border border-white/15 bg-[#080B16] px-2.5 py-1.5 font-mono-tabular text-[#F8FAFC]"
                   />
                 </div>
                 <div>
@@ -1600,7 +1600,7 @@ export function AdminApiManagerPanel({
                         timeoutMs: Number(e.target.value) || 5500,
                       })
                     }
-                    className="w-full rounded-lg border border-white/15 bg-[#171717] px-2.5 py-1.5 font-mono-tabular text-[#F8FAFC]"
+                    className="w-full rounded-lg border border-white/15 bg-[#080B16] px-2.5 py-1.5 font-mono-tabular text-[#F8FAFC]"
                   />
                 </div>
                 <div>
@@ -1616,7 +1616,7 @@ export function AdminApiManagerPanel({
                         cacheTtlSeconds: Number(e.target.value) || 0,
                       })
                     }
-                    className="w-full rounded-lg border border-white/15 bg-[#171717] px-2.5 py-1.5 font-mono-tabular text-[#F8FAFC]"
+                    className="w-full rounded-lg border border-white/15 bg-[#080B16] px-2.5 py-1.5 font-mono-tabular text-[#F8FAFC]"
                   />
                 </div>
               </div>
@@ -1631,12 +1631,12 @@ export function AdminApiManagerPanel({
                       setNexffTestUid(e.target.value.replace(/\D/g, '').slice(0, 12))
                     }
                     placeholder="608823917"
-                    className="w-28 rounded-lg border border-white/15 bg-[#171717] px-2.5 py-1 font-mono-tabular text-[11px] text-[#F8FAFC]"
+                    className="w-28 rounded-lg border border-white/15 bg-[#080B16] px-2.5 py-1 font-mono-tabular text-[11px] text-[#F8FAFC]"
                   />
                   <select
                     value={nexffTestRegion}
                     onChange={(e) => setNexffTestRegion(e.target.value as ApiRegionCode)}
-                    className="rounded-lg border border-white/15 bg-[#171717] px-2 py-1 text-[11px] text-[#F8FAFC]"
+                    className="rounded-lg border border-white/15 bg-[#080B16] px-2 py-1 text-[11px] text-[#F8FAFC]"
                   >
                     {REGION_OPTIONS.filter((r) => r.code !== 'AUTO').map((r) => (
                       <option key={r.code} value={r.code}>
@@ -1649,14 +1649,14 @@ export function AdminApiManagerPanel({
                 <button
                   type="submit"
                   disabled={busyAction === 'nexff-save'}
-                  className="rounded-lg bg-[#D4AF37] px-4 py-1.5 font-bold text-[#171717] hover:bg-[#E5C158] disabled:opacity-60 cursor-pointer"
+                  className="rounded-lg bg-[#00E5FF] px-4 py-1.5 font-bold text-[#080B16] hover:bg-[#38EEFF] disabled:opacity-60 cursor-pointer"
                 >
                   {busyAction === 'nexff-save' ? 'Saving...' : 'Save Configuration'}
                 </button>
               </div>
             </form>
           ) : (
-            <div className="rounded-lg border border-white/10 bg-[#171717] p-3 text-[11px] text-[#94A3B8]">
+            <div className="rounded-lg border border-white/10 bg-[#080B16] p-3 text-[11px] text-[#94A3B8]">
               تمت إزالة مزوّد NexFF الإضافي بالكامل. يستمر فحص حسابات Free Fire عبر{' '}
               <strong className="text-[#F8FAFC]">{activeProvider?.name || 'AuraFFX'}</strong> مع الحفاظ الكامل على جميع سجلات قاعدة البيانات.
             </div>
@@ -1670,14 +1670,14 @@ export function AdminApiManagerPanel({
         <div
           className={`rounded-xl border p-4 space-y-2 font-mono-tabular ${
             diagResult.ok
-              ? 'border-[#D4AF37]/40 bg-[#171717] text-[#D4AF37]'
+              ? 'border-[#00E5FF]/40 bg-[#080B16] text-[#00E5FF]'
               : 'border-red-400/40 bg-red-500/10 text-red-200'
           }`}
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 font-bold">
               {diagResult.ok ? (
-                <CheckCircle2 className="h-4 w-4 text-[#D4AF37]" />
+                <CheckCircle2 className="h-4 w-4 text-[#00E5FF]" />
               ) : (
                 <XCircle className="h-4 w-4 text-red-400" />
               )}
@@ -1703,7 +1703,7 @@ export function AdminApiManagerPanel({
             </div>
           )}
           {diagResult.sampleMappedFields && (
-            <div className="rounded-lg border border-white/10 bg-[#1F1F1F] p-2.5 text-[11px] text-[#F8FAFC]">
+            <div className="rounded-lg border border-white/10 bg-[#0E1326] p-2.5 text-[11px] text-[#F8FAFC]">
               JSON Validation Passed · Mapped Sample:{' '}
               {Object.entries(diagResult.sampleMappedFields)
                 .filter(([, v]) => v !== null && v !== undefined)
@@ -1718,11 +1718,11 @@ export function AdminApiManagerPanel({
       {editorDraft && (
         <form
           onSubmit={(e) => void handleSaveDraft(e)}
-          className="rounded-xl border border-[#F5F1E6]/40 bg-[#1F1F1F] p-5 space-y-5"
+          className="rounded-xl border border-[#E2E8F0]/40 bg-[#0E1326] p-5 space-y-5"
         >
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
             <div>
-              <h4 className="font-display text-sm font-bold text-[#F5F1E6]">
+              <h4 className="font-display text-sm font-bold text-[#E2E8F0]">
                 {editorDraft.id
                   ? `Edit API Provider: ${editorDraft.name}`
                   : 'Add New API Provider'}
@@ -1750,7 +1750,7 @@ export function AdminApiManagerPanel({
                 value={editorDraft.name}
                 onChange={(e) => setEditorDraft({ ...editorDraft, name: e.target.value })}
                 placeholder="e.g. Primary FF Node"
-                className="w-full rounded-lg border border-white/15 bg-[#171717] px-3 py-2 text-[#F8FAFC]"
+                className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 text-[#F8FAFC]"
               />
             </div>
 
@@ -1762,7 +1762,7 @@ export function AdminApiManagerPanel({
                 value={editorDraft.baseUrl}
                 onChange={(e) => setEditorDraft({ ...editorDraft, baseUrl: e.target.value })}
                 placeholder="https://api.example.com"
-                className="w-full rounded-lg border border-white/15 bg-[#171717] px-3 py-2 font-mono-tabular text-[#F5F1E6]"
+                className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 font-mono-tabular text-[#E2E8F0]"
               />
             </div>
 
@@ -1774,7 +1774,7 @@ export function AdminApiManagerPanel({
                 value={editorDraft.endpoint}
                 onChange={(e) => setEditorDraft({ ...editorDraft, endpoint: e.target.value })}
                 placeholder="/player-info"
-                className="w-full rounded-lg border border-white/15 bg-[#171717] px-3 py-2 font-mono-tabular text-[#F8FAFC]"
+                className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 font-mono-tabular text-[#F8FAFC]"
               />
             </div>
 
@@ -1788,7 +1788,7 @@ export function AdminApiManagerPanel({
                     httpMethod: e.target.value as ApiHttpMethod,
                   })
                 }
-                className="w-full rounded-lg border border-white/15 bg-[#171717] px-3 py-2 text-[#F8FAFC]"
+                className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 text-[#F8FAFC]"
               >
                 <option value="GET">GET</option>
                 <option value="POST">POST (JSON Body)</option>
@@ -1812,7 +1812,7 @@ export function AdminApiManagerPanel({
                         : editorDraft.authParamName,
                   });
                 }}
-                className="w-full rounded-lg border border-white/15 bg-[#171717] px-3 py-2 text-[#F8FAFC]"
+                className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 text-[#F8FAFC]"
               >
                 <option value="none">None (Keyless)</option>
                 <option value="bearer">Bearer Token (Authorization Header)</option>
@@ -1835,7 +1835,7 @@ export function AdminApiManagerPanel({
                     setEditorDraft({ ...editorDraft, authParamName: e.target.value })
                   }
                   placeholder={editorDraft.authType === 'header' ? 'X-API-Key' : 'apikey'}
-                  className="w-full rounded-lg border border-white/15 bg-[#171717] px-3 py-2 font-mono-tabular text-[#F8FAFC]"
+                  className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 font-mono-tabular text-[#F8FAFC]"
                 />
               </div>
             )}
@@ -1860,7 +1860,7 @@ export function AdminApiManagerPanel({
                       ? `Stored: ****${editorDraft.existingKeyLast4 || '••••'} (enter new key to replace)`
                       : 'Paste secret API key'
                   }
-                  className="w-full sm:w-auto sm:flex-1 sm:min-w-[200px] min-w-0 rounded-lg border border-white/15 bg-[#171717] px-3 py-2 font-mono-tabular text-[#F8FAFC] disabled:opacity-50 min-h-[40px]"
+                  className="w-full sm:w-auto sm:flex-1 sm:min-w-[200px] min-w-0 rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 font-mono-tabular text-[#F8FAFC] disabled:opacity-50 min-h-[40px]"
                 />
                 {editorDraft.hasExistingKey && (
                   <label className="inline-flex items-center gap-1.5 text-[11px] text-amber-200 cursor-pointer">
@@ -1892,7 +1892,7 @@ export function AdminApiManagerPanel({
                     status: e.target.value as ApiProviderStatus,
                   })
                 }
-                className="w-full rounded-lg border border-white/15 bg-[#171717] px-3 py-2 text-[#F8FAFC]"
+                className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 text-[#F8FAFC]"
               >
                 <option value="active">Active (Enabled)</option>
                 <option value="disabled">Disabled</option>
@@ -1915,7 +1915,7 @@ export function AdminApiManagerPanel({
                     timeoutMs: Number(e.target.value) || 8000,
                   })
                 }
-                className="w-full rounded-lg border border-white/15 bg-[#171717] px-3 py-2 font-mono-tabular text-[#F8FAFC]"
+                className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 font-mono-tabular text-[#F8FAFC]"
               />
             </div>
             <div>
@@ -1931,7 +1931,7 @@ export function AdminApiManagerPanel({
                     cacheTtlSeconds: Number(e.target.value) || 0,
                   })
                 }
-                className="w-full rounded-lg border border-white/15 bg-[#171717] px-3 py-2 font-mono-tabular text-[#F8FAFC]"
+                className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 font-mono-tabular text-[#F8FAFC]"
               />
             </div>
             <div>
@@ -1947,7 +1947,7 @@ export function AdminApiManagerPanel({
                     rateLimitPerMinute: Number(e.target.value) || 30,
                   })
                 }
-                className="w-full rounded-lg border border-white/15 bg-[#171717] px-3 py-2 font-mono-tabular text-[#F8FAFC]"
+                className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 font-mono-tabular text-[#F8FAFC]"
               />
             </div>
             <div>
@@ -1962,7 +1962,7 @@ export function AdminApiManagerPanel({
                   })
                 }
                 placeholder="338277714"
-                className="w-full rounded-lg border border-white/15 bg-[#171717] px-3 py-2 font-mono-tabular text-[#F8FAFC]"
+                className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 font-mono-tabular text-[#F8FAFC]"
               />
             </div>
           </div>
@@ -1979,8 +1979,8 @@ export function AdminApiManagerPanel({
                     onClick={() => toggleRegionInDraft(r.code)}
                     className={`rounded-lg border px-2.5 py-1 font-mono-tabular text-[11px] cursor-pointer ${
                       checked
-                        ? 'border-[#D4AF37]/60 bg-[#D4AF37]/15 text-[#D4AF37] font-bold'
-                        : 'border-white/10 bg-[#171717] text-[#94A3B8]'
+                        ? 'border-[#00E5FF]/60 bg-[#00E5FF]/15 text-[#00E5FF] font-bold'
+                        : 'border-white/10 bg-[#080B16] text-[#94A3B8]'
                     }`}
                   >
                     {r.label}
@@ -1992,7 +1992,7 @@ export function AdminApiManagerPanel({
 
           {/* Request Parameters & Headers */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <div className="rounded-lg border border-white/10 bg-[#171717] p-3.5 space-y-3">
+            <div className="rounded-lg border border-white/10 bg-[#080B16] p-3.5 space-y-3">
               <div className="font-bold text-[#F8FAFC]">Request Parameters</div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
@@ -2004,7 +2004,7 @@ export function AdminApiManagerPanel({
                       setEditorDraft({ ...editorDraft, uidParam: e.target.value })
                     }
                     placeholder="uid"
-                    className="w-full rounded-lg border border-white/15 bg-[#1F1F1F] px-2.5 py-1.5 font-mono-tabular text-[#F8FAFC]"
+                    className="w-full rounded-lg border border-white/15 bg-[#0E1326] px-2.5 py-1.5 font-mono-tabular text-[#F8FAFC]"
                   />
                 </div>
                 <div>
@@ -2016,7 +2016,7 @@ export function AdminApiManagerPanel({
                       setEditorDraft({ ...editorDraft, regionParam: e.target.value })
                     }
                     placeholder="region (optional)"
-                    className="w-full rounded-lg border border-white/15 bg-[#1F1F1F] px-2.5 py-1.5 font-mono-tabular text-[#F8FAFC]"
+                    className="w-full rounded-lg border border-white/15 bg-[#0E1326] px-2.5 py-1.5 font-mono-tabular text-[#F8FAFC]"
                   />
                 </div>
               </div>
@@ -2030,12 +2030,12 @@ export function AdminApiManagerPanel({
                   onChange={(e) =>
                     setEditorDraft({ ...editorDraft, extraParamsJson: e.target.value })
                   }
-                  className="w-full rounded-lg border border-white/15 bg-[#1F1F1F] p-2 font-mono-tabular text-[11px] text-[#F8FAFC]"
+                  className="w-full rounded-lg border border-white/15 bg-[#0E1326] p-2 font-mono-tabular text-[11px] text-[#F8FAFC]"
                 />
               </div>
             </div>
 
-            <div className="rounded-lg border border-white/10 bg-[#171717] p-3.5 space-y-3">
+            <div className="rounded-lg border border-white/10 bg-[#080B16] p-3.5 space-y-3">
               <div className="font-bold text-[#F8FAFC]">Custom HTTP Headers (JSON)</div>
               <p className="text-[10px] text-[#94A3B8]">
                 لا تضع المفاتيح السرية هنا؛ استخدم حقل API Key + Authentication Type أعلاه لضمان تشفيرها.
@@ -2046,13 +2046,13 @@ export function AdminApiManagerPanel({
                 onChange={(e) =>
                   setEditorDraft({ ...editorDraft, headersJson: e.target.value })
                 }
-                className="w-full rounded-lg border border-white/15 bg-[#1F1F1F] p-2 font-mono-tabular text-[11px] text-[#F8FAFC]"
+                className="w-full rounded-lg border border-white/15 bg-[#0E1326] p-2 font-mono-tabular text-[11px] text-[#F8FAFC]"
               />
             </div>
           </div>
 
           {/* Response JSON Mapping */}
-          <div className="rounded-lg border border-white/10 bg-[#171717] p-3.5 space-y-3">
+          <div className="rounded-lg border border-white/10 bg-[#080B16] p-3.5 space-y-3">
             <div>
               <div className="font-bold text-[#F8FAFC]">Response Mapping (Dot-Paths)</div>
               <p className="text-[10px] text-[#94A3B8]">
@@ -2091,7 +2091,7 @@ export function AdminApiManagerPanel({
                         },
                       })
                     }
-                    className="w-full rounded-lg border border-white/15 bg-[#1F1F1F] px-2.5 py-1.5 font-mono-tabular text-[11px] text-[#F8FAFC]"
+                    className="w-full rounded-lg border border-white/15 bg-[#0E1326] px-2.5 py-1.5 font-mono-tabular text-[11px] text-[#F8FAFC]"
                   />
                 </div>
               ))}
@@ -2103,7 +2103,7 @@ export function AdminApiManagerPanel({
               <button
                 type="submit"
                 disabled={busyAction === 'save-draft'}
-                className="rounded-xl bg-[#D4AF37] px-5 py-2.5 font-bold text-[#171717] hover:bg-[#E5C158] disabled:opacity-60 cursor-pointer"
+                className="rounded-xl bg-[#00E5FF] px-5 py-2.5 font-bold text-[#080B16] hover:bg-[#38EEFF] disabled:opacity-60 cursor-pointer"
               >
                 {busyAction === 'save-draft'
                   ? 'Saving...'
@@ -2122,7 +2122,7 @@ export function AdminApiManagerPanel({
                       editorDraft
                     )
                   }
-                  className="rounded-xl bg-[#F5F1E6] px-4 py-2.5 font-bold text-[#171717] hover:bg-[#FFFDF9] disabled:opacity-60 cursor-pointer"
+                  className="rounded-xl bg-[#E2E8F0] px-4 py-2.5 font-bold text-[#080B16] hover:bg-[#FFFDF9] disabled:opacity-60 cursor-pointer"
                 >
                   {busyAction === `test:${editorDraft.id}`
                     ? 'Testing Draft...'
@@ -2156,10 +2156,10 @@ export function AdminApiManagerPanel({
               key={prov.id}
               className={`rounded-xl border p-4 space-y-3 transition-colors ${
                 isActive
-                  ? 'border-[#D4AF37]/45 bg-[#1F1F1F]'
+                  ? 'border-[#00E5FF]/45 bg-[#0E1326]'
                   : isFallback
-                  ? 'border-[#F5F1E6]/35 bg-[#1F1F1F]'
-                  : 'border-white/10 bg-[#1F1F1F]'
+                  ? 'border-[#E2E8F0]/35 bg-[#0E1326]'
+                  : 'border-white/10 bg-[#0E1326]'
               }`}
             >
               <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
@@ -2172,12 +2172,12 @@ export function AdminApiManagerPanel({
                       · {prov.providerType === 'nftoken' ? 'NFTOKEN Native' : 'Custom REST'}
                     </span>
                     {isActive && (
-                      <span className="rounded bg-[#D4AF37]/15 px-2 py-0.5 text-[10px] font-bold text-[#D4AF37]">
+                      <span className="rounded bg-[#00E5FF]/15 px-2 py-0.5 text-[10px] font-bold text-[#00E5FF]">
                         ACTIVE PRIMARY
                       </span>
                     )}
                     {isFallback && (
-                      <span className="rounded bg-[#F5F1E6]/15 px-2 py-0.5 text-[10px] font-bold text-[#F5F1E6]">
+                      <span className="rounded bg-[#E2E8F0]/15 px-2 py-0.5 text-[10px] font-bold text-[#E2E8F0]">
                         FALLBACK
                       </span>
                     )}
@@ -2189,7 +2189,7 @@ export function AdminApiManagerPanel({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono-tabular text-[11px] text-[#94A3B8]">
-                    <span className="text-[#F5F1E6] break-all min-w-0">
+                    <span className="text-[#E2E8F0] break-all min-w-0">
                       {prov.httpMethod} {prov.baseUrl}
                       {prov.endpoint || ''}
                     </span>
@@ -2209,7 +2209,7 @@ export function AdminApiManagerPanel({
                     <span
                       className={
                         prov.lastStatus === 'ok'
-                          ? 'text-[#D4AF37] font-semibold'
+                          ? 'text-[#00E5FF] font-semibold'
                           : prov.lastStatus === 'error'
                           ? 'text-red-400 font-semibold'
                           : 'text-amber-300'
@@ -2241,7 +2241,7 @@ export function AdminApiManagerPanel({
                     type="button"
                     disabled={busyAction === `test:${prov.id}`}
                     onClick={() => void handleTestProvider(prov.id, prov.name)}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#F5F1E6] px-3 py-1.5 font-bold text-[#171717] hover:bg-[#FFFDF9] disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#E2E8F0] px-3 py-1.5 font-bold text-[#080B16] hover:bg-[#FFFDF9] disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
                   >
                     {busyAction === `test:${prov.id}` ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -2254,7 +2254,7 @@ export function AdminApiManagerPanel({
                   <button
                     type="button"
                     onClick={() => setEditorDraft(draftFromProvider(prov))}
-                    className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-[#171717] px-2.5 py-1.5 text-[#F8FAFC] hover:bg-white/5 cursor-pointer whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-[#080B16] px-2.5 py-1.5 text-[#F8FAFC] hover:bg-white/5 cursor-pointer whitespace-nowrap shrink-0"
                   >
                     <Edit3 className="h-3 w-3" />
                     <span>Edit</span>
@@ -2270,7 +2270,7 @@ export function AdminApiManagerPanel({
                           : 'Run & pass Test Connection while provider is active first'
                       }
                       onClick={() => void handleActivateProvider(prov)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-[#D4AF37] px-3 py-1.5 font-bold text-[#171717] hover:bg-[#E5C158] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap shrink-0"
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#00E5FF] px-3 py-1.5 font-bold text-[#080B16] hover:bg-[#38EEFF] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap shrink-0"
                     >
                       <Zap className="h-3 w-3" />
                       <span>Activate</span>
@@ -2287,7 +2287,7 @@ export function AdminApiManagerPanel({
                           : 'Test Connection must pass before assigning fallback'
                       }
                       onClick={() => void handleSetFallback(prov.id)}
-                      className="rounded-lg border border-[#F5F1E6]/35 px-2.5 py-1.5 text-[#F5F1E6] hover:bg-[#F5F1E6]/10 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap shrink-0"
+                      className="rounded-lg border border-[#E2E8F0]/35 px-2.5 py-1.5 text-[#E2E8F0] hover:bg-[#E2E8F0]/10 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap shrink-0"
                     >
                       Set Fallback
                     </button>
@@ -2335,7 +2335,7 @@ export function AdminApiManagerPanel({
       {/* Inline Test Account Tool for any configured provider */}
       <form
         onSubmit={(e) => void handleRunAccountTest(e)}
-        className="rounded-xl border border-white/10 bg-[#1F1F1F] p-5 space-y-4"
+        className="rounded-xl border border-white/10 bg-[#0E1326] p-5 space-y-4"
       >
         <div>
           <h4 className="font-display text-sm font-bold text-[#F8FAFC]">
@@ -2350,7 +2350,7 @@ export function AdminApiManagerPanel({
           <select
             value={selectedTestProviderId}
             onChange={(e) => setSelectedTestProviderId(e.target.value)}
-            className="rounded-xl border border-white/15 bg-[#171717] px-3 py-2.5 text-xs text-[#F8FAFC]"
+            className="rounded-xl border border-white/15 bg-[#080B16] px-3 py-2.5 text-xs text-[#F8FAFC]"
           >
             {(manager?.providers || []).map((p) => (
               <option key={p.id} value={p.id}>
@@ -2367,13 +2367,13 @@ export function AdminApiManagerPanel({
               setAccountTestUid(e.target.value.replace(/\D/g, '').slice(0, 12))
             }
             placeholder="Player UID (e.g. 338277714)"
-            className="rounded-xl border border-white/15 bg-[#171717] px-3.5 py-2.5 text-xs font-mono-tabular text-[#F8FAFC]"
+            className="rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2.5 text-xs font-mono-tabular text-[#F8FAFC]"
           />
 
           <select
             value={accountTestRegion}
             onChange={(e) => setAccountTestRegion(e.target.value as ApiRegionCode)}
-            className="rounded-xl border border-white/15 bg-[#171717] px-3 py-2.5 text-xs text-[#F8FAFC]"
+            className="rounded-xl border border-white/15 bg-[#080B16] px-3 py-2.5 text-xs text-[#F8FAFC]"
           >
             {(
               manager?.providers.find((p) => p.id === selectedTestProviderId)
@@ -2388,7 +2388,7 @@ export function AdminApiManagerPanel({
           <button
             type="submit"
             disabled={accountTestLoading}
-            className="rounded-xl bg-[#D4AF37] py-2.5 px-4 text-xs font-bold text-[#171717] hover:bg-[#E5C158] disabled:opacity-60 cursor-pointer"
+            className="rounded-xl bg-[#00E5FF] py-2.5 px-4 text-xs font-bold text-[#080B16] hover:bg-[#38EEFF] disabled:opacity-60 cursor-pointer"
           >
             {accountTestLoading ? 'Testing...' : 'Test Account'}
           </button>
@@ -2410,8 +2410,8 @@ export function AdminApiManagerPanel({
         )}
 
         {accountTestProfile && (
-          <div className="rounded-xl border border-[#D4AF37]/35 bg-[#171717] overflow-hidden">
-            <div className="relative h-24 w-full overflow-hidden border-b border-white/10 bg-[#1F1F1F]">
+          <div className="rounded-xl border border-[#00E5FF]/35 bg-[#080B16] overflow-hidden">
+            <div className="relative h-24 w-full overflow-hidden border-b border-white/10 bg-[#0E1326]">
               <img
                 src={
                   accountTestProfile.bannerUrl && !bannerImgErr
@@ -2423,10 +2423,10 @@ export function AdminApiManagerPanel({
                 onError={() => setBannerImgErr(true)}
                 className="h-full w-full object-cover"
               />
-              <div className="absolute inset-0 bg-gradient-to-t from-[#171717] via-transparent to-transparent" />
+              <div className="absolute inset-0 bg-gradient-to-t from-[#080B16] via-transparent to-transparent" />
               <div className="absolute bottom-2 left-3 right-3 truncate font-display text-sm font-bold text-[#F8FAFC]">
                 {accountTestProfile.nickname} · {accountTestProfile.accountRegion || accountTestProfile.region}{' '}
-                <span className="text-[11px] font-mono-tabular text-[#F5F1E6]">
+                <span className="text-[11px] font-mono-tabular text-[#E2E8F0]">
                   ({accountTestProfile.providerName})
                 </span>
               </div>
@@ -2438,13 +2438,13 @@ export function AdminApiManagerPanel({
               </div>
               <div>
                 <span className="text-[#94A3B8] block">Level:</span>
-                <strong className="text-[#D4AF37]">
+                <strong className="text-[#00E5FF]">
                   {accountTestProfile.level ? `Lv. ${accountTestProfile.level}` : 'N/A'}
                 </strong>
               </div>
               <div>
                 <span className="text-[#94A3B8] block">Likes:</span>
-                <strong className="text-[#F5F1E6]">
+                <strong className="text-[#E2E8F0]">
                   {typeof accountTestProfile.likes === 'number'
                     ? accountTestProfile.likes.toLocaleString()
                     : 'N/A'}
@@ -2462,7 +2462,7 @@ export function AdminApiManagerPanel({
       </form>
 
       {/* Provider Change Log History */}
-      <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-5 space-y-3">
+      <div className="rounded-xl border border-white/10 bg-[#0E1326] p-5 space-y-3">
         <h4 className="font-display text-sm font-bold text-[#F8FAFC]">
           Provider Change & Failover Log ({manager?.changeLogs.length ?? 0})
         </h4>
@@ -2475,7 +2475,7 @@ export function AdminApiManagerPanel({
             manager!.changeLogs.map((log) => (
               <div
                 key={log.id}
-                className="rounded-lg border border-white/10 bg-[#171717] px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px]"
+                className="rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px]"
               >
                 <div className="space-y-0.5 min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
@@ -2483,12 +2483,12 @@ export function AdminApiManagerPanel({
                       className={`font-bold ${
                         log.action === 'PROVIDER_ACTIVATED' ||
                         log.action === 'PROVIDER_CREATED'
-                          ? 'text-[#D4AF37]'
+                          ? 'text-[#00E5FF]'
                           : log.action === 'PROVIDER_FAILOVER_USED'
                           ? 'text-amber-300'
                           : log.ok === false
                           ? 'text-red-400'
-                          : 'text-[#F5F1E6]'
+                          : 'text-[#E2E8F0]'
                       }`}
                     >
                       {log.action}

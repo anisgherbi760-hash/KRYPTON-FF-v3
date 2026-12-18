@@ -177,12 +177,12 @@ export const DICTIONARY: Record<SupportedLanguage, Translations> = {
       installApp: 'Install App',
     },
     hero: {
-      eyebrow: 'Dual-Game UID Checker & Digital Identity',
+      eyebrow: 'Free Fire Account Intelligence & Digital Identity',
       titlePrefix: 'UNLOCK YOUR',
       titleHighlight: 'GAMING IDENTITY',
       subtitle:
-        'Inspect live Free Fire and PUBG Mobile player profiles by UID, mint KRYPTON DNA cards, and boost Free Fire Likes (25 / 50 / 100) right inside the checker.',
-      startCheckBtn: 'Inspect Free Fire UID',
+        'Discover every detail of your Free Fire account. Explore player statistics, account creation date, last login, equipped items, outfits, and more with KRYPTON FF.',
+      startCheckBtn: 'CHECK ACCOUNT',
       pubgBtn: 'Check PUBG (/pubg)',
       galleryBtn: 'Media Gallery',
       packagesBadge: 'UID Checkers · KRYPTON DNA · Free Fire Likes',

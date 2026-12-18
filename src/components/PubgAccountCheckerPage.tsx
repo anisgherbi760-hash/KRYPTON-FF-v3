@@ -248,7 +248,7 @@ export function PubgAccountCheckerPage({
   return (
     <section className="relative z-10 pb-16">
       {/* Dedicated PUBG Hero Backdrop */}
-      <div className="relative overflow-hidden border-b border-white/10 bg-[#171717]">
+      <div className="relative overflow-hidden border-b border-white/10 bg-[#080B16]">
         {!heroImgError && (
           <img
             src="/assets/pubg/pubg_official_3.jpg"
@@ -258,14 +258,14 @@ export function PubgAccountCheckerPage({
             className="absolute inset-0 h-full w-full object-cover object-top opacity-35"
           />
         )}
-        <div className="absolute inset-0 bg-gradient-to-b from-[#171717]/65 via-[#171717]/80 to-[#171717]" />
+        <div className="absolute inset-0 bg-gradient-to-b from-[#080B16]/65 via-[#080B16]/80 to-[#080B16]" />
 
         <div className="relative z-10 mx-auto max-w-7xl px-4 sm:px-6 py-8 sm:py-12">
           <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
             <button
               type="button"
               onClick={onBackToHome}
-              className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-[#1F1F1F]/90 px-4 py-2 min-h-[44px] text-xs sm:text-sm font-semibold text-[#F8FAFC] hover:border-amber-400/60 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-[#0E1326]/90 px-4 py-2 min-h-[44px] text-xs sm:text-sm font-semibold text-[#F8FAFC] hover:border-amber-400/60 transition-colors cursor-pointer"
             >
               <BackArrow className="h-4 w-4 shrink-0 text-amber-300" />
               <span>
@@ -392,7 +392,7 @@ export function PubgAccountCheckerPage({
                         ? 'أدخل معرّف اللاعب (5 إلى 15 رقماً)'
                         : 'Enter PUBG Player ID (5–15 digits)'
                     }
-                    className="w-full min-h-[48px] rounded-xl border border-white/15 bg-[#171717] px-4 py-2.5 text-sm font-mono-tabular text-[#F8FAFC] placeholder:text-[#94A3B8]/50 focus:border-amber-400 focus:outline-none"
+                    className="w-full min-h-[48px] rounded-xl border border-white/15 bg-[#080B16] px-4 py-2.5 text-sm font-mono-tabular text-[#F8FAFC] placeholder:text-[#94A3B8]/50 focus:border-amber-400 focus:outline-none"
                   />
                 </div>
 
@@ -407,7 +407,7 @@ export function PubgAccountCheckerPage({
                     id="pubg-region-select"
                     value={region}
                     onChange={(e) => setRegion(e.target.value as PubgRegionCode)}
-                    className="w-full min-h-[48px] rounded-xl border border-white/15 bg-[#171717] px-3 py-2.5 text-sm text-[#F8FAFC] focus:border-amber-400 focus:outline-none"
+                    className="w-full min-h-[48px] rounded-xl border border-white/15 bg-[#080B16] px-3 py-2.5 text-sm text-[#F8FAFC] focus:border-amber-400 focus:outline-none"
                   >
                     {supportedRegions.map((code) => (
                       <option key={code} value={code}>
@@ -421,7 +421,7 @@ export function PubgAccountCheckerPage({
               <button
                 type="submit"
                 disabled={loading || sectionDisabled}
-                className="w-full min-h-[48px] rounded-xl bg-amber-400 px-6 py-3 text-sm font-extrabold text-[#171717] hover:bg-amber-300 disabled:opacity-60 transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full min-h-[48px] rounded-xl bg-amber-400 px-6 py-3 text-sm font-extrabold text-[#080B16] hover:bg-amber-300 disabled:opacity-60 transition-colors flex items-center justify-center gap-2 cursor-pointer"
               >
                 {loading ? (
                   <>
@@ -477,7 +477,7 @@ export function PubgAccountCheckerPage({
                         setPlayerId(item.uid);
                         void runPubgCheck(item.uid, region);
                       }}
-                      className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-[#171717] px-3 py-1.5 min-h-[38px] text-xs text-[#E2E8F0] hover:border-amber-400/60 transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-[#080B16] px-3 py-1.5 min-h-[38px] text-xs text-[#E2E8F0] hover:border-amber-400/60 transition-colors cursor-pointer"
                     >
                       <span className="font-semibold">{item.nickname}</span>
                       <span className="font-mono-tabular text-[#94A3B8]">
@@ -556,7 +556,7 @@ export function PubgAccountCheckerPage({
                       alt={profile.nickname || 'Player'}
                       referrerPolicy="no-referrer"
                       onError={() => setAvatarError(true)}
-                      className="h-16 w-16 rounded-2xl object-cover border border-amber-400/50 bg-[#171717] shrink-0"
+                      className="h-16 w-16 rounded-2xl object-cover border border-amber-400/50 bg-[#080B16] shrink-0"
                     />
                   ) : (
                     <div className="h-16 w-16 rounded-2xl border border-amber-400/40 bg-amber-500/15 text-amber-300 flex items-center justify-center font-display text-xl font-extrabold shrink-0">
@@ -569,7 +569,7 @@ export function PubgAccountCheckerPage({
                       <h2 className="font-display text-xl font-extrabold text-[#F8FAFC] truncate">
                         {profile.nickname || 'Unknown Player'}
                       </h2>
-                      <CheckCircle2 className="h-4 w-4 text-[#D4AF37] shrink-0" />
+                      <CheckCircle2 className="h-4 w-4 text-[#00E5FF] shrink-0" />
                     </div>
                     <div className="text-xs font-mono-tabular text-[#94A3B8]">
                       Player ID: <span className="text-[#F8FAFC]">{profile.uid}</span>
@@ -584,7 +584,7 @@ export function PubgAccountCheckerPage({
 
                 {/* Core Profile Fields (Only shown when returned or marked unavailable cleanly) */}
                 <div className="grid grid-cols-2 gap-3">
-                  <div className="rounded-xl border border-white/10 bg-[#171717] p-3">
+                  <div className="rounded-xl border border-white/10 bg-[#080B16] p-3">
                     <div className="text-[11px] text-[#94A3B8]">
                       {lang === 'ar' ? 'المستوى (Level)' : 'Level'}
                     </div>
@@ -597,7 +597,7 @@ export function PubgAccountCheckerPage({
                     </div>
                   </div>
 
-                  <div className="rounded-xl border border-white/10 bg-[#171717] p-3">
+                  <div className="rounded-xl border border-white/10 bg-[#080B16] p-3">
                     <div className="text-[11px] text-[#94A3B8] flex items-center gap-1">
                       <Globe className="h-3 w-3 text-cyan-400" />
                       <span>{lang === 'ar' ? 'المنطقة (Region)' : 'Region'}</span>
@@ -607,7 +607,7 @@ export function PubgAccountCheckerPage({
                     </div>
                   </div>
 
-                  <div className="rounded-xl border border-white/10 bg-[#171717] p-3">
+                  <div className="rounded-xl border border-white/10 bg-[#080B16] p-3">
                     <div className="text-[11px] text-[#94A3B8] flex items-center gap-1">
                       <Trophy className="h-3 w-3 text-amber-300" />
                       <span>{lang === 'ar' ? 'الرتبة (Rank)' : 'Rank'}</span>
@@ -617,9 +617,9 @@ export function PubgAccountCheckerPage({
                     </div>
                   </div>
 
-                  <div className="rounded-xl border border-white/10 bg-[#171717] p-3">
+                  <div className="rounded-xl border border-white/10 bg-[#080B16] p-3">
                     <div className="text-[11px] text-[#94A3B8] flex items-center gap-1">
-                      <Award className="h-3 w-3 text-[#D4AF37]" />
+                      <Award className="h-3 w-3 text-[#00E5FF]" />
                       <span>
                         {lang === 'ar' ? 'نقاط التصنيف (Points)' : 'Ranking Points'}
                       </span>
@@ -636,7 +636,7 @@ export function PubgAccountCheckerPage({
 
                 {/* Clan Information (rendered strictly when returned by API) */}
                 {clanEntries.length > 0 && (
-                  <div className="rounded-xl border border-white/10 bg-[#171717] p-4 space-y-2.5">
+                  <div className="rounded-xl border border-white/10 bg-[#080B16] p-4 space-y-2.5">
                     <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-cyan-300">
                       <Users className="h-3.5 w-3.5" />
                       <span>
@@ -658,8 +658,8 @@ export function PubgAccountCheckerPage({
 
                 {/* Statistics (rendered strictly for fields provided by API) */}
                 {statEntries.length > 0 && (
-                  <div className="rounded-xl border border-white/10 bg-[#171717] p-4 space-y-2.5">
-                    <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#D4AF37]">
+                  <div className="rounded-xl border border-white/10 bg-[#080B16] p-4 space-y-2.5">
+                    <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#00E5FF]">
                       <Sparkles className="h-3.5 w-3.5" />
                       <span>
                         {lang === 'ar' ? 'الإحصائيات (Statistics)' : 'Statistics'}
@@ -687,7 +687,7 @@ export function PubgAccountCheckerPage({
                   <button
                     type="button"
                     onClick={() => onOpenDnaCard(profile)}
-                    className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-amber-400/50 bg-amber-500/15 px-4 py-2.5 text-xs sm:text-sm font-bold text-amber-300 hover:bg-amber-400 hover:text-[#171717] transition-colors cursor-pointer"
+                    className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-amber-400/50 bg-amber-500/15 px-4 py-2.5 text-xs sm:text-sm font-bold text-amber-300 hover:bg-amber-400 hover:text-[#080B16] transition-colors cursor-pointer"
                   >
                     <Dna className="h-4 w-4" />
                     <span>
@@ -703,7 +703,7 @@ export function PubgAccountCheckerPage({
                 {/* Integrity Footer */}
                 <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/10 text-[11px] text-[#94A3B8]">
                   <span className="inline-flex items-center gap-1.5">
-                    <Shield className="h-3.5 w-3.5 text-[#D4AF37]" />
+                    <Shield className="h-3.5 w-3.5 text-[#00E5FF]" />
                     <span>
                       {lang === 'ar'
                         ? 'بيانات حقيقية مباشرة من API'

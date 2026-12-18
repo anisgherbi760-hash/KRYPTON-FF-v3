@@ -336,7 +336,7 @@ export function AccountCheckerSection({
       <div className="mx-auto max-w-7xl px-4 sm:px-6">
         <div className="mb-8 flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div>
-            <p className="text-xs font-semibold tracking-wider text-[#D4AF37]">
+            <p className="text-xs font-semibold tracking-wider text-[#00E5FF]">
               01. LIVE ACCOUNT CHECKER · {activeProviderLabel.toUpperCase()}
             </p>
             <h2 className="mt-1 font-display text-2xl sm:text-4xl font-bold text-[#F8FAFC] text-balance">
@@ -347,7 +347,7 @@ export function AccountCheckerSection({
             <p className="max-w-md text-sm text-[#94A3B8]">
               Connected via <span className="text-[#F8FAFC] font-semibold">{activeProviderLabel}</span> on our secure backend with intelligent caching. No password or OTP is required, and no data is ever fabricated.
             </p>
-            <div className="inline-flex items-center gap-2 rounded-xl border border-[#D4AF37]/35 bg-[#D4AF37]/10 px-3.5 py-2 text-xs font-mono-tabular text-[#D4AF37]">
+            <div className="inline-flex items-center gap-2 rounded-xl border border-[#00E5FF]/35 bg-[#00E5FF]/10 px-3.5 py-2 text-xs font-mono-tabular text-[#00E5FF]">
               <Coins className="h-3.5 w-3.5 shrink-0" />
               <span>
                 Free Fire Wallet:{' '}
@@ -411,7 +411,7 @@ export function AccountCheckerSection({
                     value={uid}
                     onChange={(e) => setUid(e.target.value.replace(/[^\d]/g, ''))}
                     placeholder="Enter 6-12 digit UID"
-                    className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#171717] px-4 py-2.5 text-sm font-mono-tabular text-[#F8FAFC] placeholder:text-[#94A3B8]/50 focus:border-[#D4AF37] focus:outline-none transition-colors"
+                    className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#080B16] px-4 py-2.5 text-sm font-mono-tabular text-[#F8FAFC] placeholder:text-[#94A3B8]/50 focus:border-[#00E5FF] focus:outline-none transition-colors"
                   />
                 </div>
 
@@ -426,7 +426,7 @@ export function AccountCheckerSection({
                     id="ff-region-select"
                     value={region}
                     onChange={(e) => setRegion(e.target.value as CheckerRegion)}
-                    className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#171717] px-3.5 py-2.5 text-sm text-[#F8FAFC] focus:border-[#D4AF37] focus:outline-none transition-colors"
+                    className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2.5 text-sm text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none transition-colors"
                   >
                     {activeRegions.map((code) => (
                       <option key={code} value={code}>
@@ -440,7 +440,7 @@ export function AccountCheckerSection({
                   <button
                     type="submit"
                     disabled={loading || sectionDisabled}
-                    className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#D4AF37] px-4 py-3 text-sm font-bold text-[#171717] hover:bg-[#E5C158] active:scale-[0.98] disabled:opacity-60 transition-all min-h-[46px] cursor-pointer whitespace-nowrap shadow-md shadow-[#D4AF37]/15"
+                    className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#00E5FF] px-4 py-3 text-sm font-bold text-[#080B16] hover:bg-[#38EEFF] active:scale-[0.98] disabled:opacity-60 transition-all min-h-[46px] cursor-pointer whitespace-nowrap shadow-md shadow-[#00E5FF]/15"
                   >
                     {loading ? (
                       <Loader2 className="h-4 w-4 animate-spin" />
@@ -486,7 +486,7 @@ export function AccountCheckerSection({
                     <div
                     id="ff-likes-inline-panel"
                     data-testid="ff-likes-inline-panel"
-                    className="border-b border-[#D4AF37]/30 bg-[#1F1F1F]/95 p-4 sm:p-6 space-y-4"
+                    className="border-b border-[#00E5FF]/30 bg-[#0E1326]/95 p-4 sm:p-6 space-y-4"
                   >
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="space-y-1">
@@ -511,7 +511,7 @@ export function AccountCheckerSection({
                         type="button"
                         onClick={() => setLikesDrawerOpen(false)}
                         aria-label="Close likes panel"
-                        className="rounded-lg border border-white/10 bg-[#171717] p-1.5 text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
+                        className="rounded-lg border border-white/10 bg-[#080B16] p-1.5 text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
                       >
                         <X className="h-4 w-4" />
                       </button>
@@ -551,11 +551,11 @@ export function AccountCheckerSection({
                                 onClick={() => setLikesCount(pkg.count)}
                                 className={`rounded-xl border p-2.5 text-center transition-all cursor-pointer active:scale-[0.98] ${
                                   selected
-                                    ? 'border-[#D4AF37] bg-[#D4AF37]/15 text-[#F8FAFC] shadow-sm shadow-[#D4AF37]/20'
-                                    : 'border-white/15 bg-[#171717] text-[#94A3B8] hover:border-white/30 hover:text-[#F8FAFC]'
+                                    ? 'border-[#00E5FF] bg-[#00E5FF]/15 text-[#F8FAFC] shadow-sm shadow-[#00E5FF]/20'
+                                    : 'border-white/15 bg-[#080B16] text-[#94A3B8] hover:border-white/30 hover:text-[#F8FAFC]'
                                 }`}
                               >
-                                <div className="font-mono-tabular text-base font-extrabold text-[#D4AF37]">
+                                <div className="font-mono-tabular text-base font-extrabold text-[#00E5FF]">
                                   +{pkg.count}
                                 </div>
                                 <div className="text-[10px] mt-0.5 truncate">
@@ -577,7 +577,7 @@ export function AccountCheckerSection({
                           htmlFor="checker-likes-region"
                           className="flex items-center gap-1.5 text-[11px] font-semibold text-[#94A3B8]"
                         >
-                          <Globe className="h-3 w-3 text-[#D4AF37]" />
+                          <Globe className="h-3 w-3 text-[#00E5FF]" />
                           <span>{lang === 'ar' ? 'السيرفر' : 'Region'}</span>
                         </label>
                         <select
@@ -585,7 +585,7 @@ export function AccountCheckerSection({
                           value={likesRegion}
                           disabled={likesLoading}
                           onChange={(e) => setLikesRegion(e.target.value as ApiRegionCode)}
-                          className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#171717] px-3 py-2 text-xs text-[#F8FAFC] focus:border-[#D4AF37] focus:outline-none"
+                          className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#080B16] px-3 py-2 text-xs text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
                         >
                           {likesSupportedRegions.map((code) => (
                             <option key={code} value={code}>
@@ -601,7 +601,7 @@ export function AccountCheckerSection({
                           type="button"
                           disabled={likesLoading || Boolean(likesRetryAfterSec && likesRetryAfterSec > 0)}
                           onClick={() => void handleSendLikes()}
-                          className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#D4AF37] px-4 py-2.5 text-xs font-extrabold text-[#171717] hover:bg-[#E5C158] active:scale-[0.98] disabled:opacity-60 transition-all cursor-pointer shadow-md"
+                          className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#00E5FF] px-4 py-2.5 text-xs font-extrabold text-[#080B16] hover:bg-[#38EEFF] active:scale-[0.98] disabled:opacity-60 transition-all cursor-pointer shadow-md"
                         >
                           {likesLoading ? (
                             <>
@@ -610,7 +610,7 @@ export function AccountCheckerSection({
                             </>
                           ) : (
                             <>
-                              <Heart className="h-4 w-4 fill-[#171717]" />
+                              <Heart className="h-4 w-4 fill-[#080B16]" />
                               <span>
                                 {lang === 'ar'
                                   ? `إرسال +${likesCount} إعجاب`
@@ -655,14 +655,14 @@ export function AccountCheckerSection({
                             <CheckCircle2 className="h-4 w-4 shrink-0" />
                             <span>{likesResult.message}</span>
                           </div>
-                          <span className="inline-flex items-center gap-1.5 text-[11px] font-mono-tabular text-[#F5F1E6]">
-                            <Server className="h-3 w-3 text-[#D4AF37]" />
+                          <span className="inline-flex items-center gap-1.5 text-[11px] font-mono-tabular text-[#E2E8F0]">
+                            <Server className="h-3 w-3 text-[#00E5FF]" />
                             {likesResult.providerName} · {likesResult.latencyMs}ms
                           </span>
                         </div>
 
                         <div className="grid grid-cols-3 gap-2 text-xs">
-                          <div className="rounded-lg border border-white/10 bg-[#171717]/80 p-2.5">
+                          <div className="rounded-lg border border-white/10 bg-[#080B16]/80 p-2.5">
                             <div className="text-[10px] text-[#94A3B8]">
                               {lang === 'ar' ? 'الإعجابات قبل' : 'Before'}
                             </div>
@@ -672,15 +672,15 @@ export function AccountCheckerSection({
                                 : '—'}
                             </div>
                           </div>
-                          <div className="rounded-lg border border-[#D4AF37]/30 bg-[#171717]/80 p-2.5">
-                            <div className="text-[10px] text-[#D4AF37]">
+                          <div className="rounded-lg border border-[#00E5FF]/30 bg-[#080B16]/80 p-2.5">
+                            <div className="text-[10px] text-[#00E5FF]">
                               {lang === 'ar' ? 'تمت الإضافة' : 'Added'}
                             </div>
-                            <div className="font-mono-tabular font-bold text-[#D4AF37] mt-0.5">
+                            <div className="font-mono-tabular font-bold text-[#00E5FF] mt-0.5">
                               +{likesResult.likesAdded.toLocaleString()}
                             </div>
                           </div>
-                          <div className="rounded-lg border border-emerald-400/30 bg-[#171717]/80 p-2.5">
+                          <div className="rounded-lg border border-emerald-400/30 bg-[#080B16]/80 p-2.5">
                             <div className="text-[10px] text-emerald-300">
                               {lang === 'ar' ? 'الإعجابات بعد' : 'After'}
                             </div>
@@ -700,9 +700,9 @@ export function AccountCheckerSection({
             ) : loading ? (
               <div
                 data-testid="account-checker-skeleton"
-                className="rounded-xl border border-white/10 bg-[#171717]/90 overflow-hidden animate-pulse"
+                className="rounded-xl border border-white/10 bg-[#080B16]/90 overflow-hidden animate-pulse"
               >
-                <div className="h-44 bg-[#1F1F1F] border-b border-white/10 p-6 flex items-end justify-between">
+                <div className="h-44 bg-[#0E1326] border-b border-white/10 p-6 flex items-end justify-between">
                   <div className="flex items-center gap-3">
                     <div className="h-14 w-14 rounded-xl bg-white/10" />
                     <div className="space-y-2">
@@ -714,25 +714,25 @@ export function AccountCheckerSection({
                 </div>
                 <div className="p-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
                   {Array.from({ length: 6 }).map((_, idx) => (
-                    <div key={idx} className="h-20 rounded-xl border border-white/5 bg-[#1F1F1F]" />
+                    <div key={idx} className="h-20 rounded-xl border border-white/5 bg-[#0E1326]" />
                   ))}
                 </div>
               </div>
             ) : (
-              <div className="rounded-xl border border-white/10 bg-[#171717]/70 p-6 text-xs sm:text-sm text-[#94A3B8] text-center">
+              <div className="rounded-xl border border-white/10 bg-[#080B16]/70 p-6 text-xs sm:text-sm text-[#94A3B8] text-center">
                 أدخل معرف حساب Free Fire واضغط على{' '}
                 <strong className="text-[#F8FAFC]">Inspect UID</strong> لجلب
                 البيانات الحقيقية والصور مباشرة من{' '}
-                <strong className="text-[#D4AF37]">{activeProviderLabel}</strong>.
+                <strong className="text-[#00E5FF]">{activeProviderLabel}</strong>.
               </div>
             )}
           </div>
 
           {/* Right: Official Free Fire Character Artwork + Real Recent Lookups */}
           <div className="lg:col-span-4 flex flex-col gap-6">
-            <div className="relative rounded-2xl overflow-hidden border border-white/10 bg-[#1F1F1F] min-h-[300px] lg:flex-1">
+            <div className="relative rounded-2xl overflow-hidden border border-white/10 bg-[#0E1326] min-h-[300px] lg:flex-1">
               {!charImgError ? (
-                <div className="relative h-full w-full min-h-[300px] flex items-end justify-center bg-[#171717]">
+                <div className="relative h-full w-full min-h-[300px] flex items-end justify-center bg-[#080B16]">
                   <img
                     src="/assets/freefire/ff_chars_bg.jpg"
                     alt="Official Garena Free Fire Backdrop"
@@ -752,20 +752,20 @@ export function AccountCheckerSection({
                   />
                 </div>
               ) : (
-                <div className="h-full w-full bg-gradient-to-br from-[#1F1F1F] to-[#171717] flex items-center justify-center p-6 text-center text-sm text-[#94A3B8]">
+                <div className="h-full w-full bg-gradient-to-br from-[#0E1326] to-[#080B16] flex items-center justify-center p-6 text-center text-sm text-[#94A3B8]">
                   Free Fire Operative Profile
                 </div>
               )}
-              <div className="absolute inset-0 z-20 bg-gradient-to-t from-[#171717] via-transparent to-transparent pointer-events-none" />
+              <div className="absolute inset-0 z-20 bg-gradient-to-t from-[#080B16] via-transparent to-transparent pointer-events-none" />
               <div className="absolute bottom-0 inset-x-0 z-30 p-5 flex items-center gap-3">
                 <img
                   src="/assets/freefire/ff_app_icon.png"
                   alt="Garena Free Fire official icon"
                   decoding="async"
-                  className="h-11 w-11 rounded-xl border border-[#D4AF37]/45 object-cover shrink-0 shadow-lg"
+                  className="h-11 w-11 rounded-xl border border-[#00E5FF]/45 object-cover shrink-0 shadow-lg"
                 />
                 <div className="min-w-0">
-                  <div className="text-xs text-[#F5F1E6]">
+                  <div className="text-xs text-[#E2E8F0]">
                     {activeProviderLabel.toUpperCase()} · REAL-TIME DIAGNOSTICS
                   </div>
                   <div className="mt-0.5 text-base font-bold text-[#F8FAFC] truncate">
@@ -797,7 +797,7 @@ export function AccountCheckerSection({
                           setRegion(resolvedRegion);
                           void runCheck(item.uid, resolvedRegion);
                         }}
-                        className="w-full py-2.5 flex items-center justify-between text-left hover:text-[#D4AF37] transition-colors cursor-pointer"
+                        className="w-full py-2.5 flex items-center justify-between text-left hover:text-[#00E5FF] transition-colors cursor-pointer"
                       >
                         <div>
                           <div className="text-sm font-medium text-[#F8FAFC]">
@@ -807,7 +807,7 @@ export function AccountCheckerSection({
                             {item.uid} · {resolvedRegion}
                           </div>
                         </div>
-                        <span className="text-xs font-mono-tabular text-[#D4AF37]">
+                        <span className="text-xs font-mono-tabular text-[#00E5FF]">
                           {item.level > 0 ? `Lv.${item.level}` : 'غير متاح'}
                         </span>
                       </button>

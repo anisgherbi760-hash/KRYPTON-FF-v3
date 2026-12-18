@@ -146,6 +146,10 @@ import {
   validateImageMagicBytes,
 } from './server/security.ts';
 import {
+  buildAdminSystemStatusReport,
+  defaultProbeHttp,
+} from './server/system-status.ts';
+import {
   ALL_ADMIN_PERMISSIONS,
   ALL_PROVIDER_REGIONS,
   ALL_PUBG_REGIONS,
@@ -3565,6 +3569,41 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         : Promise.resolve(false),
     ]);
 
+    const lastSuccessfulAuraCheck = recentChecks.find(
+      (c) => c.success !== false && Boolean(c.checkedAt)
+    );
+
+    const liveStatus = await buildAdminSystemStatusReport(
+      {
+        getApiManagerOverview,
+        getActivePubgProvider: async () =>
+          pubgProviderCfg ? toPublicPubgProviderConfig(pubgProviderCfg) : null,
+        isFreeFireConfigured: () => Promise.resolve(ffConfigured),
+        isPubgConfigured: () => Promise.resolve(pubgConfigured),
+        isSupabaseConfigured,
+        checkDatabase: async () => {
+          if (!isSupabaseConfigured()) {
+            return {
+              connected: true,
+              latencyMs: 0,
+              reason: null,
+              label: 'local-store',
+            };
+          }
+          const h = await checkSupabaseHealth();
+          return {
+            connected: h.connected,
+            latencyMs: h.latencyMs ?? null,
+            reason: h.error || null,
+            label: 'supabase',
+          };
+        },
+        probeHttp: defaultProbeHttp,
+        lastSuccessfulAuraCheckAt: lastSuccessfulAuraCheck?.checkedAt || null,
+      },
+      { live: false }
+    );
+
     const aiMetrics = getAiRuntimeMetrics();
     const stats = computeOverviewStats({
       users,
@@ -3575,9 +3614,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       complaints,
       aiConversationsCount: aiConversations.length,
       aiRequestsTotal: aiMetrics.requestsTotal,
-      providerAvailable: ffConfigured && providerCfg.lastStatus === 'ok',
-      pubgProviderAvailable:
-        pubgConfigured && Boolean(pubgProviderCfg && pubgProviderCfg.lastStatus === 'ok'),
+      providerAvailable: liveStatus.primaryProvider.status === 'ONLINE',
+      pubgProviderAvailable: liveStatus.pubgProvider.status === 'ONLINE',
     });
 
     const charts = buildChartsPayload({
@@ -3626,21 +3664,28 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       supabaseConnected,
       recentUsers,
       recentAuditLogs: auditLogs,
+      liveStatus,
       systemHealth: {
-        freeFireApi: !ffConfigured
-          ? 'unconfigured'
-          : providerCfg.lastStatus === 'ok'
-          ? 'healthy'
-          : providerCfg.lastStatus === 'error'
-          ? 'error'
-          : 'untested',
-        pubgApi: !pubgConfigured || !pubgProviderCfg
-          ? 'unconfigured'
-          : pubgProviderCfg.lastStatus === 'ok'
-          ? 'healthy'
-          : pubgProviderCfg.lastStatus === 'error'
-          ? 'error'
-          : 'untested',
+        freeFireApi:
+          liveStatus.primaryProvider.status === 'ONLINE'
+            ? 'healthy'
+            : liveStatus.primaryProvider.status === 'DEGRADED'
+            ? 'degraded'
+            : liveStatus.primaryProvider.status === 'CHECKING'
+            ? 'untested'
+            : !ffConfigured
+            ? 'unconfigured'
+            : 'error',
+        pubgApi:
+          liveStatus.pubgProvider.status === 'ONLINE'
+            ? 'healthy'
+            : liveStatus.pubgProvider.status === 'DEGRADED'
+            ? 'degraded'
+            : !pubgConfigured || !pubgProviderCfg
+            ? 'unconfigured'
+            : liveStatus.pubgProvider.status === 'CHECKING'
+            ? 'untested'
+            : 'error',
         supabase: !isSupabaseConfigured()
           ? 'unconfigured'
           : supabaseConnected
@@ -3651,6 +3696,63 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         humanVerification: verifSettings.enabled ? 'active' : 'disabled',
       },
     });
+  });
+
+  // Independent Live Service & Provider Status Check
+  app.get('/api/admin/system-status', requirePermission('overview'), async (req, res) => {
+    const live = String(req.query.live || '').toLowerCase() === 'true';
+    const db = getDb();
+    const recentChecks = isSupabaseConfigured()
+      ? await listRecentCheckLogsFromSupabase(20).catch(() => db.checkLogs.slice(0, 20))
+      : db.checkLogs.slice(0, 20);
+    const lastSuccessfulAuraCheck = recentChecks.find(
+      (c) => c.success !== false && Boolean(c.checkedAt)
+    );
+
+    const report = await buildAdminSystemStatusReport(
+      {
+        getApiManagerOverview,
+        getActivePubgProvider: async () => {
+          const p = await resolveActivePubgProviderConfig();
+          return p ? toPublicPubgProviderConfig(p) : null;
+        },
+        isFreeFireConfigured: isFreeFireApiConfiguredAsync,
+        isPubgConfigured: isPubgApiConfiguredAsync,
+        isSupabaseConfigured,
+        checkDatabase: async () => {
+          if (!isSupabaseConfigured()) {
+            try {
+              const current = getDb();
+              return {
+                connected: Array.isArray(current.users),
+                latencyMs: 0,
+                reason: null,
+                label: 'local-store',
+              };
+            } catch (err) {
+              return {
+                connected: false,
+                latencyMs: null,
+                reason: err instanceof Error ? err.message : 'Local store read error',
+                label: 'local-store',
+              };
+            }
+          }
+          const h = await checkSupabaseHealth();
+          return {
+            connected: h.connected,
+            latencyMs: h.latencyMs ?? null,
+            reason: h.error || null,
+            label: 'supabase',
+          };
+        },
+        probeHttp: defaultProbeHttp,
+        lastSuccessfulAuraCheckAt: lastSuccessfulAuraCheck?.checkedAt || null,
+      },
+      { live }
+    );
+
+    res.json(report);
   });
 
   // Admin: Users

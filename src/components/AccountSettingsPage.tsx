@@ -728,7 +728,7 @@ export function AccountSettingsPage({
           <button
             type="button"
             onClick={onBackToHome}
-            className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-[#D4AF37] hover:text-[#E5C158] transition-colors mb-2 cursor-pointer group"
+            className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-[#00E5FF] hover:text-[#38EEFF] transition-colors mb-2 cursor-pointer group"
           >
             <BackArrow className="h-4 w-4 transition-transform group-hover:-translate-x-1" />
             <span>{t.settings.backToHome}</span>
@@ -778,7 +778,7 @@ export function AccountSettingsPage({
           <button
             type="button"
             onClick={() => onOpenAuth('login')}
-            className="shrink-0 rounded-xl bg-[#D4AF37] px-5 py-2.5 text-xs font-bold text-[#171717] hover:bg-[#E5C158] transition-colors cursor-pointer"
+            className="shrink-0 rounded-xl bg-[#00E5FF] px-5 py-2.5 text-xs font-bold text-[#080B16] hover:bg-[#38EEFF] transition-colors cursor-pointer"
           >
             {t.nav.signIn}
           </button>
@@ -787,7 +787,7 @@ export function AccountSettingsPage({
 
       {/* Global Success / Error Banners */}
       {successMessage && (
-        <div className="mb-6 rounded-xl border border-[#D4AF37]/40 bg-[#D4AF37]/10 p-4 flex items-center gap-3 text-sm text-[#D4AF37] animate-in fade-in">
+        <div className="mb-6 rounded-xl border border-[#00E5FF]/40 bg-[#00E5FF]/10 p-4 flex items-center gap-3 text-sm text-[#00E5FF] animate-in fade-in">
           <CheckCircle2 className="h-5 w-5 shrink-0" />
           <span>{successMessage}</span>
         </div>
@@ -807,7 +807,7 @@ export function AccountSettingsPage({
           <section className="rounded-2xl krypton-surface p-4 sm:p-6 lg:p-8 space-y-6">
             <div className="flex items-center justify-between border-b border-white/10 pb-4">
               <div className="flex items-center gap-3">
-                <div className="h-10 w-10 rounded-xl bg-[#D4AF37]/15 border border-[#D4AF37]/30 flex items-center justify-center text-[#D4AF37]">
+                <div className="h-10 w-10 rounded-xl bg-[#00E5FF]/15 border border-[#00E5FF]/30 flex items-center justify-center text-[#00E5FF]">
                   <UserIcon className="h-5 w-5" />
                 </div>
                 <div>
@@ -831,11 +831,11 @@ export function AccountSettingsPage({
                     name={fullName || currentUser?.username || 'Player'}
                     size="xl"
                     shape="rounded"
-                    className="border-2 border-[#D4AF37]/40 bg-[#1F1F1F] shadow-lg shadow-[#D4AF37]/10"
+                    className="border-2 border-[#00E5FF]/40 bg-[#0E1326] shadow-lg shadow-[#00E5FF]/10"
                   />
                   {(uploadingAvatar || Boolean(savingAvatarUrl) || stylizing || reverting) && (
                     <div className="absolute inset-0 z-20 rounded-2xl bg-black/60 backdrop-blur-[1px] flex items-center justify-center">
-                      <RefreshCw className="h-6 w-6 animate-spin text-[#D4AF37]" />
+                      <RefreshCw className="h-6 w-6 animate-spin text-[#00E5FF]" />
                     </div>
                   )}
                 </div>
@@ -846,7 +846,7 @@ export function AccountSettingsPage({
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
                     disabled={uploadingAvatar || Boolean(savingAvatarUrl)}
-                    className="absolute -bottom-2 -end-2 z-30 h-10 w-10 rounded-xl bg-[#D4AF37] text-[#171717] flex items-center justify-center shadow-md hover:bg-[#E5C158] transition-transform hover:scale-105 cursor-pointer disabled:opacity-50"
+                    className="absolute -bottom-2 -end-2 z-30 h-10 w-10 rounded-xl bg-[#00E5FF] text-[#080B16] flex items-center justify-center shadow-md hover:bg-[#38EEFF] transition-transform hover:scale-105 cursor-pointer disabled:opacity-50"
                     title={t.settings.changeAvatar}
                     aria-label={t.settings.changeAvatar}
                   >
@@ -873,13 +873,13 @@ export function AccountSettingsPage({
                     {fullName || currentUser?.username || 'Guest Player'}
                   </h3>
                   {currentUser?.role === 'admin' && (
-                    <span className="inline-flex items-center gap-1 rounded-full border border-[#F5F1E6]/40 bg-[#F5F1E6]/15 px-2.5 py-0.5 text-[10px] font-bold text-[#F5F1E6]">
+                    <span className="inline-flex items-center gap-1 rounded-full border border-[#E2E8F0]/40 bg-[#E2E8F0]/15 px-2.5 py-0.5 text-[10px] font-bold text-[#E2E8F0]">
                       <Shield className="h-3 w-3" />
                       <span>{currentUser.adminRole || 'ADMIN'}</span>
                     </span>
                   )}
                   {currentUser?.emailVerified && (
-                    <span className="inline-flex items-center gap-1 rounded-full border border-[#D4AF37]/40 bg-[#D4AF37]/15 px-2.5 py-0.5 text-[10px] font-bold text-[#D4AF37]">
+                    <span className="inline-flex items-center gap-1 rounded-full border border-[#00E5FF]/40 bg-[#00E5FF]/15 px-2.5 py-0.5 text-[10px] font-bold text-[#00E5FF]">
                       <Check className="h-3 w-3" />
                       <span>{t.settings.verified}</span>
                     </span>
@@ -903,7 +903,7 @@ export function AccountSettingsPage({
                       disabled={uploadingAvatar || Boolean(savingAvatarUrl)}
                       className="min-h-[40px] inline-flex items-center gap-1.5 rounded-lg border border-white/20 bg-white/5 px-3 py-2 text-xs font-semibold hover:bg-white/10 transition-colors cursor-pointer disabled:opacity-50"
                     >
-                      <Camera className="h-3.5 w-3.5 text-[#D4AF37]" />
+                      <Camera className="h-3.5 w-3.5 text-[#00E5FF]" />
                       <span>{t.settings.changeAvatar}</span>
                     </button>
 
@@ -913,11 +913,11 @@ export function AccountSettingsPage({
                       onClick={() => setStylizeOptionsOpen((prev) => !prev)}
                       className={`min-h-[40px] inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
                         stylizeOptionsOpen
-                          ? 'border-[#F5F1E6] bg-[#F5F1E6]/20 text-[#F5F1E6]'
-                          : 'border-[#F5F1E6]/30 bg-[#F5F1E6]/10 text-[#F5F1E6] hover:bg-[#F5F1E6]/15'
+                          ? 'border-[#E2E8F0] bg-[#E2E8F0]/20 text-[#E2E8F0]'
+                          : 'border-[#E2E8F0]/30 bg-[#E2E8F0]/10 text-[#E2E8F0] hover:bg-[#E2E8F0]/15'
                       }`}
                     >
-                      <Wand2 className="h-3.5 w-3.5 text-[#F5F1E6]" />
+                      <Wand2 className="h-3.5 w-3.5 text-[#E2E8F0]" />
                       <span>
                         {lang === 'ar'
                           ? 'تحويل لكرتون (AI)'
@@ -961,9 +961,9 @@ export function AccountSettingsPage({
 
             {/* AI Cartoon Stylizer Expandable Panel */}
             {currentUser && stylizeOptionsOpen && (
-              <div className="rounded-xl border border-[#F5F1E6]/30 bg-[#F5F1E6]/5 p-4 space-y-3 animate-in fade-in duration-200">
+              <div className="rounded-xl border border-[#E2E8F0]/30 bg-[#E2E8F0]/5 p-4 space-y-3 animate-in fade-in duration-200">
                 <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2 text-xs font-bold text-[#F5F1E6]">
+                  <div className="flex items-center gap-2 text-xs font-bold text-[#E2E8F0]">
                     <Sparkles className="h-4 w-4" />
                     <span>
                       {lang === 'ar'
@@ -991,7 +991,7 @@ export function AccountSettingsPage({
                     onClick={() => setSelectedStyle('3d_cartoon')}
                     className={`p-3 rounded-xl border text-start transition-all cursor-pointer ${
                       selectedStyle === '3d_cartoon'
-                        ? 'border-[#D4AF37] bg-[#D4AF37]/15 text-[#D4AF37] ring-1 ring-[#D4AF37]'
+                        ? 'border-[#00E5FF] bg-[#00E5FF]/15 text-[#00E5FF] ring-1 ring-[#00E5FF]'
                         : 'border-white/10 bg-white/5 hover:bg-white/10 text-[#F8FAFC]'
                     }`}
                   >
@@ -1012,7 +1012,7 @@ export function AccountSettingsPage({
                     onClick={() => setSelectedStyle('anime')}
                     className={`p-3 rounded-xl border text-start transition-all cursor-pointer ${
                       selectedStyle === 'anime'
-                        ? 'border-[#F5F1E6] bg-[#F5F1E6]/15 text-[#F5F1E6] ring-1 ring-[#F5F1E6]'
+                        ? 'border-[#E2E8F0] bg-[#E2E8F0]/15 text-[#E2E8F0] ring-1 ring-[#E2E8F0]'
                         : 'border-white/10 bg-white/5 hover:bg-white/10 text-[#F8FAFC]'
                     }`}
                   >
@@ -1033,7 +1033,7 @@ export function AccountSettingsPage({
                     onClick={() => setSelectedStyle('gaming')}
                     className={`p-3 rounded-xl border text-start transition-all cursor-pointer ${
                       selectedStyle === 'gaming'
-                        ? 'border-[#D4AF37] bg-[#D4AF37]/15 text-[#D4AF37] ring-1 ring-[#D4AF37]'
+                        ? 'border-[#00E5FF] bg-[#00E5FF]/15 text-[#00E5FF] ring-1 ring-[#00E5FF]'
                         : 'border-white/10 bg-white/5 hover:bg-white/10 text-[#F8FAFC]'
                     }`}
                   >
@@ -1054,7 +1054,7 @@ export function AccountSettingsPage({
                     type="button"
                     disabled={stylizing}
                     onClick={() => handleStylizeAvatar(selectedStyle)}
-                    className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#F5F1E6] px-4 py-2 text-xs font-bold text-[#171717] hover:opacity-95 transition-opacity cursor-pointer disabled:opacity-50"
+                    className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#00E5FF] to-[#E2E8F0] px-4 py-2 text-xs font-bold text-[#080B16] hover:opacity-95 transition-opacity cursor-pointer disabled:opacity-50"
                   >
                     {stylizing ? (
                       <>
@@ -1105,7 +1105,7 @@ export function AccountSettingsPage({
                         onClick={() => setSelectedCategory(cat.id as AvatarStyleCategory)}
                         className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
                           selectedCategory === cat.id
-                            ? 'bg-[#D4AF37] text-[#171717]'
+                            ? 'bg-[#00E5FF] text-[#080B16]'
                             : 'bg-white/5 text-[#94A3B8] hover:bg-white/10 hover:text-white'
                         }`}
                       >
@@ -1133,16 +1133,16 @@ export function AccountSettingsPage({
                         type="button"
                         disabled={Boolean(savingAvatarUrl) || uploadingAvatar}
                         onClick={() => void handleSelectPresetAvatar(preset.url)}
-                        className={`relative rounded-xl overflow-hidden aspect-square border-2 transition-all cursor-pointer group flex flex-col justify-end bg-[#1F1F1F] disabled:opacity-70 ${
+                        className={`relative rounded-xl overflow-hidden aspect-square border-2 transition-all cursor-pointer group flex flex-col justify-end bg-[#0E1326] disabled:opacity-70 ${
                           isSelected
-                            ? 'border-[#D4AF37] ring-2 ring-[#D4AF37]/40 scale-[1.03]'
-                            : 'border-white/15 hover:border-[#D4AF37]/60'
+                            ? 'border-[#00E5FF] ring-2 ring-[#00E5FF]/40 scale-[1.03]'
+                            : 'border-white/15 hover:border-[#00E5FF]/60'
                         }`}
                         title={preset.name}
                       >
                         {!isLoaded && !isBroken && resolvedPresetSrc && (
-                          <div className="absolute inset-0 z-10 flex items-center justify-center bg-[#1F1F1F]">
-                            <RefreshCw className="h-4 w-4 animate-spin text-[#D4AF37]/80" />
+                          <div className="absolute inset-0 z-10 flex items-center justify-center bg-[#0E1326]">
+                            <RefreshCw className="h-4 w-4 animate-spin text-[#00E5FF]/80" />
                           </div>
                         )}
                         {resolvedPresetSrc && !isBroken ? (
@@ -1164,7 +1164,7 @@ export function AccountSettingsPage({
                             className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-300 absolute inset-0"
                           />
                         ) : (
-                          <div className="absolute inset-0 flex items-center justify-center bg-gradient-to-br from-[#1F1F1F] to-[#1a232f] text-[#D4AF37] font-bold text-lg">
+                          <div className="absolute inset-0 flex items-center justify-center bg-gradient-to-br from-[#0E1326] to-[#1a232f] text-[#00E5FF] font-bold text-lg">
                             {preset.name.charAt(0).toUpperCase()}
                           </div>
                         )}
@@ -1175,10 +1175,10 @@ export function AccountSettingsPage({
                         </div>
                         {isSavingThis ? (
                           <div className="absolute inset-0 bg-black/60 flex items-center justify-center z-20">
-                            <RefreshCw className="h-5 w-5 animate-spin text-[#D4AF37]" />
+                            <RefreshCw className="h-5 w-5 animate-spin text-[#00E5FF]" />
                           </div>
                         ) : isSelected ? (
-                          <div className="absolute inset-0 bg-[#D4AF37]/30 flex items-center justify-center z-20">
+                          <div className="absolute inset-0 bg-[#00E5FF]/30 flex items-center justify-center z-20">
                             <Check className="h-5 w-5 text-white font-bold" />
                           </div>
                         ) : null}
@@ -1202,7 +1202,7 @@ export function AccountSettingsPage({
                     onChange={(e) => setFullName(e.target.value)}
                     placeholder={t.settings.displayNamePlaceholder}
                     maxLength={60}
-                    className="w-full rounded-xl border border-white/15 bg-[#1F1F1F]/90 px-4 py-2.5 text-sm font-medium focus:border-[#D4AF37] focus:outline-none transition-colors"
+                    className="w-full rounded-xl border border-white/15 bg-[#0E1326]/90 px-4 py-2.5 text-sm font-medium focus:border-[#00E5FF] focus:outline-none transition-colors"
                   />
                 </div>
 
@@ -1239,13 +1239,13 @@ export function AccountSettingsPage({
                         setFavoriteUid(e.target.value.replace(/\D/g, '').slice(0, 12))
                       }
                       placeholder={t.settings.favoriteUidPlaceholder}
-                      className="flex-1 min-w-0 min-h-[44px] rounded-xl border border-white/15 bg-[#1F1F1F]/90 px-4 py-2.5 text-sm font-mono-tabular focus:border-[#D4AF37] focus:outline-none transition-colors"
+                      className="flex-1 min-w-0 min-h-[44px] rounded-xl border border-white/15 bg-[#0E1326]/90 px-4 py-2.5 text-sm font-mono-tabular focus:border-[#00E5FF] focus:outline-none transition-colors"
                     />
                     {favoriteUid && onQuickCheckUid && (
                       <button
                         type="button"
                         onClick={() => onQuickCheckUid(favoriteUid)}
-                        className="min-h-[44px] rounded-xl border border-[#F5F1E6]/40 bg-[#F5F1E6]/10 px-4 py-2 text-xs font-semibold text-[#F5F1E6] hover:bg-[#F5F1E6]/20 transition-colors cursor-pointer whitespace-nowrap"
+                        className="min-h-[44px] rounded-xl border border-[#E2E8F0]/40 bg-[#E2E8F0]/10 px-4 py-2 text-xs font-semibold text-[#E2E8F0] hover:bg-[#E2E8F0]/20 transition-colors cursor-pointer whitespace-nowrap"
                         title="Test UID in Checker"
                       >
                         {lang === 'ar' ? 'فحص الآن' : 'Test UID'}
@@ -1258,7 +1258,7 @@ export function AccountSettingsPage({
                   <button
                     type="submit"
                     disabled={saving}
-                    className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#D4AF37] px-6 py-3 text-sm font-bold text-[#171717] hover:bg-[#E5C158] transition-all hover:scale-[1.02] shadow-lg shadow-[#D4AF37]/20 cursor-pointer disabled:opacity-50"
+                    className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#00E5FF] px-6 py-3 text-sm font-bold text-[#080B16] hover:bg-[#38EEFF] transition-all hover:scale-[1.02] shadow-lg shadow-[#00E5FF]/20 cursor-pointer disabled:opacity-50"
                   >
                     {saving ? (
                       <>
@@ -1318,13 +1318,13 @@ export function AccountSettingsPage({
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="rounded-xl border border-[#D4AF37]/30 bg-[#D4AF37]/10 p-4 space-y-1">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[#D4AF37]">
+                <div className="rounded-xl border border-[#00E5FF]/30 bg-[#00E5FF]/10 p-4 space-y-1">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[#00E5FF]">
                     Free Fire Wallet
                   </span>
                   <div className="font-mono-tabular text-2xl font-extrabold text-[#F8FAFC]">
                     {currentUser.ffPoints ?? 0}{' '}
-                    <span className="text-xs font-semibold text-[#D4AF37]">pts</span>
+                    <span className="text-xs font-semibold text-[#00E5FF]">pts</span>
                   </div>
                 </div>
                 <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 space-y-1">
@@ -1342,7 +1342,7 @@ export function AccountSettingsPage({
               <div className="rounded-xl border border-white/10 bg-black/25 p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-xs font-bold text-[#F8FAFC]">
-                    <Gift className="h-4 w-4 text-[#F5F1E6]" />
+                    <Gift className="h-4 w-4 text-[#E2E8F0]" />
                     <span>
                       {lang === 'ar'
                         ? `رابط الدعوة الخاص بك (+${publicConfig?.referralBonusPoints ?? 10} نقاط لكل دعوة)`
@@ -1362,12 +1362,12 @@ export function AccountSettingsPage({
                     type="text"
                     readOnly
                     value={`${window.location.origin}/?ref=${currentUser.referralCode || ''}`}
-                    className="flex-1 min-w-0 rounded-xl border border-white/10 bg-[#1F1F1F] px-3 py-2 text-xs font-mono-tabular text-[#F5F1E6]"
+                    className="flex-1 min-w-0 rounded-xl border border-white/10 bg-[#0E1326] px-3 py-2 text-xs font-mono-tabular text-[#E2E8F0]"
                   />
                   <button
                     type="button"
                     onClick={() => void handleCopyReferralLink()}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#F5F1E6] px-4 py-2 text-xs font-bold text-[#171717] hover:bg-[#D4AF37] transition-colors cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#E2E8F0] px-4 py-2 text-xs font-bold text-[#080B16] hover:bg-[#00E5FF] transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <Copy className="h-3.5 w-3.5" />
                     <span>
@@ -1401,14 +1401,14 @@ export function AccountSettingsPage({
                             setRedeemCodeInput(e.target.value.toUpperCase())
                           }
                           placeholder="KRP-XXXXXX"
-                          className="rounded-xl border border-white/15 bg-[#1F1F1F] px-3 py-2 text-xs font-mono-tabular text-[#F8FAFC] focus:border-[#D4AF37] focus:outline-none"
+                          className="rounded-xl border border-white/15 bg-[#0E1326] px-3 py-2 text-xs font-mono-tabular text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
                         />
                         <select
                           value={redeemGameChoice}
                           onChange={(e) =>
                             setRedeemGameChoice(e.target.value as GameType)
                           }
-                          className="rounded-xl border border-white/15 bg-[#1F1F1F] px-3 py-2 text-xs text-[#F8FAFC] focus:border-[#D4AF37] focus:outline-none"
+                          className="rounded-xl border border-white/15 bg-[#0E1326] px-3 py-2 text-xs text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
                         >
                           <option value="freefire">Free Fire Wallet</option>
                           <option value="pubg">PUBG Mobile Wallet</option>
@@ -1416,7 +1416,7 @@ export function AccountSettingsPage({
                         <button
                           type="submit"
                           disabled={redeemingCode}
-                          className="rounded-xl bg-[#D4AF37] px-4 py-2 text-xs font-bold text-[#171717] hover:bg-[#E5C158] transition-colors cursor-pointer disabled:opacity-50"
+                          className="rounded-xl bg-[#00E5FF] px-4 py-2 text-xs font-bold text-[#080B16] hover:bg-[#38EEFF] transition-colors cursor-pointer disabled:opacity-50"
                         >
                           {redeemingCode
                             ? lang === 'ar'
@@ -1431,7 +1431,7 @@ export function AccountSettingsPage({
                         <p className="text-[11px] text-red-400">{redeemError}</p>
                       )}
                       {redeemSuccess && (
-                        <p className="text-[11px] text-[#D4AF37]">{redeemSuccess}</p>
+                        <p className="text-[11px] text-[#00E5FF]">{redeemSuccess}</p>
                       )}
                     </form>
                   )}
@@ -1442,10 +1442,10 @@ export function AccountSettingsPage({
                 <div className="rounded-xl border border-white/10 bg-white/5 p-3.5 space-y-2">
                   <div className="flex items-center justify-between font-bold text-[#F8FAFC]">
                     <span className="inline-flex items-center gap-1.5">
-                      <Dna className="h-3.5 w-3.5 text-[#F5F1E6]" />
+                      <Dna className="h-3.5 w-3.5 text-[#E2E8F0]" />
                       {lang === 'ar' ? 'بطاقات DNA المنشأة' : 'Generated DNA Cards'}
                     </span>
-                    <span className="font-mono-tabular text-[#F5F1E6]">
+                    <span className="font-mono-tabular text-[#E2E8F0]">
                       {dnaCards.length}
                     </span>
                   </div>
@@ -1477,7 +1477,7 @@ export function AccountSettingsPage({
                 <div className="rounded-xl border border-white/10 bg-white/5 p-3.5 space-y-2">
                   <div className="flex items-center justify-between font-bold text-[#F8FAFC]">
                     <span>{lang === 'ar' ? 'سجل النقاط الأخير' : 'Recent Point Ledger'}</span>
-                    <span className="font-mono-tabular text-[#D4AF37]">
+                    <span className="font-mono-tabular text-[#00E5FF]">
                       {walletTransactions.length}
                     </span>
                   </div>
@@ -1499,7 +1499,7 @@ export function AccountSettingsPage({
                           </span>
                           <span
                             className={`font-mono-tabular font-bold ${
-                              tx.amount >= 0 ? 'text-[#D4AF37]' : 'text-amber-300'
+                              tx.amount >= 0 ? 'text-[#00E5FF]' : 'text-amber-300'
                             }`}
                           >
                             {tx.amount >= 0 ? `+${tx.amount}` : tx.amount}
@@ -1525,7 +1525,7 @@ export function AccountSettingsPage({
                     {t.settings.accountStatus}
                   </span>
                   <div className="flex items-center gap-2 font-semibold">
-                    <span className="h-2 w-2 rounded-full bg-[#D4AF37] animate-pulse" />
+                    <span className="h-2 w-2 rounded-full bg-[#00E5FF] animate-pulse" />
                     <span>{currentUser.status === 'suspended' ? t.settings.suspended : t.settings.active}</span>
                   </div>
                 </div>
@@ -1534,7 +1534,7 @@ export function AccountSettingsPage({
                   <span className="text-[#94A3B8] block">
                     {t.settings.authProvider}
                   </span>
-                  <div className="font-semibold capitalize text-[#F5F1E6]">
+                  <div className="font-semibold capitalize text-[#E2E8F0]">
                     {currentUser.authProvider || 'Firebase / Local'}
                   </div>
                 </div>
@@ -1576,7 +1576,7 @@ export function AccountSettingsPage({
           {/* Language Selection Card */}
           <section className="rounded-2xl krypton-surface p-6 space-y-4">
             <div className="flex items-center gap-3 border-b border-white/10 pb-3">
-              <div className="h-9 w-9 rounded-xl bg-[#F5F1E6]/15 border border-[#F5F1E6]/30 flex items-center justify-center text-[#F5F1E6]">
+              <div className="h-9 w-9 rounded-xl bg-[#E2E8F0]/15 border border-[#E2E8F0]/30 flex items-center justify-center text-[#E2E8F0]">
                 <Globe className="h-4 w-4" />
               </div>
               <div>
@@ -1596,7 +1596,7 @@ export function AccountSettingsPage({
                 onClick={() => handleLanguageChange('ar')}
                 className={`w-full flex items-center justify-between p-3.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
                   lang === 'ar'
-                    ? 'border-[#D4AF37] bg-[#D4AF37]/15 text-[#D4AF37] shadow-sm shadow-[#D4AF37]/20'
+                    ? 'border-[#00E5FF] bg-[#00E5FF]/15 text-[#00E5FF] shadow-sm shadow-[#00E5FF]/20'
                     : 'border-white/10 bg-white/5 hover:bg-white/10 text-[#F8FAFC]'
                 }`}
               >
@@ -1618,7 +1618,7 @@ export function AccountSettingsPage({
                 onClick={() => handleLanguageChange('en')}
                 className={`w-full flex items-center justify-between p-3.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
                   lang === 'en'
-                    ? 'border-[#D4AF37] bg-[#D4AF37]/15 text-[#D4AF37] shadow-sm shadow-[#D4AF37]/20'
+                    ? 'border-[#00E5FF] bg-[#00E5FF]/15 text-[#00E5FF] shadow-sm shadow-[#00E5FF]/20'
                     : 'border-white/10 bg-white/5 hover:bg-white/10 text-[#F8FAFC]'
                 }`}
               >
@@ -1640,7 +1640,7 @@ export function AccountSettingsPage({
                 onClick={() => handleLanguageChange('fr')}
                 className={`w-full flex items-center justify-between p-3.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
                   lang === 'fr'
-                    ? 'border-[#D4AF37] bg-[#D4AF37]/15 text-[#D4AF37] shadow-sm shadow-[#D4AF37]/20'
+                    ? 'border-[#00E5FF] bg-[#00E5FF]/15 text-[#00E5FF] shadow-sm shadow-[#00E5FF]/20'
                     : 'border-white/10 bg-white/5 hover:bg-white/10 text-[#F8FAFC]'
                 }`}
               >
@@ -1661,7 +1661,7 @@ export function AccountSettingsPage({
           {/* Appearance & Brightness Selection Card */}
           <section className="rounded-2xl krypton-surface p-6 space-y-4">
             <div className="flex items-center gap-3 border-b border-white/10 pb-3">
-              <div className="h-9 w-9 rounded-xl bg-[#D4AF37]/15 border border-[#D4AF37]/30 flex items-center justify-center text-[#D4AF37]">
+              <div className="h-9 w-9 rounded-xl bg-[#00E5FF]/15 border border-[#00E5FF]/30 flex items-center justify-center text-[#00E5FF]">
                 <Sun className="h-4 w-4" />
               </div>
               <div>
@@ -1681,7 +1681,7 @@ export function AccountSettingsPage({
                 onClick={() => handleThemeChange('dark')}
                 className={`flex flex-col items-start justify-between p-4 rounded-xl border text-xs transition-all cursor-pointer ${
                   theme === 'dark'
-                    ? 'border-[#D4AF37] bg-[#D4AF37]/15 text-[#D4AF37] shadow-md shadow-[#D4AF37]/15 scale-[1.02]'
+                    ? 'border-[#00E5FF] bg-[#00E5FF]/15 text-[#00E5FF] shadow-md shadow-[#00E5FF]/15 scale-[1.02]'
                     : 'border-white/10 bg-white/5 hover:bg-white/10 text-[#F8FAFC]'
                 }`}
               >
@@ -1707,7 +1707,7 @@ export function AccountSettingsPage({
                 onClick={() => handleThemeChange('light')}
                 className={`flex flex-col items-start justify-between p-4 rounded-xl border text-xs transition-all cursor-pointer ${
                   theme === 'light'
-                    ? 'border-[#D4AF37] bg-[#D4AF37]/15 text-[#D4AF37] shadow-md shadow-[#D4AF37]/15 scale-[1.02]'
+                    ? 'border-[#00E5FF] bg-[#00E5FF]/15 text-[#00E5FF] shadow-md shadow-[#00E5FF]/15 scale-[1.02]'
                     : 'border-white/10 bg-white/5 hover:bg-white/10 text-[#F8FAFC]'
                 }`}
               >
@@ -1729,8 +1729,8 @@ export function AccountSettingsPage({
             </div>
 
             {/* Note on 3D Background */}
-            <div className="rounded-xl border border-[#D4AF37]/30 bg-[#D4AF37]/10 p-3 text-[11px] text-[#F5F1E6] flex items-start gap-2.5">
-              <Sparkles className="h-4 w-4 text-[#D4AF37] shrink-0 mt-0.5" />
+            <div className="rounded-xl border border-[#00E5FF]/30 bg-[#00E5FF]/10 p-3 text-[11px] text-[#E2E8F0] flex items-start gap-2.5">
+              <Sparkles className="h-4 w-4 text-[#00E5FF] shrink-0 mt-0.5" />
               <span>
                 {lang === 'ar'
                   ? 'ملاحظة: الخلفية ثلاثية الأبعاد التفاعلية تظل نشطة ومتحركة دائماً في كلا الوضعين دون انقطاع.'

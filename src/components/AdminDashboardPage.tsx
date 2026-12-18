@@ -40,6 +40,7 @@ import type {
   AdminAuditLog,
   AdminOverviewData,
   AdminPermission,
+  AdminSystemStatusReport,
   AdminUserDetail,
   AdminUserSummary,
   AuthUser,
@@ -69,6 +70,7 @@ import { AdminAdminsManager } from './AdminAdminsManager.tsx';
 import { AdminApiManagerPanel } from './AdminApiManagerPanel.tsx';
 import { AdminCharts } from './AdminCharts.tsx';
 import { AdminLikesProviderCard } from './AdminLikesProviderCard.tsx';
+import { AdminLiveStatusPanel } from './AdminLiveStatusPanel.tsx';
 import { AdminPubgProvidersPanel } from './AdminPubgProvidersPanel.tsx';
 import { BrandLogo } from './BrandLogo.tsx';
 import { UserAvatar } from './UserAvatar.tsx';
@@ -174,6 +176,10 @@ export function AdminDashboardPage({
 
   const [overview, setOverview] = useState<AdminOverviewData | null>(null);
   const [loadingOverview, setLoadingOverview] = useState(false);
+  const [liveStatusReport, setLiveStatusReport] = useState<AdminSystemStatusReport | null>(null);
+  const [checkingLiveStatus, setCheckingLiveStatus] = useState(false);
+  const [liveStatusFetchFailed, setLiveStatusFetchFailed] = useState(false);
+  const [lastLiveSyncAt, setLastLiveSyncAt] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -297,6 +303,9 @@ export function AdminDashboardPage({
         return;
       }
       setOverview(parsed.data);
+      if (parsed.data.liveStatus) {
+        setLiveStatusReport((prev) => prev || parsed.data!.liveStatus || null);
+      }
       setPointTransactions(parsed.data.pointTransactions || []);
       setReferralsList(parsed.data.referrals || []);
       setDnaCardsList(parsed.data.dnaCards || []);
@@ -317,9 +326,54 @@ export function AdminDashboardPage({
     }
   }, [authToken]);
 
+  const fetchLiveStatus = useCallback(
+    async (opts?: { live?: boolean; signal?: AbortSignal }) => {
+      setCheckingLiveStatus(true);
+      try {
+        const qs = opts?.live ? '?live=true' : '';
+        const res = await fetch(apiUrl(`/api/admin/system-status${qs}`), {
+          credentials: 'include',
+          headers: getAuthHeaders(authToken),
+          cache: 'no-store',
+          signal: opts?.signal,
+        });
+        const parsed = await readJsonSafe<AdminSystemStatusReport>(res);
+        if (!parsed.ok || !parsed.data?.primaryProvider) {
+          setLiveStatusFetchFailed(true);
+          return;
+        }
+        setLiveStatusFetchFailed(false);
+        setLiveStatusReport(parsed.data);
+        setLastLiveSyncAt(new Date().toISOString());
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
+        setLiveStatusFetchFailed(true);
+      } finally {
+        setCheckingLiveStatus(false);
+      }
+    },
+    [authToken]
+  );
+
   useEffect(() => {
     void loadOverview();
   }, [loadOverview]);
+
+  // Independent HTTP polling for live backend & provider statuses (no HMR WebSocket reliance)
+  useEffect(() => {
+    if (!hasPerm('overview')) return;
+    const controller = new AbortController();
+    void fetchLiveStatus({ live: true, signal: controller.signal });
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void fetchLiveStatus({ live: true, signal: controller.signal });
+      }
+    }, 30_000);
+    return () => {
+      controller.abort();
+      window.clearInterval(interval);
+    };
+  }, [fetchLiveStatus, hasPerm]);
 
   // Lazy load per-section endpoints cleanly on tab switch
   useEffect(() => {
@@ -921,13 +975,13 @@ export function AdminDashboardPage({
   return (
     <div
       dir={lang === 'ar' ? 'rtl' : 'ltr'}
-      className="min-h-dvh w-full overflow-x-clip bg-[#171717] text-[#F8FAFC] flex"
+      className="min-h-dvh w-full overflow-x-clip bg-[#080B16] text-[#F8FAFC] flex"
     >
       {/* Desktop Sidebar (260px) */}
-      <aside className="hidden lg:flex lg:w-[260px] lg:flex-col lg:shrink-0 border-r border-white/10 bg-[#171717]">
+      <aside className="hidden lg:flex lg:w-[260px] lg:flex-col lg:shrink-0 border-r border-white/10 bg-[#080B16]">
         <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between">
           <BrandLogo size="sm" showWordmark />
-          <span className="text-[10px] font-mono-tabular uppercase text-[#D4AF37]">
+          <span className="text-[10px] font-mono-tabular uppercase text-[#00E5FF]">
             {currentUser.adminRole?.replace('_', ' ') || 'ADMIN'}
           </span>
         </div>
@@ -959,8 +1013,8 @@ export function AdminDashboardPage({
                       }}
                       className={`w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium transition-all cursor-pointer ${
                         active
-                          ? 'bg-[#D4AF37] text-[#171717] font-bold shadow-md shadow-[#D4AF37]/20'
-                          : 'text-[#94A3B8] hover:bg-[#1F1F1F] hover:text-[#F8FAFC]'
+                          ? 'bg-[#00E5FF] text-[#080B16] font-bold shadow-md shadow-[#00E5FF]/20'
+                          : 'text-[#94A3B8] hover:bg-[#0E1326] hover:text-[#F8FAFC]'
                       }`}
                     >
                       <Icon className="h-4 w-4 shrink-0" />
@@ -977,7 +1031,7 @@ export function AdminDashboardPage({
           <button
             type="button"
             onClick={onBackToSite}
-            className="w-full flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-[#1F1F1F] py-2 text-xs text-[#F8FAFC] hover:border-[#F5F1E6] cursor-pointer"
+            className="w-full flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-[#0E1326] py-2 text-xs text-[#F8FAFC] hover:border-[#E2E8F0] cursor-pointer"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             <span>Back to Public Site</span>
@@ -1000,7 +1054,7 @@ export function AdminDashboardPage({
             className="fixed inset-0 bg-black/75"
             onClick={() => setSidebarOpen(false)}
           />
-          <aside className="relative z-10 w-72 max-w-[85vw] bg-[#171717] border-r border-white/10 flex flex-col h-dvh pb-[env(safe-area-inset-bottom)]">
+          <aside className="relative z-10 w-72 max-w-[85vw] bg-[#080B16] border-r border-white/10 flex flex-col h-dvh pb-[env(safe-area-inset-bottom)]">
             <div className="px-4 py-4 pt-[max(1rem,env(safe-area-inset-top))] border-b border-white/10 flex items-center justify-between">
               <BrandLogo size="sm" showWordmark />
               <button
@@ -1038,8 +1092,8 @@ export function AdminDashboardPage({
                           }}
                           className={`w-full min-h-[42px] flex items-center gap-2.5 rounded-xl px-3.5 py-2 text-xs font-medium cursor-pointer transition-all ${
                             active
-                              ? 'bg-[#D4AF37] text-[#171717] font-bold shadow-md shadow-[#D4AF37]/20'
-                              : 'text-[#94A3B8] hover:bg-[#1F1F1F]'
+                              ? 'bg-[#00E5FF] text-[#080B16] font-bold shadow-md shadow-[#00E5FF]/20'
+                              : 'text-[#94A3B8] hover:bg-[#0E1326]'
                           }`}
                         >
                           <Icon className="h-4 w-4 shrink-0" />
@@ -1074,13 +1128,13 @@ export function AdminDashboardPage({
       {/* Main Content Workspace */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Top Bar */}
-        <header className="sticky top-0 z-30 border-b border-white/10 bg-[#171717]/95 backdrop-blur-md px-3.5 sm:px-6 py-3 pt-[max(0.75rem,env(safe-area-inset-top))] flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
+        <header className="sticky top-0 z-30 border-b border-white/10 bg-[#080B16]/95 backdrop-blur-md px-3.5 sm:px-6 py-3 pt-[max(0.75rem,env(safe-area-inset-top))] flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
             <button
               type="button"
               onClick={() => setSidebarOpen(true)}
               aria-label="Open admin menu"
-              className="lg:hidden min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg border border-white/15 bg-[#1F1F1F] p-2 text-[#F8FAFC] shrink-0 cursor-pointer"
+              className="lg:hidden min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg border border-white/15 bg-[#0E1326] p-2 text-[#F8FAFC] shrink-0 cursor-pointer"
             >
               <Menu className="h-4 w-4" />
             </button>
@@ -1095,7 +1149,7 @@ export function AdminDashboardPage({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 shrink-0">
-            <div className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#171717] p-0.5">
+            <div className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#080B16] p-0.5">
               {(['en', 'ar', 'fr'] as const).map((code) => (
                 <button
                   key={code}
@@ -1103,7 +1157,7 @@ export function AdminDashboardPage({
                   onClick={() => setLang(code)}
                   className={`min-h-[30px] rounded px-2 py-1 text-[10px] font-bold uppercase cursor-pointer ${
                     lang === code
-                      ? 'bg-[#D4AF37] text-[#171717]'
+                      ? 'bg-[#00E5FF] text-[#080B16]'
                       : 'text-[#94A3B8]'
                   }`}
                 >
@@ -1116,7 +1170,7 @@ export function AdminDashboardPage({
               type="button"
               onClick={() => void loadOverview()}
               disabled={loadingOverview}
-              className="min-h-[36px] rounded-lg border border-white/15 bg-[#1F1F1F] px-2.5 sm:px-3 py-1.5 text-xs text-[#F8FAFC] hover:border-[#F5F1E6] inline-flex items-center gap-1.5 cursor-pointer"
+              className="min-h-[36px] rounded-lg border border-white/15 bg-[#0E1326] px-2.5 sm:px-3 py-1.5 text-xs text-[#F8FAFC] hover:border-[#E2E8F0] inline-flex items-center gap-1.5 cursor-pointer"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${loadingOverview ? 'animate-spin' : ''}`}
@@ -1126,7 +1180,7 @@ export function AdminDashboardPage({
 
             <div className="hidden sm:block text-right text-[11px] font-mono-tabular">
               <div className="text-[#F8FAFC]">{currentUser.email}</div>
-              <div className="text-[#D4AF37]">
+              <div className="text-[#00E5FF]">
                 {currentUser.adminRole?.replace('_', ' ')}
               </div>
             </div>
@@ -1141,7 +1195,7 @@ export function AdminDashboardPage({
             </div>
           )}
           {notice && (
-            <div className="rounded-xl border border-[#D4AF37]/35 bg-[#D4AF37]/10 px-4 py-3 text-xs text-[#D4AF37] flex items-center gap-2">
+            <div className="rounded-xl border border-[#00E5FF]/35 bg-[#00E5FF]/10 px-4 py-3 text-xs text-[#00E5FF] flex items-center gap-2">
               <CheckCircle2 className="h-4 w-4 shrink-0" />
               <span>{notice}</span>
             </div>
@@ -1150,67 +1204,92 @@ export function AdminDashboardPage({
           {/* 1. OVERVIEW */}
           {activeSection === 'overview' && overview && stats && (
             <div className="space-y-6">
-              {/* KPI Grid */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-                {[
-                  { label: 'Total Users', value: stats.totalUsers, tone: 'text-[#F8FAFC]' },
-                  { label: 'Active Users', value: stats.activeUsers, tone: 'text-[#D4AF37]' },
-                  { label: 'New Users (24h)', value: stats.newRegistrations24h, tone: 'text-[#F5F1E6]' },
-                  { label: 'FF Points Circulating', value: `${stats.totalFfPointsCirculating.toLocaleString()} pts`, tone: 'text-[#D4AF37]' },
-                  { label: 'PUBG Points Circulating', value: `${stats.totalPubgPointsCirculating.toLocaleString()} pts`, tone: 'text-amber-300' },
-                  { label: 'FF Checks Total', value: stats.totalAccountChecks, tone: 'text-[#F8FAFC]' },
-                  { label: 'FF Checks OK', value: stats.successfulAccountChecks, tone: 'text-[#D4AF37]' },
-                  { label: 'PUBG Checks Total', value: stats.totalPubgChecks, tone: 'text-[#F8FAFC]' },
-                  { label: 'PUBG Checks OK', value: stats.successfulPubgChecks, tone: 'text-amber-300' },
-                  { label: 'Referrals Credited', value: stats.totalReferrals, tone: 'text-[#F5F1E6]' },
-                  { label: 'DNA Cards Minted', value: stats.totalDnaCards, tone: 'text-[#D4AF37]' },
-                  { label: 'AI Requests', value: stats.aiRequestsTotal, tone: 'text-[#F5F1E6]' },
-                  { label: 'Open Complaints', value: stats.openComplaints, tone: 'text-amber-300' },
-                  {
-                    label: 'FF API Provider',
-                    value: stats.providerAvailable ? 'ONLINE' : 'OFFLINE',
-                    tone: stats.providerAvailable ? 'text-[#D4AF37]' : 'text-red-300',
-                  },
-                  {
-                    label: 'PUBG API Provider',
-                    value: stats.pubgProviderAvailable ? 'ONLINE' : 'OFFLINE',
-                    tone: stats.pubgProviderAvailable ? 'text-[#D4AF37]' : 'text-amber-300',
-                  },
-                ].map((kpi) => (
-                  <div
-                    key={kpi.label}
-                    className="rounded-xl border border-white/10 bg-[#1F1F1F] p-3.5"
-                  >
-                    <div className="text-[11px] text-[#94A3B8]">{kpi.label}</div>
-                    <div
-                      className={`mt-1 text-lg font-bold font-mono-tabular ${kpi.tone}`}
-                    >
-                      {kpi.value}
-                    </div>
-                  </div>
-                ))}
-              </div>
+              {/* Independent Live Service & Provider Status Panel */}
+              <AdminLiveStatusPanel
+                statusReport={liveStatusReport || overview.liveStatus || null}
+                checking={checkingLiveStatus}
+                fetchFailed={liveStatusFetchFailed}
+                lastClientCheckedAt={lastLiveSyncAt}
+                onRefreshLive={() => void fetchLiveStatus({ live: true })}
+                lang={lang}
+              />
 
-              {/* System Health Strip */}
-              <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4">
+              {/* Color-Coded Gaming Premium KPI Grid */}
+              {(() => {
+                const effAura = liveStatusFetchFailed
+                  ? 'OFFLINE'
+                  : liveStatusReport?.primaryProvider.status ||
+                    overview.liveStatus?.primaryProvider.status ||
+                    (stats.providerAvailable ? 'ONLINE' : 'CHECKING');
+                const effPubg = liveStatusFetchFailed
+                  ? 'OFFLINE'
+                  : liveStatusReport?.pubgProvider.status ||
+                    overview.liveStatus?.pubgProvider.status ||
+                    (stats.pubgProviderAvailable ? 'ONLINE' : 'OFFLINE');
+                const stateColor = (s: string) =>
+                  s === 'ONLINE'
+                    ? 'text-[#00E5FF]'
+                    : s === 'DEGRADED'
+                    ? 'text-amber-300'
+                    : s === 'CHECKING'
+                    ? 'text-[#C084FC]'
+                    : 'text-[#FF3D9A]';
+                const kpis = [
+                  { label: 'Total Users', value: stats.totalUsers, tone: 'text-[#F8FAFC]', accent: 'border-t-[#2563EB]/75' },
+                  { label: 'Active Users', value: stats.activeUsers, tone: 'text-[#00E5FF]', accent: 'border-t-[#00E5FF]/75' },
+                  { label: 'New Users (24h)', value: stats.newRegistrations24h, tone: 'text-[#C084FC]', accent: 'border-t-[#9333EA]/80' },
+                  { label: 'FF Points Circulating', value: `${stats.totalFfPointsCirculating.toLocaleString()} pts`, tone: 'text-[#00E5FF]', accent: 'border-t-[#00E5FF]/70' },
+                  { label: 'PUBG Points Circulating', value: `${stats.totalPubgPointsCirculating.toLocaleString()} pts`, tone: 'text-[#C084FC]', accent: 'border-t-[#9333EA]/75' },
+                  { label: 'FF Checks Total', value: stats.totalAccountChecks, tone: 'text-[#60A5FA]', accent: 'border-t-[#2563EB]/75' },
+                  { label: 'FF Checks OK', value: stats.successfulAccountChecks, tone: 'text-[#00E5FF]', accent: 'border-t-[#00E5FF]/75' },
+                  { label: 'PUBG Checks Total', value: stats.totalPubgChecks, tone: 'text-[#E2E8F0]', accent: 'border-t-[#2563EB]/60' },
+                  { label: 'PUBG Checks OK', value: stats.successfulPubgChecks, tone: 'text-[#C084FC]', accent: 'border-t-[#9333EA]/70' },
+                  { label: 'Referrals Credited', value: stats.totalReferrals, tone: 'text-[#60A5FA]', accent: 'border-t-[#2563EB]/75' },
+                  { label: 'DNA Cards Minted', value: stats.totalDnaCards, tone: 'text-[#00E5FF]', accent: 'border-t-[#00E5FF]/75' },
+                  { label: 'AI Requests', value: stats.aiRequestsTotal, tone: 'text-[#C084FC]', accent: 'border-t-[#9333EA]/75' },
+                  { label: 'Open Complaints', value: stats.openComplaints, tone: stats.openComplaints > 0 ? 'text-[#FF3D9A]' : 'text-[#E2E8F0]', accent: 'border-t-[#FF3D9A]/75' },
+                  { label: 'AuraFFX (Primary)', value: effAura, tone: stateColor(effAura), accent: effAura === 'ONLINE' ? 'border-t-[#00E5FF]' : 'border-t-[#FF3D9A]' },
+                  { label: 'PUBG API Provider', value: effPubg, tone: stateColor(effPubg), accent: 'border-t-[#9333EA]/80' },
+                ];
+                return (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+                    {kpis.map((kpi) => (
+                      <div
+                        key={kpi.label}
+                        className={`rounded-xl border border-white/10 border-t-2 ${kpi.accent} bg-[#0E1326] p-3.5 hover:border-[#9333EA]/45 transition-colors`}
+                      >
+                        <div className="text-[11px] text-[#94A3B8]">{kpi.label}</div>
+                        <div className={`mt-1 text-lg font-bold font-mono-tabular ${kpi.tone}`}>
+                          {kpi.value}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
+
+              {/* Secondary Platform Indicators */}
+              <div className="rounded-xl border border-[#9333EA]/25 bg-[#0E1326] p-4">
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-[#94A3B8] mb-3 flex items-center gap-2">
-                  <Activity className="h-3.5 w-3.5 text-[#D4AF37]" />
-                  <span>System Health Indicators</span>
+                  <Activity className="h-3.5 w-3.5 text-[#00E5FF]" />
+                  <span>Platform Subsystem Status</span>
                 </h3>
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs font-mono-tabular">
                   {Object.entries(overview.systemHealth).map(([k, v]) => (
                     <div
                       key={k}
-                      className="rounded-lg border border-white/10 bg-[#171717] px-3 py-2 flex items-center justify-between"
+                      className="rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 flex items-center justify-between gap-2"
                     >
                       <span className="text-[#94A3B8] truncate">{k}</span>
                       <span
                         className={
                           v === 'healthy' || v === 'active'
-                            ? 'text-[#D4AF37] font-bold'
+                            ? 'text-[#00E5FF] font-bold'
+                            : v === 'degraded'
+                            ? 'text-amber-300 font-bold'
                             : v === 'error'
-                            ? 'text-red-300 font-bold'
-                            : 'text-amber-300'
+                            ? 'text-[#FF3D9A] font-bold'
+                            : 'text-[#C084FC]'
                         }
                       >
                         {v}
@@ -1225,7 +1304,7 @@ export function AdminDashboardPage({
 
               {/* Recent Registrations, DNA Cards & Audit Logs */}
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-                <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 space-y-3">
+                <div className="rounded-xl border border-white/10 bg-[#0E1326] p-4 space-y-3">
                   <h3 className="text-xs font-bold text-[#F8FAFC]">
                     Recent Registrations
                   </h3>
@@ -1250,7 +1329,7 @@ export function AdminDashboardPage({
                             </div>
                           </div>
                         </div>
-                        <span className="font-mono-tabular text-[11px] text-[#D4AF37] shrink-0">
+                        <span className="font-mono-tabular text-[11px] text-[#00E5FF] shrink-0">
                           {u.createdAt.slice(0, 10)}
                         </span>
                       </div>
@@ -1258,7 +1337,7 @@ export function AdminDashboardPage({
                   </div>
                 </div>
 
-                <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 space-y-3">
+                <div className="rounded-xl border border-white/10 bg-[#0E1326] p-4 space-y-3">
                   <h3 className="text-xs font-bold text-[#F8FAFC]">
                     Recent DNA Cards
                   </h3>
@@ -1281,7 +1360,7 @@ export function AdminDashboardPage({
                               UID {card.uid} · {card.certificateCode}
                             </div>
                           </div>
-                          <span className="font-mono-tabular text-[11px] text-[#F5F1E6] shrink-0">
+                          <span className="font-mono-tabular text-[11px] text-[#E2E8F0] shrink-0">
                             -{card.pointsCost} pts
                           </span>
                         </div>
@@ -1290,7 +1369,7 @@ export function AdminDashboardPage({
                   </div>
                 </div>
 
-                <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 space-y-3">
+                <div className="rounded-xl border border-white/10 bg-[#0E1326] p-4 space-y-3">
                   <h3 className="text-xs font-bold text-[#F8FAFC]">
                     Recent Admin Audit Logs
                   </h3>
@@ -1300,7 +1379,7 @@ export function AdminDashboardPage({
                         key={log.id}
                         className="border-b border-white/5 pb-2"
                       >
-                        <div className="font-mono-tabular text-[#F5F1E6]">
+                        <div className="font-mono-tabular text-[#E2E8F0]">
                           {log.action}
                         </div>
                         <div className="text-[11px] text-[#94A3B8] truncate">
@@ -1324,14 +1403,14 @@ export function AdminDashboardPage({
                     value={userSearch}
                     onChange={(e) => setUserSearch(e.target.value)}
                     placeholder="Search by email, name, phone, or UID..."
-                    className="w-full sm:flex-1 sm:min-w-[200px] min-w-0 max-w-md rounded-xl border border-white/15 bg-[#171717] px-3.5 py-2 text-xs text-[#F8FAFC] min-h-[40px]"
+                    className="w-full sm:flex-1 sm:min-w-[200px] min-w-0 max-w-md rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2 text-xs text-[#F8FAFC] min-h-[40px]"
                   />
                   <select
                     value={userStatusFilter}
                     onChange={(e) =>
                       setUserStatusFilter(e.target.value as 'all' | 'active' | 'suspended')
                     }
-                    className="w-full sm:w-auto rounded-xl border border-white/15 bg-[#171717] px-3 py-2 text-xs text-[#F8FAFC] min-h-[40px]"
+                    className="w-full sm:w-auto rounded-xl border border-white/15 bg-[#080B16] px-3 py-2 text-xs text-[#F8FAFC] min-h-[40px]"
                   >
                     <option value="all">All Statuses</option>
                     <option value="active">Active</option>
@@ -1347,7 +1426,7 @@ export function AdminDashboardPage({
                         'krypton-users.csv'
                       )
                     }
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#D4AF37]/40 bg-[#171717] px-3 py-2 text-xs font-semibold text-[#D4AF37] hover:bg-[#D4AF37]/10 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#00E5FF]/40 bg-[#080B16] px-3 py-2 text-xs font-semibold text-[#00E5FF] hover:bg-[#00E5FF]/10 cursor-pointer"
                   >
                     <Download className="h-3.5 w-3.5" />
                     <span>Export CSV</span>
@@ -1360,7 +1439,7 @@ export function AdminDashboardPage({
                         'krypton-users.json'
                       )
                     }
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-[#171717] px-3 py-2 text-xs font-semibold text-[#F8FAFC] hover:border-[#F5F1E6] cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-[#080B16] px-3 py-2 text-xs font-semibold text-[#F8FAFC] hover:border-[#E2E8F0] cursor-pointer"
                   >
                     <Download className="h-3.5 w-3.5" />
                     <span>Export JSON</span>
@@ -1368,16 +1447,16 @@ export function AdminDashboardPage({
                 </div>
               </div>
 
-              <div className="rounded-xl border border-white/10 bg-[#1F1F1F] overflow-hidden">
+              <div className="rounded-xl border border-white/10 bg-[#0E1326] overflow-hidden">
                 {loadingUsers ? (
                   <div className="p-8 text-center text-xs text-[#94A3B8]">
-                    <Loader2 className="h-4 w-4 animate-spin inline mr-2 text-[#D4AF37]" />
+                    <Loader2 className="h-4 w-4 animate-spin inline mr-2 text-[#00E5FF]" />
                     Loading registered users...
                   </div>
                 ) : (
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-xs">
-                      <thead className="border-b border-white/10 bg-[#171717] text-[#94A3B8]">
+                      <thead className="border-b border-white/10 bg-[#080B16] text-[#94A3B8]">
                         <tr>
                           <th className="px-4 py-3">User</th>
                           <th className="px-4 py-3">Verified / Role</th>
@@ -1427,7 +1506,7 @@ export function AdminDashboardPage({
                               <td className="px-4 py-3 font-mono-tabular text-[11px]">
                                 <div
                                   className={
-                                    u.emailVerified ? 'text-[#D4AF37]' : 'text-amber-300'
+                                    u.emailVerified ? 'text-[#00E5FF]' : 'text-amber-300'
                                   }
                                 >
                                   {u.emailVerified ? 'Verified' : 'Unverified'} ({u.authProvider})
@@ -1437,7 +1516,7 @@ export function AdminDashboardPage({
                                 </div>
                               </td>
                               <td className="px-4 py-3 font-mono-tabular text-[11px]">
-                                <div className="text-[#D4AF37]">
+                                <div className="text-[#00E5FF]">
                                   FF: {u.ffPoints} pts ·{' '}
                                   <span className="text-amber-300">
                                     PUBG: {u.pubgPoints} pts
@@ -1452,7 +1531,7 @@ export function AdminDashboardPage({
                                 <span
                                   className={
                                     u.status === 'active'
-                                      ? 'text-[#D4AF37]'
+                                      ? 'text-[#00E5FF]'
                                       : 'text-red-300'
                                   }
                                 >
@@ -1464,7 +1543,7 @@ export function AdminDashboardPage({
                                   <button
                                     type="button"
                                     onClick={() => void handleOpenUserDetail(u.id)}
-                                    className="rounded-lg border border-[#F5F1E6]/35 px-2.5 py-1 text-[11px] text-[#F5F1E6] hover:bg-[#F5F1E6]/10 cursor-pointer inline-flex items-center gap-1"
+                                    className="rounded-lg border border-[#E2E8F0]/35 px-2.5 py-1 text-[11px] text-[#E2E8F0] hover:bg-[#E2E8F0]/10 cursor-pointer inline-flex items-center gap-1"
                                   >
                                     <Eye className="h-3 w-3" />
                                     <span>Details</span>
@@ -1476,7 +1555,7 @@ export function AdminDashboardPage({
                                       className={`rounded-lg border px-2.5 py-1 text-[11px] cursor-pointer ${
                                         u.status === 'active'
                                           ? 'border-red-400/35 text-red-300'
-                                          : 'border-[#D4AF37]/35 text-[#D4AF37]'
+                                          : 'border-[#00E5FF]/35 text-[#00E5FF]'
                                       }`}
                                     >
                                       {u.status === 'active' ? 'Suspend' : 'Reactivate'}
@@ -1499,7 +1578,7 @@ export function AdminDashboardPage({
                 >
                   <div
                     onClick={(e) => e.stopPropagation()}
-                    className="w-full max-w-2xl max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl border border-white/15 bg-[#171717] p-4 sm:p-5 space-y-4 text-xs"
+                    className="w-full max-w-2xl max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl border border-white/15 bg-[#080B16] p-4 sm:p-5 space-y-4 text-xs"
                   >
                     <div className="flex items-center justify-between border-b border-white/10 pb-3">
                       <h4 className="font-display text-sm font-bold text-[#F8FAFC]">
@@ -1516,12 +1595,12 @@ export function AdminDashboardPage({
                     </div>
                     {loadingUserDetail ? (
                       <div className="py-8 text-center text-[#94A3B8]">
-                        <Loader2 className="h-4 w-4 animate-spin inline mr-2 text-[#D4AF37]" />
+                        <Loader2 className="h-4 w-4 animate-spin inline mr-2 text-[#00E5FF]" />
                         Loading user history...
                       </div>
                     ) : userDetail ? (
                       <div className="space-y-4">
-                        <div className="flex items-center gap-3.5 rounded-xl border border-white/10 bg-[#1F1F1F] p-3.5">
+                        <div className="flex items-center gap-3.5 rounded-xl border border-white/10 bg-[#0E1326] p-3.5">
                           <UserAvatar
                             src={userDetail.user.avatarUrl}
                             name={userDetail.user.fullName || userDetail.user.username}
@@ -1532,7 +1611,7 @@ export function AdminDashboardPage({
                             <div className="font-display text-sm font-bold text-[#F8FAFC] truncate">
                               {userDetail.user.fullName || userDetail.user.username}
                             </div>
-                            <div className="text-[11px] font-mono-tabular text-[#F5F1E6] truncate">
+                            <div className="text-[11px] font-mono-tabular text-[#E2E8F0] truncate">
                               {userDetail.user.email}
                             </div>
                             <div className="text-[10px] font-mono-tabular text-[#94A3B8] mt-0.5 truncate">
@@ -1541,7 +1620,7 @@ export function AdminDashboardPage({
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5 rounded-xl border border-white/10 bg-[#1F1F1F] p-3.5 font-mono-tabular">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5 rounded-xl border border-white/10 bg-[#0E1326] p-3.5 font-mono-tabular">
                           <div>
                             <div className="text-[#94A3B8]">Name</div>
                             <div className="font-bold text-[#F8FAFC] break-words">
@@ -1550,7 +1629,7 @@ export function AdminDashboardPage({
                           </div>
                           <div>
                             <div className="text-[#94A3B8]">Email</div>
-                            <div className="text-[#F5F1E6] truncate">
+                            <div className="text-[#E2E8F0] truncate">
                               {userDetail.user.email}
                             </div>
                           </div>
@@ -1566,7 +1645,7 @@ export function AdminDashboardPage({
                             <div
                               className={
                                 userDetail.user.status === 'active'
-                                  ? 'text-[#D4AF37]'
+                                  ? 'text-[#00E5FF]'
                                   : 'text-red-300'
                               }
                             >
@@ -1576,7 +1655,7 @@ export function AdminDashboardPage({
                           <div>
                             <div className="text-[#94A3B8]">Wallets (Isolated)</div>
                             <div className="font-bold">
-                              <span className="text-[#D4AF37]">
+                              <span className="text-[#00E5FF]">
                                 FF: {userDetail.user.ffPoints} pts
                               </span>{' '}
                               ·{' '}
@@ -1611,7 +1690,7 @@ export function AdminDashboardPage({
                                   setUserDetail(null);
                                   setActiveSection('points');
                                 }}
-                                className="rounded-lg border border-[#D4AF37]/40 px-2.5 py-1 text-[11px] text-[#D4AF37] cursor-pointer"
+                                className="rounded-lg border border-[#00E5FF]/40 px-2.5 py-1 text-[11px] text-[#00E5FF] cursor-pointer"
                               >
                                 Adjust Wallet Points
                               </button>
@@ -1624,7 +1703,7 @@ export function AdminDashboardPage({
                               {userDetail.pointTransactions.map((tx) => (
                                 <div
                                   key={tx.id}
-                                  className="flex justify-between rounded-lg border border-white/10 bg-[#1F1F1F] px-3 py-2 font-mono-tabular"
+                                  className="flex justify-between rounded-lg border border-white/10 bg-[#0E1326] px-3 py-2 font-mono-tabular"
                                 >
                                   <span>
                                     [{tx.game === 'pubg' ? 'PUBG' : 'FF'}] {tx.type} ·{' '}
@@ -1632,7 +1711,7 @@ export function AdminDashboardPage({
                                   </span>
                                   <span
                                     className={
-                                      tx.amount >= 0 ? 'text-[#D4AF37]' : 'text-amber-300'
+                                      tx.amount >= 0 ? 'text-[#00E5FF]' : 'text-amber-300'
                                     }
                                   >
                                     {tx.amount >= 0 ? `+${tx.amount}` : tx.amount} pts
@@ -1654,13 +1733,13 @@ export function AdminDashboardPage({
                               {userDetail.dnaCards.map((card) => (
                                 <div
                                   key={card.id}
-                                  className="flex justify-between rounded-lg border border-white/10 bg-[#1F1F1F] px-3 py-2 font-mono-tabular"
+                                  className="flex justify-between rounded-lg border border-white/10 bg-[#0E1326] px-3 py-2 font-mono-tabular"
                                 >
                                   <span>
                                     {card.certificateCode} · {card.nickname} (
                                     {card.game.toUpperCase()})
                                   </span>
-                                  <span className="text-[#F5F1E6]">
+                                  <span className="text-[#E2E8F0]">
                                     -{card.pointsCost} pts
                                   </span>
                                 </div>
@@ -1680,7 +1759,7 @@ export function AdminDashboardPage({
                               {userDetail.checkLogs.map((l) => (
                                 <div
                                   key={l.id}
-                                  className="flex justify-between rounded-lg border border-white/10 bg-[#1F1F1F] px-3 py-2 font-mono-tabular"
+                                  className="flex justify-between rounded-lg border border-white/10 bg-[#0E1326] px-3 py-2 font-mono-tabular"
                                 >
                                   <span>
                                     {l.uid} ({l.region}) · {l.nickname}
@@ -1689,7 +1768,7 @@ export function AdminDashboardPage({
                                     className={
                                       l.success === false
                                         ? 'text-red-300'
-                                        : 'text-[#D4AF37]'
+                                        : 'text-[#00E5FF]'
                                     }
                                   >
                                     {l.success === false ? 'FAILED' : `Lv.${l.level}`}
@@ -1711,12 +1790,12 @@ export function AdminDashboardPage({
                               {userDetail.complaints.map((cmp) => (
                                 <div
                                   key={cmp.id}
-                                  className="flex justify-between rounded-lg border border-white/10 bg-[#1F1F1F] px-3 py-2"
+                                  className="flex justify-between rounded-lg border border-white/10 bg-[#0E1326] px-3 py-2"
                                 >
                                   <span>
                                     {cmp.complaintCode} · {cmp.title}
                                   </span>
-                                  <span className="text-[#F5F1E6] font-mono-tabular">
+                                  <span className="text-[#E2E8F0] font-mono-tabular">
                                     {cmp.status}
                                   </span>
                                 </div>
@@ -1732,7 +1811,7 @@ export function AdminDashboardPage({
 
               {confirmUserToggle && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
-                  <div className="w-full max-w-md rounded-2xl border border-white/15 bg-[#171717] p-5 space-y-4">
+                  <div className="w-full max-w-md rounded-2xl border border-white/15 bg-[#080B16] p-5 space-y-4">
                     <h4 className="font-display text-base font-bold">
                       Confirm Account Status Change
                     </h4>
@@ -1757,7 +1836,7 @@ export function AdminDashboardPage({
                         type="button"
                         disabled={savingFlag}
                         onClick={() => void handleToggleUserStatus(confirmUserToggle)}
-                        className="rounded-xl bg-[#D4AF37] px-4 py-2 text-xs font-bold text-[#171717]"
+                        className="rounded-xl bg-[#00E5FF] px-4 py-2 text-xs font-bold text-[#080B16]"
                       >
                         Confirm
                       </button>
@@ -1782,7 +1861,7 @@ export function AdminDashboardPage({
             <div className="space-y-6">
               <form
                 onSubmit={handleRunAdminUidCheck}
-                className="rounded-xl border border-white/10 bg-[#1F1F1F] p-5 space-y-4"
+                className="rounded-xl border border-white/10 bg-[#0E1326] p-5 space-y-4"
               >
                 <h3 className="font-display text-sm font-bold text-[#F8FAFC]">
                   Live Free Fire UID Diagnostic Lookup
@@ -1794,12 +1873,12 @@ export function AdminDashboardPage({
                     value={testUid}
                     onChange={(e) => setTestUid(e.target.value.replace(/\D/g, '').slice(0, 12))}
                     placeholder="Player UID (6-12 digits)"
-                    className="rounded-xl border border-white/15 bg-[#171717] px-3.5 py-2.5 text-sm font-mono-tabular text-[#F8FAFC]"
+                    className="rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2.5 text-sm font-mono-tabular text-[#F8FAFC]"
                   />
                   <select
                     value={testRegion}
                     onChange={(e) => setTestRegion(e.target.value as CheckerRegion)}
-                    className="rounded-xl border border-white/15 bg-[#171717] px-3.5 py-2.5 text-sm text-[#F8FAFC]"
+                    className="rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2.5 text-sm text-[#F8FAFC]"
                   >
                     {NFTOKEN_SUPPORTED_REGIONS.map((r) => (
                       <option key={r.code} value={r.code}>
@@ -1810,14 +1889,14 @@ export function AdminDashboardPage({
                   <button
                     type="submit"
                     disabled={uidCheckLoading}
-                    className="rounded-xl bg-[#D4AF37] py-2.5 px-4 text-sm font-bold text-[#171717] cursor-pointer"
+                    className="rounded-xl bg-[#00E5FF] py-2.5 px-4 text-sm font-bold text-[#080B16] cursor-pointer"
                   >
                     {uidCheckLoading ? 'Checking...' : 'Run UID Check'}
                   </button>
                 </div>
                 {uidCheckProfile && (
-                  <div className="rounded-xl border border-[#D4AF37]/35 bg-[#171717] overflow-hidden text-xs">
-                    <div className="relative h-28 w-full overflow-hidden border-b border-white/10 bg-[#1F1F1F]">
+                  <div className="rounded-xl border border-[#00E5FF]/35 bg-[#080B16] overflow-hidden text-xs">
+                    <div className="relative h-28 w-full overflow-hidden border-b border-white/10 bg-[#0E1326]">
                       <img
                         src={
                           uidCheckProfile.bannerUrl && !uidCheckBannerErr
@@ -1829,7 +1908,7 @@ export function AdminDashboardPage({
                         onError={() => setUidCheckBannerErr(true)}
                         className="h-full w-full object-cover"
                       />
-                      <div className="absolute inset-0 bg-gradient-to-t from-[#171717] via-transparent to-transparent" />
+                      <div className="absolute inset-0 bg-gradient-to-t from-[#080B16] via-transparent to-transparent" />
                       <div className="absolute bottom-2 left-3 right-3 flex items-center gap-2.5">
                         <UserAvatar
                           src={uidCheckProfile.avatarUrl}
@@ -1845,7 +1924,7 @@ export function AdminDashboardPage({
                     <div className="p-3.5 grid grid-cols-2 sm:grid-cols-3 gap-3 font-mono-tabular">
                       <div>
                         <span className="text-[#94A3B8] block">Level:</span>
-                        <strong className="text-[#D4AF37]">
+                        <strong className="text-[#00E5FF]">
                           {typeof uidCheckProfile.level === 'number' && uidCheckProfile.level > 0
                             ? `Lv. ${uidCheckProfile.level}`
                             : 'غير متاح'}
@@ -1853,7 +1932,7 @@ export function AdminDashboardPage({
                       </div>
                       <div>
                         <span className="text-[#94A3B8] block">Likes:</span>
-                        <strong className="text-[#F5F1E6]">
+                        <strong className="text-[#E2E8F0]">
                           {typeof uidCheckProfile.likes === 'number' && uidCheckProfile.likes >= 0
                             ? uidCheckProfile.likes.toLocaleString()
                             : 'غير متاح'}
@@ -1887,7 +1966,7 @@ export function AdminDashboardPage({
                             uidCheckProfile.banStatus === 'Banned'
                               ? 'text-red-400'
                               : uidCheckProfile.banStatus === 'Clean'
-                              ? 'text-[#D4AF37]'
+                              ? 'text-[#00E5FF]'
                               : 'text-amber-300'
                           }
                         >
@@ -1901,7 +1980,7 @@ export function AdminDashboardPage({
                 )}
               </form>
 
-              <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 space-y-3">
+              <div className="rounded-xl border border-white/10 bg-[#0E1326] p-4 space-y-3">
                 <div className="flex items-center justify-between gap-3">
                   <h3 className="text-xs font-bold text-[#F8FAFC]">
                     Recent UID Check History ({overview?.recentChecks.length || 0})
@@ -1911,7 +1990,7 @@ export function AdminDashboardPage({
                     onChange={(e) =>
                       setUidLogFilter(e.target.value as 'all' | 'success' | 'failed')
                     }
-                    className="rounded-lg border border-white/15 bg-[#171717] px-2.5 py-1.5 text-xs"
+                    className="rounded-lg border border-white/15 bg-[#080B16] px-2.5 py-1.5 text-xs"
                   >
                     <option value="all">All Lookups</option>
                     <option value="success">Successful</option>
@@ -1939,12 +2018,12 @@ export function AdminDashboardPage({
                         .map((c) => (
                           <tr key={c.id}>
                             <td className="py-2 px-3 text-[#F8FAFC]">{c.uid}</td>
-                            <td className="py-2 px-3 text-[#F5F1E6]">{c.region}</td>
+                            <td className="py-2 px-3 text-[#E2E8F0]">{c.region}</td>
                             <td className="py-2 px-3">{c.nickname}</td>
                             <td className="py-2 px-3">
                               <span
                                 className={
-                                  c.success === false ? 'text-red-300' : 'text-[#D4AF37]'
+                                  c.success === false ? 'text-red-300' : 'text-[#00E5FF]'
                                 }
                               >
                                 {c.success === false ? 'FAILED' : `OK (Lv.${c.level})`}
@@ -1972,25 +2051,25 @@ export function AdminDashboardPage({
                 <button
                   type="button"
                   onClick={() => void loadOverview()}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-[#171717] px-3 py-2 text-xs text-[#F8FAFC] cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-[#080B16] px-3 py-2 text-xs text-[#F8FAFC] cursor-pointer"
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
                   <span>Refresh</span>
                 </button>
               </div>
               {overview.complaints.length === 0 ? (
-                <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-6 text-center text-xs text-[#94A3B8]">
+                <div className="rounded-xl border border-white/10 bg-[#0E1326] p-6 text-center text-xs text-[#94A3B8]">
                   No complaints recorded yet.
                 </div>
               ) : (
                 overview.complaints.map((cmp) => (
                   <div
                     key={cmp.id}
-                    className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 space-y-2.5 text-xs"
+                    className="rounded-xl border border-white/10 bg-[#0E1326] p-4 space-y-2.5 text-xs"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
-                        <span className="font-mono-tabular font-bold text-[#F5F1E6]">
+                        <span className="font-mono-tabular font-bold text-[#E2E8F0]">
                           {cmp.complaintCode}
                         </span>{' '}
                         · <strong className="text-[#F8FAFC]">{cmp.title}</strong> ·{' '}
@@ -2004,7 +2083,7 @@ export function AdminDashboardPage({
                             e.target.value as ComplaintStatus
                           )
                         }
-                        className="rounded-lg border border-white/15 bg-[#171717] px-2.5 py-1 text-xs"
+                        className="rounded-lg border border-white/15 bg-[#080B16] px-2.5 py-1 text-xs"
                       >
                         <option value="new">New</option>
                         <option value="in_progress">In Progress</option>
@@ -2024,13 +2103,13 @@ export function AdminDashboardPage({
                           }))
                         }
                         placeholder="Write admin reply..."
-                        className="flex-1 min-w-0 rounded-lg border border-white/15 bg-[#171717] px-3 py-2 text-xs min-h-[40px]"
+                        className="flex-1 min-w-0 rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 text-xs min-h-[40px]"
                       />
                       <button
                         type="button"
                         disabled={savingFlag}
                         onClick={() => void handleReplyComplaint(cmp.id)}
-                        className="min-h-[40px] rounded-lg bg-[#F5F1E6] px-4 py-2 font-bold text-[#171717] inline-flex items-center justify-center gap-1 cursor-pointer shrink-0"
+                        className="min-h-[40px] rounded-lg bg-[#E2E8F0] px-4 py-2 font-bold text-[#080B16] inline-flex items-center justify-center gap-1 cursor-pointer shrink-0"
                       >
                         <Send className="h-3 w-3" />
                         <span>Reply</span>
@@ -2047,7 +2126,7 @@ export function AdminDashboardPage({
             <div className="space-y-6 text-xs">
               <form
                 onSubmit={handleAdjustPoints}
-                className="rounded-xl border border-white/10 bg-[#1F1F1F] p-5 space-y-4"
+                className="rounded-xl border border-white/10 bg-[#0E1326] p-5 space-y-4"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
@@ -2067,7 +2146,7 @@ export function AdminDashboardPage({
                       value={adjustUserId}
                       onChange={(e) => setAdjustUserId(e.target.value)}
                       required
-                      className="w-full rounded-lg border border-white/15 bg-[#171717] px-3 py-2 text-xs text-[#F8FAFC]"
+                      className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 text-xs text-[#F8FAFC]"
                     >
                       <option value="">Select user...</option>
                       {(usersList.length > 0 ? usersList : overview?.recentUsers || []).map(
@@ -2084,7 +2163,7 @@ export function AdminDashboardPage({
                     <select
                       value={adjustGame}
                       onChange={(e) => setAdjustGame(e.target.value as GameType)}
-                      className="w-full rounded-lg border border-white/15 bg-[#171717] px-3 py-2 text-xs text-[#F8FAFC]"
+                      className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 text-xs text-[#F8FAFC]"
                     >
                       <option value="freefire">Free Fire Wallet</option>
                       <option value="pubg">PUBG Mobile Wallet</option>
@@ -2099,7 +2178,7 @@ export function AdminDashboardPage({
                       required
                       value={adjustAmount}
                       onChange={(e) => setAdjustAmount(e.target.value)}
-                      className="w-full rounded-lg border border-white/15 bg-[#171717] px-3 py-2 font-mono-tabular text-[#F8FAFC]"
+                      className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 font-mono-tabular text-[#F8FAFC]"
                     />
                   </div>
                   <div>
@@ -2109,20 +2188,20 @@ export function AdminDashboardPage({
                       required
                       value={adjustReason}
                       onChange={(e) => setAdjustReason(e.target.value)}
-                      className="w-full rounded-lg border border-white/15 bg-[#171717] px-3 py-2 text-[#F8FAFC]"
+                      className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 text-[#F8FAFC]"
                     />
                   </div>
                 </div>
                 <button
                   type="submit"
                   disabled={savingFlag}
-                  className="rounded-xl bg-[#D4AF37] px-5 py-2.5 font-bold text-[#171717] hover:bg-[#E5C158] cursor-pointer disabled:opacity-50"
+                  className="rounded-xl bg-[#00E5FF] px-5 py-2.5 font-bold text-[#080B16] hover:bg-[#38EEFF] cursor-pointer disabled:opacity-50"
                 >
                   Apply Atomic Point Adjustment
                 </button>
               </form>
 
-              <div className="rounded-xl border border-white/10 bg-[#1F1F1F] overflow-hidden">
+              <div className="rounded-xl border border-white/10 bg-[#0E1326] overflow-hidden">
                 <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-white/10">
                   <h4 className="font-display font-bold text-[#F8FAFC]">
                     Point Ledger ({pointTransactions.length})
@@ -2132,7 +2211,7 @@ export function AdminDashboardPage({
                     onChange={(e) =>
                       setPointsGameFilter(e.target.value as 'all' | GameType)
                     }
-                    className="rounded-lg border border-white/15 bg-[#171717] px-3 py-1.5 text-xs"
+                    className="rounded-lg border border-white/15 bg-[#080B16] px-3 py-1.5 text-xs"
                   >
                     <option value="all">All Wallets</option>
                     <option value="freefire">Free Fire Only</option>
@@ -2141,7 +2220,7 @@ export function AdminDashboardPage({
                 </div>
                 <div className="overflow-x-auto max-h-96 overflow-y-auto">
                   <table className="w-full text-left">
-                    <thead className="bg-[#171717] text-[#94A3B8] border-b border-white/10">
+                    <thead className="bg-[#080B16] text-[#94A3B8] border-b border-white/10">
                       <tr>
                         <th className="px-4 py-2.5">Date</th>
                         <th className="px-4 py-2.5">User</th>
@@ -2170,7 +2249,7 @@ export function AdminDashboardPage({
                                 className={
                                   tx.game === 'pubg'
                                     ? 'text-amber-300'
-                                    : 'text-[#D4AF37]'
+                                    : 'text-[#00E5FF]'
                                 }
                               >
                                 {tx.game}
@@ -2181,12 +2260,12 @@ export function AdminDashboardPage({
                             </td>
                             <td
                               className={`px-4 py-2.5 font-bold ${
-                                tx.amount >= 0 ? 'text-[#D4AF37]' : 'text-red-300'
+                                tx.amount >= 0 ? 'text-[#00E5FF]' : 'text-red-300'
                               }`}
                             >
                               {tx.amount >= 0 ? `+${tx.amount}` : tx.amount}
                             </td>
-                            <td className="px-4 py-2.5 text-[#F5F1E6]">
+                            <td className="px-4 py-2.5 text-[#E2E8F0]">
                               {tx.balanceAfter} pts
                             </td>
                           </tr>
@@ -2201,16 +2280,16 @@ export function AdminDashboardPage({
           {/* 7. REFERRALS */}
           {activeSection === 'referrals' && (
             <div className="space-y-4 text-xs">
-              <div className="rounded-xl border border-white/10 bg-[#1F1F1F] overflow-hidden">
+              <div className="rounded-xl border border-white/10 bg-[#0E1326] overflow-hidden">
                 <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between">
                   <h3 className="font-display text-sm font-bold text-[#F8FAFC] flex items-center gap-2">
-                    <Gift className="h-4 w-4 text-[#F5F1E6]" />
+                    <Gift className="h-4 w-4 text-[#E2E8F0]" />
                     <span>Referral Rewards Ledger ({referralsList.length})</span>
                   </h3>
                 </div>
                 <div className="overflow-x-auto max-h-96 overflow-y-auto">
                   <table className="w-full text-left">
-                    <thead className="bg-[#171717] text-[#94A3B8] border-b border-white/10">
+                    <thead className="bg-[#080B16] text-[#94A3B8] border-b border-white/10">
                       <tr>
                         <th className="px-4 py-2.5">Date</th>
                         <th className="px-4 py-2.5">Code</th>
@@ -2226,7 +2305,7 @@ export function AdminDashboardPage({
                           <td className="px-4 py-2.5 text-[#94A3B8]">
                             {ref.createdAt.slice(0, 16).replace('T', ' ')}
                           </td>
-                          <td className="px-4 py-2.5 text-[#F5F1E6]">
+                          <td className="px-4 py-2.5 text-[#E2E8F0]">
                             {ref.referralCode}
                           </td>
                           <td className="px-4 py-2.5 text-[#F8FAFC]">
@@ -2238,7 +2317,7 @@ export function AdminDashboardPage({
                           <td className="px-4 py-2.5 uppercase text-amber-300">
                             {ref.gameContext}
                           </td>
-                          <td className="px-4 py-2.5 text-[#D4AF37] font-bold">
+                          <td className="px-4 py-2.5 text-[#00E5FF] font-bold">
                             +{ref.bonusPoints} pts
                           </td>
                         </tr>
@@ -2253,10 +2332,10 @@ export function AdminDashboardPage({
           {/* 8. DNA CARDS */}
           {activeSection === 'dna' && (
             <div className="space-y-4 text-xs">
-              <div className="rounded-xl border border-white/10 bg-[#1F1F1F] overflow-hidden">
+              <div className="rounded-xl border border-white/10 bg-[#0E1326] overflow-hidden">
                 <div className="px-4 py-3 border-b border-white/10 flex flex-wrap items-center justify-between gap-2">
                   <h3 className="font-display text-sm font-bold text-[#F8FAFC] flex items-center gap-2">
-                    <Dna className="h-4 w-4 text-[#D4AF37]" />
+                    <Dna className="h-4 w-4 text-[#00E5FF]" />
                     <span>Minted KRYPTON DNA Cards ({dnaCardsList.length})</span>
                   </h3>
                   <select
@@ -2264,7 +2343,7 @@ export function AdminDashboardPage({
                     onChange={(e) =>
                       setDnaGameFilter(e.target.value as 'all' | GameType)
                     }
-                    className="rounded-lg border border-white/15 bg-[#171717] px-3 py-1.5 text-xs"
+                    className="rounded-lg border border-white/15 bg-[#080B16] px-3 py-1.5 text-xs"
                   >
                     <option value="all">All Games</option>
                     <option value="freefire">Free Fire</option>
@@ -2273,7 +2352,7 @@ export function AdminDashboardPage({
                 </div>
                 <div className="overflow-x-auto max-h-96 overflow-y-auto">
                   <table className="w-full text-left">
-                    <thead className="bg-[#171717] text-[#94A3B8] border-b border-white/10">
+                    <thead className="bg-[#080B16] text-[#94A3B8] border-b border-white/10">
                       <tr>
                         <th className="px-4 py-2.5">Certificate</th>
                         <th className="px-4 py-2.5">Game</th>
@@ -2290,7 +2369,7 @@ export function AdminDashboardPage({
                         )
                         .map((card) => (
                           <tr key={card.id}>
-                            <td className="px-4 py-2.5 text-[#F5F1E6]">
+                            <td className="px-4 py-2.5 text-[#E2E8F0]">
                               {card.certificateCode}
                             </td>
                             <td className="px-4 py-2.5 uppercase">
@@ -2298,7 +2377,7 @@ export function AdminDashboardPage({
                                 className={
                                   card.game === 'pubg'
                                     ? 'text-amber-300'
-                                    : 'text-[#D4AF37]'
+                                    : 'text-[#00E5FF]'
                                 }
                               >
                                 {card.game}
@@ -2329,9 +2408,9 @@ export function AdminDashboardPage({
           {activeSection === 'ai' && overview && (
             <div className="space-y-6 text-xs">
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 font-mono-tabular">
-                <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4">
+                <div className="rounded-xl border border-white/10 bg-[#0E1326] p-4">
                   <div className="text-[#94A3B8]">KRYPTON AI Engine</div>
-                  <div className="mt-1 font-bold text-[#F5F1E6]">
+                  <div className="mt-1 font-bold text-[#E2E8F0]">
                     {overview.aiSettings.metrics?.model || 'Krypton AI Engine (Intent + Semantic KB)'}
                   </div>
                   <div className="mt-1 text-[11px] text-[#94A3B8]">
@@ -2341,7 +2420,7 @@ export function AdminDashboardPage({
                       : '100% Local Intent & KB Engine'}
                   </div>
                 </div>
-                <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4">
+                <div className="rounded-xl border border-white/10 bg-[#0E1326] p-4">
                   <div className="text-[#94A3B8]">AI Requests / Errors</div>
                   <div className="mt-1 font-bold text-[#F8FAFC]">
                     {overview.aiSettings.metrics?.requestsTotal ?? 0} req ·{' '}
@@ -2350,20 +2429,20 @@ export function AdminDashboardPage({
                     </span>
                   </div>
                 </div>
-                <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4">
+                <div className="rounded-xl border border-white/10 bg-[#0E1326] p-4">
                   <div className="text-[#94A3B8]">Avg / Last Latency</div>
-                  <div className="mt-1 font-bold text-[#D4AF37]">
+                  <div className="mt-1 font-bold text-[#00E5FF]">
                     {overview.aiSettings.metrics?.avgLatencyMs ?? 0}ms /{' '}
                     {overview.aiSettings.metrics?.lastLatencyMs ?? '-'}ms
                   </div>
                 </div>
-                <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 flex flex-col justify-between gap-2">
+                <div className="rounded-xl border border-white/10 bg-[#0E1326] p-4 flex flex-col justify-between gap-2">
                   <div className="text-[#94A3B8]">Health Probe</div>
                   <button
                     type="button"
                     disabled={testingAi}
                     onClick={() => void handleTestAi()}
-                    className="rounded-lg bg-[#F5F1E6] px-3 py-1.5 font-bold text-[#171717] cursor-pointer disabled:opacity-60"
+                    className="rounded-lg bg-[#E2E8F0] px-3 py-1.5 font-bold text-[#080B16] cursor-pointer disabled:opacity-60"
                   >
                     {testingAi ? 'Testing...' : 'Test KRYPTON AI'}
                   </button>
@@ -2371,7 +2450,7 @@ export function AdminDashboardPage({
               </div>
 
               {aiTestMsg && (
-                <div className="rounded-xl border border-[#F5F1E6]/35 bg-[#1F1F1F] px-4 py-2.5 font-mono-tabular text-[#F5F1E6]">
+                <div className="rounded-xl border border-[#E2E8F0]/35 bg-[#0E1326] px-4 py-2.5 font-mono-tabular text-[#E2E8F0]">
                   {aiTestMsg}
                 </div>
               )}
@@ -2383,7 +2462,7 @@ export function AdminDashboardPage({
 
               <form
                 onSubmit={handleSaveAiSettings}
-                className="rounded-xl border border-white/10 bg-[#1F1F1F] p-5 space-y-4"
+                className="rounded-xl border border-white/10 bg-[#0E1326] p-5 space-y-4"
               >
                 <div className="flex flex-wrap gap-6">
                   <label className="flex items-center gap-2.5 text-sm font-semibold cursor-pointer">
@@ -2391,7 +2470,7 @@ export function AdminDashboardPage({
                       type="checkbox"
                       checked={aiEnabled}
                       onChange={(e) => setAiEnabled(e.target.checked)}
-                      className="h-4 w-4 accent-[#D4AF37]"
+                      className="h-4 w-4 accent-[#00E5FF]"
                     />
                     <span>Enable KRYPTON AI Engine Assistant</span>
                   </label>
@@ -2400,7 +2479,7 @@ export function AdminDashboardPage({
                       type="checkbox"
                       checked={autoReplyEnabled}
                       onChange={(e) => setAutoReplyEnabled(e.target.checked)}
-                      className="h-4 w-4 accent-[#D4AF37]"
+                      className="h-4 w-4 accent-[#00E5FF]"
                     />
                     <span>Enable Automatic Receipt Reply on Complaints</span>
                   </label>
@@ -2416,7 +2495,7 @@ export function AdminDashboardPage({
                       max={200}
                       value={aiRateLimit}
                       onChange={(e) => setAiRateLimit(Number(e.target.value) || 25)}
-                      className="w-full rounded-lg border border-white/15 bg-[#171717] px-3 py-2 font-mono-tabular"
+                      className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 font-mono-tabular"
                     />
                   </div>
                 </div>
@@ -2428,7 +2507,7 @@ export function AdminDashboardPage({
                     rows={3}
                     value={autoReplyTemplate}
                     onChange={(e) => setAutoReplyTemplate(e.target.value)}
-                    className="w-full rounded-xl border border-white/15 bg-[#171717] p-3 text-xs text-[#F8FAFC]"
+                    className="w-full rounded-xl border border-white/15 bg-[#080B16] p-3 text-xs text-[#F8FAFC]"
                   />
                 </div>
 
@@ -2448,7 +2527,7 @@ export function AdminDashboardPage({
                         onChange={(e) =>
                           setAiProviderConfig({ ...aiProviderConfig, enabled: e.target.checked })
                         }
-                        className="h-4 w-4 accent-[#F5F1E6]"
+                        className="h-4 w-4 accent-[#E2E8F0]"
                       />
                       <span>Enable Provider</span>
                     </label>
@@ -2463,7 +2542,7 @@ export function AdminDashboardPage({
                           setAiProviderConfig({ ...aiProviderConfig, baseUrl: e.target.value })
                         }
                         placeholder="https://api.openai.com/v1"
-                        className="w-full rounded-lg border border-white/15 bg-[#171717] px-3 py-2 font-mono-tabular"
+                        className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 font-mono-tabular"
                       />
                     </div>
                     <div>
@@ -2475,7 +2554,7 @@ export function AdminDashboardPage({
                           setAiProviderConfig({ ...aiProviderConfig, apiKey: e.target.value })
                         }
                         placeholder="sk-..."
-                        className="w-full rounded-lg border border-white/15 bg-[#171717] px-3 py-2 font-mono-tabular"
+                        className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 font-mono-tabular"
                       />
                     </div>
                     <div>
@@ -2487,7 +2566,7 @@ export function AdminDashboardPage({
                           setAiProviderConfig({ ...aiProviderConfig, model: e.target.value })
                         }
                         placeholder="gpt-4o-mini"
-                        className="w-full rounded-lg border border-white/15 bg-[#171717] px-3 py-2 font-mono-tabular"
+                        className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 font-mono-tabular"
                       />
                     </div>
                   </div>
@@ -2496,17 +2575,17 @@ export function AdminDashboardPage({
                 <button
                   type="submit"
                   disabled={savingFlag}
-                  className="rounded-xl bg-[#D4AF37] px-4 py-2 font-bold text-[#171717] cursor-pointer"
+                  className="rounded-xl bg-[#00E5FF] px-4 py-2 font-bold text-[#080B16] cursor-pointer"
                 >
                   Save AI Settings & Provider
                 </button>
               </form>
 
               {/* Knowledge Base Manager Card */}
-              <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-5 space-y-4">
+              <div className="rounded-xl border border-white/10 bg-[#0E1326] p-5 space-y-4">
                 <h4 className="font-bold text-[#F8FAFC] flex items-center justify-between">
                   <span>Manual Knowledge Base Engine ({knowledgeBaseItems.length} items)</span>
-                  <span className="text-[11px] text-[#D4AF37] font-mono-tabular">Searched first before external API</span>
+                  <span className="text-[11px] text-[#00E5FF] font-mono-tabular">Searched first before external API</span>
                 </h4>
                 <p className="text-[11px] text-[#94A3B8]">
                   Add, edit, or remove knowledge base Q&A items that Krypton AI uses locally.
@@ -2546,7 +2625,7 @@ export function AdminDashboardPage({
                       setSavingFlag(false);
                     }
                   }}
-                  className="rounded-lg border border-white/10 bg-[#171717] p-3 space-y-3"
+                  className="rounded-lg border border-white/10 bg-[#080B16] p-3 space-y-3"
                 >
                   <div className="text-xs font-bold text-[#F8FAFC]">Add New Knowledge Base Q&A</div>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -2557,7 +2636,7 @@ export function AdminDashboardPage({
                         value={newKbQuestion}
                         onChange={(e) => setNewKbQuestion(e.target.value)}
                         placeholder="e.g. كيفاش نشحن فليكسي؟"
-                        className="w-full rounded-lg border border-white/15 bg-[#171717] px-3 py-2 text-xs"
+                        className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 text-xs"
                         required
                       />
                     </div>
@@ -2566,7 +2645,7 @@ export function AdminDashboardPage({
                       <select
                         value={newKbCategory}
                         onChange={(e) => setNewKbCategory(e.target.value)}
-                        className="w-full rounded-lg border border-white/15 bg-[#171717] px-3 py-2 text-xs"
+                        className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 text-xs"
                       >
                         <option value="platform">platform (KRYPTON)</option>
                         <option value="checker">checker (Free Fire UID)</option>
@@ -2587,7 +2666,7 @@ export function AdminDashboardPage({
                         value={newKbKeywords}
                         onChange={(e) => setNewKbKeywords(e.target.value)}
                         placeholder="dna, pubg, referral, نقاط"
-                        className="w-full rounded-lg border border-white/15 bg-[#171717] px-3 py-2 text-xs"
+                        className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 text-xs"
                       />
                     </div>
                   </div>
@@ -2598,14 +2677,14 @@ export function AdminDashboardPage({
                       value={newKbAnswer}
                       onChange={(e) => setNewKbAnswer(e.target.value)}
                       placeholder="Enter the official answer text..."
-                      className="w-full rounded-lg border border-white/15 bg-[#171717] p-2.5 text-xs text-[#F8FAFC]"
+                      className="w-full rounded-lg border border-white/15 bg-[#080B16] p-2.5 text-xs text-[#F8FAFC]"
                       required
                     />
                   </div>
                   <button
                     type="submit"
                     disabled={savingFlag}
-                    className="rounded-lg bg-[#F5F1E6] px-3 py-1.5 font-bold text-[#171717] cursor-pointer"
+                    className="rounded-lg bg-[#E2E8F0] px-3 py-1.5 font-bold text-[#080B16] cursor-pointer"
                   >
                     Add KB Item
                   </button>
@@ -2646,10 +2725,10 @@ export function AdminDashboardPage({
                         setSavingFlag(false);
                       }
                     }}
-                    className="rounded-lg border border-[#F5F1E6]/40 bg-[#171717] p-4 space-y-3"
+                    className="rounded-lg border border-[#E2E8F0]/40 bg-[#080B16] p-4 space-y-3"
                   >
                     <div className="flex items-center justify-between">
-                      <span className="font-bold text-[#F5F1E6]">Editing KB Item: {editingKbItem.id}</span>
+                      <span className="font-bold text-[#E2E8F0]">Editing KB Item: {editingKbItem.id}</span>
                       <button
                         type="button"
                         onClick={() => setEditingKbItem(null)}
@@ -2667,7 +2746,7 @@ export function AdminDashboardPage({
                           onChange={(e) =>
                             setEditingKbItem({ ...editingKbItem, question: e.target.value })
                           }
-                          className="w-full rounded-lg border border-white/15 bg-[#171717] px-3 py-2 text-xs"
+                          className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 text-xs"
                           required
                         />
                       </div>
@@ -2678,7 +2757,7 @@ export function AdminDashboardPage({
                           onChange={(e) =>
                             setEditingKbItem({ ...editingKbItem, category: e.target.value })
                           }
-                          className="w-full rounded-lg border border-white/15 bg-[#171717] px-3 py-2 text-xs"
+                          className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 text-xs"
                         >
                           <option value="platform">platform</option>
                           <option value="payment">payment</option>
@@ -2697,7 +2776,7 @@ export function AdminDashboardPage({
                           type="text"
                           value={editKbKeywordsText}
                           onChange={(e) => setEditKbKeywordsText(e.target.value)}
-                          className="w-full rounded-lg border border-white/15 bg-[#171717] px-3 py-2 text-xs"
+                          className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 text-xs"
                         />
                       </div>
                     </div>
@@ -2709,14 +2788,14 @@ export function AdminDashboardPage({
                         onChange={(e) =>
                           setEditingKbItem({ ...editingKbItem, answer: e.target.value })
                         }
-                        className="w-full rounded-lg border border-white/15 bg-[#171717] p-2.5 text-xs text-[#F8FAFC]"
+                        className="w-full rounded-lg border border-white/15 bg-[#080B16] p-2.5 text-xs text-[#F8FAFC]"
                         required
                       />
                     </div>
                     <button
                       type="submit"
                       disabled={savingFlag}
-                      className="rounded-lg bg-[#D4AF37] px-3 py-1.5 font-bold text-[#171717] cursor-pointer"
+                      className="rounded-lg bg-[#00E5FF] px-3 py-1.5 font-bold text-[#080B16] cursor-pointer"
                     >
                       Save Changes
                     </button>
@@ -2728,15 +2807,15 @@ export function AdminDashboardPage({
                   {knowledgeBaseItems.map((item) => (
                     <div
                       key={item.id}
-                      className="rounded-lg border border-white/10 bg-[#171717] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      className="rounded-lg border border-white/10 bg-[#080B16] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                     >
                       <div className="space-y-1 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="rounded bg-[#D4AF37]/10 text-[#D4AF37] px-2 py-0.5 text-[10px] font-mono-tabular uppercase">
+                          <span className="rounded bg-[#00E5FF]/10 text-[#00E5FF] px-2 py-0.5 text-[10px] font-mono-tabular uppercase">
                             {item.category || 'general'}
                           </span>
                           {item.source === 'admin' && (
-                            <span className="rounded bg-[#F5F1E6]/10 text-[#F5F1E6] px-2 py-0.5 text-[10px] font-mono-tabular">
+                            <span className="rounded bg-[#E2E8F0]/10 text-[#E2E8F0] px-2 py-0.5 text-[10px] font-mono-tabular">
                               ADMIN PRIORITY
                             </span>
                           )}
@@ -2773,7 +2852,7 @@ export function AdminDashboardPage({
                                 setSavingFlag(false);
                               }
                             }}
-                            className="h-3.5 w-3.5 accent-[#D4AF37]"
+                            className="h-3.5 w-3.5 accent-[#00E5FF]"
                           />
                           <span className="text-[10px] text-[#94A3B8]">Active</span>
                         </label>
@@ -2783,7 +2862,7 @@ export function AdminDashboardPage({
                             setEditingKbItem({ ...item });
                             setEditKbKeywordsText((item.keywords || []).join(', '));
                           }}
-                          className="rounded border border-[#F5F1E6]/35 px-2 py-1 text-[11px] text-[#F5F1E6] hover:bg-[#F5F1E6]/10 cursor-pointer"
+                          className="rounded border border-[#E2E8F0]/35 px-2 py-1 text-[11px] text-[#E2E8F0] hover:bg-[#E2E8F0]/10 cursor-pointer"
                         >
                           Edit
                         </button>
@@ -2828,7 +2907,7 @@ export function AdminDashboardPage({
                 </div>
               </div>
 
-              <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 space-y-3">
+              <div className="rounded-xl border border-white/10 bg-[#0E1326] p-4 space-y-3">
                 <h4 className="font-bold text-[#F8FAFC]">
                   Recent KRYPTON AI Sessions ({overview.aiConversations.length})
                 </h4>
@@ -2836,9 +2915,9 @@ export function AdminDashboardPage({
                   {overview.aiConversations.map((conv) => (
                     <div
                       key={conv.id}
-                      className="rounded-lg border border-white/10 bg-[#171717] p-3 space-y-1"
+                      className="rounded-lg border border-white/10 bg-[#080B16] p-3 space-y-1"
                     >
-                      <div className="flex justify-between font-mono-tabular text-[#F5F1E6]">
+                      <div className="flex justify-between font-mono-tabular text-[#E2E8F0]">
                         <span>{conv.userEmail || 'Guest'}</span>
                         <span>{conv.turns.length} turns</span>
                       </div>
@@ -2893,7 +2972,7 @@ export function AdminDashboardPage({
 
           {/* 9. HUMAN VERIFICATION */}
           {activeSection === 'verification' && verifSettings && (
-            <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-5 space-y-5 text-xs">
+            <div className="rounded-xl border border-white/10 bg-[#0E1326] p-5 space-y-5 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
                 <div>
                   <h3 className="font-display text-sm font-bold text-[#F8FAFC]">
@@ -2909,7 +2988,7 @@ export function AdminDashboardPage({
                       ? 'bg-red-500/20 border-red-400/40 text-red-300'
                       : publicConfig?.turnstileConfigured === false
                       ? 'bg-amber-500/20 border-amber-400/40 text-amber-200'
-                      : 'bg-[#D4AF37]/20 border-[#D4AF37]/40 text-[#D4AF37]'
+                      : 'bg-[#00E5FF]/20 border-[#00E5FF]/40 text-[#00E5FF]'
                   }`}
                 >
                   {publicConfig?.turnstileTestKeyDetected
@@ -2943,7 +3022,7 @@ export function AdminDashboardPage({
                       onChange={(e) =>
                         setVerifSettings({ ...verifSettings, [key]: e.target.checked })
                       }
-                      className="h-4 w-4 accent-[#D4AF37]"
+                      className="h-4 w-4 accent-[#00E5FF]"
                     />
                     <span className="text-[#F8FAFC]">{label}</span>
                   </label>
@@ -2955,15 +3034,15 @@ export function AdminDashboardPage({
                   إعدادات بيئة Cloudflare Turnstile:
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
-                  <div className="rounded-lg border border-white/10 bg-[#171717] p-3">
+                  <div className="rounded-lg border border-white/10 bg-[#080B16] p-3">
                     <span className="text-[#94A3B8] block mb-1">Site Key (الواجهة الأمامية):</span>
-                    <code className="text-[#F5F1E6] font-mono">
+                    <code className="text-[#E2E8F0] font-mono">
                       {publicConfig?.turnstileSiteKey || 'Not configured (Production key required)'}
                     </code>
                   </div>
-                  <div className="rounded-lg border border-white/10 bg-[#171717] p-3">
+                  <div className="rounded-lg border border-white/10 bg-[#080B16] p-3">
                     <span className="text-[#94A3B8] block mb-1">Secret Key (الخادم الخلفي):</span>
-                    <code className="text-[#D4AF37] font-mono">
+                    <code className="text-[#00E5FF] font-mono">
                       {publicConfig?.turnstileConfigured
                         ? 'TURNSTILE_SECRET_KEY (مضبوط ومؤمّن)'
                         : 'TURNSTILE_SECRET_KEY (غير مضبوط)'}
@@ -2982,7 +3061,7 @@ export function AdminDashboardPage({
                     'Verification policy saved.'
                   )
                 }
-                className="rounded-xl bg-[#D4AF37] px-4 py-2 font-bold text-[#171717] cursor-pointer"
+                className="rounded-xl bg-[#00E5FF] px-4 py-2 font-bold text-[#080B16] cursor-pointer"
               >
                 Save Verification Settings
               </button>
@@ -3000,7 +3079,7 @@ export function AdminDashboardPage({
                   {galleryItems.map((item, idx) => (
                     <div
                       key={item.id}
-                      className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 space-y-2"
+                      className="rounded-xl border border-white/10 bg-[#0E1326] p-4 space-y-2"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <strong className="text-[#F8FAFC] break-words">{item.title}</strong>
@@ -3036,19 +3115,19 @@ export function AdminDashboardPage({
                   ))}
                 </div>
 
-                <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+                <div className="rounded-xl border border-white/10 bg-[#0E1326] p-4 grid grid-cols-1 sm:grid-cols-4 gap-2.5">
                   <input
                     value={newGalleryTitle}
                     onChange={(e) => setNewGalleryTitle(e.target.value)}
                     placeholder="Title"
-                    className="rounded-lg border border-white/15 bg-[#171717] px-3 py-2 min-h-[40px]"
+                    className="rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 min-h-[40px]"
                   />
                   <select
                     value={newGalleryCategory}
                     onChange={(e) =>
                       setNewGalleryCategory(e.target.value as 'banners' | 'characters')
                     }
-                    className="rounded-lg border border-white/15 bg-[#171717] px-3 py-2 min-h-[40px]"
+                    className="rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 min-h-[40px]"
                   >
                     <option value="banners">Banners</option>
                     <option value="characters">Characters</option>
@@ -3057,7 +3136,7 @@ export function AdminDashboardPage({
                     value={newGallerySrc}
                     onChange={(e) => setNewGallerySrc(e.target.value)}
                     placeholder="/assets/freefire/..."
-                    className="rounded-lg border border-white/15 bg-[#171717] px-3 py-2 min-h-[40px]"
+                    className="rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 min-h-[40px]"
                   />
                   <button
                     type="button"
@@ -3079,7 +3158,7 @@ export function AdminDashboardPage({
                       setNewGallerySrc('');
                       setNewGallerySubtitle('');
                     }}
-                    className="min-h-[40px] rounded-lg border border-[#F5F1E6]/45 text-[#F5F1E6] font-semibold py-2 cursor-pointer"
+                    className="min-h-[40px] rounded-lg border border-[#E2E8F0]/45 text-[#E2E8F0] font-semibold py-2 cursor-pointer"
                   >
                     + Add Item
                   </button>
@@ -3095,7 +3174,7 @@ export function AdminDashboardPage({
                       'Gallery media saved.'
                     )
                   }
-                  className="min-h-[42px] rounded-xl bg-[#D4AF37] px-5 py-2.5 font-bold text-[#171717] cursor-pointer"
+                  className="min-h-[42px] rounded-xl bg-[#00E5FF] px-5 py-2.5 font-bold text-[#080B16] cursor-pointer"
                 >
                   Save Gallery Changes
                 </button>
@@ -3116,7 +3195,7 @@ export function AdminDashboardPage({
                   {avatarPresets.map((preset, idx) => (
                     <div
                       key={preset.id}
-                      className="rounded-xl border border-white/10 bg-[#1F1F1F] p-3.5 flex items-center justify-between gap-3"
+                      className="rounded-xl border border-white/10 bg-[#0E1326] p-3.5 flex items-center justify-between gap-3"
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         <UserAvatar
@@ -3149,7 +3228,7 @@ export function AdminDashboardPage({
                           }
                           className={`min-h-[30px] rounded border px-2.5 py-0.5 text-[11px] cursor-pointer ${
                             preset.active
-                              ? 'border-[#D4AF37]/40 text-[#D4AF37]'
+                              ? 'border-[#00E5FF]/40 text-[#00E5FF]'
                               : 'border-white/15 text-[#94A3B8]'
                           }`}
                         >
@@ -3169,12 +3248,12 @@ export function AdminDashboardPage({
                   ))}
                 </div>
 
-                <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+                <div className="rounded-xl border border-white/10 bg-[#0E1326] p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
                   <input
                     value={newPresetName}
                     onChange={(e) => setNewPresetName(e.target.value)}
                     placeholder="Preset Name (e.g. Cyber Hero)"
-                    className="rounded-lg border border-white/15 bg-[#171717] px-3 py-2 min-h-[40px]"
+                    className="rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 min-h-[40px]"
                   />
                   <select
                     value={newPresetCategory}
@@ -3183,7 +3262,7 @@ export function AdminDashboardPage({
                         e.target.value as '3d_cartoon' | 'anime' | 'gaming'
                       )
                     }
-                    className="rounded-lg border border-white/15 bg-[#171717] px-3 py-2 min-h-[40px]"
+                    className="rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 min-h-[40px]"
                   >
                     <option value="3d_cartoon">3D Cartoon</option>
                     <option value="anime">Anime</option>
@@ -3193,13 +3272,13 @@ export function AdminDashboardPage({
                     value={newPresetBadge}
                     onChange={(e) => setNewPresetBadge(e.target.value)}
                     placeholder="Badge (e.g. 3D)"
-                    className="rounded-lg border border-white/15 bg-[#171717] px-3 py-2 min-h-[40px]"
+                    className="rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 min-h-[40px]"
                   />
                   <input
                     value={newPresetUrl}
                     onChange={(e) => setNewPresetUrl(e.target.value)}
                     placeholder="/assets/cartoon/..."
-                    className="rounded-lg border border-white/15 bg-[#171717] px-3 py-2 min-h-[40px]"
+                    className="rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 min-h-[40px]"
                   />
                   <button
                     type="button"
@@ -3219,7 +3298,7 @@ export function AdminDashboardPage({
                       setNewPresetName('');
                       setNewPresetUrl('');
                     }}
-                    className="min-h-[40px] rounded-lg border border-[#F5F1E6]/45 text-[#F5F1E6] font-semibold py-2 cursor-pointer"
+                    className="min-h-[40px] rounded-lg border border-[#E2E8F0]/45 text-[#E2E8F0] font-semibold py-2 cursor-pointer"
                   >
                     + Add Avatar Preset
                   </button>
@@ -3235,7 +3314,7 @@ export function AdminDashboardPage({
                       'Avatar presets saved.'
                     )
                   }
-                  className="min-h-[42px] rounded-xl bg-[#F5F1E6] px-5 py-2.5 font-bold text-[#171717] cursor-pointer"
+                  className="min-h-[42px] rounded-xl bg-[#E2E8F0] px-5 py-2.5 font-bold text-[#080B16] cursor-pointer"
                 >
                   Save Avatar Presets
                 </button>
@@ -3250,7 +3329,7 @@ export function AdminDashboardPage({
                 {faqItems.map((faq, idx) => (
                   <div
                     key={faq.id}
-                    className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 flex flex-wrap items-center justify-between gap-3"
+                    className="rounded-xl border border-white/10 bg-[#0E1326] p-4 flex flex-wrap items-center justify-between gap-3"
                   >
                     <div className="space-y-0.5 max-w-2xl">
                       <div className="font-bold text-[#F8FAFC]">{faq.q.en}</div>
@@ -3284,44 +3363,44 @@ export function AdminDashboardPage({
                 ))}
               </div>
 
-              <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 space-y-2.5">
+              <div className="rounded-xl border border-white/10 bg-[#0E1326] p-4 space-y-2.5">
                 <h4 className="font-bold text-[#F8FAFC]">Add Multilingual FAQ</h4>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <input
                     value={newFaqEnQ}
                     onChange={(e) => setNewFaqEnQ(e.target.value)}
                     placeholder="Question (EN)"
-                    className="rounded-lg border border-white/15 bg-[#171717] px-3 py-2"
+                    className="rounded-lg border border-white/15 bg-[#080B16] px-3 py-2"
                   />
                   <input
                     value={newFaqEnA}
                     onChange={(e) => setNewFaqEnA(e.target.value)}
                     placeholder="Answer (EN)"
-                    className="rounded-lg border border-white/15 bg-[#171717] px-3 py-2"
+                    className="rounded-lg border border-white/15 bg-[#080B16] px-3 py-2"
                   />
                   <input
                     value={newFaqArQ}
                     onChange={(e) => setNewFaqArQ(e.target.value)}
                     placeholder="السؤال (AR)"
-                    className="rounded-lg border border-white/15 bg-[#171717] px-3 py-2"
+                    className="rounded-lg border border-white/15 bg-[#080B16] px-3 py-2"
                   />
                   <input
                     value={newFaqArA}
                     onChange={(e) => setNewFaqArA(e.target.value)}
                     placeholder="الإجابة (AR)"
-                    className="rounded-lg border border-white/15 bg-[#171717] px-3 py-2"
+                    className="rounded-lg border border-white/15 bg-[#080B16] px-3 py-2"
                   />
                   <input
                     value={newFaqFrQ}
                     onChange={(e) => setNewFaqFrQ(e.target.value)}
                     placeholder="Question (FR)"
-                    className="rounded-lg border border-white/15 bg-[#171717] px-3 py-2"
+                    className="rounded-lg border border-white/15 bg-[#080B16] px-3 py-2"
                   />
                   <input
                     value={newFaqFrA}
                     onChange={(e) => setNewFaqFrA(e.target.value)}
                     placeholder="Réponse (FR)"
-                    className="rounded-lg border border-white/15 bg-[#171717] px-3 py-2"
+                    className="rounded-lg border border-white/15 bg-[#080B16] px-3 py-2"
                   />
                 </div>
                 <button
@@ -3352,7 +3431,7 @@ export function AdminDashboardPage({
                     setNewFaqFrQ('');
                     setNewFaqFrA('');
                   }}
-                  className="rounded-lg border border-[#F5F1E6]/45 px-4 py-1.5 text-[#F5F1E6] cursor-pointer"
+                  className="rounded-lg border border-[#E2E8F0]/45 px-4 py-1.5 text-[#E2E8F0] cursor-pointer"
                 >
                   + Add FAQ Item
                 </button>
@@ -3368,7 +3447,7 @@ export function AdminDashboardPage({
                     'FAQ list saved.'
                   )
                 }
-                className="rounded-xl bg-[#D4AF37] px-5 py-2.5 font-bold text-[#171717] cursor-pointer"
+                className="rounded-xl bg-[#00E5FF] px-5 py-2.5 font-bold text-[#080B16] cursor-pointer"
               >
                 Save FAQs
               </button>
@@ -3377,7 +3456,7 @@ export function AdminDashboardPage({
 
           {/* 12. WEBSITE CONTENT */}
           {activeSection === 'content' && websiteContent && (
-            <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-5 space-y-4 text-xs">
+            <div className="rounded-xl border border-white/10 bg-[#0E1326] p-5 space-y-4 text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[#94A3B8] mb-1">Hero Eyebrow</label>
@@ -3386,7 +3465,7 @@ export function AdminDashboardPage({
                     onChange={(e) =>
                       setWebsiteContent({ ...websiteContent, heroEyebrow: e.target.value })
                     }
-                    className="w-full rounded-lg border border-white/15 bg-[#171717] px-3 py-2"
+                    className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2"
                   />
                 </div>
                 <div>
@@ -3396,7 +3475,7 @@ export function AdminDashboardPage({
                     onChange={(e) =>
                       setWebsiteContent({ ...websiteContent, supportEmail: e.target.value })
                     }
-                    className="w-full rounded-lg border border-white/15 bg-[#171717] px-3 py-2"
+                    className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2"
                   />
                 </div>
                 <div>
@@ -3409,7 +3488,7 @@ export function AdminDashboardPage({
                         heroTitlePrefix: e.target.value,
                       })
                     }
-                    className="w-full rounded-lg border border-white/15 bg-[#171717] px-3 py-2"
+                    className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2"
                   />
                 </div>
                 <div>
@@ -3424,7 +3503,7 @@ export function AdminDashboardPage({
                         heroTitleHighlight: e.target.value,
                       })
                     }
-                    className="w-full rounded-lg border border-white/15 bg-[#171717] px-3 py-2"
+                    className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2"
                   />
                 </div>
               </div>
@@ -3436,7 +3515,7 @@ export function AdminDashboardPage({
                   onChange={(e) =>
                     setWebsiteContent({ ...websiteContent, heroSubtitle: e.target.value })
                   }
-                  className="w-full rounded-lg border border-white/15 bg-[#171717] p-3"
+                  className="w-full rounded-lg border border-white/15 bg-[#080B16] p-3"
                 />
               </div>
               <label className="flex items-center gap-2 cursor-pointer">
@@ -3449,7 +3528,7 @@ export function AdminDashboardPage({
                       announcementEnabled: e.target.checked,
                     })
                   }
-                  className="accent-[#D4AF37]"
+                  className="accent-[#00E5FF]"
                 />
                 <span>Show Public Announcement Banner</span>
               </label>
@@ -3462,7 +3541,7 @@ export function AdminDashboardPage({
                   })
                 }
                 placeholder="Announcement message..."
-                className="w-full rounded-lg border border-white/15 bg-[#171717] px-3 py-2"
+                className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2"
               />
               <button
                 type="button"
@@ -3474,7 +3553,7 @@ export function AdminDashboardPage({
                     'Website content updated.'
                   )
                 }
-                className="rounded-xl bg-[#D4AF37] px-5 py-2 font-bold text-[#171717] cursor-pointer"
+                className="rounded-xl bg-[#00E5FF] px-5 py-2 font-bold text-[#080B16] cursor-pointer"
               >
                 Save Website Content
               </button>
@@ -3485,7 +3564,7 @@ export function AdminDashboardPage({
           {activeSection === 'notifications' && (
             <form
               onSubmit={handleSendBroadcast}
-              className="rounded-xl border border-white/10 bg-[#1F1F1F] p-5 space-y-4 text-xs max-w-2xl"
+              className="rounded-xl border border-white/10 bg-[#0E1326] p-5 space-y-4 text-xs max-w-2xl"
             >
               <h3 className="font-display text-sm font-bold text-[#F8FAFC]">
                 Broadcast System Notification
@@ -3494,7 +3573,7 @@ export function AdminDashboardPage({
                 <select
                   value={notifTarget}
                   onChange={(e) => setNotifTarget(e.target.value as 'all' | 'user')}
-                  className="rounded-lg border border-white/15 bg-[#171717] px-3 py-2"
+                  className="rounded-lg border border-white/15 bg-[#080B16] px-3 py-2"
                 >
                   <option value="all">All Active Users</option>
                   <option value="user">Specific User ID</option>
@@ -3505,7 +3584,7 @@ export function AdminDashboardPage({
                     value={notifUserId}
                     onChange={(e) => setNotifUserId(e.target.value)}
                     placeholder="Target User UUID"
-                    className="rounded-lg border border-white/15 bg-[#171717] px-3 py-2 font-mono-tabular"
+                    className="rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 font-mono-tabular"
                   />
                 )}
               </div>
@@ -3514,7 +3593,7 @@ export function AdminDashboardPage({
                 value={notifTitle}
                 onChange={(e) => setNotifTitle(e.target.value)}
                 placeholder="Notification Title"
-                className="w-full rounded-lg border border-white/15 bg-[#171717] px-3 py-2"
+                className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2"
               />
               <textarea
                 required
@@ -3522,12 +3601,12 @@ export function AdminDashboardPage({
                 value={notifBody}
                 onChange={(e) => setNotifBody(e.target.value)}
                 placeholder="Notification message..."
-                className="w-full rounded-lg border border-white/15 bg-[#171717] p-3"
+                className="w-full rounded-lg border border-white/15 bg-[#080B16] p-3"
               />
               <button
                 type="submit"
                 disabled={savingFlag}
-                className="rounded-xl bg-[#D4AF37] px-5 py-2.5 font-bold text-[#171717] cursor-pointer"
+                className="rounded-xl bg-[#00E5FF] px-5 py-2.5 font-bold text-[#080B16] cursor-pointer"
               >
                 Send Notification
               </button>
@@ -3539,7 +3618,7 @@ export function AdminDashboardPage({
             <div className="space-y-6">
               <AdminCharts charts={overview.charts} lang={lang} />
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs font-mono-tabular">
-                <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4">
+                <div className="rounded-xl border border-white/10 bg-[#0E1326] p-4">
                   <div className="text-[#94A3B8]">PUBG Check Success Rate</div>
                   <div className="mt-1 text-lg font-bold text-amber-400">
                     {stats.totalPubgChecks > 0
@@ -3550,9 +3629,9 @@ export function AdminDashboardPage({
                     %
                   </div>
                 </div>
-                <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4">
+                <div className="rounded-xl border border-white/10 bg-[#0E1326] p-4">
                   <div className="text-[#94A3B8]">Free Fire Check Success Rate</div>
-                  <div className="mt-1 text-lg font-bold text-[#F5F1E6]">
+                  <div className="mt-1 text-lg font-bold text-[#E2E8F0]">
                     {stats.totalAccountChecks > 0
                       ? Math.round(
                           (stats.successfulAccountChecks / stats.totalAccountChecks) * 100
@@ -3561,16 +3640,16 @@ export function AdminDashboardPage({
                     %
                   </div>
                 </div>
-                <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4">
+                <div className="rounded-xl border border-white/10 bg-[#0E1326] p-4">
                   <div className="text-[#94A3B8]">Verified Users Ratio</div>
-                  <div className="mt-1 text-lg font-bold text-[#D4AF37]">
+                  <div className="mt-1 text-lg font-bold text-[#00E5FF]">
                     {stats.totalUsers > 0
                       ? Math.round((stats.verifiedUsers / stats.totalUsers) * 100)
                       : 0}
                     %
                   </div>
                 </div>
-                <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4">
+                <div className="rounded-xl border border-white/10 bg-[#0E1326] p-4">
                   <div className="text-[#94A3B8]">DNA Cards / Referrals</div>
                   <div className="mt-1 text-lg font-bold text-[#F8FAFC]">
                     {stats.totalDnaCards} / {stats.totalReferrals}
@@ -3587,11 +3666,11 @@ export function AdminDashboardPage({
                 value={logSearch}
                 onChange={(e) => setLogSearch(e.target.value)}
                 placeholder="Filter immutable audit logs by action or email..."
-                className="w-full max-w-md rounded-xl border border-white/15 bg-[#171717] px-3.5 py-2"
+                className="w-full max-w-md rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2"
               />
-              <div className="rounded-xl border border-white/10 bg-[#1F1F1F] overflow-x-auto">
+              <div className="rounded-xl border border-white/10 bg-[#0E1326] overflow-x-auto">
                 <table className="w-full text-left font-mono-tabular">
-                  <thead className="border-b border-white/10 bg-[#171717] text-[#94A3B8]">
+                  <thead className="border-b border-white/10 bg-[#080B16] text-[#94A3B8]">
                     <tr>
                       <th className="px-4 py-3">Timestamp</th>
                       <th className="px-4 py-3">Actor</th>
@@ -3619,7 +3698,7 @@ export function AdminDashboardPage({
                           <td className="px-4 py-2.5 text-[#F8FAFC]">
                             {l.actorEmail} ({l.actorRole})
                           </td>
-                          <td className="px-4 py-2.5 text-[#F5F1E6]">{l.action}</td>
+                          <td className="px-4 py-2.5 text-[#E2E8F0]">{l.action}</td>
                           <td className="px-4 py-2.5 text-[#94A3B8]">
                             {l.targetEmail || l.targetId || l.targetType}
                           </td>
@@ -3638,7 +3717,7 @@ export function AdminDashboardPage({
           {activeSection === 'security' && (
             <div className="space-y-6 text-xs">
               {/* Top Status & Self-Scan Bar */}
-              <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+              <div className="rounded-xl border border-white/10 bg-[#0E1326] p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
                 <div className="flex items-center gap-4">
                   <div
                     className={`h-14 w-14 rounded-2xl border flex flex-col items-center justify-center font-mono-tabular ${
@@ -3646,7 +3725,7 @@ export function AdminDashboardPage({
                         ? 'border-red-400/50 bg-red-500/15 text-red-200'
                         : securityOverview?.overallStatus === 'elevated'
                         ? 'border-amber-400/50 bg-amber-500/15 text-amber-200'
-                        : 'border-[#D4AF37]/50 bg-[#D4AF37]/15 text-[#D4AF37]'
+                        : 'border-[#00E5FF]/50 bg-[#00E5FF]/15 text-[#00E5FF]'
                     }`}
                   >
                     <span className="text-lg font-bold leading-none">
@@ -3665,7 +3744,7 @@ export function AdminDashboardPage({
                             ? 'bg-red-500/20 text-red-300 border border-red-400/40'
                             : securityOverview?.overallStatus === 'elevated'
                             ? 'bg-amber-500/20 text-amber-300 border border-amber-400/40'
-                            : 'bg-[#D4AF37]/20 text-[#D4AF37] border border-[#D4AF37]/40'
+                            : 'bg-[#00E5FF]/20 text-[#00E5FF] border border-[#00E5FF]/40'
                         }`}
                       >
                         {securityOverview?.overallStatus === 'under_attack'
@@ -3688,7 +3767,7 @@ export function AdminDashboardPage({
                     type="button"
                     disabled={loadingSecurity}
                     onClick={() => void refreshSecurityCenter()}
-                    className="rounded-xl border border-white/15 bg-[#171717] px-3.5 py-2 font-medium text-[#F8FAFC] hover:border-[#F5F1E6] flex items-center gap-1.5 cursor-pointer"
+                    className="rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2 font-medium text-[#F8FAFC] hover:border-[#E2E8F0] flex items-center gap-1.5 cursor-pointer"
                   >
                     <RefreshCw className={`h-3.5 w-3.5 ${loadingSecurity ? 'animate-spin' : ''}`} />
                     Refresh
@@ -3697,7 +3776,7 @@ export function AdminDashboardPage({
                     type="button"
                     disabled={scanningSecurity}
                     onClick={() => void handleRunSecurityScan()}
-                    className="rounded-xl bg-[#F5F1E6] px-4 py-2 font-bold text-[#171717] flex items-center gap-1.5 cursor-pointer"
+                    className="rounded-xl bg-[#E2E8F0] px-4 py-2 font-bold text-[#080B16] flex items-center gap-1.5 cursor-pointer"
                   >
                     {scanningSecurity ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -3736,7 +3815,7 @@ export function AdminDashboardPage({
                   {
                     label: 'Successful Logins (24h)',
                     value: securityOverview?.successfulLogins24h ?? 0,
-                    color: 'text-[#D4AF37]',
+                    color: 'text-[#00E5FF]',
                   },
                   {
                     label: 'Blocked Requests (24h)',
@@ -3756,12 +3835,12 @@ export function AdminDashboardPage({
                   {
                     label: 'Revoked Sessions',
                     value: securityOverview?.revokedSessionsCount ?? 0,
-                    color: 'text-[#F5F1E6]',
+                    color: 'text-[#E2E8F0]',
                   },
                 ].map((m) => (
                   <div
                     key={m.label}
-                    className="rounded-xl border border-white/10 bg-[#1F1F1F] p-3.5"
+                    className="rounded-xl border border-white/10 bg-[#0E1326] p-3.5"
                   >
                     <div className="text-[11px] text-[#94A3B8]">{m.label}</div>
                     <div className={`mt-1 text-xl font-bold font-mono-tabular ${m.color}`}>
@@ -3774,7 +3853,7 @@ export function AdminDashboardPage({
               {/* Self-Scan Checks & Active Alerts */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
                 {/* Automated Security Checks */}
-                <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-5 space-y-3">
+                <div className="rounded-xl border border-white/10 bg-[#0E1326] p-5 space-y-3">
                   <h4 className="font-display text-sm font-bold text-[#F8FAFC]">
                     Automated Security Controls Verification
                   </h4>
@@ -3782,7 +3861,7 @@ export function AdminDashboardPage({
                     {(securityOverview?.lastScan?.checks || []).map((chk) => (
                       <div
                         key={chk.id}
-                        className="rounded-lg border border-white/10 bg-[#171717] p-3 flex items-start justify-between gap-3"
+                        className="rounded-lg border border-white/10 bg-[#080B16] p-3 flex items-start justify-between gap-3"
                       >
                         <div>
                           <div className="font-semibold text-[#F8FAFC]">{chk.label}</div>
@@ -3791,7 +3870,7 @@ export function AdminDashboardPage({
                         <span
                           className={`shrink-0 rounded px-2 py-0.5 text-[10px] font-bold uppercase ${
                             chk.status === 'pass'
-                              ? 'bg-[#D4AF37]/20 text-[#D4AF37]'
+                              ? 'bg-[#00E5FF]/20 text-[#00E5FF]'
                               : chk.status === 'warn'
                               ? 'bg-amber-500/20 text-amber-300'
                               : 'bg-red-500/20 text-red-300'
@@ -3806,7 +3885,7 @@ export function AdminDashboardPage({
 
                 {/* Anomaly Alerts & Session Revocation */}
                 <div className="space-y-5">
-                  <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-5 space-y-3">
+                  <div className="rounded-xl border border-white/10 bg-[#0E1326] p-5 space-y-3">
                     <h4 className="font-display text-sm font-bold text-[#F8FAFC]">
                       Security Anomaly Alerts
                     </h4>
@@ -3819,7 +3898,7 @@ export function AdminDashboardPage({
                           key={al.id}
                           className={`rounded-lg border p-3 flex items-start justify-between gap-3 ${
                             al.acknowledged
-                              ? 'border-white/10 bg-[#171717]/60 opacity-60'
+                              ? 'border-white/10 bg-[#080B16]/60 opacity-60'
                               : 'border-red-400/35 bg-red-500/10'
                           }`}
                         >
@@ -3836,7 +3915,7 @@ export function AdminDashboardPage({
                               type="button"
                               disabled={savingFlag}
                               onClick={() => void handleAcknowledgeAlert(al.id)}
-                              className="shrink-0 rounded-lg border border-white/20 bg-[#171717] px-2.5 py-1 text-[11px] text-[#F8FAFC] hover:border-[#D4AF37] cursor-pointer"
+                              className="shrink-0 rounded-lg border border-white/20 bg-[#080B16] px-2.5 py-1 text-[11px] text-[#F8FAFC] hover:border-[#00E5FF] cursor-pointer"
                             >
                               Acknowledge
                             </button>
@@ -3847,7 +3926,7 @@ export function AdminDashboardPage({
                   </div>
 
                   {/* Force Session Revocation */}
-                  <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-5 space-y-3">
+                  <div className="rounded-xl border border-white/10 bg-[#0E1326] p-5 space-y-3">
                     <h4 className="font-display text-sm font-bold text-[#F8FAFC]">
                       Force User Session Revocation
                     </h4>
@@ -3859,13 +3938,13 @@ export function AdminDashboardPage({
                         value={revokeTargetInput}
                         onChange={(e) => setRevokeTargetInput(e.target.value)}
                         placeholder="User email or UUID..."
-                        className="flex-1 min-w-0 rounded-lg border border-white/15 bg-[#171717] px-3 py-2 min-h-[40px]"
+                        className="flex-1 min-w-0 rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 min-h-[40px]"
                       />
                       <button
                         type="button"
                         disabled={savingFlag || !revokeTargetInput.trim()}
                         onClick={() => void handleRevokeUserSessions()}
-                        className="min-h-[40px] rounded-lg bg-amber-400 px-4 py-2 font-bold text-[#171717] cursor-pointer disabled:opacity-50 shrink-0"
+                        className="min-h-[40px] rounded-lg bg-amber-400 px-4 py-2 font-bold text-[#080B16] cursor-pointer disabled:opacity-50 shrink-0"
                       >
                         Revoke Sessions
                       </button>
@@ -3876,7 +3955,7 @@ export function AdminDashboardPage({
 
               {/* Rate Limits, Brute-Force & IP Blocking Policy */}
               {securitySettings && (
-                <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-5 space-y-4">
+                <div className="rounded-xl border border-white/10 bg-[#0E1326] p-5 space-y-4">
                   <h4 className="font-display text-sm font-bold text-[#F8FAFC]">
                     Rate Limits, Brute-Force Protection & IP Blocklist
                   </h4>
@@ -3896,7 +3975,7 @@ export function AdminDashboardPage({
                             apiRateLimitPerMinute: Number(e.target.value) || 120,
                           })
                         }
-                        className="w-full rounded-lg border border-white/15 bg-[#171717] px-3 py-2 font-mono-tabular"
+                        className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 font-mono-tabular"
                       />
                     </div>
                     <div>
@@ -3914,7 +3993,7 @@ export function AdminDashboardPage({
                             maxLoginAttemptsPerMinute: Number(e.target.value) || 20,
                           })
                         }
-                        className="w-full rounded-lg border border-white/15 bg-[#171717] px-3 py-2 font-mono-tabular"
+                        className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 font-mono-tabular"
                       />
                     </div>
                     <div>
@@ -3932,7 +4011,7 @@ export function AdminDashboardPage({
                             registerRateLimitPerMinute: Number(e.target.value) || 10,
                           })
                         }
-                        className="w-full rounded-lg border border-white/15 bg-[#171717] px-3 py-2 font-mono-tabular"
+                        className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 font-mono-tabular"
                       />
                     </div>
                     <div>
@@ -3951,7 +4030,7 @@ export function AdminDashboardPage({
                               bruteForceMaxFailures: Number(e.target.value) || 6,
                             })
                           }
-                          className="w-1/2 rounded-lg border border-white/15 bg-[#171717] px-3 py-2 font-mono-tabular"
+                          className="w-1/2 rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 font-mono-tabular"
                         />
                         <input
                           type="number"
@@ -3964,7 +4043,7 @@ export function AdminDashboardPage({
                               bruteForceLockoutMinutes: Number(e.target.value) || 15,
                             })
                           }
-                          className="w-1/2 rounded-lg border border-white/15 bg-[#171717] px-3 py-2 font-mono-tabular"
+                          className="w-1/2 rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 font-mono-tabular"
                         />
                       </div>
                     </div>
@@ -3983,7 +4062,7 @@ export function AdminDashboardPage({
                             sessionDefaultHours: Number(e.target.value) || 24,
                           })
                         }
-                        className="w-full rounded-lg border border-white/15 bg-[#171717] px-3 py-2 font-mono-tabular"
+                        className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 font-mono-tabular"
                       />
                     </div>
                     <div>
@@ -4001,7 +4080,7 @@ export function AdminDashboardPage({
                             rememberMeDays: Number(e.target.value) || 30,
                           })
                         }
-                        className="w-full rounded-lg border border-white/15 bg-[#171717] px-3 py-2 font-mono-tabular"
+                        className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 font-mono-tabular"
                       />
                     </div>
                     <div className="sm:col-span-2 flex items-end pb-2">
@@ -4015,7 +4094,7 @@ export function AdminDashboardPage({
                               requireVerifiedEmailForActions: e.target.checked,
                             })
                           }
-                          className="accent-[#D4AF37]"
+                          className="accent-[#00E5FF]"
                         />
                         <span>Require Verified Email Account for Protected Actions</span>
                       </label>
@@ -4029,7 +4108,7 @@ export function AdminDashboardPage({
                         value={newBlockedIp}
                         onChange={(e) => setNewBlockedIp(e.target.value)}
                         placeholder="Add IP address..."
-                        className="flex-1 min-w-0 rounded-lg border border-white/15 bg-[#171717] px-3 py-2 font-mono-tabular min-h-[40px]"
+                        className="flex-1 min-w-0 rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 font-mono-tabular min-h-[40px]"
                       />
                       <button
                         type="button"
@@ -4068,7 +4147,7 @@ export function AdminDashboardPage({
                         'Security policy saved.'
                       )
                     }
-                    className="rounded-xl bg-[#D4AF37] px-5 py-2 font-bold text-[#171717] cursor-pointer"
+                    className="rounded-xl bg-[#00E5FF] px-5 py-2 font-bold text-[#080B16] cursor-pointer"
                   >
                     Save Security Policy
                   </button>
@@ -4077,13 +4156,13 @@ export function AdminDashboardPage({
 
               {/* Top Offending IPs */}
               {(securityOverview?.topOffendingIps?.length || 0) > 0 && (
-                <div className="rounded-xl border border-white/10 bg-[#1F1F1F] overflow-hidden">
+                <div className="rounded-xl border border-white/10 bg-[#0E1326] overflow-hidden">
                   <div className="px-4 py-3 border-b border-white/10 font-display text-sm font-bold text-[#F8FAFC]">
                     Top Suspicious / Offending IPs
                   </div>
                   <div className="overflow-x-auto">
                     <table className="w-full text-left">
-                      <thead className="bg-[#171717] text-[#94A3B8] border-b border-white/10">
+                      <thead className="bg-[#080B16] text-[#94A3B8] border-b border-white/10">
                         <tr>
                           <th className="px-4 py-2.5">IP</th>
                           <th className="px-4 py-2.5">Suspicious Events</th>
@@ -4129,13 +4208,13 @@ export function AdminDashboardPage({
 
               {/* Recent Login Attempts & Security Event Log */}
               <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
-                <div className="rounded-xl border border-white/10 bg-[#1F1F1F] overflow-hidden">
+                <div className="rounded-xl border border-white/10 bg-[#0E1326] overflow-hidden">
                   <div className="px-4 py-3 border-b border-white/10 font-display text-sm font-bold text-[#F8FAFC]">
                     Login Audit History
                   </div>
                   <div className="overflow-x-auto max-h-80 overflow-y-auto">
                     <table className="w-full text-left">
-                      <thead className="bg-[#171717] text-[#94A3B8] border-b border-white/10">
+                      <thead className="bg-[#080B16] text-[#94A3B8] border-b border-white/10">
                         <tr>
                           <th className="px-3 py-2">Time</th>
                           <th className="px-3 py-2">Email</th>
@@ -4153,7 +4232,7 @@ export function AdminDashboardPage({
                             <td className="px-3 py-2">
                               <span
                                 className={
-                                  l.success ? 'text-[#D4AF37]' : 'text-red-300'
+                                  l.success ? 'text-[#00E5FF]' : 'text-red-300'
                                 }
                               >
                                 {l.success ? 'SUCCESS' : `FAIL (${l.reason || 'denied'})`}
@@ -4167,13 +4246,13 @@ export function AdminDashboardPage({
                   </div>
                 </div>
 
-                <div className="rounded-xl border border-white/10 bg-[#1F1F1F] overflow-hidden">
+                <div className="rounded-xl border border-white/10 bg-[#0E1326] overflow-hidden">
                   <div className="px-4 py-3 border-b border-white/10 font-display text-sm font-bold text-[#F8FAFC]">
                     Masked Security Event Log (Admin Only)
                   </div>
                   <div className="overflow-x-auto max-h-80 overflow-y-auto">
                     <table className="w-full text-left">
-                      <thead className="bg-[#171717] text-[#94A3B8] border-b border-white/10">
+                      <thead className="bg-[#080B16] text-[#94A3B8] border-b border-white/10">
                         <tr>
                           <th className="px-3 py-2">Time</th>
                           <th className="px-3 py-2">Severity</th>
@@ -4201,7 +4280,7 @@ export function AdminDashboardPage({
                                 {ev.severity.toUpperCase()}
                               </span>
                             </td>
-                            <td className="px-3 py-2 text-[#F5F1E6]">{ev.category}</td>
+                            <td className="px-3 py-2 text-[#E2E8F0]">{ev.category}</td>
                             <td className="px-3 py-2 font-mono-tabular text-[#94A3B8]">
                               {ev.ipMasked}
                             </td>
@@ -4307,7 +4386,7 @@ export function AdminDashboardPage({
                           })
                         }
                         placeholder={lang === 'ar' ? 'اكتب رسالة الصيانة هنا...' : 'Enter maintenance message...'}
-                        className="flex-1 rounded-xl border border-white/15 bg-[#171717] px-3.5 py-2.5 text-xs text-white"
+                        className="flex-1 rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2.5 text-xs text-white"
                       />
                       <button
                         type="button"
@@ -4319,7 +4398,7 @@ export function AdminDashboardPage({
                             lang === 'ar' ? 'تم حفظ رسالة الصيانة.' : 'Maintenance message saved.'
                           )
                         }
-                        className="rounded-xl bg-[#D4AF37] px-4 py-2 font-bold text-[#171717] text-xs cursor-pointer"
+                        className="rounded-xl bg-[#00E5FF] px-4 py-2 font-bold text-[#080B16] text-xs cursor-pointer"
                       >
                         {lang === 'ar' ? 'حفظ الرسالة' : 'Save'}
                       </button>
@@ -4329,7 +4408,7 @@ export function AdminDashboardPage({
               </div>
 
               {/* Platform Feature Toggles */}
-              <div className="rounded-2xl border border-white/10 bg-[#1F1F1F] p-5 space-y-4">
+              <div className="rounded-2xl border border-white/10 bg-[#0E1326] p-5 space-y-4">
                 <div>
                   <h3 className="font-display text-sm font-bold text-[#F8FAFC]">
                     {lang === 'ar' ? 'التحكم في أقسام وميزات المنصة' : 'Section Visibility & Platform Feature Toggles'}
@@ -4353,7 +4432,7 @@ export function AdminDashboardPage({
                   ].map((feat) => (
                     <label
                       key={feat.key}
-                      className="flex items-center gap-3 rounded-xl border border-white/10 bg-[#171717] p-3 cursor-pointer hover:border-[#D4AF37]/50 transition-colors"
+                      className="flex items-center gap-3 rounded-xl border border-white/10 bg-[#080B16] p-3 cursor-pointer hover:border-[#00E5FF]/50 transition-colors"
                     >
                       <input
                         type="checkbox"
@@ -4364,7 +4443,7 @@ export function AdminDashboardPage({
                             [feat.key]: e.target.checked,
                           })
                         }
-                        className="h-4 w-4 accent-[#D4AF37] rounded"
+                        className="h-4 w-4 accent-[#00E5FF] rounded"
                       />
                       <div className="min-w-0">
                         <div className="font-semibold text-[#F8FAFC] truncate">
@@ -4400,7 +4479,7 @@ export function AdminDashboardPage({
                             dnaCardCost: Number(e.target.value) || 5,
                           })
                         }
-                        className="w-full rounded-lg border border-white/15 bg-[#171717] px-3 py-2 font-mono-tabular"
+                        className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 font-mono-tabular"
                       />
                     </div>
                     <div>
@@ -4418,7 +4497,7 @@ export function AdminDashboardPage({
                             referralBonusPoints: Number(e.target.value) || 10,
                           })
                         }
-                        className="w-full rounded-lg border border-white/15 bg-[#171717] px-3 py-2 font-mono-tabular"
+                        className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 font-mono-tabular"
                       />
                     </div>
                     <div>
@@ -4436,7 +4515,7 @@ export function AdminDashboardPage({
                             startingPointsFf: Number(e.target.value) || 0,
                           })
                         }
-                        className="w-full rounded-lg border border-white/15 bg-[#171717] px-3 py-2 font-mono-tabular"
+                        className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 font-mono-tabular"
                       />
                     </div>
                     <div>
@@ -4454,7 +4533,7 @@ export function AdminDashboardPage({
                             startingPointsPubg: Number(e.target.value) || 0,
                           })
                         }
-                        className="w-full rounded-lg border border-white/15 bg-[#171717] px-3 py-2 font-mono-tabular"
+                        className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 font-mono-tabular"
                       />
                     </div>
                   </div>
@@ -4471,17 +4550,17 @@ export function AdminDashboardPage({
                         lang === 'ar' ? 'تم حفظ إعدادات النظام بنجاح.' : 'System settings updated.'
                       )
                     }
-                    className="rounded-xl bg-[#D4AF37] px-5 py-2.5 font-bold text-[#171717] cursor-pointer hover:bg-[#e0bc46] transition-colors shadow-md shadow-[#D4AF37]/20"
+                    className="rounded-xl bg-[#00E5FF] px-5 py-2.5 font-bold text-[#080B16] cursor-pointer hover:bg-[#e0bc46] transition-colors shadow-md shadow-[#00E5FF]/20"
                   >
                     {lang === 'ar' ? 'حفظ إعدادات النظام' : 'Save System Settings'}
                   </button>
                 </div>
               </div>
 
-              <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-5 space-y-3">
+              <div className="rounded-xl border border-white/10 bg-[#0E1326] p-5 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-2.5">
-                    <Database className="h-5 w-5 text-[#F5F1E6]" />
+                    <Database className="h-5 w-5 text-[#E2E8F0]" />
                     <div>
                       <div className="font-bold text-[#F8FAFC]">
                         Supabase Connection & Schema Diagnostics
@@ -4497,16 +4576,16 @@ export function AdminDashboardPage({
                   <button
                     type="button"
                     onClick={() => void handleCheckSupabaseHealth()}
-                    className="rounded-xl border border-[#F5F1E6]/40 px-4 py-2 text-[#F5F1E6] cursor-pointer"
+                    className="rounded-xl border border-[#E2E8F0]/40 px-4 py-2 text-[#E2E8F0] cursor-pointer"
                   >
                     Run Check
                   </button>
                 </div>
 
                 {supabaseDiag && (
-                  <div className="rounded-lg border border-white/10 bg-[#171717] p-3 space-y-1.5 font-mono-tabular text-[11px]">
+                  <div className="rounded-lg border border-white/10 bg-[#080B16] p-3 space-y-1.5 font-mono-tabular text-[11px]">
                     <div>
-                      Status: <strong className="text-[#F5F1E6]">{supabaseDiag.status}</strong> ·
+                      Status: <strong className="text-[#E2E8F0]">{supabaseDiag.status}</strong> ·
                       Latency: {supabaseDiag.latencyMs ?? '-'}ms · Storage Bucket:{' '}
                       {supabaseDiag.storageBucketOk === null
                         ? 'N/A'

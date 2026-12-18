@@ -62,7 +62,7 @@ export function DnaBackground3D() {
         isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2)
       );
       renderer.setSize(width, height);
-      renderer.setClearColor(0x171717, 1);
+      renderer.setClearColor(0x080b16, 1);
 
       canvas = renderer.domElement;
       canvas.style.display = 'block';
@@ -71,8 +71,8 @@ export function DnaBackground3D() {
       container.appendChild(canvas);
 
       const scene = new THREE.Scene();
-      scene.background = new THREE.Color(0x171717);
-      scene.fog = new THREE.FogExp2(0x171717, 0.045);
+      scene.background = new THREE.Color(0x080b16);
+      scene.fog = new THREE.FogExp2(0x080b16, 0.045);
 
       let envTexture: THREE.Texture | null = null;
       try {
@@ -96,14 +96,14 @@ export function DnaBackground3D() {
       camera.position.set(0, 0.5, 13.5);
       camera.lookAt(0, 0, 0);
 
-      const hemiLight = new THREE.HemisphereLight(0xf5f1e6, 0x171717, 0.85);
+      const hemiLight = new THREE.HemisphereLight(0x00e5ff, 0x080b16, 0.72);
       scene.add(hemiLight);
 
-      const keyLight = new THREE.DirectionalLight(0xd4af37, 2.3);
+      const keyLight = new THREE.DirectionalLight(0x9333ea, 2.5);
       keyLight.position.set(6, 8, 7);
       scene.add(keyLight);
 
-      const rimLight = new THREE.DirectionalLight(0xffffff, 1.15);
+      const rimLight = new THREE.DirectionalLight(0x00e5ff, 1.6);
       rimLight.position.set(-7, -4, -5);
       scene.add(rimLight);
 
@@ -117,29 +117,29 @@ export function DnaBackground3D() {
       const rungGeo = new THREE.CylinderGeometry(0.032, 0.032, 1, 10);
 
       const strandAMat = new THREE.MeshPhysicalMaterial({
-        color: 0xd4af37,
-        emissive: 0x5c4710,
-        emissiveIntensity: 0.65,
-        metalness: 0.72,
+        color: 0x9333ea,
+        emissive: 0x581c87,
+        emissiveIntensity: 0.78,
+        metalness: 0.65,
         roughness: 0.2,
         clearcoat: 0.9,
       });
 
       const strandBMat = new THREE.MeshPhysicalMaterial({
-        color: 0xf5f1e6,
-        emissive: 0x453d29,
-        emissiveIntensity: 0.45,
-        metalness: 0.6,
-        roughness: 0.24,
-        clearcoat: 0.85,
+        color: 0x00e5ff,
+        emissive: 0x0e7490,
+        emissiveIntensity: 0.72,
+        metalness: 0.58,
+        roughness: 0.22,
+        clearcoat: 0.88,
       });
 
       const rungMat = new THREE.MeshStandardMaterial({
-        color: 0xd4af37,
-        emissive: 0x3b2d0a,
-        emissiveIntensity: 0.4,
-        metalness: 0.75,
-        roughness: 0.3,
+        color: 0x2563eb,
+        emissive: 0x1e3a8a,
+        emissiveIntensity: 0.55,
+        metalness: 0.7,
+        roughness: 0.28,
       });
 
       const strandAMesh = new THREE.InstancedMesh(nodeGeo, strandAMat, pairCount);
@@ -213,9 +213,10 @@ export function DnaBackground3D() {
       particlesMesh.frustumCulled = false;
 
       const palette = [
-        new THREE.Color(0xd4af37),
-        new THREE.Color(0xf5f1e6),
-        new THREE.Color(0xffffff),
+        new THREE.Color(0x9333ea),
+        new THREE.Color(0x00e5ff),
+        new THREE.Color(0x2563eb),
+        new THREE.Color(0xff3d9a),
       ];
 
       const particleSeeds = Array.from({ length: particleCount }, (_, i) => ({
@@ -385,7 +386,7 @@ export function DnaBackground3D() {
     return (
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 z-0 bg-[radial-gradient(ellipse_at_75%_25%,rgba(212,175,55,0.16),transparent_55%),radial-gradient(ellipse_at_20%_80%,rgba(245,241,230,0.08),transparent_50%),linear-gradient(180deg,#171717_0%,#171717_100%)]"
+        className="pointer-events-none fixed inset-0 z-0 bg-[radial-gradient(ellipse_at_75%_20%,rgba(147,51,234,0.22),transparent_52%),radial-gradient(ellipse_at_20%_80%,rgba(0,229,255,0.16),transparent_50%),radial-gradient(ellipse_at_85%_85%,rgba(255,61,154,0.11),transparent_45%),linear-gradient(180deg,#080B16_0%,#060913_100%)]"
       />
     );
   }

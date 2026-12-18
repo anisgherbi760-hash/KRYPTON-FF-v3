@@ -23,7 +23,7 @@ export function BrandLogo({
   return (
     <span className={`inline-flex items-center ${size === 'sm' ? 'gap-1.5 sm:gap-2.5' : 'gap-3'} shrink-0 ${className}`}>
       <span
-        className={`relative inline-flex items-center justify-center rounded-lg bg-[#171717] border border-[#D4AF37]/30 overflow-hidden shrink-0 ${SIZE_MAP[size]}`}
+        className={`relative inline-flex items-center justify-center rounded-lg bg-[#0E1326] border border-[#00E5FF]/40 shadow-[0_0_16px_-4px_rgba(0,229,255,0.45)] overflow-hidden shrink-0 ${SIZE_MAP[size]}`}
       >
         {!imgError ? (
           <img
@@ -34,7 +34,7 @@ export function BrandLogo({
             className="h-full w-full object-cover"
           />
         ) : (
-          <span className="font-display font-extrabold text-[#D4AF37] text-lg">
+          <span className="font-display font-extrabold krypton-gradient-cyan-purple text-lg">
             K
           </span>
         )}
@@ -45,7 +45,7 @@ export function BrandLogo({
             size === 'sm' ? 'text-xs min-[360px]:text-sm sm:text-lg' : 'text-lg'
           }`}
         >
-          KRYPTON <span className="text-[#D4AF37]">FF</span>
+          KRYPTON <span className="krypton-neon-cyan-glow">FF</span>
         </span>
       )}
     </span>

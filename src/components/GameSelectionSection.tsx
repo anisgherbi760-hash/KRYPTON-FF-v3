@@ -47,7 +47,7 @@ export function GameSelectionSection({
       <div className="mx-auto max-w-7xl px-4 sm:px-6">
         <div className="mb-5 flex flex-col md:flex-row md:items-end justify-between gap-3">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-wider text-[#F5F1E6]">
+            <p className="text-xs font-semibold uppercase tracking-wider text-[#00E5FF]">
               {lang === 'ar'
                 ? 'بوابة الألعاب الرسمية · KRYPTON'
                 : lang === 'fr'
@@ -65,7 +65,7 @@ export function GameSelectionSection({
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
           {/* Card 1: FREE FIRE */}
-          <article className="group relative overflow-hidden rounded-2xl border border-[#D4AF37]/35 bg-[#171717] flex flex-col justify-between min-h-[280px] sm:min-h-[320px] transition-all hover:border-[#D4AF37]/80 hover:shadow-xl hover:shadow-[#D4AF37]/10">
+          <article className="group relative overflow-hidden rounded-2xl border border-[#00E5FF]/30 bg-[#0E1326] flex flex-col justify-between min-h-[280px] sm:min-h-[320px] transition-all hover:border-[#00E5FF]/80 hover:shadow-[0_18px_48px_-16px_rgba(0,229,255,0.35)]">
             {!ffBgError && (
               <img
                 src="/assets/freefire/ff_event_1.jpg"
@@ -94,11 +94,11 @@ export function GameSelectionSection({
                 }`}
               />
             )}
-            <div className="absolute inset-0 bg-gradient-to-t from-[#171717] via-[#171717]/80 to-[#171717]/50" />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#080B16] via-[#080B16]/80 to-[#9333EA]/20" />
 
             <div className="relative z-10 p-5 sm:p-7 flex flex-col justify-between flex-1 gap-5">
               <div className="flex items-start justify-between gap-3">
-                <div className="inline-flex items-center gap-2 rounded-lg border border-[#D4AF37]/40 bg-[#D4AF37]/15 px-2.5 py-1 text-xs font-bold text-[#D4AF37]">
+                <div className="inline-flex items-center gap-2 rounded-lg border border-[#00E5FF]/40 bg-[#00E5FF]/12 px-2.5 py-1 text-xs font-bold text-[#00E5FF]">
                   <img
                     src="/assets/freefire/ff_app_icon.png"
                     alt="Free Fire official icon"
@@ -133,7 +133,7 @@ export function GameSelectionSection({
 
               <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/10">
                 <div className="inline-flex items-center gap-1.5 text-[11px] text-[#94A3B8]">
-                  <ShieldCheck className="h-3.5 w-3.5 text-[#D4AF37]" />
+                  <ShieldCheck className="h-3.5 w-3.5 text-[#00E5FF]" />
                   <span>
                     {ffDisabled
                       ? lang === 'ar'
@@ -151,7 +151,7 @@ export function GameSelectionSection({
                   type="button"
                   disabled={ffDisabled}
                   onClick={onSelectFreeFire}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#D4AF37] px-5 py-2.5 min-h-[44px] text-xs sm:text-sm font-bold text-[#171717] hover:bg-[#E5C158] disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                  className="krypton-btn-neon inline-flex items-center justify-center gap-2 rounded-xl px-5 py-2.5 min-h-[44px] text-xs sm:text-sm font-bold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                 >
                   <span>
                     {ffDisabled
@@ -171,7 +171,7 @@ export function GameSelectionSection({
           </article>
 
           {/* Card 2: PUBG MOBILE */}
-          <article className="group relative overflow-hidden rounded-2xl border border-amber-400/35 bg-[#171717] flex flex-col justify-between min-h-[280px] sm:min-h-[320px] transition-all hover:border-amber-400/80 hover:shadow-xl hover:shadow-amber-400/10">
+          <article className="group relative overflow-hidden rounded-2xl border border-[#9333EA]/35 bg-[#0E1326] flex flex-col justify-between min-h-[280px] sm:min-h-[320px] transition-all hover:border-[#FF3D9A]/70 hover:shadow-[0_18px_48px_-16px_rgba(147,51,234,0.40)]">
             {!pubgBgError && (
               <img
                 src="/assets/pubg/pubg_official_3.jpg"
@@ -186,11 +186,11 @@ export function GameSelectionSection({
                 }`}
               />
             )}
-            <div className="absolute inset-0 bg-gradient-to-t from-[#171717] via-[#171717]/75 to-[#171717]/45" />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#080B16] via-[#080B16]/78 to-[#2563EB]/20" />
 
             <div className="relative z-10 p-5 sm:p-7 flex flex-col justify-between flex-1 gap-5">
               <div className="flex items-start justify-between gap-3">
-                <div className="inline-flex items-center gap-2 rounded-lg border border-amber-400/45 bg-amber-500/15 px-2.5 py-1 text-xs font-bold text-amber-300">
+                <div className="inline-flex items-center gap-2 rounded-lg border border-[#9333EA]/45 bg-[#9333EA]/20 px-2.5 py-1 text-xs font-bold text-[#E9D5FF]">
                   <img
                     src="/assets/pubg/pubg_app_icon.png"
                     alt="PUBG Mobile official icon"
@@ -221,7 +221,7 @@ export function GameSelectionSection({
 
               <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/10">
                 <div className="inline-flex items-center gap-1.5 text-[11px] text-[#94A3B8]">
-                  <ShieldCheck className="h-3.5 w-3.5 text-amber-300" />
+                  <ShieldCheck className="h-3.5 w-3.5 text-[#C084FC]" />
                   <span>
                     {pubgDisabled
                       ? lang === 'ar'
@@ -239,7 +239,7 @@ export function GameSelectionSection({
                   type="button"
                   disabled={pubgDisabled}
                   onClick={onSelectPubg}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-amber-400 px-5 py-2.5 min-h-[44px] text-xs sm:text-sm font-bold text-[#171717] hover:bg-amber-300 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#9333EA] to-[#FF3D9A] px-5 py-2.5 min-h-[44px] text-xs sm:text-sm font-bold text-[#F8FAFC] hover:brightness-110 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-[0_10px_24px_-8px_rgba(255,61,154,0.45)] cursor-pointer"
                 >
                   <span>
                     {pubgDisabled

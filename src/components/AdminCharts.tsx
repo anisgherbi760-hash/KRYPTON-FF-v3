@@ -32,7 +32,7 @@ const METRIC_LABELS = {
   },
   checks: {
     ar: 'فحص حسابات FF وPUBG (نجاح/فشل)',
-    en: 'FF & PUBG Checks (Total vs Failed)',
+    en: 'FF & PUBG Checks (OK vs Failed)',
     fr: 'Vérifications FF & PUBG',
   },
 };
@@ -53,7 +53,7 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
   );
 
   const chartWidth = 560;
-  const chartHeight = 170;
+  const chartHeight = 176;
   const padX = 34;
   const padY = 18;
   const plotW = chartWidth - padX * 2;
@@ -106,7 +106,7 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
               : 'Interactive Growth & Activity Charts'}
           </h3>
           {hoveredPoint ? (
-            <p className="text-xs text-[#F5F1E6] font-mono-tabular mt-0.5">
+            <p className="text-xs text-[#00E5FF] font-mono-tabular mt-0.5">
               {hoveredPoint.label} · FF {hoveredPoint.ffChecks} · PUBG{' '}
               {hoveredPoint.pubgChecks} · DNA {hoveredPoint.dnaCards} · Ref{' '}
               {hoveredPoint.referrals} · Users {hoveredPoint.users}
@@ -125,7 +125,7 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
         <div
           role="group"
           aria-label="Chart timeframe"
-          className="flex flex-wrap sm:inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#171717] p-1 w-full sm:w-auto"
+          className="flex flex-wrap sm:inline-flex items-center gap-1 rounded-lg border border-[#9333EA]/25 bg-[#080B16] p-1 w-full sm:w-auto"
         >
           {(['daily', 'weekly', 'monthly', 'yearly'] as AnalyticsTimeframe[]).map(
             (tf) => (
@@ -136,9 +136,9 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
                   setTimeframe(tf);
                   setHoveredIdx(null);
                 }}
-                className={`flex-1 sm:flex-none min-h-[38px] rounded-md px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                className={`flex-1 sm:flex-none min-h-[38px] rounded-md px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
                   timeframe === tf
-                    ? 'bg-[#D4AF37] text-[#171717]'
+                    ? 'bg-gradient-to-r from-[#9333EA] to-[#2563EB] text-[#F8FAFC] shadow-[0_4px_14px_-4px_rgba(147,51,234,0.65)]'
                     : 'text-[#94A3B8] hover:text-[#F8FAFC]'
                 }`}
               >
@@ -150,13 +150,13 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
-        {/* DNA Cards & Referrals Area Chart */}
-        <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 space-y-3">
+        {/* DNA Cards & Referrals Area Chart (Neon Cyan -> Electric Purple) */}
+        <div className="rounded-xl border border-[#00E5FF]/25 bg-[#0E1326] p-4 space-y-3 shadow-[0_10px_28px_-16px_rgba(0,229,255,0.28)]">
           <div className="flex items-center justify-between text-xs">
             <span className="font-semibold text-[#F8FAFC]">
               {METRIC_LABELS.dnaReferrals[lang]}
             </span>
-            <span className="font-mono-tabular text-[#D4AF37] font-bold">
+            <span className="font-mono-tabular text-[#00E5FF] font-bold">
               {series.reduce((acc, item) => acc + (item.dnaCards || 0), 0)} DNA ·{' '}
               {series.reduce((acc, item) => acc + (item.referrals || 0), 0)} Ref
             </span>
@@ -169,8 +169,13 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
           >
             <defs>
               <linearGradient id="dnaRefGrad" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#D4AF37" stopOpacity="0.35" />
-                <stop offset="100%" stopColor="#D4AF37" stopOpacity="0.02" />
+                <stop offset="0%" stopColor="#00E5FF" stopOpacity="0.38" />
+                <stop offset="65%" stopColor="#9333EA" stopOpacity="0.14" />
+                <stop offset="100%" stopColor="#080B16" stopOpacity="0.02" />
+              </linearGradient>
+              <linearGradient id="dnaRefStroke" x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0%" stopColor="#00E5FF" />
+                <stop offset="100%" stopColor="#9333EA" />
               </linearGradient>
             </defs>
             {[0, 0.5, 1].map((t) => {
@@ -182,7 +187,7 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
                   x2={padX + plotW}
                   y1={y}
                   y2={y}
-                  stroke="rgba(255,255,255,0.07)"
+                  stroke="rgba(148,163,184,0.12)"
                   strokeDasharray="3 3"
                 />
               );
@@ -196,8 +201,8 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
             />
             <polyline
               fill="none"
-              stroke="#D4AF37"
-              strokeWidth="2.5"
+              stroke="url(#dnaRefStroke)"
+              strokeWidth="2.75"
               strokeLinejoin="round"
               strokeLinecap="round"
               points={buildPolyline(
@@ -224,8 +229,10 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
                   <circle
                     cx={x}
                     cy={y}
-                    r={isHov ? 5.5 : 3.2}
-                    fill={isHov ? '#F5F1E6' : '#D4AF37'}
+                    r={isHov ? 5.8 : 3.4}
+                    fill={isHov ? '#FF3D9A' : '#00E5FF'}
+                    stroke="#080B16"
+                    strokeWidth="1.2"
                   />
                   <text
                     x={x}
@@ -242,13 +249,13 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
           </svg>
         </div>
 
-        {/* User Growth Bar Chart */}
-        <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 space-y-3">
+        {/* User Growth Bar Chart (Electric Purple -> Gaming Blue) */}
+        <div className="rounded-xl border border-[#9333EA]/30 bg-[#0E1326] p-4 space-y-3 shadow-[0_10px_28px_-16px_rgba(147,51,234,0.32)]">
           <div className="flex items-center justify-between text-xs">
             <span className="font-semibold text-[#F8FAFC]">
               {METRIC_LABELS.users[lang]}
             </span>
-            <span className="font-mono-tabular text-[#F5F1E6] font-bold">
+            <span className="font-mono-tabular text-[#C084FC] font-bold">
               +{series.reduce((acc, item) => acc + item.users, 0)}
             </span>
           </div>
@@ -258,6 +265,12 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
             role="img"
             aria-label={METRIC_LABELS.users[lang]}
           >
+            <defs>
+              <linearGradient id="usersBarGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#9333EA" />
+                <stop offset="100%" stopColor="#2563EB" />
+              </linearGradient>
+            </defs>
             {[0, 0.5, 1].map((t) => {
               const y = padY + plotH - t * plotH;
               return (
@@ -267,7 +280,7 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
                   x2={padX + plotW}
                   y1={y}
                   y2={y}
-                  stroke="rgba(255,255,255,0.07)"
+                  stroke="rgba(148,163,184,0.12)"
                   strokeDasharray="3 3"
                 />
               );
@@ -293,8 +306,8 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
                     width={barW}
                     height={h}
                     rx={4}
-                    fill={isHov ? '#D4AF37' : '#F5F1E6'}
-                    opacity={isHov ? 1 : 0.85}
+                    fill={isHov ? '#00E5FF' : 'url(#usersBarGrad)'}
+                    opacity={isHov ? 1 : 0.9}
                   />
                   <text
                     x={x + barW / 2}
@@ -311,13 +324,13 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
           </svg>
         </div>
 
-        {/* FF & PUBG Checks Stacked Bar Chart */}
-        <div className="rounded-xl border border-white/10 bg-[#1F1F1F] p-4 space-y-3">
+        {/* FF & PUBG Checks Stacked Bar Chart (Gaming Blue / Cyan OK vs Hot Pink Failed) */}
+        <div className="rounded-xl border border-[#2563EB]/30 bg-[#0E1326] p-4 space-y-3 shadow-[0_10px_28px_-16px_rgba(37,99,235,0.32)]">
           <div className="flex items-center justify-between text-xs">
             <span className="font-semibold text-[#F8FAFC]">
               {METRIC_LABELS.checks[lang]}
             </span>
-            <span className="font-mono-tabular text-amber-300 font-bold">
+            <span className="font-mono-tabular text-[#60A5FA] font-bold">
               {series.reduce((acc, item) => acc + item.uidChecks, 0)} checks
             </span>
           </div>
@@ -327,6 +340,12 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
             role="img"
             aria-label={METRIC_LABELS.checks[lang]}
           >
+            <defs>
+              <linearGradient id="checksOkGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#00E5FF" />
+                <stop offset="100%" stopColor="#2563EB" />
+              </linearGradient>
+            </defs>
             {[0, 0.5, 1].map((t) => {
               const y = padY + plotH - t * plotH;
               return (
@@ -336,7 +355,7 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
                   x2={padX + plotW}
                   y1={y}
                   y2={y}
-                  stroke="rgba(255,255,255,0.07)"
+                  stroke="rgba(148,163,184,0.12)"
                   strokeDasharray="3 3"
                 />
               );
@@ -363,7 +382,7 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
                     width={barW}
                     height={Math.max(1, successH)}
                     rx={3}
-                    fill="#D4AF37"
+                    fill="url(#checksOkGrad)"
                   />
                   {pt.uidFailed > 0 && (
                     <rect
@@ -372,7 +391,7 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
                       width={barW}
                       height={Math.max(2, failH)}
                       rx={3}
-                      fill="#F43F5E"
+                      fill="#FF3D9A"
                     />
                   )}
                   <text

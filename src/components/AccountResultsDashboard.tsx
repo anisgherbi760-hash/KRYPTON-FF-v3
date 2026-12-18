@@ -94,9 +94,9 @@ function renderBrStatRow(s: FreeFireBrModeStats) {
   >;
 
   return (
-    <div key={s.mode} className="rounded-xl border border-white/10 bg-[#171717] p-4 space-y-2.5">
+    <div key={s.mode} className="rounded-xl border border-white/10 bg-[#080B16] p-4 space-y-2.5">
       <div className="flex items-center justify-between border-b border-white/10 pb-2">
-        <span className="font-display text-xs font-bold uppercase tracking-wider text-[#D4AF37]">
+        <span className="font-display text-xs font-bold uppercase tracking-wider text-[#00E5FF]">
           {s.mode} Mode
         </span>
         {typeof s.winRate === 'number' && (
@@ -134,7 +134,7 @@ function ItemGrid({
 }) {
   if (items.length === 0) {
     return (
-      <div className="rounded-lg border border-dashed border-white/10 bg-[#171717]/60 px-4 py-3 text-xs text-[#94A3B8]">
+      <div className="rounded-lg border border-dashed border-white/10 bg-[#080B16]/60 px-4 py-3 text-xs text-[#94A3B8]">
         {emptyText}
       </div>
     );
@@ -147,7 +147,7 @@ function ItemGrid({
         return (
           <div
             key={key}
-            className="rounded-xl border border-white/10 bg-[#171717] hover:border-[#D4AF37]/45 p-3 flex items-center gap-3 transition-colors"
+            className="rounded-xl border border-white/10 bg-[#080B16] hover:border-[#00E5FF]/45 p-3 flex items-center gap-3 transition-colors"
           >
             {showImg ? (
               <img
@@ -247,7 +247,7 @@ export function AccountResultsDashboard({
       className="rounded-xl border border-white/15 bg-[#141414] overflow-hidden shadow-2xl space-y-0"
     >
       {/* 1. Profile Header & 5. Profile Banner */}
-      <div className="relative min-h-[210px] sm:min-h-[236px] w-full overflow-hidden border-b border-white/10 bg-[#1F1F1F] flex flex-col justify-between gap-4 p-5 sm:p-7">
+      <div className="relative min-h-[210px] sm:min-h-[236px] w-full overflow-hidden border-b border-white/10 bg-[#0E1326] flex flex-col justify-between gap-4 p-5 sm:p-7">
         <img
           src={resolvedBannerSrc}
           alt={`${profile.nickname} banner`}
@@ -258,17 +258,17 @@ export function AccountResultsDashboard({
         <div className="absolute inset-0 bg-gradient-to-t from-[#141414] via-[#141414]/65 to-[#141414]/30" />
 
         <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono-tabular">
-          <div className="flex flex-wrap items-center gap-2 text-[#F5F1E6]">
-            <span className="text-[#D4AF37] font-semibold">Sources: {sourcesLine}</span>
+          <div className="flex flex-wrap items-center gap-2 text-[#E2E8F0]">
+            <span className="text-[#00E5FF] font-semibold">Sources: {sourcesLine}</span>
             {profile.releaseVersion && (
-              <span className="text-[#F5F1E6]">
+              <span className="text-[#E2E8F0]">
                 · {profile.releaseVersion}
                 {profile.seasonId ? ` S${profile.seasonId}` : ''}
               </span>
             )}
-            {profile.cached && <span className="text-[#D4AF37]">· Cached</span>}
+            {profile.cached && <span className="text-[#00E5FF]">· Cached</span>}
           </div>
-          <div className="flex flex-wrap items-center gap-2 text-[#F5F1E6]">
+          <div className="flex flex-wrap items-center gap-2 text-[#E2E8F0]">
             {(profile.accountRegion || profile.regionName) && (
               <span>
                 {profile.regionFlag ? `${profile.regionFlag} ` : ''}
@@ -278,7 +278,7 @@ export function AccountResultsDashboard({
               </span>
             )}
             {typeof profile.primeLevel === 'number' && (
-              <span className="text-[#D4AF37]">· Prime Lv.{profile.primeLevel}</span>
+              <span className="text-[#00E5FF]">· Prime Lv.{profile.primeLevel}</span>
             )}
           </div>
         </div>
@@ -290,7 +290,7 @@ export function AccountResultsDashboard({
               name={profile.nickname}
               size="lg"
               shape="rounded"
-              className="border-white/25 bg-[#1F1F1F] h-16 w-16 sm:h-20 sm:w-20"
+              className="border-white/25 bg-[#0E1326] h-16 w-16 sm:h-20 sm:w-20"
             />
             <div className="min-w-0 space-y-1">
               <div className="text-[11px] font-mono-tabular text-[#CBD5E1] truncate">
@@ -315,7 +315,7 @@ export function AccountResultsDashboard({
               <button
                 type="button"
                 onClick={() => onOpenDnaCard(profile)}
-                className="min-h-[42px] inline-flex items-center justify-center gap-2 rounded-xl border border-[#D4AF37]/60 bg-[#D4AF37]/15 px-4 py-2 text-xs font-bold text-[#D4AF37] hover:bg-[#D4AF37] hover:text-[#171717] transition-all whitespace-nowrap cursor-pointer"
+                className="min-h-[42px] inline-flex items-center justify-center gap-2 rounded-xl border border-[#00E5FF]/60 bg-[#00E5FF]/15 px-4 py-2 text-xs font-bold text-[#00E5FF] hover:bg-[#00E5FF] hover:text-[#080B16] transition-all whitespace-nowrap cursor-pointer"
               >
                 <Dna className="h-3.5 w-3.5 shrink-0" />
                 <span>إنشاء بطاقة DNA ({dnaCardCost} نقاط)</span>
@@ -330,14 +330,14 @@ export function AccountResultsDashboard({
               onClick={onToggleLikesDrawer}
               className={`min-h-[42px] inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
                 likesDrawerOpen
-                  ? 'bg-[#D4AF37] text-[#171717] border border-[#D4AF37]'
+                  ? 'bg-[#00E5FF] text-[#080B16] border border-[#00E5FF]'
                   : 'border border-rose-400/50 bg-rose-500/15 text-[#F8FAFC] hover:bg-rose-500/25'
               }`}
             >
               <Heart
                 className={`h-3.5 w-3.5 shrink-0 ${
                   likesDrawerOpen
-                    ? 'text-[#171717] fill-[#171717]'
+                    ? 'text-[#080B16] fill-[#080B16]'
                     : 'text-rose-400 fill-rose-400'
                 }`}
               />
@@ -353,8 +353,8 @@ export function AccountResultsDashboard({
         {/* 2. Account Information */}
         <section className="space-y-3">
           <div className="flex items-center justify-between border-b border-white/10 pb-2">
-            <h4 className="font-display text-xs font-bold uppercase tracking-wider text-[#F5F1E6] inline-flex items-center gap-2">
-              <Sparkles className="h-3.5 w-3.5 text-[#D4AF37]" />
+            <h4 className="font-display text-xs font-bold uppercase tracking-wider text-[#E2E8F0] inline-flex items-center gap-2">
+              <Sparkles className="h-3.5 w-3.5 text-[#00E5FF]" />
               <span>معلومات الحساب / Account Information</span>
             </h4>
             <span className="text-[10px] font-mono-tabular text-[#94A3B8]">
@@ -363,7 +363,7 @@ export function AccountResultsDashboard({
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-            <div className="rounded-xl border border-white/10 bg-[#1B1B1B] p-3.5">
+            <div className="rounded-xl border border-white/10 bg-[#0C1124] p-3.5">
               <div className="text-[10px] text-[#94A3B8]">المستوى / Level</div>
               <div className="mt-1 font-mono-tabular text-lg font-extrabold text-[#F8FAFC]">
                 {typeof profile.level === 'number' && profile.level > 0
@@ -377,20 +377,20 @@ export function AccountResultsDashboard({
               )}
             </div>
 
-            <div className="rounded-xl border border-white/10 bg-[#1B1B1B] p-3.5">
+            <div className="rounded-xl border border-white/10 bg-[#0C1124] p-3.5">
               <div className="text-[10px] text-[#94A3B8]">الإعجابات / Likes</div>
-              <div className="mt-1 font-mono-tabular text-lg font-extrabold text-[#D4AF37]">
+              <div className="mt-1 font-mono-tabular text-lg font-extrabold text-[#00E5FF]">
                 {typeof profile.likes === 'number' ? profile.likes.toLocaleString() : 'غير متاح'}
               </div>
               {typeof profile.diamondCost === 'number' && (
                 <div className="text-[10px] font-mono-tabular text-[#94A3B8] inline-flex items-center gap-1">
-                  <Gem className="h-3 w-3 text-[#D4AF37]" />
+                  <Gem className="h-3 w-3 text-[#00E5FF]" />
                   {profile.diamondCost.toLocaleString()} Diamonds
                 </div>
               )}
             </div>
 
-            <div className="rounded-xl border border-white/10 bg-[#1B1B1B] p-3.5">
+            <div className="rounded-xl border border-white/10 bg-[#0C1124] p-3.5">
               <div className="text-[10px] text-[#94A3B8]">المنطقة / Region</div>
               <div className="mt-1 font-mono-tabular text-sm font-bold text-[#F8FAFC]">
                 {profile.accountRegion || profile.region}
@@ -400,7 +400,7 @@ export function AccountResultsDashboard({
               </div>
             </div>
 
-            <div className="rounded-xl border border-white/10 bg-[#1B1B1B] p-3.5">
+            <div className="rounded-xl border border-white/10 bg-[#0C1124] p-3.5">
               <div className="text-[10px] text-[#94A3B8]">الحظر والشرف / Status</div>
               <div
                 className={`mt-1 inline-flex items-center gap-1 text-sm font-bold ${
@@ -408,7 +408,7 @@ export function AccountResultsDashboard({
                     ? 'text-red-400'
                     : profile.banStatus === 'Clean'
                     ? 'text-emerald-400'
-                    : 'text-[#F5F1E6]'
+                    : 'text-[#E2E8F0]'
                 }`}
               >
                 {profile.banStatus === 'Banned' ? (
@@ -416,7 +416,7 @@ export function AccountResultsDashboard({
                 ) : profile.banStatus === 'Clean' ? (
                   <CheckCircle2 className="h-3.5 w-3.5" />
                 ) : (
-                  <Shield className="h-3.5 w-3.5 text-[#D4AF37]" />
+                  <Shield className="h-3.5 w-3.5 text-[#00E5FF]" />
                 )}
                 <span>
                   {profile.banStatus === 'Banned'
@@ -433,12 +433,12 @@ export function AccountResultsDashboard({
               )}
             </div>
 
-            <div className="rounded-xl border border-white/10 bg-[#1B1B1B] p-3.5">
+            <div className="rounded-xl border border-white/10 bg-[#0C1124] p-3.5">
               <div className="text-[10px] text-[#94A3B8]">اللقب / Booyah Pass</div>
               <div className="mt-1 text-xs font-bold text-[#F8FAFC] truncate">
                 {profile.titleName || (profile.titleId ? `#${profile.titleId}` : 'غير متاح')}
               </div>
-              <div className="text-[10px] font-mono-tabular text-[#D4AF37] inline-flex items-center gap-1">
+              <div className="text-[10px] font-mono-tabular text-[#00E5FF] inline-flex items-center gap-1">
                 <Crown className="h-3 w-3" />
                 <span>
                   {typeof profile.booyahPassBadges === 'number'
@@ -452,10 +452,10 @@ export function AccountResultsDashboard({
 
         {/* 3. Account Creation Date & Time · 4. Last Login Date & Time · 13. Account Age */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-          <section className="rounded-xl border border-white/10 bg-[#1B1B1B] p-4 space-y-1.5">
+          <section className="rounded-xl border border-white/10 bg-[#0C1124] p-4 space-y-1.5">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-[#F5F1E6] inline-flex items-center gap-1.5">
-                <Calendar className="h-3.5 w-3.5 text-[#D4AF37]" />
+              <span className="text-xs font-bold text-[#E2E8F0] inline-flex items-center gap-1.5">
+                <Calendar className="h-3.5 w-3.5 text-[#00E5FF]" />
                 تاريخ ووقت الإنشاء
               </span>
               <span className="text-[10px] font-mono-tabular text-[#94A3B8]">
@@ -472,10 +472,10 @@ export function AccountResultsDashboard({
             )}
           </section>
 
-          <section className="rounded-xl border border-white/10 bg-[#1B1B1B] p-4 space-y-1.5">
+          <section className="rounded-xl border border-white/10 bg-[#0C1124] p-4 space-y-1.5">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-[#F5F1E6] inline-flex items-center gap-1.5">
-                <Clock className="h-3.5 w-3.5 text-[#D4AF37]" />
+              <span className="text-xs font-bold text-[#E2E8F0] inline-flex items-center gap-1.5">
+                <Clock className="h-3.5 w-3.5 text-[#00E5FF]" />
                 آخر تسجيل دخول
               </span>
               <span className="text-[10px] font-mono-tabular text-[#94A3B8]">
@@ -492,9 +492,9 @@ export function AccountResultsDashboard({
             )}
           </section>
 
-          <section className="rounded-xl border border-[#D4AF37]/30 bg-[#1B1B1B] p-4 space-y-1.5">
+          <section className="rounded-xl border border-[#00E5FF]/30 bg-[#0C1124] p-4 space-y-1.5">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-[#D4AF37] inline-flex items-center gap-1.5">
+              <span className="text-xs font-bold text-[#00E5FF] inline-flex items-center gap-1.5">
                 <Hourglass className="h-3.5 w-3.5" />
                 عمر الحساب / Account Age
               </span>
@@ -519,10 +519,10 @@ export function AccountResultsDashboard({
 
         {/* 6. Guild Information & 10. Rank Information */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
-          <section className="rounded-xl border border-white/10 bg-[#1B1B1B] p-4 space-y-3">
+          <section className="rounded-xl border border-white/10 bg-[#0C1124] p-4 space-y-3">
             <div className="flex items-center justify-between border-b border-white/10 pb-2">
-              <h4 className="font-display text-xs font-bold uppercase tracking-wider text-[#F5F1E6] inline-flex items-center gap-2">
-                <Users className="h-3.5 w-3.5 text-[#D4AF37]" />
+              <h4 className="font-display text-xs font-bold uppercase tracking-wider text-[#E2E8F0] inline-flex items-center gap-2">
+                <Users className="h-3.5 w-3.5 text-[#00E5FF]" />
                 <span>معلومات النقابة / Guild Information</span>
               </h4>
               <span className="text-[10px] font-mono-tabular text-[#94A3B8]">
@@ -552,7 +552,7 @@ export function AccountResultsDashboard({
                 </div>
                 <div>
                   <span className="text-[10px] text-[#94A3B8] block">Captain ID</span>
-                  <span className="text-[#D4AF37] font-bold">
+                  <span className="text-[#00E5FF] font-bold">
                     {profile.guildCaptainId || 'غير متاح'}
                   </span>
                   {profile.guildCaptainName && (
@@ -568,10 +568,10 @@ export function AccountResultsDashboard({
             )}
           </section>
 
-          <section className="rounded-xl border border-white/10 bg-[#1B1B1B] p-4 space-y-3">
+          <section className="rounded-xl border border-white/10 bg-[#0C1124] p-4 space-y-3">
             <div className="flex items-center justify-between border-b border-white/10 pb-2">
-              <h4 className="font-display text-xs font-bold uppercase tracking-wider text-[#F5F1E6] inline-flex items-center gap-2">
-                <Award className="h-3.5 w-3.5 text-[#D4AF37]" />
+              <h4 className="font-display text-xs font-bold uppercase tracking-wider text-[#E2E8F0] inline-flex items-center gap-2">
+                <Award className="h-3.5 w-3.5 text-[#00E5FF]" />
                 <span>الرتب / Rank Information</span>
               </h4>
               <span className="text-[10px] font-mono-tabular text-[#94A3B8]">
@@ -579,7 +579,7 @@ export function AccountResultsDashboard({
               </span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 font-mono-tabular text-xs">
-              <div className="rounded-lg border border-white/10 bg-[#171717] p-3 flex items-center gap-3">
+              <div className="rounded-lg border border-white/10 bg-[#080B16] p-3 flex items-center gap-3">
                 {profile.rankImages?.br && !brokenAssetKeys['rank-br'] && (
                   <img
                     src={profile.rankImages.br}
@@ -598,11 +598,11 @@ export function AccountResultsDashboard({
                       : ''}
                   </div>
                   {profile.brMaxRank && (
-                    <div className="text-[10px] text-[#D4AF37]">Max: #{profile.brMaxRank}</div>
+                    <div className="text-[10px] text-[#00E5FF]">Max: #{profile.brMaxRank}</div>
                   )}
                 </div>
               </div>
-              <div className="rounded-lg border border-white/10 bg-[#171717] p-3 flex items-center gap-3">
+              <div className="rounded-lg border border-white/10 bg-[#080B16] p-3 flex items-center gap-3">
                 {profile.rankImages?.cs && !brokenAssetKeys['rank-cs'] && (
                   <img
                     src={profile.rankImages.cs}
@@ -619,7 +619,7 @@ export function AccountResultsDashboard({
                     {typeof profile.csStars === 'number' ? ` · ${profile.csStars} pts` : ''}
                   </div>
                   {profile.csMaxRank && (
-                    <div className="text-[10px] text-[#D4AF37]">Max: #{profile.csMaxRank}</div>
+                    <div className="text-[10px] text-[#00E5FF]">Max: #{profile.csMaxRank}</div>
                   )}
                 </div>
               </div>
@@ -630,13 +630,13 @@ export function AccountResultsDashboard({
         {/* 7. Character & Loadout */}
         <section className="space-y-3">
           <div className="flex items-center justify-between border-b border-white/10 pb-2">
-            <h4 className="font-display text-xs font-bold uppercase tracking-wider text-[#F5F1E6] inline-flex items-center gap-2">
-              <Swords className="h-3.5 w-3.5 text-[#D4AF37]" />
+            <h4 className="font-display text-xs font-bold uppercase tracking-wider text-[#E2E8F0] inline-flex items-center gap-2">
+              <Swords className="h-3.5 w-3.5 text-[#00E5FF]" />
               <span>الشخصية والتجهيزات / Character & Loadout</span>
             </h4>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <div className="rounded-xl border border-white/10 bg-[#1B1B1B] p-4 flex items-center gap-3.5">
+            <div className="rounded-xl border border-white/10 bg-[#0C1124] p-4 flex items-center gap-3.5">
               {profile.characterImageUrl && !brokenAssetKeys['char-img'] && (
                 <img
                   src={profile.characterImageUrl}
@@ -653,14 +653,14 @@ export function AccountResultsDashboard({
                     (profile.characterId ? `Character #${profile.characterId}` : 'غير متاح')}
                 </div>
                 {profile.equippedSkills && profile.equippedSkills.length > 0 && (
-                  <div className="text-[11px] font-mono-tabular text-[#D4AF37]">
+                  <div className="text-[11px] font-mono-tabular text-[#00E5FF]">
                     Skills IDs: {profile.equippedSkills.join(' · ')}
                   </div>
                 )}
               </div>
             </div>
 
-            <div className="rounded-xl border border-white/10 bg-[#1B1B1B] p-4 flex items-center gap-3.5">
+            <div className="rounded-xl border border-white/10 bg-[#0C1124] p-4 flex items-center gap-3.5">
               {profile.petImageUrl && !brokenAssetKeys['pet-img'] && (
                 <img
                   src={profile.petImageUrl}
@@ -697,7 +697,7 @@ export function AccountResultsDashboard({
         {/* 8. Skins Collection */}
         <section className="space-y-3">
           <div className="flex items-center justify-between border-b border-white/10 pb-2">
-            <h4 className="font-display text-xs font-bold uppercase tracking-wider text-[#D4AF37] inline-flex items-center gap-2">
+            <h4 className="font-display text-xs font-bold uppercase tracking-wider text-[#00E5FF] inline-flex items-center gap-2">
               <Layers className="h-3.5 w-3.5" />
               <span>مجموعة السكنات والعناصر / Skins Collection</span>
             </h4>
@@ -717,7 +717,7 @@ export function AccountResultsDashboard({
         {/* 9. Emotes & Arrival Animations */}
         <section className="space-y-3">
           <div className="flex items-center justify-between border-b border-white/10 pb-2">
-            <h4 className="font-display text-xs font-bold uppercase tracking-wider text-[#F5F1E6]">
+            <h4 className="font-display text-xs font-bold uppercase tracking-wider text-[#E2E8F0]">
               الرقصات وحركات الدخول / Emotes & Arrival Animations
             </h4>
             <span className="text-[11px] font-mono-tabular text-[#94A3B8]">
@@ -736,8 +736,8 @@ export function AccountResultsDashboard({
         {/* 11. Battle Royale Statistics */}
         <section className="space-y-3">
           <div className="flex items-center justify-between border-b border-white/10 pb-2">
-            <h4 className="font-display text-xs font-bold uppercase tracking-wider text-[#F5F1E6] inline-flex items-center gap-2">
-              <UserCheck className="h-3.5 w-3.5 text-[#D4AF37]" />
+            <h4 className="font-display text-xs font-bold uppercase tracking-wider text-[#E2E8F0] inline-flex items-center gap-2">
+              <UserCheck className="h-3.5 w-3.5 text-[#00E5FF]" />
               <span>إحصائيات Battle Royale (Solo · Duo · Squad)</span>
             </h4>
             <span className="text-[10px] font-mono-tabular text-[#94A3B8]">
@@ -749,7 +749,7 @@ export function AccountResultsDashboard({
               {brStats.map(renderBrStatRow)}
             </div>
           ) : (
-            <div className="rounded-lg border border-dashed border-white/10 bg-[#171717]/60 px-4 py-3 text-xs text-[#94A3B8]">
+            <div className="rounded-lg border border-dashed border-white/10 bg-[#080B16]/60 px-4 py-3 text-xs text-[#94A3B8]">
               إحصائيات المباريات التفصيلية (Solo / Duo / Squad) غير متاحة حالياً من المصدر الأساسي AuraFFX؛ لا يتم عرض أرقام تقريبية أو وهمية.
             </div>
           )}
@@ -758,7 +758,7 @@ export function AccountResultsDashboard({
         {/* 12. Clash Squad Statistics */}
         <section className="space-y-3">
           <div className="flex items-center justify-between border-b border-white/10 pb-2">
-            <h4 className="font-display text-xs font-bold uppercase tracking-wider text-[#F5F1E6]">
+            <h4 className="font-display text-xs font-bold uppercase tracking-wider text-[#E2E8F0]">
               إحصائيات Clash Squad
             </h4>
             <span className="text-[10px] font-mono-tabular text-[#94A3B8]">
@@ -766,7 +766,7 @@ export function AccountResultsDashboard({
             </span>
           </div>
           {csFields.length > 0 ? (
-            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3 rounded-xl border border-white/10 bg-[#1B1B1B] p-4 font-mono-tabular text-xs">
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3 rounded-xl border border-white/10 bg-[#0C1124] p-4 font-mono-tabular text-xs">
               {csFields.map(([label, val]) => (
                 <div key={label}>
                   <div className="text-[10px] text-[#94A3B8]">{label}</div>
@@ -777,7 +777,7 @@ export function AccountResultsDashboard({
               ))}
             </div>
           ) : (
-            <div className="rounded-lg border border-dashed border-white/10 bg-[#171717]/60 px-4 py-3 text-xs text-[#94A3B8]">
+            <div className="rounded-lg border border-dashed border-white/10 bg-[#080B16]/60 px-4 py-3 text-xs text-[#94A3B8]">
               إحصائيات Clash Squad التفصيلية غير متاحة حالياً من المصدر الأساسي AuraFFX.
             </div>
           )}
