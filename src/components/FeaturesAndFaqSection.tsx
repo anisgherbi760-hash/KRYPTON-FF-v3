@@ -128,64 +128,6 @@ export function FeaturesAndFaqSection({
       {showMainFeatures && (
         <section id="features" className="relative z-10 py-10 sm:py-14">
           <div className="mx-auto max-w-7xl px-4 sm:px-6 space-y-8">
-            <div className="relative rounded-2xl overflow-hidden border border-[#9333EA]/30 bg-[#0E1326]">
-              <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch">
-                <div className="lg:col-span-7 relative aspect-[16/9] lg:aspect-auto min-h-[220px] sm:min-h-[280px] bg-[#080B16] overflow-hidden">
-                  {!squadImgError ? (
-                    <img
-                      src="/src/assets/images/ff_pubg_duo_squad_1797514448522.jpg"
-                      alt="Free Fire & PUBG Mobile Unified Duo Squad"
-                      loading="lazy"
-                      decoding="async"
-                      referrerPolicy="no-referrer"
-                      onLoad={() => setSquadImgLoaded(true)}
-                      onError={() => setSquadImgError(true)}
-                      className={`h-full w-full object-cover object-center transition-opacity duration-300 ${
-                        squadImgLoaded ? 'opacity-100' : 'opacity-0'
-                      }`}
-                    />
-                  ) : (
-                    <div className="h-full w-full bg-[radial-gradient(circle_at_45%_45%,rgba(147,51,234,0.28),transparent_60%),#0E1326] min-h-[220px]" />
-                  )}
-                  <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-transparent via-transparent to-[#080B16]/90 hidden lg:block" />
-                </div>
-
-                <div className="lg:col-span-5 min-w-0 p-6 sm:p-10 flex flex-col justify-center gap-4 bg-[#080B16]/92">
-                  <p className="text-xs font-semibold tracking-wider text-[#00E5FF]">
-                    {lang === 'ar' ? 'لماذا KRYPTON FF؟' : 'WHY KRYPTON FF'}
-                  </p>
-                  <h2 className="font-display text-xl sm:text-3xl font-bold text-[#F8FAFC] text-balance break-words">
-                    {lang === 'ar'
-                      ? 'دقة وموثوقية لبيانات Free Fire وPUBG Mobile'
-                      : lang === 'fr'
-                      ? 'Précision & Sécurité pour Free Fire et PUBG'
-                      : 'Verified Data for Free Fire & PUBG Mobile'}
-                  </h2>
-                  <p className="text-sm leading-relaxed text-[#94A3B8]">
-                    {lang === 'ar'
-                      ? 'استكشف تفاصيل حسابات الألعاب عبر معرف اللاعب (UID)، أنشئ بطاقات KRYPTON DNA عالية الدقة، واستخدم زر زيادة الإعجابات المباشر داخل فاحص Free Fire بأمان تام.'
-                      : 'Inspect player accounts via UID, mint high-resolution KRYPTON DNA cards, and trigger genuine Free Fire Likes boosts right inside the checker.'}
-                  </p>
-                  <div className="pt-2 flex flex-wrap gap-3">
-                    <button
-                      type="button"
-                      onClick={() => onSelectView('checker')}
-                      className="krypton-btn-neon min-h-[42px] rounded-xl px-5 py-2.5 text-xs font-bold cursor-pointer"
-                    >
-                      {lang === 'ar' ? 'فتح فاحص Free Fire' : 'Open FF Checker'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onSelectView('pubg')}
-                      className="min-h-[42px] rounded-xl border border-[#9333EA]/45 bg-[#0E1326] px-5 py-2.5 text-xs font-semibold text-[#F8FAFC] hover:border-[#00E5FF] cursor-pointer"
-                    >
-                      {lang === 'ar' ? 'فحص PUBG Mobile' : 'Check PUBG (/pubg)'}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
               <div className="lg:col-span-6 min-w-0 rounded-2xl krypton-surface p-5 sm:p-8 space-y-6">
                 <div>
