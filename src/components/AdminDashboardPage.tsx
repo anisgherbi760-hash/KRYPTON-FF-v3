@@ -72,6 +72,7 @@ import { AdminCharts } from './AdminCharts.tsx';
 import { AdminLikesProviderCard } from './AdminLikesProviderCard.tsx';
 import { AdminLiveStatusPanel } from './AdminLiveStatusPanel.tsx';
 import { AdminPubgProvidersPanel } from './AdminPubgProvidersPanel.tsx';
+import { AdminVpnProtectionPanel } from './AdminVpnProtectionPanel.tsx';
 import { BrandLogo } from './BrandLogo.tsx';
 import { UserAvatar } from './UserAvatar.tsx';
 
@@ -3716,6 +3717,8 @@ export function AdminDashboardPage({
           {/* 16. SECURITY CENTER */}
           {activeSection === 'security' && (
             <div className="space-y-6 text-xs">
+              <AdminVpnProtectionPanel authToken={authToken} />
+
               {/* Top Status & Self-Scan Bar */}
               <div className="rounded-xl border border-white/10 bg-[#0E1326] p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
                 <div className="flex items-center gap-4">

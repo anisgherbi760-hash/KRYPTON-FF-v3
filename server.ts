@@ -2,6 +2,7 @@ import 'dotenv/config';
 import crypto from 'crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import fs from 'fs';
+import net from 'net';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { z } from 'zod';
@@ -138,6 +139,7 @@ import {
   checkLoginBruteForceGuard,
   containsDangerousActiveContent,
   getSecurityCenterOverview,
+  maskIpAddress,
   normalizeIp,
   recordLoginAttempt,
   recordSecurityEvent,
@@ -145,6 +147,17 @@ import {
   runSecuritySelfScan,
   validateImageMagicBytes,
 } from './server/security.ts';
+import {
+  clearVpnIpCache,
+  evaluateIpAccess,
+  getVpnProtectionOverview,
+  getVpnProtectionState,
+  renderVpnBlockedHtml,
+  resolveTrustedClientIp,
+  resolveTrustedProxyHops,
+  saveVpnProtectionState,
+  updateVpnProtectionConfig,
+} from './server/vpn-protection.ts';
 import {
   buildAdminSystemStatusReport,
   defaultProbeHttp,
@@ -773,7 +786,7 @@ function patchAsyncRoutes(app: express.Express): void {
 export async function createApp(options: { enableFrontend?: boolean } = {}) {
   const app = express();
   app.disable('x-powered-by');
-  app.set('trust proxy', 1);
+  app.set('trust proxy', resolveTrustedProxyHops());
   patchAsyncRoutes(app);
 
   // Production HTTPS redirect behind reverse proxy (Vercel / Netlify)
@@ -875,6 +888,87 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   });
 
   app.use(express.json({ limit: '6mb' }));
+
+  // Global Server-Side VPN, Proxy, Tor, Datacenter & Anonymizer Protection
+  const VPN_STATIC_EXT_RE =
+    /\.(?:css|js|mjs|map|png|jpe?g|webp|gif|svg|ico|mp4|webm|woff2?|ttf|otf)$/i;
+  app.use(async (req, res, next) => {
+    try {
+      const reqPath = req.path || '/';
+      // Exempt container health check
+      if (reqPath === '/api/health') {
+        next();
+        return;
+      }
+      // Exempt admin VPN recovery controls (still strictly RBAC-protected by requireAdmin + requirePermission('security'))
+      if (reqPath.startsWith('/api/admin/vpn-protection')) {
+        next();
+        return;
+      }
+      // For non-API requests, exempt static media/bundle assets only; enforce on all HTML/SPA routes
+      if (
+        !reqPath.startsWith('/api/') &&
+        (reqPath.startsWith('/assets/') ||
+          reqPath === '/manifest.webmanifest' ||
+          reqPath === '/sw.js' ||
+          reqPath === '/robots.txt' ||
+          reqPath === '/sitemap.xml' ||
+          reqPath === '/favicon.ico' ||
+          reqPath === '/favicon.svg' ||
+          VPN_STATIC_EXT_RE.test(reqPath))
+      ) {
+        next();
+        return;
+      }
+
+      const clientIp = resolveTrustedClientIp(req);
+      const verdict = await evaluateIpAccess({
+        ip: clientIp,
+        path: req.originalUrl,
+        method: req.method,
+      });
+
+      if (verdict.blocked) {
+        void recordSecurityEvent({
+          category: 'ip_blocked',
+          severity: 'medium',
+          message: `VPN/Proxy shield blocked ${verdict.reason} request on ${req.method} ${req.originalUrl}`,
+          ip: clientIp,
+          method: req.method,
+          path: req.originalUrl,
+        });
+
+        res.setHeader('Cache-Control', 'no-store');
+        const acceptHeader = String(req.headers.accept || '').toLowerCase();
+        const isApiReq = reqPath.startsWith('/api/');
+        const wantsHtml =
+          !isApiReq &&
+          (req.method === 'GET' || req.method === 'HEAD') &&
+          (acceptHeader.includes('text/html') || !acceptHeader.includes('application/json'));
+
+        if (!wantsHtml) {
+          res.status(403).json({
+            ok: false,
+            errorCode: 'VPN_OR_PROXY_DETECTED',
+            title: 'ACCESS DENIED',
+            message: 'VPN OR PROXY DETECTED',
+            description: 'Disable your VPN or Proxy connection to access KRYPTON FF.',
+            reason: verdict.reason,
+            detail: verdict.detail,
+            ipMasked: maskIpAddress(verdict.ip),
+            blocked: true,
+            error: 'VPN OR PROXY DETECTED. Disable your VPN or Proxy connection to access KRYPTON FF.',
+          });
+          return;
+        }
+        res.status(403).type('html').send(renderVpnBlockedHtml(verdict));
+        return;
+      }
+    } catch {
+      // Fail open on unexpected middleware errors to protect legitimate users
+    }
+    next();
+  });
 
   // IP Blocklist Enforcement for API routes
   app.use('/api', async (req, res, next) => {
@@ -6100,6 +6194,230 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       ipAddress: getClientIp(req),
     });
     res.json({ security: saved });
+  });
+
+  // Admin: VPN, Proxy, Tor, Datacenter & Anonymizer Protection
+  const vpnProviderSchema = z.enum(['proxycheck', 'vpnapi', 'iphub', 'ipinfo', 'ipapi_is']);
+
+  app.get('/api/admin/vpn-protection', requirePermission('security'), async (_req, res) => {
+    const overview = await getVpnProtectionOverview();
+    res.json({ vpnProtection: overview });
+  });
+
+  app.put('/api/admin/vpn-protection/config', requirePermission('security'), async (req, res) => {
+    const schema = z.object({
+      enabled: z.boolean().optional(),
+      blockVpn: z.boolean().optional(),
+      blockProxy: z.boolean().optional(),
+      blockTor: z.boolean().optional(),
+      blockDatacenter: z.boolean().optional(),
+      blockAnonymizer: z.boolean().optional(),
+      provider: vpnProviderSchema.optional(),
+      apiKey: z.string().max(300).optional(),
+      clearApiKey: z.boolean().optional(),
+      timeoutMs: z.number().int().min(1500).max(6000).optional(),
+      cacheTtlSeconds: z.number().int().min(60).max(86400).optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid VPN protection configuration payload.' });
+      return;
+    }
+
+    const updatedConfig = await updateVpnProtectionConfig(parsed.data);
+    const overview = await getVpnProtectionOverview();
+
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'admin',
+      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      action: 'VPN_PROTECTION_CONFIG_UPDATED',
+      targetType: 'vpn_protection',
+      details: {
+        enabled: updatedConfig.enabled,
+        provider: updatedConfig.provider,
+        blockVpn: updatedConfig.blockVpn,
+        blockProxy: updatedConfig.blockProxy,
+        blockTor: updatedConfig.blockTor,
+        blockDatacenter: updatedConfig.blockDatacenter,
+        blockAnonymizer: updatedConfig.blockAnonymizer,
+        apiKeyUpdated: Boolean(parsed.data.apiKey?.trim()),
+        apiKeyCleared: Boolean(parsed.data.clearApiKey),
+      },
+      ipAddress: getClientIp(req),
+    });
+
+    res.json({ vpnProtection: overview });
+  });
+
+  app.post('/api/admin/vpn-protection/whitelist', requirePermission('security'), async (req, res) => {
+    const schema = z.object({
+      ip: z.string().trim().min(3).max(64),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Please provide a valid IP address.' });
+      return;
+    }
+    const cleanIp = normalizeIp(parsed.data.ip);
+    if (net.isIP(cleanIp) === 0) {
+      res.status(400).json({ error: 'Invalid IPv4 or IPv6 address format.' });
+      return;
+    }
+
+    const state = await getVpnProtectionState();
+    state.config.whitelistedIps = Array.from(new Set([...state.config.whitelistedIps, cleanIp]));
+    state.config.manualBlockedIps = state.config.manualBlockedIps.filter((e) => e.ip !== cleanIp);
+    await saveVpnProtectionState(state);
+    clearVpnIpCache();
+
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'admin',
+      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      action: 'VPN_WHITELIST_ADDED',
+      targetType: 'ip',
+      targetId: cleanIp,
+      ipAddress: getClientIp(req),
+    });
+
+    res.json({ vpnProtection: await getVpnProtectionOverview() });
+  });
+
+  app.delete('/api/admin/vpn-protection/whitelist/:ip', requirePermission('security'), async (req, res) => {
+    const cleanIp = normalizeIp(decodeURIComponent(String(req.params.ip || '')));
+    if (net.isIP(cleanIp) === 0) {
+      res.status(400).json({ error: 'Invalid IPv4 or IPv6 address format.' });
+      return;
+    }
+    const state = await getVpnProtectionState();
+    state.config.whitelistedIps = state.config.whitelistedIps.filter((ip) => ip !== cleanIp);
+    await saveVpnProtectionState(state);
+    clearVpnIpCache();
+
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'admin',
+      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      action: 'VPN_WHITELIST_REMOVED',
+      targetType: 'ip',
+      targetId: cleanIp,
+      ipAddress: getClientIp(req),
+    });
+
+    res.json({ vpnProtection: await getVpnProtectionOverview() });
+  });
+
+  app.post('/api/admin/vpn-protection/blocklist', requirePermission('security'), async (req, res) => {
+    const schema = z.object({
+      ip: z.string().trim().min(3).max(64),
+      reason: z.string().trim().min(2).max(200).optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Please provide a valid IP address and optional reason.' });
+      return;
+    }
+    const cleanIp = normalizeIp(parsed.data.ip);
+    if (net.isIP(cleanIp) === 0) {
+      res.status(400).json({ error: 'Invalid IPv4 or IPv6 address format.' });
+      return;
+    }
+    const currentIp = normalizeIp(resolveTrustedClientIp(req));
+    if (cleanIp === currentIp) {
+      res.status(400).json({ error: 'You cannot manually block your own current admin IP.' });
+      return;
+    }
+
+    const state = await getVpnProtectionState();
+    const reason = parsed.data.reason || 'Manually blocked by administrator';
+    state.config.whitelistedIps = state.config.whitelistedIps.filter((ip) => ip !== cleanIp);
+    state.config.manualBlockedIps = [
+      {
+        ip: cleanIp,
+        reason,
+        addedBy: req.userRecord?.email ?? 'admin',
+        createdAt: new Date().toISOString(),
+      },
+      ...state.config.manualBlockedIps.filter((e) => e.ip !== cleanIp),
+    ];
+    await saveVpnProtectionState(state);
+    clearVpnIpCache();
+
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'admin',
+      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      action: 'VPN_MANUAL_IP_BLOCKED',
+      targetType: 'ip',
+      targetId: cleanIp,
+      details: { reason },
+      ipAddress: getClientIp(req),
+    });
+
+    res.json({ vpnProtection: await getVpnProtectionOverview() });
+  });
+
+  app.delete('/api/admin/vpn-protection/blocklist/:ip', requirePermission('security'), async (req, res) => {
+    const cleanIp = normalizeIp(decodeURIComponent(String(req.params.ip || '')));
+    if (net.isIP(cleanIp) === 0) {
+      res.status(400).json({ error: 'Invalid IPv4 or IPv6 address format.' });
+      return;
+    }
+    const state = await getVpnProtectionState();
+    state.config.manualBlockedIps = state.config.manualBlockedIps.filter((e) => e.ip !== cleanIp);
+    await saveVpnProtectionState(state);
+    clearVpnIpCache();
+
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'admin',
+      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      action: 'VPN_MANUAL_IP_UNBLOCKED',
+      targetType: 'ip',
+      targetId: cleanIp,
+      ipAddress: getClientIp(req),
+    });
+
+    res.json({ vpnProtection: await getVpnProtectionOverview() });
+  });
+
+  app.post('/api/admin/vpn-protection/test-ip', requirePermission('security'), async (req, res) => {
+    const schema = z.object({
+      ip: z.string().trim().min(3).max(64),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Please provide a valid IP address to test.' });
+      return;
+    }
+    const cleanIp = normalizeIp(parsed.data.ip);
+    if (net.isIP(cleanIp) === 0) {
+      res.status(400).json({ error: 'Invalid IPv4 or IPv6 address format.' });
+      return;
+    }
+    const verdict = await evaluateIpAccess({
+      ip: cleanIp,
+      dryRun: true,
+      bypassCache: true,
+      path: '/admin/test-ip',
+      method: 'TEST',
+    });
+    res.json({ result: verdict });
+  });
+
+  app.post('/api/admin/vpn-protection/cache/clear', requirePermission('security'), async (req, res) => {
+    const clearedEntries = clearVpnIpCache();
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'admin',
+      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      action: 'VPN_CACHE_CLEARED',
+      targetType: 'vpn_protection',
+      details: { clearedEntries },
+      ipAddress: getClientIp(req),
+    });
+    res.json({ ok: true, clearedEntries, vpnProtection: await getVpnProtectionOverview() });
   });
 
   app.post('/api/admin/security/maintenance', requirePermission('security'), async (req, res) => {

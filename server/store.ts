@@ -180,6 +180,7 @@ export interface KryptonDatabase {
   lastSecurityScan: SecuritySelfScanResult | null;
   likesProvider?: (FreeFireLikesProviderPublicConfig & { apiKey: string | null; encryptedApiKey?: string | null }) | null;
   likesLogs?: FreeFireLikesLog[];
+  vpnProtection?: unknown;
 }
 
 export const ALL_ADMIN_PERMISSIONS: AdminPermission[] = [

@@ -961,6 +961,105 @@ export interface SecurityCenterOverview {
   lastScan: SecuritySelfScanResult;
 }
 
+export type VpnDetectionProvider =
+  | 'proxycheck'
+  | 'vpnapi'
+  | 'iphub'
+  | 'ipinfo'
+  | 'ipapi_is';
+
+export type VpnReasonCode =
+  | 'VPN'
+  | 'PROXY'
+  | 'TOR'
+  | 'DATACENTER'
+  | 'ANONYMIZER'
+  | 'MANUAL_BLOCK'
+  | 'WHITELISTED'
+  | 'PRIVATE_IP'
+  | 'ALLOWED'
+  | 'ERROR_FAIL_OPEN';
+
+export interface VpnManualBlockEntry {
+  ip: string;
+  reason: string;
+  addedBy?: string;
+  createdAt: string;
+}
+
+export interface VpnProtectionPublicConfig {
+  enabled: boolean;
+  blockVpn: boolean;
+  blockProxy: boolean;
+  blockTor: boolean;
+  blockDatacenter: boolean;
+  blockAnonymizer: boolean;
+  provider: VpnDetectionProvider;
+  hasApiKey: boolean;
+  apiKeyLast4: string | null;
+  apiKeySource: 'encrypted_db' | 'env' | 'none';
+  timeoutMs: number;
+  cacheTtlSeconds: number;
+  whitelistedIps: string[];
+  manualBlockedIps: VpnManualBlockEntry[];
+  updatedAt: string;
+}
+
+export interface VpnDetectionLogEntry {
+  id: string;
+  ip: string;
+  ipMasked: string;
+  blocked: boolean;
+  reason: VpnReasonCode;
+  detail: string;
+  provider: string;
+  country?: string | null;
+  asn?: string | null;
+  org?: string | null;
+  path?: string;
+  method?: string;
+  cached?: boolean;
+  createdAt: string;
+}
+
+export interface VpnProtectionStats {
+  totalChecks: number;
+  totalBlocked: number;
+  vpnBlocked: number;
+  proxyBlocked: number;
+  torBlocked: number;
+  datacenterBlocked: number;
+  anonymizerBlocked: number;
+  manualBlocked: number;
+  allowedCount: number;
+  whitelistedCount: number;
+  cacheHits: number;
+  apiErrors: number;
+}
+
+export interface VpnCheckResult {
+  ip: string;
+  blocked: boolean;
+  reason: VpnReasonCode;
+  detail: string;
+  provider: string;
+  country?: string | null;
+  asn?: string | null;
+  org?: string | null;
+  cached: boolean;
+  failOpen?: boolean;
+  checkedAt: string;
+}
+
+export interface VpnProtectionOverview {
+  config: VpnProtectionPublicConfig;
+  stats: VpnProtectionStats;
+  recentLogs: VpnDetectionLogEntry[];
+  cacheSize: number;
+  envApiKeyConfigured: boolean;
+  trustedProxyHops: number;
+}
+
 export interface SystemSettings {
   maintenanceMode: boolean;
   maintenanceMessage: string;
