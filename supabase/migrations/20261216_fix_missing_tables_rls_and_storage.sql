@@ -8,8 +8,16 @@
 create extension if not exists "pgcrypto";
 
 -- ============================================================================
--- 1. ENSURE WALLET & REFERRAL COLUMNS ON public.users (NON-DESTRUCTIVE)
+-- 1. ENSURE PROFILE, WALLET & REFERRAL COLUMNS ON public.users (NON-DESTRUCTIVE)
 -- ============================================================================
+alter table public.users add column if not exists full_name text;
+alter table public.users add column if not exists favorite_uid text;
+alter table public.users add column if not exists avatar_url text;
+alter table public.users add column if not exists previous_avatar_url text;
+alter table public.users add column if not exists preferred_language text default 'ar';
+alter table public.users add column if not exists preferred_theme text default 'dark';
+alter table public.users add column if not exists token_version integer not null default 1;
+alter table public.users add column if not exists password_changed_at timestamptz;
 alter table public.users add column if not exists ff_points integer not null default 0;
 alter table public.users add column if not exists pubg_points integer not null default 0;
 alter table public.users add column if not exists referral_code text;

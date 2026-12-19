@@ -735,6 +735,8 @@ export interface ProfileActivityStats {
 }
 
 export interface UserProfileMeta {
+  avatarUrl?: string | null;
+  previousAvatarUrl?: string | null;
   bio?: string;
   bannerUrl?: string | null;
   previousBannerUrl?: string | null;

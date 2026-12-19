@@ -867,7 +867,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
         "script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com https://apis.google.com https://*.gstatic.com",
         "frame-src 'self' https://challenges.cloudflare.com https://*.firebaseapp.com https://accounts.google.com",
-        "connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.supabase.co https://challenges.cloudflare.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com",
+        "connect-src 'self' https://*.googleapis.com wss://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://*.firebaseapp.com https://*.supabase.co https://challenges.cloudflare.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com",
       ].join('; ')
     );
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -2883,8 +2883,9 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       saveDb();
     }
 
-    // Persist extended profile metadata safely without altering SQL table schema
+    // Persist extended profile metadata safely (including avatarUrl/previousAvatarUrl fallback)
     if (
+      typeof avatarUrl === 'string' ||
       bio !== undefined ||
       bannerUrl !== undefined ||
       profileBackground !== undefined ||
@@ -2899,6 +2900,14 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
           ? currentMeta.bannerUrl
           : currentMeta.previousBannerUrl ?? null;
       await saveUserProfileMeta(req.userRecord.id, {
+        avatarUrl:
+          typeof avatarUrl === 'string'
+            ? req.userRecord.avatarUrl ?? null
+            : currentMeta.avatarUrl,
+        previousAvatarUrl:
+          typeof avatarUrl === 'string'
+            ? req.userRecord.previousAvatarUrl ?? null
+            : currentMeta.previousAvatarUrl,
         bio: bio !== undefined ? bio : currentMeta.bio ?? '',
         bannerUrl: nextBanner,
         previousBannerUrl,
@@ -2940,6 +2949,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
     const currentMeta = await getUserProfileMeta(req.userRecord.id);
     await saveUserProfileMeta(req.userRecord.id, {
+      avatarUrl: req.userRecord.avatarUrl,
+      previousAvatarUrl: req.userRecord.previousAvatarUrl ?? currentMeta.previousAvatarUrl ?? null,
       bio: defaults.defaultBio || '',
       previousBannerUrl: currentMeta.bannerUrl ?? null,
       bannerUrl: defaults.defaultBannerUrl || null,
@@ -3155,6 +3166,13 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     } else {
       saveDb();
     }
+
+    const currentMeta = await getUserProfileMeta(req.userRecord.id);
+    await saveUserProfileMeta(req.userRecord.id, {
+      ...currentMeta,
+      avatarUrl,
+      previousAvatarUrl: req.userRecord.previousAvatarUrl ?? null,
+    });
 
     await recordAvatarUploadLog({
       userId: req.userRecord.id,
@@ -3435,11 +3453,11 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
     if (!finalAvatarUrl) {
       if (style === 'anime') {
-        finalAvatarUrl = '/assets/cartoon/anime_cyber_avatar.jpg';
+        finalAvatarUrl = '/assets/aistudio/Satoru_Gojo_a52b09f9.jpeg';
       } else if (style === 'gaming') {
-        finalAvatarUrl = '/assets/cartoon/gaming_mecha_avatar.jpg';
+        finalAvatarUrl = '/assets/aistudio/Game_Streamer_9920a294.jpeg';
       } else {
-        finalAvatarUrl = '/assets/cartoon/cartoon_phoenix_avatar.jpg';
+        finalAvatarUrl = '/assets/freefire/ff_char_1.png';
       }
     }
 
@@ -3462,6 +3480,13 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       saveDb();
     }
 
+    const stylizeMeta = await getUserProfileMeta(req.userRecord.id);
+    await saveUserProfileMeta(req.userRecord.id, {
+      ...stylizeMeta,
+      avatarUrl: finalAvatarUrl,
+      previousAvatarUrl: req.userRecord.previousAvatarUrl ?? null,
+    });
+
     const publicUser = await buildPublicUserWithAccess(req.userRecord);
     res.json({
       ok: true,
@@ -3478,13 +3503,21 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       return;
     }
 
-    if (!req.userRecord.previousAvatarUrl) {
+    const revertMeta = await getUserProfileMeta(req.userRecord.id);
+    const effectiveCurrent =
+      revertMeta.avatarUrl !== undefined ? revertMeta.avatarUrl : req.userRecord.avatarUrl ?? null;
+    const effectivePrevious =
+      revertMeta.previousAvatarUrl !== undefined
+        ? revertMeta.previousAvatarUrl
+        : req.userRecord.previousAvatarUrl ?? null;
+
+    if (!effectivePrevious) {
       res.status(400).json({ error: 'لا توجد صورة سابقة للاستعادة.' });
       return;
     }
 
-    const currentAvatar = req.userRecord.avatarUrl ?? null;
-    const prevPreviousAvatar = req.userRecord.previousAvatarUrl;
+    const currentAvatar = effectiveCurrent;
+    const prevPreviousAvatar = effectivePrevious;
     req.userRecord.avatarUrl = prevPreviousAvatar;
     req.userRecord.previousAvatarUrl = currentAvatar;
 
@@ -3504,6 +3537,12 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     } else {
       saveDb();
     }
+
+    await saveUserProfileMeta(req.userRecord.id, {
+      ...revertMeta,
+      avatarUrl: req.userRecord.avatarUrl,
+      previousAvatarUrl: req.userRecord.previousAvatarUrl ?? null,
+    });
 
     const publicUser = await buildPublicUserWithAccess(req.userRecord);
     res.json({
@@ -4193,6 +4232,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       allowlist,
       referrals,
       dnaCards,
+      profilesMeta: await getAllUserProfilesMeta(),
     });
 
     res.json({
@@ -4338,6 +4378,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       allowlist,
       referrals,
       dnaCards,
+      profilesMeta: await getAllUserProfilesMeta(),
     });
     res.json({ users: summaries });
   });
@@ -4401,6 +4442,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       allowlist,
       referrals,
       dnaCards,
+      profilesMeta: await getAllUserProfilesMeta(),
     });
 
     res.json({
@@ -7122,11 +7164,13 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     const userAvatars = users
       .map((u) => {
         const meta = metaMap[u.id] || {};
+        const resolvedAvatar =
+          meta.avatarUrl !== undefined ? meta.avatarUrl : u.avatarUrl || null;
         return {
           userId: u.id,
           username: u.username,
           email: u.email,
-          avatarUrl: u.avatarUrl || null,
+          avatarUrl: resolvedAvatar,
           bannerUrl: meta.bannerUrl || null,
           updatedAt: meta.updatedAt || null,
         };
@@ -7141,7 +7185,11 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         errorCount: logs.filter((l) => l.status === 'error').length,
         avatarErrors: logs.filter((l) => l.status === 'error' && l.kind === 'avatar').length,
         bannerErrors: logs.filter((l) => l.status === 'error' && l.kind === 'banner').length,
-        usersWithCustomAvatar: users.filter((u) => (u.avatarUrl || '').startsWith('/api/avatars/')).length,
+        usersWithCustomAvatar: users.filter((u) => {
+          const meta = metaMap[u.id] || {};
+          const av = meta.avatarUrl !== undefined ? meta.avatarUrl : u.avatarUrl || '';
+          return String(av || '').startsWith('/api/avatars/');
+        }).length,
         usersWithCustomBanner: Object.values(metaMap).filter((m) => (m?.bannerUrl || '').startsWith('/api/avatars/')).length,
         localStoredFiles,
         localStorageBytes,
@@ -7160,21 +7208,23 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       return;
     }
     const defaults = await getProfileSettings();
+    const nextDefault = defaults.defaultAvatarUrl || null;
     if (isSupabaseConfigured()) {
-      await updateUserInSupabase(userId, { avatarUrl: defaults.defaultAvatarUrl || null }).catch(() => {});
+      await updateUserInSupabase(userId, { avatarUrl: nextDefault }).catch(() => {});
     } else {
       const target = getDb().users.find((u) => u.id === userId);
       if (target) {
-        target.avatarUrl = defaults.defaultAvatarUrl || null;
+        target.avatarUrl = nextDefault;
         saveDb();
       }
     }
     const currentMeta = await getUserProfileMeta(userId);
     await saveUserProfileMeta(userId, {
       ...currentMeta,
+      avatarUrl: nextDefault,
       bannerUrl: currentMeta.bannerUrl,
     });
-    res.json({ ok: true, avatarUrl: defaults.defaultAvatarUrl || null });
+    res.json({ ok: true, avatarUrl: nextDefault });
   });
 
   app.get('/api/admin/performance', requirePermission('overview'), async (_req, res) => {
@@ -7309,6 +7359,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       allowlist,
       referrals,
       dnaCards,
+      profilesMeta: await getAllUserProfilesMeta(),
     });
 
     if (format === 'csv') {

@@ -3364,7 +3364,7 @@ export function AdminDashboardPage({
                   <input
                     value={newPresetUrl}
                     onChange={(e) => setNewPresetUrl(e.target.value)}
-                    placeholder="/assets/cartoon/..."
+                    placeholder="/assets/aistudio/..."
                     className="rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 min-h-[40px]"
                   />
                   <button

@@ -469,9 +469,19 @@ export function AccountCheckerSection({
                 <div className="sm:col-span-4">
                   <label
                     htmlFor="ff-region-select"
-                    className="block text-xs font-medium text-[#94A3B8] mb-1.5"
+                    className="flex items-center justify-between gap-2 text-xs font-medium text-[#94A3B8] mb-1.5"
                   >
-                    Supported Region
+                    <span>Supported Region</span>
+                    {region === 'BR' && (
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#00FF87]">
+                        <img
+                          src="/assets/aistudio/Brazil_7485a678.jpeg"
+                          alt="Brazil (BR)"
+                          className="h-4 w-4 rounded-sm object-cover border border-white/20 shrink-0"
+                        />
+                        <span>BR</span>
+                      </span>
+                    )}
                   </label>
                   <select
                     id="ff-region-select"

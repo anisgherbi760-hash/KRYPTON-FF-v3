@@ -270,11 +270,21 @@ export function AccountResultsDashboard({
           </div>
           <div className="flex flex-wrap items-center gap-2 text-[#E2E8F0]">
             {(profile.accountRegion || profile.regionName) && (
-              <span>
-                {profile.regionFlag ? `${profile.regionFlag} ` : ''}
-                {profile.regionName
-                  ? `${profile.regionName} (${profile.accountRegion || profile.region})`
-                  : profile.accountRegion}
+              <span className="inline-flex items-center gap-1.5">
+                {String(profile.accountRegion || profile.region || '').toUpperCase() === 'BR' ? (
+                  <img
+                    src="/assets/aistudio/Brazil_7485a678.jpeg"
+                    alt="Brazil (BR)"
+                    className="h-4 w-4 rounded-sm object-cover border border-white/25 shrink-0"
+                  />
+                ) : profile.regionFlag ? (
+                  <span>{profile.regionFlag}</span>
+                ) : null}
+                <span>
+                  {profile.regionName
+                    ? `${profile.regionName} (${profile.accountRegion || profile.region})`
+                    : profile.accountRegion}
+                </span>
               </span>
             )}
             {typeof profile.primeLevel === 'number' && (

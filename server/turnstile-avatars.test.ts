@@ -17,7 +17,13 @@ process.env.VITE_TURNSTILE_SITE_KEY = '';
 process.env.TURNSTILE_SITE_KEY = '';
 
 const { createApp } = await import('../server.ts');
-const { getDb, saveDb } = await import('./store.ts');
+const {
+  DEFAULT_AVATAR_PRESETS,
+  DEFAULT_BANNER_PRESETS,
+  DEFAULT_GALLERY_ITEMS,
+  getDb,
+  saveDb,
+} = await import('./store.ts');
 const { hashPassword, signAuthToken } = await import('./auth.ts');
 const { resetRateLimiterForTests } = await import('./rateLimit.ts');
 
@@ -506,8 +512,8 @@ test('4. Admin Avatar CMS: requires admin (403 for user), rejects unsafe URLs, u
       avatars: [
         {
           id: 'av-ninja-custom',
-          name: 'Cyber Ninja Test',
-          url: '/assets/cartoon/anime_ninja_avatar.jpg',
+          name: 'Itachi Uchiha Test',
+          url: '/assets/aistudio/Itachi_bb1e8553.jpeg',
           category: 'anime',
           badge: 'Anime',
           active: true,
@@ -515,7 +521,7 @@ test('4. Admin Avatar CMS: requires admin (403 for user), rejects unsafe URLs, u
         {
           id: 'av-hidden',
           name: 'Hidden Avatar',
-          url: '/assets/cartoon/gaming_mecha_avatar.jpg',
+          url: '/assets/aistudio/Game_Streamer_9920a294.jpeg',
           category: 'gaming',
           badge: 'Gaming',
           active: false,
@@ -686,4 +692,92 @@ test('5. Extended gaming profile: bio/theme/privacy/favorites, banner upload & r
   assert.equal(resetJson.user.profileTheme, 'cyber_cyan');
   assert.equal(resetJson.user.favorites.length, 1);
 });
+
+test('6. Default curated assets exist on disk without legacy cartoon references and user avatar persistence works end-to-end', async () => {
+  const publicDir = path.resolve(process.cwd(), 'public');
+  const allAssetUrls = [
+    ...DEFAULT_AVATAR_PRESETS.map((a) => a.url),
+    ...DEFAULT_BANNER_PRESETS.map((b) => b.url),
+    ...DEFAULT_GALLERY_ITEMS.map((g) => g.src),
+  ];
+
+  assert.ok(allAssetUrls.length > 0);
+  for (const assetUrl of allAssetUrls) {
+    assert.equal(
+      assetUrl.includes('/assets/cartoon/'),
+      false,
+      `Legacy cartoon path must not remain in defaults: ${assetUrl}`
+    );
+    if (assetUrl.startsWith('/assets/')) {
+      const diskPath = path.join(publicDir, assetUrl.replace(/^\//, ''));
+      assert.equal(fs.existsSync(diskPath), true, `Missing asset on disk: ${diskPath}`);
+    }
+  }
+
+  const userToken = makeToken(regularUserId, 'user');
+  const presetAvatarUrl = '/assets/aistudio/Itachi_bb1e8553.jpeg';
+
+  // 1) Set preset avatar via PUT /api/user/profile (matches UI preset selection)
+  const presetRes = await fetch(`${baseUrl}/api/user/profile`, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${userToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ avatarUrl: presetAvatarUrl }),
+  });
+  assert.equal(presetRes.status, 200);
+  const presetJson = (await presetRes.json()) as { ok: boolean; user: { avatarUrl: string | null } };
+  assert.equal(presetJson.ok, true);
+  assert.equal(presetJson.user.avatarUrl, presetAvatarUrl);
+
+  // 2) Verify /api/auth/me returns persisted avatarUrl
+  const meAfterPreset = await fetch(`${baseUrl}/api/auth/me`, {
+    headers: { Authorization: `Bearer ${userToken}` },
+  });
+  assert.equal(meAfterPreset.status, 200);
+  const mePresetJson = (await meAfterPreset.json()) as { user: { avatarUrl: string | null } };
+  assert.equal(mePresetJson.user.avatarUrl, presetAvatarUrl);
+
+  // 3) Upload custom PNG avatar + verify /api/auth/me & revert
+  const validPng =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+  const uploadRes = await fetch(`${baseUrl}/api/user/avatar`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${userToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ dataUrl: `data:image/png;base64,${validPng}` }),
+  });
+  assert.equal(uploadRes.status, 200);
+  const uploadJson = (await uploadRes.json()) as { ok: boolean; avatarUrl: string };
+  assert.equal(uploadJson.ok, true);
+  assert.match(uploadJson.avatarUrl, /^\/api\/avatars\/avatar_/);
+
+  const profPut = await fetch(`${baseUrl}/api/user/profile`, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${userToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      username: 'avatar_tester',
+      avatarUrl: '/assets/aistudio/Satoru_Gojo_a52b09f9.jpeg',
+    }),
+  });
+  assert.equal(profPut.status, 200);
+  const profJson = (await profPut.json()) as { ok: boolean; user: { avatarUrl: string | null } };
+  assert.equal(profJson.user.avatarUrl, '/assets/aistudio/Satoru_Gojo_a52b09f9.jpeg');
+
+  const revertRes = await fetch(`${baseUrl}/api/user/avatar/revert`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${userToken}` },
+  });
+  assert.equal(revertRes.status, 200);
+  const revertJson = (await revertRes.json()) as { ok: boolean; avatarUrl: string | null };
+  assert.equal(revertJson.ok, true);
+  assert.equal(revertJson.avatarUrl, uploadJson.avatarUrl);
+});
+
 

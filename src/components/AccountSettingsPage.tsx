@@ -72,7 +72,7 @@ interface AccountSettingsPageProps {
 }
 
 type ProfileTab = 'overview' | 'library' | 'wallets' | 'favorites' | 'settings';
-type LibraryFilter = 'all' | 'freefire' | 'pubg' | 'anime';
+type LibraryFilter = 'all' | 'freefire' | 'pubg' | 'anime' | 'gaming';
 type LibraryMediaType = 'avatars' | 'banners';
 
 const FALLBACK_AVATAR = '/assets/freefire/ff_char_1.png';
@@ -83,16 +83,17 @@ const DEFAULT_AVATARS_FALLBACK: AvatarPresetItem[] = [
   { id: 'ff_char_2', name: 'FF Operative II', category: 'freefire', badge: 'Free Fire', url: '/assets/freefire/ff_char_2.png', active: true },
   { id: 'ff_char_3', name: 'FF Operative III', category: 'freefire', badge: 'Free Fire', url: '/assets/freefire/ff_char_3.png', active: true },
   { id: 'ff_char_4', name: 'FF Operative IV', category: 'freefire', badge: 'Free Fire', url: '/assets/freefire/ff_char_4.png', active: true },
-  { id: 'booyah', name: 'Booyah Champion', category: 'freefire', badge: 'Free Fire', url: '/assets/cartoon/cartoon_booyah_avatar.jpg', active: true },
-  { id: 'phoenix', name: 'Phoenix Neon', category: 'freefire', badge: 'Free Fire', url: '/assets/cartoon/cartoon_phoenix_avatar.jpg', active: true },
-  { id: 'viper', name: 'Viper SpecOps', category: 'freefire', badge: 'Free Fire', url: '/assets/cartoon/cartoon_viper_avatar.jpg', active: true },
+  { id: 'ff_icon', name: 'Free Fire Emblem', category: 'freefire', badge: 'Free Fire', url: '/assets/freefire/ff_app_icon.png', active: true },
+  { id: 'pubg_helmet', name: 'PUBG Level 3 Helmet', category: 'pubg', badge: 'PUBG Mobile', url: '/assets/aistudio/6226f295-a2d7-4c88-8900-aaa2e7f466c5_64910f75.jpeg', active: true },
+  { id: 'pubg_lion_hero', name: 'PUBG Mobile Lion Hero', category: 'pubg', badge: 'PUBG Mobile', url: '/assets/aistudio/8c4de604-fef3-46a8-8a20-c4d8edd2075b_c7c26f3b.jpeg', active: true },
+  { id: 'pubg_shinobi_collab', name: 'PUBG Mobile x Shinobi', category: 'pubg', badge: 'PUBG Mobile', url: '/assets/aistudio/a44dc621-22ef-45a5-85c1-97ea35424b4f_658b4056.jpeg', active: true },
   { id: 'pubg_icon', name: 'PUBG Emblem', category: 'pubg', badge: 'PUBG Mobile', url: '/assets/pubg/pubg_app_icon.png', active: true },
   { id: 'pubg_keyart', name: 'PUBG Battleground', category: 'pubg', badge: 'PUBG Mobile', url: '/assets/pubg/pubg_official_keyart.jpg', active: true },
-  { id: 'ghost', name: 'Elite Ghost', category: 'pubg', badge: 'PUBG Mobile', url: '/assets/cartoon/cartoon_ghost_avatar.jpg', active: true },
-  { id: 'gaming_mecha', name: 'Mecha Cyborg', category: 'pubg', badge: 'PUBG Mobile', url: '/assets/cartoon/gaming_mecha_avatar.jpg', active: true },
-  { id: 'anime_ninja', name: 'Shinobi Flame', category: 'anime', badge: 'Anime', url: '/assets/cartoon/anime_ninja_avatar.jpg', active: true },
-  { id: 'anime_cyber', name: 'Cyber Valkyrie', category: 'anime', badge: 'Anime', url: '/assets/cartoon/anime_cyber_avatar.jpg', active: true },
-  { id: 'valkyrie', name: 'Valkyrie Striker', category: 'anime', badge: 'Anime', url: '/assets/cartoon/cartoon_valkyrie_avatar.jpg', active: true },
+  { id: 'anime_itachi', name: 'Itachi Uchiha', category: 'anime', badge: 'Anime', url: '/assets/aistudio/Itachi_bb1e8553.jpeg', active: true },
+  { id: 'anime_gojo', name: 'Satoru Gojo', category: 'anime', badge: 'Anime', url: '/assets/aistudio/Satoru_Gojo_a52b09f9.jpeg', active: true },
+  { id: 'anime_minato', name: 'Minato Namikaze', category: 'anime', badge: 'Anime', url: '/assets/aistudio/Minato_105ca85e.jpeg', active: true },
+  { id: 'krypton_ai_bot', name: 'KRYPTON Red Bot', category: 'gaming', badge: 'KRYPTON AI', url: '/assets/aistudio/Game_Streamer_9920a294.jpeg', active: true },
+  { id: 'region_brazil', name: 'Brazil Server (BR)', category: 'gaming', badge: 'BR Region', url: '/assets/aistudio/Brazil_7485a678.jpeg', active: true },
 ];
 
 const DEFAULT_BANNERS_FALLBACK: BannerPresetItem[] = [
@@ -100,11 +101,13 @@ const DEFAULT_BANNERS_FALLBACK: BannerPresetItem[] = [
   { id: 'ff-banner-esports', name: 'FF Esports Stage', category: 'freefire', badge: 'Free Fire', url: '/assets/freefire/ff_esports_bg.jpg', active: true },
   { id: 'ff-banner-event-1', name: 'World Series Drop', category: 'freefire', badge: 'Free Fire', url: '/assets/freefire/ff_event_1.jpg', active: true },
   { id: 'ff-banner-event-3', name: 'Booyah Day', category: 'freefire', badge: 'Free Fire', url: '/assets/freefire/ff_event_3.jpg', active: true },
+  { id: 'pubg-banner-lion', name: 'PUBG Mobile Lion Hero', category: 'pubg', badge: 'PUBG Mobile', url: '/assets/aistudio/8c4de604-fef3-46a8-8a20-c4d8edd2075b_c7c26f3b.jpeg', active: true },
+  { id: 'pubg-banner-collab', name: 'PUBG Mobile Collab Arena', category: 'pubg', badge: 'PUBG Mobile', url: '/assets/aistudio/a44dc621-22ef-45a5-85c1-97ea35424b4f_658b4056.jpeg', active: true },
+  { id: 'pubg-banner-helmet', name: 'PUBG Erangel Helmet', category: 'pubg', badge: 'PUBG Mobile', url: '/assets/aistudio/6226f295-a2d7-4c88-8900-aaa2e7f466c5_64910f75.jpeg', active: true },
   { id: 'pubg-banner-1', name: 'Erangel Frontline', category: 'pubg', badge: 'PUBG Mobile', url: '/assets/pubg/pubg_official_1.jpg', active: true },
-  { id: 'pubg-banner-2', name: 'PUBG Night Ops', category: 'pubg', badge: 'PUBG Mobile', url: '/assets/pubg/pubg_official_2.jpg', active: true },
-  { id: 'pubg-banner-4', name: 'Royale Drop Zone', category: 'pubg', badge: 'PUBG Mobile', url: '/assets/pubg/pubg_official_4.jpg', active: true },
-  { id: 'anime-banner-arena', name: 'Neon Cyber Arena', category: 'anime', badge: 'Anime', url: '/assets/cartoon/cartoon_arena_banner.jpg', active: true },
-  { id: 'anime-banner-showcase', name: 'Anime Hero Showcase', category: 'anime', badge: 'Anime', url: '/assets/cartoon/cartoon_hero_showcase.jpg', active: true },
+  { id: 'anime-banner-itachi', name: 'Itachi Uchiha', category: 'anime', badge: 'Anime', url: '/assets/aistudio/Itachi_bb1e8553.jpeg', active: true },
+  { id: 'anime-banner-gojo', name: 'Satoru Gojo', category: 'anime', badge: 'Anime', url: '/assets/aistudio/Satoru_Gojo_a52b09f9.jpeg', active: true },
+  { id: 'anime-banner-minato', name: 'Minato Namikaze', category: 'anime', badge: 'Anime', url: '/assets/aistudio/Minato_105ca85e.jpeg', active: true },
 ];
 
 const THEME_ACCENTS: Record<
@@ -247,7 +250,7 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
     type: 'avatar' | 'banner';
     id: string;
     name: string;
-    category: 'freefire' | 'pubg' | 'anime';
+    category: 'freefire' | 'pubg' | 'anime' | 'gaming';
     url: string;
   } | null>(null);
 
@@ -344,15 +347,18 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
   const normalizedAvatars = useMemo(() => {
     const source =
       Array.isArray(avatarPresets) && avatarPresets.length > 0
-        ? avatarPresets.filter((a) => a.active !== false)
+        ? avatarPresets.filter((a) => a.active !== false && !a.url.includes('/assets/cartoon/'))
         : DEFAULT_AVATARS_FALLBACK;
-    return source.map((item) => ({
+    const effective = source.length > 0 ? source : DEFAULT_AVATARS_FALLBACK;
+    return effective.map((item) => ({
       ...item,
       normCategory: (item.category === 'pubg'
         ? 'pubg'
         : item.category === 'anime'
         ? 'anime'
-        : 'freefire') as 'freefire' | 'pubg' | 'anime',
+        : item.category === 'gaming'
+        ? 'gaming'
+        : 'freefire') as 'freefire' | 'pubg' | 'anime' | 'gaming',
     }));
   }, [avatarPresets]);
 
@@ -1183,6 +1189,9 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
                   { id: 'freefire', label: 'Free Fire' },
                   { id: 'pubg', label: 'PUBG Mobile' },
                   { id: 'anime', label: 'Anime' },
+                  ...(libraryMediaType === 'avatars'
+                    ? [{ id: 'gaming' as LibraryFilter, label: 'KRYPTON AI & BR' }]
+                    : []),
                 ] as Array<{ id: LibraryFilter; label: string }>
               ).map((cat) => (
                 <button
@@ -1267,7 +1276,7 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
                         void handleToggleFavorite({
                           id: item.id,
                           title: item.name,
-                          category: item.normCategory,
+                          category: item.normCategory === 'gaming' ? 'avatar' : item.normCategory,
                           url: item.url,
                         })
                       }
@@ -1312,7 +1321,7 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
                           url: item.url,
                         })
                       }
-                      className="block w-full aspect-[3/1] overflow-hidden cursor-pointer"
+                      className="block w-full aspect-[16/9] overflow-hidden cursor-pointer bg-[#080B16]"
                     >
                       <img
                         src={resolveAvatarSrc(item.url) || FALLBACK_BANNER}
@@ -1323,7 +1332,7 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
                         onError={(e) => {
                           e.currentTarget.src = FALLBACK_BANNER;
                         }}
-                        className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                        className="h-full w-full object-cover object-[center_22%] transition duration-300 group-hover:scale-105"
                       />
                     </button>
                     <button
@@ -1776,10 +1785,10 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
                 src={resolveAvatarSrc(previewItem.url) || FALLBACK_AVATAR}
                 alt={previewItem.name}
                 referrerPolicy="no-referrer"
-                className={`border-2 border-[#00E5FF]/50 object-cover ${
+                className={`border-2 border-[#00E5FF]/50 ${
                   previewItem.type === 'avatar'
-                    ? 'h-56 w-56 rounded-3xl'
-                    : 'w-full aspect-[3/1] rounded-2xl'
+                    ? 'h-56 w-56 rounded-3xl object-cover'
+                    : 'w-full max-h-60 object-contain rounded-2xl bg-[#080B16]'
                 }`}
               />
               <div className="flex w-full items-center justify-end gap-2.5">

@@ -386,7 +386,15 @@ export function FreeFireLikesSection({
                     : 'Server Region'}
                 </label>
                 <div className="relative">
-                  <Globe className="pointer-events-none absolute start-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[#D4AF37]" />
+                  {region === 'BR' ? (
+                    <img
+                      src="/assets/aistudio/Brazil_7485a678.jpeg"
+                      alt="Brazil (BR)"
+                      className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 h-5 w-5 rounded-sm object-cover border border-white/25"
+                    />
+                  ) : (
+                    <Globe className="pointer-events-none absolute start-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[#D4AF37]" />
+                  )}
                   <select
                     id="likes-region-select"
                     value={region}

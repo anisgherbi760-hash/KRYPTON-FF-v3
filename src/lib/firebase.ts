@@ -11,12 +11,26 @@ import {
   getDoc,
   getDocFromServer,
   getFirestore,
+  initializeFirestore,
   serverTimestamp,
   setDoc,
   updateDoc,
   type Firestore,
 } from 'firebase/firestore';
 import firebaseAppletConfig from '../../firebase-applet-config.json';
+
+const envProjectId = (
+  import.meta.env.VITE_FIREBASE_PROJECT_ID as string | undefined
+)?.trim();
+const envDatabaseId = (
+  import.meta.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID as string | undefined
+)?.trim();
+const resolvedProjectId = envProjectId || firebaseAppletConfig.projectId;
+const resolvedDatabaseId =
+  envDatabaseId ||
+  (resolvedProjectId === firebaseAppletConfig.projectId
+    ? firebaseAppletConfig.firestoreDatabaseId
+    : '');
 
 const resolvedFirebaseConfig = {
   apiKey:
@@ -25,21 +39,18 @@ const resolvedFirebaseConfig = {
   authDomain:
     (import.meta.env.VITE_FIREBASE_AUTH_DOMAIN as string | undefined)?.trim() ||
     firebaseAppletConfig.authDomain,
-  projectId:
-    (import.meta.env.VITE_FIREBASE_PROJECT_ID as string | undefined)?.trim() ||
-    firebaseAppletConfig.projectId,
+  projectId: resolvedProjectId,
   storageBucket:
     (import.meta.env.VITE_FIREBASE_STORAGE_BUCKET as string | undefined)?.trim() ||
     firebaseAppletConfig.storageBucket,
   messagingSenderId:
-    (import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID as string | undefined)?.trim() ||
-    firebaseAppletConfig.messagingSenderId,
+    (
+      import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID as string | undefined
+    )?.trim() || firebaseAppletConfig.messagingSenderId,
   appId:
     (import.meta.env.VITE_FIREBASE_APP_ID as string | undefined)?.trim() ||
     firebaseAppletConfig.appId,
-  firestoreDatabaseId:
-    (import.meta.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID as string | undefined)?.trim() ||
-    firebaseAppletConfig.firestoreDatabaseId,
+  firestoreDatabaseId: resolvedDatabaseId,
 };
 
 export const firebaseApp: FirebaseApp = getApps().length
@@ -48,9 +59,24 @@ export const firebaseApp: FirebaseApp = getApps().length
 
 export const auth: Auth = getAuth(firebaseApp);
 
-export const db: Firestore = resolvedFirebaseConfig.firestoreDatabaseId
-  ? getFirestore(firebaseApp, resolvedFirebaseConfig.firestoreDatabaseId)
-  : getFirestore(firebaseApp);
+function createFirestoreInstance(): Firestore {
+  const databaseId = resolvedFirebaseConfig.firestoreDatabaseId;
+  const firestoreSettings = {
+    experimentalForceLongPolling: true,
+    ignoreUndefinedProperties: true,
+  };
+  try {
+    return databaseId
+      ? initializeFirestore(firebaseApp, firestoreSettings, databaseId)
+      : initializeFirestore(firebaseApp, firestoreSettings);
+  } catch {
+    return databaseId
+      ? getFirestore(firebaseApp, databaseId)
+      : getFirestore(firebaseApp);
+  }
+}
+
+export const db: Firestore = createFirestoreInstance();
 
 export enum OperationType {
   CREATE = 'create',
@@ -104,8 +130,15 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
-async function testConnection() {
+async function testConnection(attempt = 1): Promise<void> {
   if (typeof window === 'undefined') return;
+  if (!resolvedFirebaseConfig.apiKey || !resolvedFirebaseConfig.projectId) {
+    console.error('Please check your Firebase configuration.');
+    return;
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return;
+  }
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
@@ -113,6 +146,12 @@ async function testConnection() {
       error instanceof Error &&
       error.message.includes('the client is offline')
     ) {
+      if (attempt < 2) {
+        window.setTimeout(() => {
+          void testConnection(attempt + 1);
+        }, 1500);
+        return;
+      }
       console.error('Please check your Firebase configuration.');
     }
   }

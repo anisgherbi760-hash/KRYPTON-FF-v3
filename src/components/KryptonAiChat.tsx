@@ -109,6 +109,7 @@ export function KryptonAiChat({
 }: KryptonAiChatProps) {
   const { lang, dir } = useI18n();
   const [open, setOpen] = useState(false);
+  const [botImgFailed, setBotImgFailed] = useState(false);
   const [sessionId, setSessionId] = useState<string | undefined>(undefined);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
@@ -317,8 +318,19 @@ export function KryptonAiChat({
           }
           className="min-h-[48px] inline-flex items-center gap-2.5 rounded-2xl border border-[#00E5FF]/45 bg-[#0E1326]/95 backdrop-blur-md px-4 py-3 text-sm font-bold text-[#F8FAFC] shadow-[0_10px_30px_rgba(0,0,0,0.45),0_0_24px_rgba(0,229,255,0.18)] hover:border-[#00E5FF] hover:bg-[#131A35] transition-colors cursor-pointer"
         >
-          <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-[#00E5FF] via-[#2563EB] to-[#9333EA] text-[#080B16]">
-            <Bot className="h-4 w-4" />
+          <span className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-xl border border-[#00E5FF]/45 bg-[#080B16] shrink-0">
+            {!botImgFailed ? (
+              <img
+                src="/assets/aistudio/Game_Streamer_9920a294.jpeg"
+                alt="KRYPTON AI"
+                loading="lazy"
+                decoding="async"
+                onError={() => setBotImgFailed(true)}
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <Bot className="h-4 w-4 text-[#00E5FF]" />
+            )}
           </span>
           <span className="hidden sm:inline tracking-wide">KRYPTON AI</span>
         </button>
@@ -329,8 +341,18 @@ export function KryptonAiChat({
         >
           <div className="flex items-center justify-between gap-2 border-b border-white/10 bg-gradient-to-l from-[#0E1326] to-[#131A35] px-4 py-3">
             <div className="flex items-center gap-2.5">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#00E5FF]/15 border border-[#00E5FF]/35 text-[#00E5FF]">
-                <Sparkles className="h-4 w-4" />
+              <div className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-xl bg-[#00E5FF]/15 border border-[#00E5FF]/45 text-[#00E5FF] shrink-0">
+                {!botImgFailed ? (
+                  <img
+                    src="/assets/aistudio/Game_Streamer_9920a294.jpeg"
+                    alt="KRYPTON AI"
+                    decoding="async"
+                    onError={() => setBotImgFailed(true)}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <Sparkles className="h-4 w-4" />
+                )}
               </div>
               <div>
                 <div className="font-display text-sm font-bold text-[#F8FAFC] tracking-wide">

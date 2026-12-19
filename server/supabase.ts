@@ -124,6 +124,43 @@ export function isSupabaseMissingTableError(
   );
 }
 
+const OPTIONAL_USERS_COLUMNS = new Set([
+  'avatar_url',
+  'previous_avatar_url',
+  'preferred_language',
+  'preferred_theme',
+  'full_name',
+  'favorite_uid',
+  'terms_accepted_at',
+  'last_login_at',
+  'token_version',
+  'password_changed_at',
+  'ff_points',
+  'pubg_points',
+  'referral_code',
+  'referred_by_user_id',
+  'referral_context',
+  'referral_redeemed_at',
+]);
+
+function extractMissingUsersColumn(
+  error: { code?: string | null; message?: string | null } | null | undefined
+): string | null {
+  if (!error?.message) return null;
+  const msg = String(error.message);
+  // PostgREST PGRST204: Could not find the 'avatar_url' column of 'users' in the schema cache
+  const pgrstMatch = msg.match(/Could not find the ['"]([a-zA-Z0-9_]+)['"] column/i);
+  if (pgrstMatch && OPTIONAL_USERS_COLUMNS.has(pgrstMatch[1])) {
+    return pgrstMatch[1];
+  }
+  // Postgres 42703: column "avatar_url" of relation "users" does not exist
+  const pgMatch = msg.match(/column\s+["']?(?:users\.)?([a-zA-Z0-9_]+)["']?.*does not exist/i);
+  if (pgMatch && OPTIONAL_USERS_COLUMNS.has(pgMatch[1])) {
+    return pgMatch[1];
+  }
+  return null;
+}
+
 function getSupabaseHostSafe(): string {
   const raw = process.env.SUPABASE_URL?.trim();
   if (!raw) return 'unconfigured';
@@ -342,6 +379,22 @@ export async function getSupabaseDiagnostics(): Promise<SupabaseDiagnosticStatus
       };
     }
 
+    let avatarSchemaWarning: string | null = null;
+    try {
+      const colRes = await client
+        .from('users')
+        .select('id,avatar_url,previous_avatar_url')
+        .limit(0);
+      if (colRes.error) {
+        const missingCol = extractMissingUsersColumn(colRes.error);
+        if (missingCol) {
+          avatarSchemaWarning = `Column "${missingCol}" missing in public.users schema cache. Run supabase/migrations/20261219_fix_users_avatar_columns_and_reload.sql.`;
+        }
+      }
+    } catch {
+      // Non-fatal check
+    }
+
     return {
       configured: true,
       connected: true,
@@ -351,9 +404,11 @@ export async function getSupabaseDiagnostics(): Promise<SupabaseDiagnosticStatus
       missingTables: [],
       storageBucketOk,
       error: null,
-      details: storageBucketOk === false
-        ? `All core tables reachable; storage bucket "${AVATAR_STORAGE_BUCKET}" inaccessible${storageBucketError ? ` (${storageBucketError})` : ''}.`
-        : 'All core tables and schema checks passed.',
+      details:
+        avatarSchemaWarning ||
+        (storageBucketOk === false
+          ? `All core tables reachable; storage bucket "${AVATAR_STORAGE_BUCKET}" inaccessible${storageBucketError ? ` (${storageBucketError})` : ''}.`
+          : 'All core tables and schema checks passed.'),
       timestamp,
     };
   } catch (err) {
@@ -637,7 +692,7 @@ export async function createUserInSupabase(
       error: 'Supabase not configured.',
     };
   }
-  const baseRow = {
+  const insertPayload: Record<string, unknown> = {
     id: user.id,
     username: user.username,
     full_name: user.fullName ?? user.username,
@@ -659,80 +714,51 @@ export async function createUserInSupabase(
     preferred_language: user.preferredLanguage ?? 'ar',
     preferred_theme: user.preferredTheme ?? 'dark',
     created_at: user.createdAt,
+    previous_avatar_url: user.previousAvatarUrl ?? null,
+    token_version: user.tokenVersion ?? 1,
+    password_changed_at: user.passwordChangedAt ?? null,
+    ff_points: Math.max(0, Math.round(Number(user.ffPoints ?? 0) || 0)),
+    pubg_points: Math.max(0, Math.round(Number(user.pubgPoints ?? 0) || 0)),
+    referral_code:
+      user.referralCode?.trim().toUpperCase() ||
+      generateDeterministicReferralCode(user.id),
+    referred_by_user_id: user.referredByUserId ?? null,
+    referral_context: user.referralContext ?? null,
+    referral_redeemed_at: user.referralRedeemedAt ?? null,
   };
   try {
-    let { data, error } = await client
-      .from('users')
-      .insert({
-        ...baseRow,
-        previous_avatar_url: user.previousAvatarUrl ?? null,
-        token_version: user.tokenVersion ?? 1,
-        password_changed_at: user.passwordChangedAt ?? null,
-        ff_points: Math.max(0, Math.round(Number(user.ffPoints ?? 0) || 0)),
-        pubg_points: Math.max(0, Math.round(Number(user.pubgPoints ?? 0) || 0)),
-        referral_code:
-          user.referralCode?.trim().toUpperCase() ||
-          generateDeterministicReferralCode(user.id),
-        referred_by_user_id: user.referredByUserId ?? null,
-        referral_context: user.referralContext ?? null,
-        referral_redeemed_at: user.referralRedeemedAt ?? null,
-      })
-      .select('*')
-      .single();
+    let data: unknown = null;
+    let error: { code?: string; message?: string } | null = null;
 
-    if (
-      error &&
-      !isSupabaseMissingTableError(error) &&
-      (error.message?.includes('token_version') ||
-        error.message?.includes('password_changed_at') ||
-        error.message?.includes('previous_avatar_url') ||
-        error.message?.includes('ff_points') ||
-        error.message?.includes('pubg_points') ||
-        error.message?.includes('referral_code'))
-    ) {
-      const fallback = await client
-        .from('users')
-        .insert(baseRow)
-        .select('*')
-        .single();
-      data = fallback.data;
-      error = fallback.error;
-    }
+    for (let attempt = 0; attempt < 18; attempt += 1) {
+      const res = await client.from('users').insert(insertPayload).select('*').single();
+      data = res.data;
+      error = res.error;
+      if (!error) break;
 
-    if (
-      error &&
-      !isSupabaseMissingTableError(error) &&
-      error.message?.includes('users_auth_provider_check')
-    ) {
-      const compatRow = {
-        ...baseRow,
-        auth_provider: 'supabase',
-      };
-      const compat = await client
-        .from('users')
-        .insert(compatRow)
-        .select('*')
-        .single();
-      data = compat.data;
-      error = compat.error;
-    }
+      if (isSupabaseMissingTableError(error)) break;
 
-    if (
-      error &&
-      !isSupabaseMissingTableError(error) &&
-      error.message?.includes('users_role_check') &&
-      baseRow.role === 'admin'
-    ) {
-      console.warn(
-        '[Supabase] users_role_check rejected role="admin". Run supabase/migrations/20261211_create_public_users.sql to allow admin role in public.users.'
-      );
-      const compat = await client
-        .from('users')
-        .insert({ ...baseRow, role: 'user' })
-        .select('*')
-        .single();
-      data = compat.data;
-      error = compat.error;
+      if (error.message?.includes('users_auth_provider_check') && insertPayload.auth_provider !== 'supabase') {
+        insertPayload.auth_provider = 'supabase';
+        continue;
+      }
+      if (error.message?.includes('users_role_check') && insertPayload.role === 'admin') {
+        console.warn(
+          '[Supabase] users_role_check rejected role="admin". Run supabase/migrations/20261211_create_public_users.sql to allow admin role in public.users.'
+        );
+        insertPayload.role = 'user';
+        continue;
+      }
+
+      const missingCol = extractMissingUsersColumn(error);
+      if (missingCol && missingCol in insertPayload) {
+        console.warn(
+          `[Supabase] Optional column "${missingCol}" missing on public.users insert; retrying without it. Run supabase/migrations/20261219_fix_users_avatar_columns_and_reload.sql.`
+        );
+        delete insertPayload[missingCol];
+        continue;
+      }
+      break;
     }
 
     if (error) {
@@ -829,56 +855,41 @@ export async function updateUserInSupabase(
     rowPatch.preferred_theme = patch.preferredTheme ?? null;
 
   try {
-    let { error } = await client.from('users').update(rowPatch).eq('id', id);
-    if (
-      error &&
-      !isSupabaseMissingTableError(error) &&
-      error.message?.includes('users_auth_provider_check') &&
-      rowPatch.auth_provider === 'firebase'
-    ) {
-      rowPatch.auth_provider = 'supabase';
-      const retry = await client.from('users').update(rowPatch).eq('id', id);
-      error = retry.error;
-    }
-    if (
-      error &&
-      !isSupabaseMissingTableError(error) &&
-      error.message?.includes('users_role_check') &&
-      'role' in rowPatch
-    ) {
-      console.warn(
-        '[Supabase] users_role_check rejected role="admin" on update. Run supabase/migrations/20261211_create_public_users.sql.'
-      );
-      delete rowPatch.role;
-      if (Object.keys(rowPatch).length === 0) return { ok: true };
-      const retry = await client.from('users').update(rowPatch).eq('id', id);
-      error = retry.error;
-    }
-    if (
-      error &&
-      !isSupabaseMissingTableError(error) &&
-      (error.message?.includes('token_version') ||
-        error.message?.includes('password_changed_at'))
-    ) {
-      delete rowPatch.token_version;
-      delete rowPatch.password_changed_at;
-      if (Object.keys(rowPatch).length === 0) return { ok: true };
-      const retry = await client.from('users').update(rowPatch).eq('id', id);
-      error = retry.error;
-    }
-    if (
-      error &&
-      !isSupabaseMissingTableError(error) &&
-      error.message?.includes('previous_avatar_url') &&
-      'previous_avatar_url' in rowPatch
-    ) {
-      delete rowPatch.previous_avatar_url;
-      if (Object.keys(rowPatch).length > 0) {
-        const retry = await client.from('users').update(rowPatch).eq('id', id);
-        error = retry.error;
-      } else {
+    let error: { code?: string; message?: string } | null = null;
+    for (let attempt = 0; attempt < 18; attempt += 1) {
+      if (Object.keys(rowPatch).length === 0) {
         error = null;
+        break;
       }
+      const res = await client.from('users').update(rowPatch).eq('id', id);
+      error = res.error;
+      if (!error) break;
+      if (isSupabaseMissingTableError(error)) break;
+
+      if (
+        error.message?.includes('users_auth_provider_check') &&
+        rowPatch.auth_provider === 'firebase'
+      ) {
+        rowPatch.auth_provider = 'supabase';
+        continue;
+      }
+      if (error.message?.includes('users_role_check') && 'role' in rowPatch) {
+        console.warn(
+          '[Supabase] users_role_check rejected role="admin" on update. Run supabase/migrations/20261211_create_public_users.sql.'
+        );
+        delete rowPatch.role;
+        continue;
+      }
+
+      const missingCol = extractMissingUsersColumn(error);
+      if (missingCol && missingCol in rowPatch) {
+        console.warn(
+          `[Supabase] Optional column "${missingCol}" missing on public.users update; retrying without it. Run supabase/migrations/20261219_fix_users_avatar_columns_and_reload.sql.`
+        );
+        delete rowPatch[missingCol];
+        continue;
+      }
+      break;
     }
     if (error) {
       const classified = buildUsersTableError('updateUserInSupabase', error);

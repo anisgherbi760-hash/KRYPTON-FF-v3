@@ -564,6 +564,8 @@ export async function buildPublicUserWithAccess(
 ): Promise<AuthUser> {
   const adminAccess = await resolveLiveAdminAccess(user);
   let meta: {
+    avatarUrl?: string | null;
+    previousAvatarUrl?: string | null;
     bio?: string;
     bannerUrl?: string | null;
     previousBannerUrl?: string | null;
@@ -578,6 +580,12 @@ export async function buildPublicUserWithAccess(
   } catch {
     meta = {};
   }
+  const resolvedAvatarUrl =
+    meta.avatarUrl !== undefined ? meta.avatarUrl : user.avatarUrl ?? null;
+  const resolvedPreviousAvatarUrl =
+    meta.previousAvatarUrl !== undefined
+      ? meta.previousAvatarUrl
+      : user.previousAvatarUrl ?? null;
   return {
     id: user.id,
     username: user.username,
@@ -585,8 +593,8 @@ export async function buildPublicUserWithAccess(
     email: user.email,
     phone: user.phone,
     favoriteUid: user.favoriteUid,
-    avatarUrl: user.avatarUrl ?? null,
-    previousAvatarUrl: user.previousAvatarUrl ?? null,
+    avatarUrl: resolvedAvatarUrl,
+    previousAvatarUrl: resolvedPreviousAvatarUrl,
     bio: typeof meta.bio === 'string' ? meta.bio : '',
     bannerUrl: meta.bannerUrl ?? null,
     previousBannerUrl: meta.previousBannerUrl ?? null,

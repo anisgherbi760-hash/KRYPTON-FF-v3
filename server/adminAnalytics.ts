@@ -128,16 +128,36 @@ export async function saveCmsGallery(
   return items;
 }
 
+function isDeprecatedPresetUrl(url: unknown): boolean {
+  return typeof url === 'string' && url.includes('/assets/cartoon/');
+}
+
+function mergeWithCurrentDefaults<T extends { id: string; url: string }>(
+  rawItems: T[] | null | undefined,
+  defaults: T[]
+): T[] {
+  if (!Array.isArray(rawItems) || rawItems.length === 0) return defaults;
+  const cleaned = rawItems.filter((item) => item && !isDeprecatedPresetUrl(item.url));
+  // If every stored preset was legacy /assets/cartoon/ or none of the new curated presets exist,
+  // merge in the new defaults without duplicating IDs.
+  if (cleaned.length === 0) return defaults;
+  const hasDeprecated = cleaned.length !== rawItems.length;
+  if (!hasDeprecated) return cleaned;
+  const seenIds = new Set(cleaned.map((item) => item.id));
+  const missingDefaults = defaults.filter((d) => !seenIds.has(d.id));
+  return [...cleaned, ...missingDefaults];
+}
+
 export async function getAvatarPresets(): Promise<AvatarPresetItem[]> {
   if (isSupabaseConfigured()) {
     const items = await getAppSettingFromSupabase<AvatarPresetItem[]>(
       'avatar_presets',
       DEFAULT_AVATAR_PRESETS
     );
-    return Array.isArray(items) && items.length > 0 ? items : DEFAULT_AVATAR_PRESETS;
+    return mergeWithCurrentDefaults(items, DEFAULT_AVATAR_PRESETS);
   }
   const db = getDb();
-  return db.avatarPresets?.length ? db.avatarPresets : DEFAULT_AVATAR_PRESETS;
+  return mergeWithCurrentDefaults(db.avatarPresets, DEFAULT_AVATAR_PRESETS);
 }
 
 export async function saveAvatarPresets(
@@ -159,10 +179,10 @@ export async function getBannerPresets(): Promise<BannerPresetItem[]> {
       'banner_presets',
       DEFAULT_BANNER_PRESETS
     );
-    return Array.isArray(items) && items.length > 0 ? items : DEFAULT_BANNER_PRESETS;
+    return mergeWithCurrentDefaults(items, DEFAULT_BANNER_PRESETS);
   }
   const db = getDb();
-  return db.bannerPresets?.length ? db.bannerPresets : DEFAULT_BANNER_PRESETS;
+  return mergeWithCurrentDefaults(db.bannerPresets, DEFAULT_BANNER_PRESETS);
 }
 
 export async function saveBannerPresets(
@@ -699,6 +719,7 @@ export function buildAdminUserSummaries(params: {
   allowlist: StoredAdminAllowlistRecord[];
   referrals?: ReferralRecord[];
   dnaCards?: DnaCardRecord[];
+  profilesMeta?: Record<string, UserProfileMeta>;
 }): AdminUserSummary[] {
   const allowMap = new Map(
     params.allowlist
@@ -721,6 +742,12 @@ export function buildAdminUserSummaries(params: {
 
   return params.users.map((u) => {
     const userComplaints = params.complaints.filter((c) => c.userId === u.id);
+    const meta =
+      params.profilesMeta && Object.prototype.hasOwnProperty.call(params.profilesMeta, u.id)
+        ? params.profilesMeta[u.id]
+        : undefined;
+    const resolvedAvatarUrl =
+      meta && meta.avatarUrl !== undefined ? meta.avatarUrl : (u.avatarUrl ?? null);
     return {
       id: u.id,
       username: u.username,
@@ -728,7 +755,7 @@ export function buildAdminUserSummaries(params: {
       email: u.email,
       phone: u.phone,
       favoriteUid: u.favoriteUid,
-      avatarUrl: u.avatarUrl ?? null,
+      avatarUrl: resolvedAvatarUrl,
       preferredLanguage: u.preferredLanguage ?? undefined,
       preferredTheme: u.preferredTheme ?? undefined,
       ffPoints: Math.max(0, Math.round(Number(u.ffPoints ?? 0) || 0)),
