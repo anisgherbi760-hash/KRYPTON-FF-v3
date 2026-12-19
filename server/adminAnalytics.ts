@@ -115,15 +115,26 @@ export async function getCmsGallery(): Promise<GalleryMediaItem[]> {
   return db.siteGallery?.length ? db.siteGallery : DEFAULT_GALLERY_ITEMS;
 }
 
+async function persistSettingStrict(key: string, value: unknown): Promise<void> {
+  const saved = await persistAppSettingToSupabase(key, value);
+  if (!saved.ok) {
+    const err = new Error(
+      saved.error || `تعذّر حفظ الإعداد (${key}) في قاعدة البيانات.`
+    ) as Error & { status?: number };
+    err.status = 500;
+    throw err;
+  }
+}
+
 export async function saveCmsGallery(
   items: GalleryMediaItem[]
 ): Promise<GalleryMediaItem[]> {
-  if (isSupabaseConfigured()) {
-    await persistAppSettingToSupabase('site_gallery', items);
-    return items;
-  }
   const db = getDb();
   db.siteGallery = items;
+  if (isSupabaseConfigured()) {
+    await persistSettingStrict('site_gallery', items);
+    return items;
+  }
   saveDb();
   return items;
 }
@@ -178,12 +189,12 @@ export async function getAvatarPresets(): Promise<AvatarPresetItem[]> {
 export async function saveAvatarPresets(
   items: AvatarPresetItem[]
 ): Promise<AvatarPresetItem[]> {
-  if (isSupabaseConfigured()) {
-    await persistAppSettingToSupabase('avatar_presets', items);
-    return items;
-  }
   const db = getDb();
   db.avatarPresets = items;
+  if (isSupabaseConfigured()) {
+    await persistSettingStrict('avatar_presets', items);
+    return items;
+  }
   saveDb();
   return items;
 }
@@ -217,12 +228,12 @@ export async function getBannerPresets(): Promise<BannerPresetItem[]> {
 export async function saveBannerPresets(
   items: BannerPresetItem[]
 ): Promise<BannerPresetItem[]> {
-  if (isSupabaseConfigured()) {
-    await persistAppSettingToSupabase('banner_presets', items);
-    return items;
-  }
   const db = getDb();
   db.bannerPresets = items;
+  if (isSupabaseConfigured()) {
+    await persistSettingStrict('banner_presets', items);
+    return items;
+  }
   saveDb();
   return items;
 }
@@ -272,12 +283,12 @@ export async function saveProfileSettings(
     maxAvatarSizeMb: Math.min(5, Math.max(1, Number(settings.maxAvatarSizeMb ?? current.maxAvatarSizeMb) || 3)),
     maxBannerSizeMb: Math.min(5, Math.max(1, Number(settings.maxBannerSizeMb ?? current.maxBannerSizeMb) || 4)),
   };
-  if (isSupabaseConfigured()) {
-    await persistAppSettingToSupabase('profile_settings_config', merged);
-    return merged;
-  }
   const db = getDb();
   db.profileSettings = merged;
+  if (isSupabaseConfigured()) {
+    await persistSettingStrict('profile_settings_config', merged);
+    return merged;
+  }
   saveDb();
   return merged;
 }
@@ -286,10 +297,16 @@ const PROFILE_META_CACHE_TTL_MS = 15_000;
 let profileMetaCache: { expiresAt: number; data: Record<string, UserProfileMeta> } | null = null;
 const FORBIDDEN_META_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
-export async function getAllUserProfilesMeta(): Promise<Record<string, UserProfileMeta>> {
+export function clearProfileMetaCache(): void {
+  profileMetaCache = null;
+}
+
+export async function getAllUserProfilesMeta(
+  options?: { bypassCache?: boolean }
+): Promise<Record<string, UserProfileMeta>> {
   if (isSupabaseConfigured()) {
     const now = Date.now();
-    if (profileMetaCache && profileMetaCache.expiresAt > now) {
+    if (!options?.bypassCache && profileMetaCache && profileMetaCache.expiresAt > now) {
       return profileMetaCache.data;
     }
     const map = await getAppSettingFromSupabase<Record<string, UserProfileMeta>>(
@@ -319,7 +336,7 @@ export async function saveUserProfileMeta(
   if (!userId || FORBIDDEN_META_KEYS.has(userId)) {
     throw new Error('Invalid user profile key.');
   }
-  const map = await getAllUserProfilesMeta();
+  const map = await getAllUserProfilesMeta({ bypassCache: true });
   const existing = Object.prototype.hasOwnProperty.call(map, userId) ? map[userId] || {} : {};
   const next: UserProfileMeta = {
     ...existing,
@@ -327,12 +344,12 @@ export async function saveUserProfileMeta(
     updatedAt: new Date().toISOString(),
   };
   const updatedMap: Record<string, UserProfileMeta> = { ...map, [userId]: next };
+  const db = getDb();
+  db.userProfilesMeta = updatedMap;
   if (isSupabaseConfigured()) {
-    await persistAppSettingToSupabase('user_profiles_meta', updatedMap);
+    await persistSettingStrict('user_profiles_meta', updatedMap);
     profileMetaCache = { expiresAt: Date.now() + PROFILE_META_CACHE_TTL_MS, data: updatedMap };
   } else {
-    const db = getDb();
-    db.userProfilesMeta = updatedMap;
     saveDb();
   }
   return next;
@@ -393,12 +410,12 @@ export async function getCmsFaqs(): Promise<CmsFaqItem[]> {
 }
 
 export async function saveCmsFaqs(items: CmsFaqItem[]): Promise<CmsFaqItem[]> {
-  if (isSupabaseConfigured()) {
-    await persistAppSettingToSupabase('site_faqs', items);
-    return items;
-  }
   const db = getDb();
   db.siteFaqs = items;
+  if (isSupabaseConfigured()) {
+    await persistSettingStrict('site_faqs', items);
+    return items;
+  }
   saveDb();
   return items;
 }
@@ -417,12 +434,12 @@ export async function getWebsiteContent(): Promise<WebsiteContentConfig> {
 export async function saveWebsiteContent(
   content: WebsiteContentConfig
 ): Promise<WebsiteContentConfig> {
-  if (isSupabaseConfigured()) {
-    await persistAppSettingToSupabase('website_content', content);
-    return content;
-  }
   const db = getDb();
   db.websiteContent = content;
+  if (isSupabaseConfigured()) {
+    await persistSettingStrict('website_content', content);
+    return content;
+  }
   saveDb();
   return content;
 }
@@ -463,12 +480,12 @@ export async function saveVerificationSettings(
   settings: HumanVerificationSettings
 ): Promise<HumanVerificationSettings> {
   const normalized = normalizeVerificationSettings(settings);
-  if (isSupabaseConfigured()) {
-    await persistAppSettingToSupabase('verification_settings', normalized);
-    return normalized;
-  }
   const db = getDb();
   db.verificationSettings = normalized;
+  if (isSupabaseConfigured()) {
+    await persistSettingStrict('verification_settings', normalized);
+    return normalized;
+  }
   saveDb();
   return normalized;
 }
@@ -516,12 +533,12 @@ export async function saveSecuritySettings(
   settings: SecuritySettings
 ): Promise<SecuritySettings> {
   const normalized = normalizeSecuritySettings(settings);
-  if (isSupabaseConfigured()) {
-    await persistAppSettingToSupabase('security_settings', normalized);
-    return normalized;
-  }
   const db = getDb();
   db.securitySettings = normalized;
+  if (isSupabaseConfigured()) {
+    await persistSettingStrict('security_settings', normalized);
+    return normalized;
+  }
   saveDb();
   return normalized;
 }
@@ -640,10 +657,11 @@ export async function saveSystemSettings(
   const normalized = normalizeSystemSettings(settings);
   const db = getDb();
   db.systemSettings = normalized;
-  saveDb();
   if (isSupabaseConfigured()) {
-    await persistAppSettingToSupabase('system_settings', normalized);
+    await persistSettingStrict('system_settings', normalized);
+    return normalized;
   }
+  saveDb();
   return normalized;
 }
 

@@ -240,6 +240,7 @@ export function AdminApiManagerPanel({
     setLoading(true);
     try {
       const res = await fetch(apiUrl('/api/admin/api-manager'), {
+        cache: 'no-store',
         headers: getAuthHeaders(authToken),
         credentials: 'include',
       });
@@ -362,6 +363,7 @@ export function AdminApiManagerPanel({
         : `/api/admin/api-manager/providers/${encodeURIComponent(editorDraft.id!)}`;
       const res = await fetch(apiUrl(endpoint), {
         method: isCreate ? 'POST' : 'PUT',
+        cache: 'no-store',
         headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
         credentials: 'include',
         body: JSON.stringify(payload),
@@ -408,6 +410,7 @@ export function AdminApiManagerPanel({
         apiUrl(`/api/admin/api-manager/providers/${encodeURIComponent(providerId)}/test`),
         {
           method: 'POST',
+          cache: 'no-store',
           headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
           credentials: 'include',
           body: JSON.stringify(body),
@@ -448,6 +451,7 @@ export function AdminApiManagerPanel({
         apiUrl(`/api/admin/api-manager/providers/${encodeURIComponent(p.id)}/activate`),
         {
           method: 'POST',
+          cache: 'no-store',
           headers: getAuthHeaders(authToken),
           credentials: 'include',
         }
@@ -474,6 +478,7 @@ export function AdminApiManagerPanel({
         apiUrl(`/api/admin/api-manager/providers/${encodeURIComponent(p.id)}/status`),
         {
           method: 'POST',
+          cache: 'no-store',
           headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
           credentials: 'include',
           body: JSON.stringify({ status: nextStatus }),
@@ -505,6 +510,7 @@ export function AdminApiManagerPanel({
         apiUrl(`/api/admin/api-manager/providers/${encodeURIComponent(id)}`),
         {
           method: 'DELETE',
+          cache: 'no-store',
           headers: getAuthHeaders(authToken),
           credentials: 'include',
         }
@@ -528,6 +534,7 @@ export function AdminApiManagerPanel({
     try {
       const res = await fetch(apiUrl('/api/admin/api-manager/fallback'), {
         method: 'PUT',
+        cache: 'no-store',
         headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
         credentials: 'include',
         body: JSON.stringify({ fallbackProviderId }),
@@ -538,6 +545,7 @@ export function AdminApiManagerPanel({
         return;
       }
       setManager(parsed.data.manager);
+      onProviderChanged();
       onNotice(
         fallbackProviderId
           ? 'تم تعيين المزود الاحتياطي (Fallback) التلقائي بنجاح.'
@@ -555,6 +563,7 @@ export function AdminApiManagerPanel({
     try {
       const res = await fetch(apiUrl('/api/admin/provider/reset'), {
         method: 'POST',
+        cache: 'no-store',
         headers: getAuthHeaders(authToken),
         credentials: 'include',
       });
@@ -582,6 +591,7 @@ export function AdminApiManagerPanel({
     try {
       const res = await fetch(apiUrl('/api/admin/api-manager/nexff'), {
         method: 'PUT',
+        cache: 'no-store',
         headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
         credentials: 'include',
         body: JSON.stringify({
@@ -599,6 +609,7 @@ export function AdminApiManagerPanel({
         return;
       }
       setManager(parsed.data.manager);
+      onProviderChanged();
       onNotice('تم حفظ إعدادات مزود NexFF الإضافي بنجاح.');
     } finally {
       setBusyAction(null);
@@ -611,6 +622,7 @@ export function AdminApiManagerPanel({
     try {
       const res = await fetch(apiUrl('/api/admin/api-manager/nexff/status'), {
         method: 'POST',
+        cache: 'no-store',
         headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
         credentials: 'include',
         body: JSON.stringify({ enabled }),
@@ -621,6 +633,7 @@ export function AdminApiManagerPanel({
         return;
       }
       setManager(parsed.data.manager);
+      onProviderChanged();
       onNotice(
         enabled
           ? 'تم تفعيل الإثراء الاختياري عبر NexFF.'
@@ -637,6 +650,7 @@ export function AdminApiManagerPanel({
     try {
       const res = await fetch(apiUrl('/api/admin/api-manager/nexff/test'), {
         method: 'POST',
+        cache: 'no-store',
         headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
         credentials: 'include',
         body: JSON.stringify({
@@ -675,6 +689,7 @@ export function AdminApiManagerPanel({
     try {
       const res = await fetch(apiUrl('/api/admin/api-manager/nexff'), {
         method: 'DELETE',
+        cache: 'no-store',
         headers: getAuthHeaders(authToken),
         credentials: 'include',
       });
@@ -684,6 +699,7 @@ export function AdminApiManagerPanel({
         return;
       }
       setManager(parsed.data.manager);
+      onProviderChanged();
       onNotice('تمت إزالة مزود NexFF بالكامل دون التأثير على AuraFFX أو سجلات قاعدة البيانات.');
     } finally {
       setBusyAction(null);
@@ -696,6 +712,7 @@ export function AdminApiManagerPanel({
     try {
       const res = await fetch(apiUrl('/api/admin/api-manager/nexff/reconnect'), {
         method: 'POST',
+        cache: 'no-store',
         headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
         credentials: 'include',
         body: JSON.stringify({
@@ -709,6 +726,7 @@ export function AdminApiManagerPanel({
         return;
       }
       setManager(parsed.data.manager);
+      onProviderChanged();
       onNotice('تمت إعادة ربط مزود NexFF الإضافي بنجاح.');
     } finally {
       setBusyAction(null);
@@ -726,6 +744,7 @@ export function AdminApiManagerPanel({
     try {
       const res = await fetch(apiUrl('/api/admin/api-manager/mobileverso'), {
         method: 'PUT',
+        cache: 'no-store',
         headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
         credentials: 'include',
         body: JSON.stringify({
@@ -741,6 +760,7 @@ export function AdminApiManagerPanel({
         return;
       }
       setManager(parsed.data.manager);
+      onProviderChanged();
       onNotice('تم حفظ إعدادات مزود MobileVerso الإضافي بنجاح.');
     } finally {
       setBusyAction(null);
@@ -753,6 +773,7 @@ export function AdminApiManagerPanel({
     try {
       const res = await fetch(apiUrl('/api/admin/api-manager/mobileverso/status'), {
         method: 'POST',
+        cache: 'no-store',
         headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
         credentials: 'include',
         body: JSON.stringify({ enabled }),
@@ -763,6 +784,7 @@ export function AdminApiManagerPanel({
         return;
       }
       setManager(parsed.data.manager);
+      onProviderChanged();
       onNotice(
         enabled
           ? 'تم تفعيل مزود MobileVerso الإضافي.'
@@ -779,6 +801,7 @@ export function AdminApiManagerPanel({
     try {
       const res = await fetch(apiUrl('/api/admin/api-manager/mobileverso/test'), {
         method: 'POST',
+        cache: 'no-store',
         headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
         credentials: 'include',
         body: JSON.stringify({
@@ -813,6 +836,7 @@ export function AdminApiManagerPanel({
     try {
       const res = await fetch(apiUrl('/api/admin/api-manager/mobileverso/test-image'), {
         method: 'POST',
+        cache: 'no-store',
         headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
         credentials: 'include',
         body: JSON.stringify({
@@ -846,6 +870,7 @@ export function AdminApiManagerPanel({
     try {
       const res = await fetch(apiUrl('/api/admin/api-manager/mobileverso'), {
         method: 'DELETE',
+        cache: 'no-store',
         headers: getAuthHeaders(authToken),
         credentials: 'include',
       });
@@ -855,6 +880,7 @@ export function AdminApiManagerPanel({
         return;
       }
       setManager(parsed.data.manager);
+      onProviderChanged();
       onNotice('تمت إزالة MobileVerso بالكامل دون التأثير على AuraFFX أو قاعدة البيانات.');
     } finally {
       setBusyAction(null);
@@ -867,6 +893,7 @@ export function AdminApiManagerPanel({
     try {
       const res = await fetch(apiUrl('/api/admin/api-manager/mobileverso/reconnect'), {
         method: 'POST',
+        cache: 'no-store',
         headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
         credentials: 'include',
         body: JSON.stringify({
@@ -880,6 +907,7 @@ export function AdminApiManagerPanel({
         return;
       }
       setManager(parsed.data.manager);
+      onProviderChanged();
       onNotice('تمت إعادة ربط مزود MobileVerso بنجاح.');
     } finally {
       setBusyAction(null);
@@ -907,6 +935,7 @@ export function AdminApiManagerPanel({
         apiUrl(`/api/admin/api-manager/providers/${encodeURIComponent(targetId)}/test-account`),
         {
           method: 'POST',
+          cache: 'no-store',
           headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
           credentials: 'include',
           body: JSON.stringify({ uid: cleanUid, region: accountTestRegion }),

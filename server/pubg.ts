@@ -44,6 +44,7 @@ import {
   isSupabaseConfigured,
   savePubgProvidersRegistryToSupabase,
 } from './supabase.ts';
+import { clearSystemStatusCache } from './system-status.ts';
 
 export interface PubgProviderMutationInput {
   name?: string;
@@ -124,6 +125,7 @@ async function persistPubgRegistry(
     saveDb();
   }
 
+  clearSystemStatusCache();
   return { ok: true, registry: cleanRegistry };
 }
 

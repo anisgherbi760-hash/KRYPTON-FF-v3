@@ -34,7 +34,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
 import { useI18n } from '../lib/i18n.ts';
 import type {
@@ -86,7 +86,7 @@ interface AdminDashboardPageProps {
   publicConfig: PublicAppConfig | null;
   onBackToSite: () => void;
   onLogout: () => void;
-  onCatalogUpdated: () => void;
+  onCatalogUpdated: () => void | Promise<void>;
 }
 
 interface AdminCategory {
@@ -159,12 +159,17 @@ export function AdminDashboardPage({
   onLogout,
   onCatalogUpdated,
 }: AdminDashboardPageProps) {
-  const allowedPerms = currentUser.adminPermissions || [];
+  const permsKey = (currentUser.adminPermissions || []).join(',');
+  const allowedPerms = useMemo(
+    () => (permsKey ? (permsKey.split(',') as AdminPermission[]) : []),
+    [permsKey]
+  );
   const isSuperAdmin = currentUser.adminRole === 'super_admin';
   const hasPerm = useCallback(
     (perm: AdminPermission) => isSuperAdmin || allowedPerms.includes(perm),
     [isSuperAdmin, allowedPerms]
   );
+  const usersLoadedRef = useRef(false);
 
   const visibleSections = SIDEBAR_ITEMS.filter((item) =>
     item.id === 'providers' || item.id === 'pubg_providers' || item.id === 'likes_provider'
@@ -298,6 +303,7 @@ export function AdminDashboardPage({
     setError(null);
     try {
       const res = await fetch(apiUrl('/api/admin/overview'), {
+        cache: 'no-store',
         credentials: 'include',
         headers: getAuthHeaders(authToken),
       });
@@ -308,7 +314,10 @@ export function AdminDashboardPage({
       }
       setOverview(parsed.data);
       if (parsed.data.liveStatus) {
-        setLiveStatusReport((prev) => prev || parsed.data!.liveStatus || null);
+        setLiveStatusReport(parsed.data.liveStatus);
+      }
+      if (parsed.data.systemSettings) {
+        setSystemSettings(parsed.data.systemSettings);
       }
       setPointTransactions(parsed.data.pointTransactions || []);
       setReferralsList(parsed.data.referrals || []);
@@ -384,75 +393,81 @@ export function AdminDashboardPage({
     const hdrs = getAuthHeaders(authToken);
     if (activeSection === 'users' && hasPerm('users')) {
       setLoadingUsers(true);
-      fetch(apiUrl('/api/admin/users'), { credentials: 'include', headers: hdrs })
+      fetch(apiUrl('/api/admin/users'), { cache: 'no-store', credentials: 'include', headers: hdrs })
         .then((r) => readJsonSafe<{ users?: AdminUserSummary[] }>(r))
         .then((p) => {
-          if (p.ok && p.data?.users) setUsersList(p.data.users);
+          if (p.ok && p.data?.users) {
+            setUsersList(p.data.users);
+            usersLoadedRef.current = true;
+          }
         })
         .finally(() => setLoadingUsers(false));
     } else if (activeSection === 'points' && hasPerm('points')) {
-      fetch(apiUrl('/api/admin/points/transactions'), { credentials: 'include', headers: hdrs })
+      fetch(apiUrl('/api/admin/points/transactions'), { cache: 'no-store', credentials: 'include', headers: hdrs })
         .then((r) => readJsonSafe<{ transactions?: PointTransaction[] }>(r))
         .then((p) => {
           if (p.ok && p.data?.transactions) setPointTransactions(p.data.transactions);
         });
-      if (usersList.length === 0) {
-        fetch(apiUrl('/api/admin/users'), { credentials: 'include', headers: hdrs })
+      if (!usersLoadedRef.current) {
+        fetch(apiUrl('/api/admin/users'), { cache: 'no-store', credentials: 'include', headers: hdrs })
           .then((r) => readJsonSafe<{ users?: AdminUserSummary[] }>(r))
           .then((p) => {
-            if (p.ok && p.data?.users) setUsersList(p.data.users);
+            if (p.ok && p.data?.users) {
+              setUsersList(p.data.users);
+              usersLoadedRef.current = true;
+            }
           });
       }
     } else if (activeSection === 'referrals' && hasPerm('referrals')) {
-      fetch(apiUrl('/api/admin/referrals'), { credentials: 'include', headers: hdrs })
+      fetch(apiUrl('/api/admin/referrals'), { cache: 'no-store', credentials: 'include', headers: hdrs })
         .then((r) => readJsonSafe<{ referrals?: ReferralRecord[] }>(r))
         .then((p) => {
           if (p.ok && p.data?.referrals) setReferralsList(p.data.referrals);
         });
     } else if (activeSection === 'dna' && hasPerm('dna')) {
-      fetch(apiUrl('/api/admin/dna'), { credentials: 'include', headers: hdrs })
+      fetch(apiUrl('/api/admin/dna'), { cache: 'no-store', credentials: 'include', headers: hdrs })
         .then((r) => readJsonSafe<{ dnaCards?: DnaCardRecord[] }>(r))
         .then((p) => {
           if (p.ok && p.data?.dnaCards) setDnaCardsList(p.data.dnaCards);
         });
     } else if (activeSection === 'verification' && hasPerm('verification')) {
-      fetch(apiUrl('/api/admin/settings/verification'), { credentials: 'include', headers: hdrs })
+      fetch(apiUrl('/api/admin/settings/verification'), { cache: 'no-store', credentials: 'include', headers: hdrs })
         .then((r) => readJsonSafe<{ verification?: HumanVerificationSettings }>(r))
         .then((p) => {
           if (p.ok && p.data?.verification) setVerifSettings(p.data.verification);
         });
     } else if (activeSection === 'gallery' && hasPerm('gallery')) {
-      fetch(apiUrl('/api/admin/cms/gallery'), { credentials: 'include', headers: hdrs })
+      fetch(apiUrl('/api/admin/cms/gallery'), { cache: 'no-store', credentials: 'include', headers: hdrs })
         .then((r) => readJsonSafe<{ gallery?: GalleryMediaItem[] }>(r))
         .then((p) => {
           if (p.ok && p.data?.gallery) setGalleryItems(p.data.gallery);
         });
-      fetch(apiUrl('/api/admin/cms/avatars'), { credentials: 'include', headers: hdrs })
+      fetch(apiUrl('/api/admin/cms/avatars'), { cache: 'no-store', credentials: 'include', headers: hdrs })
         .then((r) => readJsonSafe<{ avatars?: AvatarPresetItem[] }>(r))
         .then((p) => {
           if (p.ok && p.data?.avatars) setAvatarPresets(p.data.avatars);
         });
     } else if (activeSection === 'faqs' && hasPerm('faqs')) {
-      fetch(apiUrl('/api/admin/cms/faqs'), { credentials: 'include', headers: hdrs })
+      fetch(apiUrl('/api/admin/cms/faqs'), { cache: 'no-store', credentials: 'include', headers: hdrs })
         .then((r) => readJsonSafe<{ faqs?: CmsFaqItem[] }>(r))
         .then((p) => {
           if (p.ok && p.data?.faqs) setFaqItems(p.data.faqs);
         });
     } else if (activeSection === 'content' && hasPerm('content')) {
-      fetch(apiUrl('/api/admin/cms/content'), { credentials: 'include', headers: hdrs })
+      fetch(apiUrl('/api/admin/cms/content'), { cache: 'no-store', credentials: 'include', headers: hdrs })
         .then((r) => readJsonSafe<{ websiteContent?: WebsiteContentConfig }>(r))
         .then((p) => {
           if (p.ok && p.data?.websiteContent) setWebsiteContent(p.data.websiteContent);
         });
     } else if (activeSection === 'logs' && hasPerm('logs')) {
-      fetch(apiUrl('/api/admin/logs'), { credentials: 'include', headers: hdrs })
+      fetch(apiUrl('/api/admin/logs'), { cache: 'no-store', credentials: 'include', headers: hdrs })
         .then((r) => readJsonSafe<{ logs?: AdminAuditLog[] }>(r))
         .then((p) => {
           if (p.ok && p.data?.logs) setAuditLogs(p.data.logs);
         });
     } else if (activeSection === 'security' && hasPerm('security')) {
       setLoadingSecurity(true);
-      fetch(apiUrl('/api/admin/security/overview'), { credentials: 'include', headers: hdrs })
+      fetch(apiUrl('/api/admin/security/overview'), { cache: 'no-store', credentials: 'include', headers: hdrs })
         .then((r) =>
           readJsonSafe<{ overview?: SecurityCenterOverview; security?: SecuritySettings }>(r)
         )
@@ -464,13 +479,13 @@ export function AdminDashboardPage({
         })
         .finally(() => setLoadingSecurity(false));
     } else if (activeSection === 'settings' && hasPerm('settings')) {
-      fetch(apiUrl('/api/admin/settings/system'), { credentials: 'include', headers: hdrs })
+      fetch(apiUrl('/api/admin/settings/system'), { cache: 'no-store', credentials: 'include', headers: hdrs })
         .then((r) => readJsonSafe<{ system?: SystemSettings }>(r))
         .then((p) => {
           if (p.ok && p.data?.system) setSystemSettings(p.data.system);
         });
     }
-  }, [activeSection, authToken, hasPerm, usersList.length]);
+  }, [activeSection, authToken, hasPerm]);
 
   const showNotice = (msg: string) => {
     setError(null);
@@ -486,6 +501,7 @@ export function AdminDashboardPage({
         apiUrl(`/api/admin/users/${encodeURIComponent(user.id)}/status`),
         {
           method: 'PATCH',
+          cache: 'no-store',
           headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
           credentials: 'include',
           body: JSON.stringify({ status: nextStatus }),
@@ -514,6 +530,7 @@ export function AdminDashboardPage({
       const res = await fetch(
         apiUrl(`/api/admin/users/${encodeURIComponent(userId)}/detail`),
         {
+          cache: 'no-store',
           credentials: 'include',
           headers: getAuthHeaders(authToken),
         }
@@ -533,6 +550,7 @@ export function AdminDashboardPage({
     setError(null);
     try {
       const res = await fetch(apiUrl(endpoint), {
+        cache: 'no-store',
         credentials: 'include',
         headers: getAuthHeaders(authToken),
       });
@@ -563,6 +581,7 @@ export function AdminDashboardPage({
     try {
       const res = await fetch(apiUrl('/api/freefire/check-account'), {
         method: 'POST',
+        cache: 'no-store',
         credentials: 'include',
         headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
         body: JSON.stringify({
@@ -600,6 +619,7 @@ export function AdminDashboardPage({
     try {
       const res = await fetch(apiUrl('/api/admin/points/adjust'), {
         method: 'POST',
+        cache: 'no-store',
         headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
         credentials: 'include',
         body: JSON.stringify({
@@ -657,6 +677,7 @@ export function AdminDashboardPage({
         apiUrl(`/api/admin/complaints/${encodeURIComponent(complaintId)}/reply`),
         {
           method: 'POST',
+          cache: 'no-store',
           headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
           credentials: 'include',
           body: JSON.stringify({ reply: replyText, status: 'replied' }),
@@ -685,6 +706,7 @@ export function AdminDashboardPage({
         apiUrl(`/api/admin/complaints/${encodeURIComponent(complaintId)}/status`),
         {
           method: 'PATCH',
+          cache: 'no-store',
           headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
           credentials: 'include',
           body: JSON.stringify({ status }),
@@ -703,6 +725,7 @@ export function AdminDashboardPage({
     try {
       const res = await fetch(apiUrl('/api/admin/ai-settings'), {
         method: 'PATCH',
+        cache: 'no-store',
         headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
         credentials: 'include',
         body: JSON.stringify({
@@ -720,7 +743,7 @@ export function AdminDashboardPage({
         return;
       }
       showNotice('Krypton AI Engine settings saved successfully.');
-      await loadOverview();
+      await Promise.all([loadOverview(), Promise.resolve(onCatalogUpdated())]);
     } finally {
       setSavingFlag(false);
     }
@@ -732,6 +755,7 @@ export function AdminDashboardPage({
     try {
       const res = await fetch(apiUrl('/api/admin/ai/test'), {
         method: 'POST',
+        cache: 'no-store',
         headers: getAuthHeaders(authToken),
         credentials: 'include',
       });
@@ -753,26 +777,31 @@ export function AdminDashboardPage({
     }
   };
 
-  const handleSaveJsonSetting = async (
+  const handleSaveJsonSetting = async <T = Record<string, unknown>>(
     endpoint: string,
     payload: unknown,
-    successMsg: string
+    successMsg: string,
+    onSaved?: (data: T) => void
   ) => {
     setSavingFlag(true);
     setError(null);
     try {
       const res = await fetch(apiUrl(endpoint), {
         method: 'PUT',
+        cache: 'no-store',
         headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
         credentials: 'include',
         body: JSON.stringify(payload),
       });
-      const parsed = await readJsonSafe<{ error?: string }>(res);
+      const parsed = await readJsonSafe<T & { error?: string }>(res);
       if (!parsed.ok) {
         setError(parsed.error || 'تعذّر الحفظ.');
         return;
       }
-      onCatalogUpdated();
+      if (parsed.data && onSaved) {
+        onSaved(parsed.data);
+      }
+      await Promise.resolve(onCatalogUpdated());
       showNotice(successMsg);
     } finally {
       setSavingFlag(false);
@@ -786,6 +815,7 @@ export function AdminDashboardPage({
     try {
       const res = await fetch(apiUrl('/api/admin/notifications/broadcast'), {
         method: 'POST',
+        cache: 'no-store',
         headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
         credentials: 'include',
         body: JSON.stringify({
@@ -813,6 +843,7 @@ export function AdminDashboardPage({
   const handleCheckSupabaseHealth = async () => {
     setSupabaseHealthMsg('Checking...');
     const res = await fetch(apiUrl('/api/admin/supabase-status'), {
+      cache: 'no-store',
       credentials: 'include',
       headers: getAuthHeaders(authToken),
     });
@@ -833,6 +864,7 @@ export function AdminDashboardPage({
     setLoadingSecurity(true);
     try {
       const res = await fetch(apiUrl('/api/admin/security/overview'), {
+        cache: 'no-store',
         credentials: 'include',
         headers: getAuthHeaders(authToken),
       });
@@ -855,6 +887,7 @@ export function AdminDashboardPage({
     try {
       const res = await fetch(apiUrl('/api/admin/security/scan'), {
         method: 'POST',
+        cache: 'no-store',
         credentials: 'include',
         headers: getAuthHeaders(authToken),
       });
@@ -878,6 +911,7 @@ export function AdminDashboardPage({
         apiUrl(`/api/admin/security/alerts/${encodeURIComponent(alertId)}/acknowledge`),
         {
           method: 'POST',
+          cache: 'no-store',
           credentials: 'include',
           headers: getAuthHeaders(authToken),
         }
@@ -901,12 +935,14 @@ export function AdminDashboardPage({
       const res = block
         ? await fetch(apiUrl('/api/admin/security/ip-block'), {
             method: 'POST',
+            cache: 'no-store',
             credentials: 'include',
             headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
             body: JSON.stringify({ ip }),
           })
         : await fetch(apiUrl(`/api/admin/security/ip-block/${encodeURIComponent(ip)}`), {
             method: 'DELETE',
+            cache: 'no-store',
             credentials: 'include',
             headers: getAuthHeaders(authToken),
           });
@@ -931,6 +967,7 @@ export function AdminDashboardPage({
     try {
       const res = await fetch(apiUrl('/api/admin/security/revoke-user-sessions'), {
         method: 'POST',
+        cache: 'no-store',
         credentials: 'include',
         headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
         body: JSON.stringify({ emailOrUserId: target }),
@@ -954,6 +991,7 @@ export function AdminDashboardPage({
     try {
       const res = await fetch(apiUrl('/api/admin/security/maintenance'), {
         method: 'POST',
+        cache: 'no-store',
         credentials: 'include',
         headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
         body: JSON.stringify({ enabled }),
@@ -963,9 +1001,17 @@ export function AdminDashboardPage({
         setError(parsed.error || 'تعذّر تبديل وضع الصيانة.');
         return;
       }
-      if (parsed.data?.system) setSystemSettings(parsed.data.system);
-      onCatalogUpdated();
-      await refreshSecurityCenter();
+      if (parsed.data?.system) {
+        setSystemSettings(parsed.data.system);
+        setOverview((prev) =>
+          prev ? { ...prev, systemSettings: parsed.data!.system! } : prev
+        );
+      }
+      await Promise.all([
+        Promise.resolve(onCatalogUpdated()),
+        refreshSecurityCenter(),
+        fetchLiveStatus({ live: false }),
+      ]);
       showNotice(enabled ? 'Emergency Maintenance Mode ACTIVATED.' : 'Maintenance Mode deactivated.');
     } finally {
       setSavingFlag(false);
@@ -2685,6 +2731,7 @@ export function AdminDashboardPage({
                     try {
                       const res = await fetch(apiUrl('/api/admin/ai/kb'), {
                         method: 'POST',
+                        cache: 'no-store',
                         headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
                         credentials: 'include',
                         body: JSON.stringify({
@@ -2786,6 +2833,7 @@ export function AdminDashboardPage({
                           apiUrl(`/api/admin/ai/kb/${encodeURIComponent(editingKbItem.id)}`),
                           {
                             method: 'PUT',
+                            cache: 'no-store',
                             headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
                             credentials: 'include',
                             body: JSON.stringify({
@@ -2924,14 +2972,17 @@ export function AdminDashboardPage({
                               try {
                                 const res = await fetch(apiUrl(`/api/admin/ai/kb/${encodeURIComponent(item.id)}`), {
                                   method: 'PUT',
+                                  cache: 'no-store',
                                   headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
                                   credentials: 'include',
                                   body: JSON.stringify(updated),
                                 });
-                                const parsed = await readJsonSafe<{ knowledgeBase?: KnowledgeBaseItem[] }>(res);
+                                const parsed = await readJsonSafe<{ knowledgeBase?: KnowledgeBaseItem[]; error?: string }>(res);
                                 if (parsed.ok && parsed.data?.knowledgeBase) {
                                   setKnowledgeBaseItems(parsed.data.knowledgeBase);
                                   await loadOverview();
+                                } else if (parsed.error) {
+                                  setError(parsed.error);
                                 }
                               } finally {
                                 setSavingFlag(false);
@@ -2960,14 +3011,17 @@ export function AdminDashboardPage({
                               try {
                                 const res = await fetch(apiUrl(`/api/admin/ai/kb/${encodeURIComponent(item.id)}`), {
                                   method: 'DELETE',
+                                  cache: 'no-store',
                                   headers: getAuthHeaders(authToken),
                                   credentials: 'include',
                                 });
-                                const parsed = await readJsonSafe<{ knowledgeBase?: KnowledgeBaseItem[] }>(res);
+                                const parsed = await readJsonSafe<{ knowledgeBase?: KnowledgeBaseItem[]; error?: string }>(res);
                                 if (parsed.ok && parsed.data?.knowledgeBase) {
                                   setKnowledgeBaseItems(parsed.data.knowledgeBase);
                                   showNotice('Knowledge base item deleted.');
                                   await loadOverview();
+                                } else if (parsed.error) {
+                                  setError(parsed.error);
                                 }
                               } finally {
                                 setSavingFlag(false);
@@ -3021,8 +3075,9 @@ export function AdminDashboardPage({
             <AdminApiManagerPanel
               authToken={authToken}
               onProviderChanged={() => {
-                onCatalogUpdated();
+                void onCatalogUpdated();
                 void loadOverview();
+                void fetchLiveStatus({ live: true });
               }}
               onNotice={showNotice}
               onError={setError}
@@ -3034,8 +3089,9 @@ export function AdminDashboardPage({
             <AdminPubgProvidersPanel
               authToken={authToken}
               onProviderChanged={() => {
-                onCatalogUpdated();
+                void onCatalogUpdated();
                 void loadOverview();
+                void fetchLiveStatus({ live: true });
               }}
               onNotice={showNotice}
               onError={setError}
@@ -3047,8 +3103,9 @@ export function AdminDashboardPage({
             <AdminLikesProviderCard
               authToken={authToken}
               onUpdated={() => {
-                onCatalogUpdated();
+                void onCatalogUpdated();
                 void loadOverview();
+                void fetchLiveStatus({ live: true });
               }}
               onNotice={showNotice}
               onError={setError}
@@ -3140,10 +3197,13 @@ export function AdminDashboardPage({
                 type="button"
                 disabled={savingFlag}
                 onClick={() =>
-                  void handleSaveJsonSetting(
+                  void handleSaveJsonSetting<{ verification?: HumanVerificationSettings }>(
                     '/api/admin/settings/verification',
                     { verification: verifSettings },
-                    'Verification policy saved.'
+                    'Verification policy saved.',
+                    (data) => {
+                      if (data?.verification) setVerifSettings(data.verification);
+                    }
                   )
                 }
                 className="rounded-xl bg-[#00E5FF] px-4 py-2 font-bold text-[#080B16] cursor-pointer"
@@ -3253,10 +3313,13 @@ export function AdminDashboardPage({
                   type="button"
                   disabled={savingFlag || galleryItems.length === 0}
                   onClick={() =>
-                    void handleSaveJsonSetting(
+                    void handleSaveJsonSetting<{ gallery?: GalleryMediaItem[] }>(
                       '/api/admin/cms/gallery',
                       { gallery: galleryItems },
-                      'Gallery media saved.'
+                      'Gallery media saved.',
+                      (data) => {
+                        if (data?.gallery) setGalleryItems(data.gallery);
+                      }
                     )
                   }
                   className="min-h-[42px] rounded-xl bg-[#00E5FF] px-5 py-2.5 font-bold text-[#080B16] cursor-pointer"
@@ -3395,10 +3458,13 @@ export function AdminDashboardPage({
                   type="button"
                   disabled={savingFlag || avatarPresets.length === 0}
                   onClick={() =>
-                    void handleSaveJsonSetting(
+                    void handleSaveJsonSetting<{ avatars?: AvatarPresetItem[] }>(
                       '/api/admin/cms/avatars',
                       { avatars: avatarPresets },
-                      'Avatar presets saved.'
+                      'Avatar presets saved.',
+                      (data) => {
+                        if (data?.avatars) setAvatarPresets(data.avatars);
+                      }
                     )
                   }
                   className="min-h-[42px] rounded-xl bg-[#E2E8F0] px-5 py-2.5 font-bold text-[#080B16] cursor-pointer"
@@ -3409,9 +3475,13 @@ export function AdminDashboardPage({
 
               <AdminMediaMonitorPanel
                 authToken={authToken}
-                onNotify={(_type, message) => {
-                  setNotice(message);
-                  onCatalogUpdated();
+                onNotify={(type, message) => {
+                  if (type === 'error') {
+                    setError(message);
+                  } else {
+                    showNotice(message);
+                    void onCatalogUpdated();
+                  }
                 }}
               />
             </div>
@@ -3536,10 +3606,13 @@ export function AdminDashboardPage({
                 type="button"
                 disabled={savingFlag || faqItems.length === 0}
                 onClick={() =>
-                  void handleSaveJsonSetting(
+                  void handleSaveJsonSetting<{ faqs?: CmsFaqItem[] }>(
                     '/api/admin/cms/faqs',
                     { faqs: faqItems },
-                    'FAQ list saved.'
+                    'FAQ list saved.',
+                    (data) => {
+                      if (data?.faqs) setFaqItems(data.faqs);
+                    }
                   )
                 }
                 className="rounded-xl bg-[#00E5FF] px-5 py-2.5 font-bold text-[#080B16] cursor-pointer"
@@ -3642,10 +3715,13 @@ export function AdminDashboardPage({
                 type="button"
                 disabled={savingFlag}
                 onClick={() =>
-                  void handleSaveJsonSetting(
+                  void handleSaveJsonSetting<{ websiteContent?: WebsiteContentConfig }>(
                     '/api/admin/cms/content',
                     { websiteContent },
-                    'Website content updated.'
+                    'Website content updated.',
+                    (data) => {
+                      if (data?.websiteContent) setWebsiteContent(data.websiteContent);
+                    }
                   )
                 }
                 className="rounded-xl bg-[#00E5FF] px-5 py-2 font-bold text-[#080B16] cursor-pointer"
@@ -4238,10 +4314,13 @@ export function AdminDashboardPage({
                     type="button"
                     disabled={savingFlag}
                     onClick={() =>
-                      void handleSaveJsonSetting(
+                      void handleSaveJsonSetting<{ security?: SecuritySettings }>(
                         '/api/admin/settings/security',
                         { security: securitySettings },
-                        'Security policy saved.'
+                        'Security policy saved.',
+                        (data) => {
+                          if (data?.security) setSecuritySettings(data.security);
+                        }
                       )
                     }
                     className="rounded-xl bg-[#00E5FF] px-5 py-2 font-bold text-[#080B16] cursor-pointer"
@@ -4489,10 +4568,18 @@ export function AdminDashboardPage({
                         type="button"
                         disabled={savingFlag}
                         onClick={() =>
-                          void handleSaveJsonSetting(
+                          void handleSaveJsonSetting<{ system?: SystemSettings }>(
                             '/api/admin/settings/system',
                             { system: systemSettings },
-                            lang === 'ar' ? 'تم حفظ رسالة الصيانة.' : 'Maintenance message saved.'
+                            lang === 'ar' ? 'تم حفظ رسالة الصيانة.' : 'Maintenance message saved.',
+                            (data) => {
+                              if (data?.system) {
+                                setSystemSettings(data.system);
+                                setOverview((prev) =>
+                                  prev ? { ...prev, systemSettings: data.system! } : prev
+                                );
+                              }
+                            }
                           )
                         }
                         className="rounded-xl bg-[#00E5FF] px-4 py-2 font-bold text-[#080B16] text-xs cursor-pointer"
@@ -4641,10 +4728,19 @@ export function AdminDashboardPage({
                     type="button"
                     disabled={savingFlag}
                     onClick={() =>
-                      void handleSaveJsonSetting(
+                      void handleSaveJsonSetting<{ system?: SystemSettings }>(
                         '/api/admin/settings/system',
                         { system: systemSettings },
-                        lang === 'ar' ? 'تم حفظ إعدادات النظام بنجاح.' : 'System settings updated.'
+                        lang === 'ar' ? 'تم حفظ إعدادات النظام بنجاح.' : 'System settings updated.',
+                        (data) => {
+                          if (data?.system) {
+                            setSystemSettings(data.system);
+                            setOverview((prev) =>
+                              prev ? { ...prev, systemSettings: data.system! } : prev
+                            );
+                          }
+                          void fetchLiveStatus({ live: false });
+                        }
                       )
                     }
                     className="rounded-xl bg-[#00E5FF] px-5 py-2.5 font-bold text-[#080B16] cursor-pointer hover:bg-[#e0bc46] transition-colors shadow-md shadow-[#00E5FF]/20"

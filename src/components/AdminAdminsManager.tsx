@@ -10,7 +10,7 @@ import {
   UserCheck,
   UserX,
 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
 import type {
   AdminAllowlistEntry,
@@ -78,11 +78,14 @@ export function AdminAdminsManager({
   // Confirmation modal
   const [confirmAction, setConfirmAction] = useState<ConfirmActionState>(null);
 
+  const permsInitializedRef = useRef(false);
+
   const loadAdmins = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
       const res = await fetch(apiUrl('/api/admin/admins'), {
+        cache: 'no-store',
         credentials: 'include',
         headers: getAuthHeaders(authToken),
       });
@@ -104,14 +107,18 @@ export function AdminAdminsManager({
       }
       if (parsed.data.defaultRolePermissions) {
         setDefaultRolePerms(parsed.data.defaultRolePermissions);
-        setInvitePerms(parsed.data.defaultRolePermissions[inviteRole] || []);
+        if (!permsInitializedRef.current) {
+          permsInitializedRef.current = true;
+          setInvitePerms(parsed.data.defaultRolePermissions[inviteRole] || []);
+        }
       }
     } catch {
       setError('تعذّر الاتصال بخادم إدارة المشرفين.');
     } finally {
       setLoading(false);
     }
-  }, [authToken, inviteRole]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authToken]);
 
   useEffect(() => {
     void loadAdmins();
@@ -142,6 +149,7 @@ export function AdminAdminsManager({
     try {
       const res = await fetch(apiUrl('/api/admin/admins/invite'), {
         method: 'POST',
+        cache: 'no-store',
         headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
         credentials: 'include',
         body: JSON.stringify({
@@ -177,6 +185,7 @@ export function AdminAdminsManager({
         apiUrl(`/api/admin/admins/${encodeURIComponent(entry.id)}/resend-invite`),
         {
           method: 'POST',
+          cache: 'no-store',
           headers: getAuthHeaders(authToken),
           credentials: 'include',
         }
@@ -208,6 +217,7 @@ export function AdminAdminsManager({
         apiUrl(`/api/admin/admins/${encodeURIComponent(editingEntry.id)}`),
         {
           method: 'PATCH',
+          cache: 'no-store',
           headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
           credentials: 'include',
           body: JSON.stringify({
@@ -243,6 +253,7 @@ export function AdminAdminsManager({
           apiUrl(`/api/admin/admins/${encodeURIComponent(entry.id)}`),
           {
             method: 'DELETE',
+            cache: 'no-store',
             headers: getAuthHeaders(authToken),
             credentials: 'include',
           }
@@ -259,6 +270,7 @@ export function AdminAdminsManager({
           apiUrl(`/api/admin/admins/${encodeURIComponent(entry.id)}`),
           {
             method: 'PATCH',
+            cache: 'no-store',
             headers: getAuthHeaders(authToken, {
               'Content-Type': 'application/json',
             }),

@@ -212,9 +212,11 @@ export function normalizeState(raw: unknown): StoredVpnProtectionState {
   };
 }
 
-export async function getVpnProtectionState(): Promise<StoredVpnProtectionState> {
+export async function getVpnProtectionState(
+  options?: { bypassCache?: boolean }
+): Promise<StoredVpnProtectionState> {
   const now = Date.now();
-  if (stateCache && now - stateCache.loadedAt < STATE_CACHE_TTL_MS) {
+  if (!options?.bypassCache && stateCache && now - stateCache.loadedAt < STATE_CACHE_TTL_MS) {
     return stateCache.state;
   }
 
@@ -242,9 +244,10 @@ export async function saveVpnProtectionState(
   db.vpnProtection = normalized;
 
   if (isSupabaseConfigured()) {
-    await persistAppSettingToSupabase(SUPABASE_SETTINGS_KEY, normalized).catch(() => {
-      saveDb();
-    });
+    const saved = await persistAppSettingToSupabase(SUPABASE_SETTINGS_KEY, normalized);
+    if (!saved.ok) {
+      throw new Error(saved.error || 'تعذّر حفظ إعدادات حماية VPN في قاعدة البيانات.');
+    }
   } else {
     saveDb();
   }
@@ -300,8 +303,10 @@ export function toPublicVpnConfig(cfg: StoredVpnProtectionConfig): VpnProtection
   };
 }
 
-export async function getVpnProtectionOverview(): Promise<VpnProtectionOverview> {
-  const state = await getVpnProtectionState();
+export async function getVpnProtectionOverview(
+  options?: { bypassCache?: boolean }
+): Promise<VpnProtectionOverview> {
+  const state = await getVpnProtectionState(options);
   return {
     config: toPublicVpnConfig(state.config),
     stats: { ...state.stats },
@@ -1005,7 +1010,7 @@ export async function updateVpnProtectionConfig(patch: {
   timeoutMs?: number;
   cacheTtlSeconds?: number;
 }): Promise<VpnProtectionPublicConfig> {
-  const state = await getVpnProtectionState();
+  const state = await getVpnProtectionState({ bypassCache: true });
   const c = state.config;
 
   if (typeof patch.enabled === 'boolean') c.enabled = patch.enabled;

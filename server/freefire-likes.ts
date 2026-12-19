@@ -38,6 +38,7 @@ import {
   isSupabaseConfigured,
   persistAppSettingToSupabase,
 } from './supabase.ts';
+import { clearSystemStatusCache } from './system-status.ts';
 
 export const ALLOWED_LIKES_COUNTS: readonly FreeFireLikesCount[] = [25, 50, 100];
 
@@ -354,6 +355,7 @@ async function persistLikesConfig(
   } else {
     saveDb();
   }
+  clearSystemStatusCache();
   return { ok: true, config: sanitized };
 }
 

@@ -9,6 +9,7 @@ import { z } from 'zod';
 import {
   buildChartsPayload,
   buildAdminUserSummaries,
+  clearProfileMetaCache,
   computeOverviewStats,
   getAllUserProfilesMeta,
   getAvatarPresets,
@@ -169,6 +170,7 @@ import {
 } from './server/vpn-protection.ts';
 import {
   buildAdminSystemStatusReport,
+  clearSystemStatusCache,
   defaultProbeHttp,
 } from './server/system-status.ts';
 import {
@@ -1028,6 +1030,19 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, service: 'krypton-ff', timestamp: new Date().toISOString() });
+  });
+
+  app.use('/api', (req, res, next) => {
+    const isBinaryAvatarAsset =
+      req.path.startsWith('/avatars/') &&
+      req.path !== '/avatars/presets' &&
+      req.path !== '/avatars/library';
+    if (!isBinaryAvatarAsset) {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+    }
+    next();
   });
 
   app.use('/api', apiGeneralLimiter);
@@ -4131,7 +4146,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       systemSettings,
       ffConfigured,
       pubgConfigured,
-      supabaseConnected,
+      supabaseHealth,
+      profilesMeta,
     ] = await Promise.all([
       isSupabaseConfigured() ? listAllUsersFromSupabase(500) : Promise.resolve(db.users),
       isSupabaseConfigured() ? listRecentCheckLogsFromSupabase(250) : Promise.resolve(db.checkLogs),
@@ -4165,10 +4181,12 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       isFreeFireApiConfiguredAsync(),
       isPubgApiConfiguredAsync(),
       isSupabaseConfigured()
-        ? checkSupabaseHealth().then((h) => h.connected)
-        : Promise.resolve(false),
+        ? checkSupabaseHealth()
+        : Promise.resolve({ connected: false, latencyMs: null, error: null }),
+      getAllUserProfilesMeta({ bypassCache: true }),
     ]);
 
+    const supabaseConnected = Boolean(supabaseHealth?.connected);
     const lastSuccessfulAuraCheck = recentChecks.find(
       (c) => c.success !== false && Boolean(c.checkedAt)
     );
@@ -4190,11 +4208,10 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
               label: 'local-store',
             };
           }
-          const h = await checkSupabaseHealth();
           return {
-            connected: h.connected,
-            latencyMs: h.latencyMs ?? null,
-            reason: h.error || null,
+            connected: supabaseConnected,
+            latencyMs: supabaseHealth.latencyMs ?? null,
+            reason: supabaseHealth.error || null,
             label: 'supabase',
           };
         },
@@ -4232,7 +4249,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       allowlist,
       referrals,
       dnaCards,
-      profilesMeta: await getAllUserProfilesMeta(),
+      profilesMeta,
     });
 
     res.json({
@@ -4378,7 +4395,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       allowlist,
       referrals,
       dnaCards,
-      profilesMeta: await getAllUserProfilesMeta(),
+      profilesMeta: await getAllUserProfilesMeta({ bypassCache: true }),
     });
     res.json({ users: summaries });
   });
@@ -4442,7 +4459,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       allowlist,
       referrals,
       dnaCards,
-      profilesMeta: await getAllUserProfilesMeta(),
+      profilesMeta: await getAllUserProfilesMeta({ bypassCache: true }),
     });
 
     res.json({
@@ -5089,10 +5106,14 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       providerConfig: nextProviderConfig,
     };
 
+    db.aiSettings = next;
     if (isSupabaseConfigured()) {
-      await persistAppSettingToSupabase('ai_settings', next);
+      const saved = await persistAppSettingToSupabase('ai_settings', next);
+      if (!saved.ok) {
+        res.status(500).json({ error: saved.error || 'تعذّر حفظ إعدادات الذكاء الاصطناعي في قاعدة البيانات.' });
+        return;
+      }
     } else {
-      db.aiSettings = next;
       saveDb();
     }
 
@@ -5166,10 +5187,14 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     kb.push(newItem);
     const next = { ...current, knowledgeBase: kb };
 
+    db.aiSettings = next;
     if (isSupabaseConfigured()) {
-      await persistAppSettingToSupabase('ai_settings', next);
+      const saved = await persistAppSettingToSupabase('ai_settings', next);
+      if (!saved.ok) {
+        res.status(500).json({ error: saved.error || 'تعذّر حفظ قاعدة المعرفة في قاعدة البيانات.' });
+        return;
+      }
     } else {
-      db.aiSettings = next;
       saveDb();
     }
 
@@ -5215,10 +5240,14 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     kb[idx] = updated;
     const next = { ...current, knowledgeBase: kb };
 
+    db.aiSettings = next;
     if (isSupabaseConfigured()) {
-      await persistAppSettingToSupabase('ai_settings', next);
+      const saved = await persistAppSettingToSupabase('ai_settings', next);
+      if (!saved.ok) {
+        res.status(500).json({ error: saved.error || 'تعذّر تحديث قاعدة المعرفة في قاعدة البيانات.' });
+        return;
+      }
     } else {
-      db.aiSettings = next;
       saveDb();
     }
 
@@ -5234,10 +5263,14 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
     const next = { ...current, knowledgeBase: filtered };
 
+    db.aiSettings = next;
     if (isSupabaseConfigured()) {
-      await persistAppSettingToSupabase('ai_settings', next);
+      const saved = await persistAppSettingToSupabase('ai_settings', next);
+      if (!saved.ok) {
+        res.status(500).json({ error: saved.error || 'تعذّر حذف العنصر من قاعدة المعرفة في قاعدة البيانات.' });
+        return;
+      }
     } else {
-      db.aiSettings = next;
       saveDb();
     }
 
@@ -6709,7 +6742,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   const vpnProviderSchema = z.enum(['proxycheck', 'vpnapi', 'iphub', 'ipinfo', 'ipapi_is']);
 
   app.get('/api/admin/vpn-protection', requirePermission('security'), async (_req, res) => {
-    const overview = await getVpnProtectionOverview();
+    const overview = await getVpnProtectionOverview({ bypassCache: true });
     res.json({ vpnProtection: overview });
   });
 
@@ -6945,6 +6978,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       maintenanceMode: parsed.data.enabled,
       ...(parsed.data.message ? { maintenanceMessage: parsed.data.message } : {}),
     });
+    clearSystemStatusCache();
 
     await recordSecurityEvent({
       category: 'maintenance_toggle',
@@ -6976,6 +7010,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     const incoming =
       req.body?.system && typeof req.body.system === 'object' ? req.body.system : {};
     const next = await saveSystemSettings({ ...current, ...incoming });
+    clearSystemStatusCache();
     await recordAuditLog({
       actorUserId: req.userRecord?.id ?? null,
       actorEmail: req.userRecord?.email ?? 'admin',
@@ -7138,7 +7173,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   app.get('/api/admin/avatars/monitoring', requirePermission('gallery'), async (_req, res) => {
     const [logs, metaMap, users] = await Promise.all([
       getAvatarUploadLogs(),
-      getAllUserProfilesMeta(),
+      getAllUserProfilesMeta({ bypassCache: true }),
       isSupabaseConfigured()
         ? listAllUsersFromSupabase().catch(() => [])
         : Promise.resolve(getDb().users),
@@ -7224,6 +7259,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       avatarUrl: nextDefault,
       bannerUrl: currentMeta.bannerUrl,
     });
+    clearProfileMetaCache();
     res.json({ ok: true, avatarUrl: nextDefault });
   });
 
@@ -7359,7 +7395,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       allowlist,
       referrals,
       dnaCards,
-      profilesMeta: await getAllUserProfilesMeta(),
+      profilesMeta: await getAllUserProfilesMeta({ bypassCache: true }),
     });
 
     if (format === 'csv') {

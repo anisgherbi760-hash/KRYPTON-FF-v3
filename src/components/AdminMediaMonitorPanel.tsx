@@ -64,16 +64,16 @@ export const AdminMediaMonitorPanel: React.FC<AdminMediaMonitorPanelProps> = ({
     const hdrs = getAuthHeaders(authToken);
     try {
       const [bannersRes, settingsRes, monRes, perfRes] = await Promise.all([
-        fetch(apiUrl('/api/admin/cms/banners'), { credentials: 'include', headers: hdrs }).then((r) =>
+        fetch(apiUrl('/api/admin/cms/banners'), { cache: 'no-store', credentials: 'include', headers: hdrs }).then((r) =>
           readJsonSafe<{ banners?: BannerPresetItem[] }>(r)
         ),
-        fetch(apiUrl('/api/admin/profile-settings'), { credentials: 'include', headers: hdrs }).then((r) =>
+        fetch(apiUrl('/api/admin/profile-settings'), { cache: 'no-store', credentials: 'include', headers: hdrs }).then((r) =>
           readJsonSafe<{ settings?: ProfileSystemSettings }>(r)
         ),
-        fetch(apiUrl('/api/admin/avatars/monitoring'), { credentials: 'include', headers: hdrs }).then((r) =>
+        fetch(apiUrl('/api/admin/avatars/monitoring'), { cache: 'no-store', credentials: 'include', headers: hdrs }).then((r) =>
           readJsonSafe<AdminAvatarMonitoringData>(r)
         ),
-        fetch(apiUrl('/api/admin/performance'), { credentials: 'include', headers: hdrs }).then((r) =>
+        fetch(apiUrl('/api/admin/performance'), { cache: 'no-store', credentials: 'include', headers: hdrs }).then((r) =>
           readJsonSafe<AdminPerformanceStats>(r)
         ),
       ]);
@@ -103,6 +103,7 @@ export const AdminMediaMonitorPanel: React.FC<AdminMediaMonitorPanelProps> = ({
     try {
       const res = await fetch(apiUrl('/api/admin/cms/banners'), {
         method: 'PUT',
+        cache: 'no-store',
         credentials: 'include',
         headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
         body: JSON.stringify({ banners }),
@@ -124,6 +125,7 @@ export const AdminMediaMonitorPanel: React.FC<AdminMediaMonitorPanelProps> = ({
     try {
       const res = await fetch(apiUrl('/api/admin/profile-settings'), {
         method: 'PUT',
+        cache: 'no-store',
         credentials: 'include',
         headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
         body: JSON.stringify({ settings: profileSettings }),
@@ -145,6 +147,7 @@ export const AdminMediaMonitorPanel: React.FC<AdminMediaMonitorPanelProps> = ({
     try {
       const res = await fetch(apiUrl(`/api/admin/users/${encodeURIComponent(userId)}/avatar`), {
         method: 'DELETE',
+        cache: 'no-store',
         credentials: 'include',
         headers: getAuthHeaders(authToken),
       });

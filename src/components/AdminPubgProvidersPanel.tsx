@@ -236,6 +236,7 @@ export function AdminPubgProvidersPanel({
     setLoading(true);
     try {
       const res = await fetch(apiUrl('/api/admin/pubg-providers'), {
+        cache: 'no-store',
         headers: getAuthHeaders(authToken),
         credentials: 'include',
       });
@@ -324,6 +325,7 @@ export function AdminPubgProvidersPanel({
         : `/api/admin/pubg-providers/${encodeURIComponent(editorDraft.id!)}`;
       const res = await fetch(apiUrl(endpoint), {
         method: isCreate ? 'POST' : 'PUT',
+        cache: 'no-store',
         headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
         credentials: 'include',
         body: JSON.stringify(payload),
@@ -373,6 +375,7 @@ export function AdminPubgProvidersPanel({
         apiUrl(`/api/admin/pubg-providers/${encodeURIComponent(providerId)}/test`),
         {
           method: 'POST',
+          cache: 'no-store',
           headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
           credentials: 'include',
           body: JSON.stringify(body),
@@ -415,6 +418,7 @@ export function AdminPubgProvidersPanel({
         apiUrl(`/api/admin/pubg-providers/${encodeURIComponent(p.id)}/activate`),
         {
           method: 'POST',
+          cache: 'no-store',
           headers: getAuthHeaders(authToken),
           credentials: 'include',
         }
@@ -444,6 +448,7 @@ export function AdminPubgProvidersPanel({
         apiUrl(`/api/admin/pubg-providers/${encodeURIComponent(p.id)}/status`),
         {
           method: 'POST',
+          cache: 'no-store',
           headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
           credentials: 'include',
           body: JSON.stringify({ status: nextStatus }),
@@ -478,6 +483,7 @@ export function AdminPubgProvidersPanel({
         apiUrl(`/api/admin/pubg-providers/${encodeURIComponent(id)}`),
         {
           method: 'DELETE',
+          cache: 'no-store',
           headers: getAuthHeaders(authToken),
           credentials: 'include',
         }
@@ -520,6 +526,7 @@ export function AdminPubgProvidersPanel({
         apiUrl(`/api/admin/pubg-providers/${encodeURIComponent(targetId)}/test-account`),
         {
           method: 'POST',
+          cache: 'no-store',
           headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
           credentials: 'include',
           body: JSON.stringify({ uid: cleanUid, region: accountTestRegion }),

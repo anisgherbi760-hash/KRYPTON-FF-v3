@@ -96,6 +96,7 @@ export function AdminLikesProviderCard({
     setLoading(true);
     try {
       const res = await fetch(apiUrl('/api/admin/likes-provider'), {
+        cache: 'no-store',
         headers: getAuthHeaders(authToken),
         credentials: 'include',
       });
@@ -126,6 +127,7 @@ export function AdminLikesProviderCard({
     try {
       const res = await fetch(apiUrl('/api/admin/likes-provider'), {
         method: 'PUT',
+        cache: 'no-store',
         credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
@@ -174,6 +176,7 @@ export function AdminLikesProviderCard({
     try {
       const res = await fetch(apiUrl('/api/admin/likes-provider/test'), {
         method: 'POST',
+        cache: 'no-store',
         credentials: 'include',
         headers: {
           'Content-Type': 'application/json',

@@ -667,3 +667,143 @@ test('10. Maintenance mode normalizes string values safely, keeps public access 
   assert.equal(restoredContentJson.system.maintenanceMessage, '');
 });
 
+// ==================================================
+// TEST 11: ADMIN IMMEDIATE REFLECTION & NO-STORE HEADERS
+// ==================================================
+
+test('11. Admin mutations include no-store headers and reflect immediately on admin & public endpoints', async () => {
+  const adminToken = makeUserToken(adminUserId, 'admin');
+
+  // 1) Update system settings (dnaCardCost, pubgEnabled)
+  const sysPut = await fetch(`${baseUrl}/api/admin/settings/system`, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${adminToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      system: {
+        dnaCardCost: 12,
+        pubgEnabled: false,
+      },
+    }),
+  });
+  assert.equal(sysPut.status, 200);
+  assert.match(sysPut.headers.get('cache-control') || '', /no-store/i);
+
+  const sysGet = await fetch(`${baseUrl}/api/admin/settings/system`, {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(sysGet.status, 200);
+  assert.match(sysGet.headers.get('cache-control') || '', /no-store/i);
+  const sysJson = (await sysGet.json()) as { system: { dnaCardCost: number; pubgEnabled: boolean } };
+  assert.equal(sysJson.system.dnaCardCost, 12);
+  assert.equal(sysJson.system.pubgEnabled, false);
+
+  const pubCfgRes = await fetch(`${baseUrl}/api/config/public`);
+  assert.equal(pubCfgRes.status, 200);
+  assert.match(pubCfgRes.headers.get('cache-control') || '', /no-store/i);
+  const pubCfg = (await pubCfgRes.json()) as { dnaCardCost: number; pubgEnabled: boolean };
+  assert.equal(pubCfg.dnaCardCost, 12);
+  assert.equal(pubCfg.pubgEnabled, false);
+
+  // Restore defaults
+  await fetch(`${baseUrl}/api/admin/settings/system`, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${adminToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      system: { dnaCardCost: 5, pubgEnabled: true },
+    }),
+  });
+
+  // 2) Update website content and verify immediate public reflection
+  const cmsPut = await fetch(`${baseUrl}/api/admin/cms/content`, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${adminToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      websiteContent: {
+        heroEyebrow: 'IMMEDIATE SYNC HERO',
+        announcementEnabled: true,
+        announcementBanner: 'Live Admin Sync Banner',
+      },
+    }),
+  });
+  assert.equal(cmsPut.status, 200);
+
+  const pubContentRes = await fetch(`${baseUrl}/api/content/public`);
+  assert.equal(pubContentRes.status, 200);
+  assert.match(pubContentRes.headers.get('cache-control') || '', /no-store/i);
+  const pubContent = (await pubContentRes.json()) as {
+    websiteContent: { heroEyebrow: string; announcementEnabled: boolean; announcementBanner: string };
+  };
+  assert.equal(pubContent.websiteContent.heroEyebrow, 'IMMEDIATE SYNC HERO');
+  assert.equal(pubContent.websiteContent.announcementEnabled, true);
+  assert.equal(pubContent.websiteContent.announcementBanner, 'Live Admin Sync Banner');
+
+  // 3) Update human verification settings and verify immediate GET reflection
+  const verifPut = await fetch(`${baseUrl}/api/admin/settings/verification`, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${adminToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      verification: {
+        enabled: true,
+        requireOnLogin: true,
+        requireOnRegister: false,
+      },
+    }),
+  });
+  assert.equal(verifPut.status, 200);
+
+  const verifGet = await fetch(`${baseUrl}/api/admin/settings/verification`, {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(verifGet.status, 200);
+  const verifJson = (await verifGet.json()) as {
+    verification: { enabled: boolean; requireOnLogin: boolean; requireOnRegister: boolean };
+  };
+  assert.equal(verifJson.verification.requireOnLogin, true);
+  assert.equal(verifJson.verification.requireOnRegister, false);
+
+  // 4) Update FAQs and check admin + public
+  const faqPut = await fetch(`${baseUrl}/api/admin/cms/faqs`, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${adminToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      faqs: [
+        {
+          id: 'faq-sync-test',
+          active: true,
+          q: { ar: 'سؤال فوري', en: 'Immediate Question', fr: 'Question immédiate' },
+          a: { ar: 'إجابة فورية', en: 'Immediate Answer', fr: 'Réponse immédiate' },
+        },
+      ],
+    }),
+  });
+  assert.equal(faqPut.status, 200);
+
+  const pubContentAfterFaq = await fetch(`${baseUrl}/api/content/public`).then(
+    (r) => r.json() as Promise<{ faqs: { id: string }[] }>
+  );
+  assert.equal(pubContentAfterFaq.faqs.some((f) => f.id === 'faq-sync-test'), true);
+
+  // 5) Admin overview carries no-store header and runs cleanly
+  const overviewRes = await fetch(`${baseUrl}/api/admin/overview`, {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(overviewRes.status, 200);
+  assert.match(overviewRes.headers.get('cache-control') || '', /no-store/i);
+});
+
+

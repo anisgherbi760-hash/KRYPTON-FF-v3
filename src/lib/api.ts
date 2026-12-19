@@ -212,7 +212,7 @@ export async function apiJson<T = any>(
   const requestPromise = (async () => {
     const res = await fetchWithTimeout(
       url,
-      { credentials: 'include', ...fetchInit },
+      { credentials: 'include', cache: fetchInit.cache ?? 'no-store', ...fetchInit },
       timeoutMs
     );
     const type = res.headers.get('content-type') || '';
@@ -243,15 +243,19 @@ const getMemoryCache = new Map<string, { expiresAt: number; value: unknown }>();
 export async function apiJsonCached<T = any>(
   path: string,
   ttlMs = 30_000,
-  init?: RequestInit & { timeoutMs?: number }
+  init?: RequestInit & { timeoutMs?: number; forceRefresh?: boolean }
 ): Promise<T> {
   const url = apiUrl(path);
   const now = Date.now();
-  const cached = getMemoryCache.get(url);
+  const { forceRefresh = false, ...restInit } = init || {};
+  const cached = !forceRefresh ? getMemoryCache.get(url) : undefined;
   if (cached && cached.expiresAt > now) {
     return cached.value as T;
   }
-  const value = await apiJson<T>(path, init);
+  const value = await apiJson<T>(path, {
+    ...restInit,
+    cache: forceRefresh ? 'no-store' : restInit.cache ?? 'no-store',
+  });
   if (getMemoryCache.size > 60) {
     const oldestKey = getMemoryCache.keys().next().value;
     if (oldestKey) getMemoryCache.delete(oldestKey);

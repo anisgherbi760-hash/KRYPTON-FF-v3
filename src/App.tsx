@@ -319,32 +319,32 @@ function KryptonApp() {
     setEnteredPlatform(true);
   }, []);
 
-  const loadConfigAndContent = useCallback(async () => {
+  const loadConfigAndContent = useCallback(async (opts?: { force?: boolean }) => {
     configAbortRef.current?.abort();
     const controller = new AbortController();
     configAbortRef.current = controller;
+    const forceRefresh = opts?.force === true;
 
-    apiJsonCached<PublicAppConfig>('/api/config/public', 25_000, {
-      signal: controller.signal,
-    })
-      .then((cfg) => {
+    await Promise.allSettled([
+      apiJsonCached<PublicAppConfig>('/api/config/public', 25_000, {
+        signal: controller.signal,
+        forceRefresh,
+        cache: 'no-store',
+      }).then((cfg) => {
         if (!controller.signal.aborted && cfg && typeof cfg === 'object') {
           setPublicConfig(cfg);
         }
-      })
-      .catch(() => {
-        // apiJsonCached enforces timeout & JSON validation; ignore aborted or offline failures
-      });
-
-    apiJsonCached<PublicContentPayload>('/api/content/public', 25_000, {
-      signal: controller.signal,
-    })
-      .then((data) => {
+      }),
+      apiJsonCached<PublicContentPayload>('/api/content/public', 25_000, {
+        signal: controller.signal,
+        forceRefresh,
+        cache: 'no-store',
+      }).then((data) => {
         if (!controller.signal.aborted && data) {
           setPublicContent(data);
         }
-      })
-      .catch(() => {});
+      }),
+    ]);
   }, []);
 
   const hydrateSession = useCallback(
@@ -431,6 +431,7 @@ function KryptonApp() {
     }
     setIsAdminRoute(false);
     setActiveView('home');
+    void loadConfigAndContent({ force: true });
   };
 
   const scrollToElementById = (id: string, focusInput = false) => {
@@ -549,10 +550,11 @@ function KryptonApp() {
             publicConfig={publicConfig}
             onBackToSite={exitAdminDashboardRoute}
             onLogout={() => void handleLogout()}
-            onCatalogUpdated={() => {
+            onCatalogUpdated={async () => {
               invalidateApiCache('/api/content/public');
               invalidateApiCache('/api/config/public');
-              void loadConfigAndContent();
+              invalidateApiCache('/api/avatars');
+              await loadConfigAndContent({ force: true });
             }}
           />
         </Suspense>

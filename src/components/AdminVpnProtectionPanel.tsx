@@ -111,6 +111,8 @@ export function AdminVpnProtectionPanel({ authToken }: AdminVpnProtectionPanelPr
     setError(null);
     try {
       const res = await fetch(apiUrl('/api/admin/vpn-protection'), {
+        cache: 'no-store',
+        credentials: 'include',
         headers: getAuthHeaders(authToken),
       });
       const json = await readJsonSafe<{
@@ -168,6 +170,8 @@ export function AdminVpnProtectionPanel({ authToken }: AdminVpnProtectionPanelPr
 
       const res = await fetch(apiUrl('/api/admin/vpn-protection/config'), {
         method: 'PUT',
+        cache: 'no-store',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           ...getAuthHeaders(authToken),
@@ -205,6 +209,8 @@ export function AdminVpnProtectionPanel({ authToken }: AdminVpnProtectionPanelPr
     try {
       const res = await fetch(apiUrl('/api/admin/vpn-protection/whitelist'), {
         method: 'POST',
+        cache: 'no-store',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json', ...getAuthHeaders(authToken) },
         body: JSON.stringify({ ip }),
       });
@@ -232,6 +238,8 @@ export function AdminVpnProtectionPanel({ authToken }: AdminVpnProtectionPanelPr
         apiUrl(`/api/admin/vpn-protection/whitelist/${encodeURIComponent(ip)}`),
         {
           method: 'DELETE',
+          cache: 'no-store',
+          credentials: 'include',
           headers: getAuthHeaders(authToken),
         }
       );
@@ -258,6 +266,8 @@ export function AdminVpnProtectionPanel({ authToken }: AdminVpnProtectionPanelPr
     try {
       const res = await fetch(apiUrl('/api/admin/vpn-protection/blocklist'), {
         method: 'POST',
+        cache: 'no-store',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json', ...getAuthHeaders(authToken) },
         body: JSON.stringify({
           ip,
@@ -289,6 +299,8 @@ export function AdminVpnProtectionPanel({ authToken }: AdminVpnProtectionPanelPr
         apiUrl(`/api/admin/vpn-protection/blocklist/${encodeURIComponent(ip)}`),
         {
           method: 'DELETE',
+          cache: 'no-store',
+          credentials: 'include',
           headers: getAuthHeaders(authToken),
         }
       );
@@ -316,6 +328,8 @@ export function AdminVpnProtectionPanel({ authToken }: AdminVpnProtectionPanelPr
     try {
       const res = await fetch(apiUrl('/api/admin/vpn-protection/test-ip'), {
         method: 'POST',
+        cache: 'no-store',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json', ...getAuthHeaders(authToken) },
         body: JSON.stringify({ ip }),
       });
@@ -338,6 +352,8 @@ export function AdminVpnProtectionPanel({ authToken }: AdminVpnProtectionPanelPr
     try {
       const res = await fetch(apiUrl('/api/admin/vpn-protection/cache/clear'), {
         method: 'POST',
+        cache: 'no-store',
+        credentials: 'include',
         headers: getAuthHeaders(authToken),
       });
       const json = await readJsonSafe<{

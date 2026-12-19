@@ -104,6 +104,8 @@ import {
   saveApiProvidersRegistryToSupabase,
 } from './supabase.ts';
 
+import { clearSystemStatusCache } from './system-status.ts';
+
 export function clearProviderCache(providerId?: string): void {
   clearGenericProviderCache(providerId);
   if (!providerId || providerId === 'gameskinbo-ff-api') {
@@ -121,6 +123,7 @@ export function clearProviderCache(providerId?: string): void {
   if (!providerId) {
     clearImageValidationCache();
   }
+  clearSystemStatusCache();
 }
 
 export function validateProviderBaseUrl(rawUrl: string) {
@@ -245,6 +248,7 @@ async function persistRegistry(
     saveDb();
   }
 
+  clearSystemStatusCache();
   return { ok: true, registry: cleanRegistry };
 }
 
