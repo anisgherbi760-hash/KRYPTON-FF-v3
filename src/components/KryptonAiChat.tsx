@@ -17,6 +17,24 @@ import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
 import { useI18n, type SupportedLanguage } from '../lib/i18n.ts';
 import type { AiClientContext, AiDataSource } from '../types/krypton.ts';
 
+function FacebookVerifiedBadge({ label }: { label: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      aria-label={label}
+      role="img"
+      className="h-4 w-4 shrink-0 inline-block"
+    >
+      <title>{label}</title>
+      <circle cx="12" cy="12" r="10.5" fill="#1877F2" />
+      <path
+        d="M9.8 16.2L6.2 12.6a.9.9 0 0 1 1.28-1.27l2.33 2.33 6.11-6.11a.9.9 0 0 1 1.28 1.27l-6.76 6.76a.9.9 0 0 1-1.27 0z"
+        fill="#FFFFFF"
+      />
+    </svg>
+  );
+}
+
 interface ChatMessage {
   role: 'user' | 'assistant';
   text: string;
@@ -317,10 +335,20 @@ export function KryptonAiChat({
           }
           className="min-h-[48px] inline-flex items-center gap-2.5 rounded-2xl border border-[#00E5FF]/45 bg-[#0E1326]/95 backdrop-blur-md px-4 py-3 text-sm font-bold text-[#F8FAFC] shadow-[0_10px_30px_rgba(0,0,0,0.45),0_0_24px_rgba(0,229,255,0.18)] hover:border-[#00E5FF] hover:bg-[#131A35] transition-colors cursor-pointer"
         >
-          <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#00E5FF]/15 text-[#00E5FF] shrink-0">
-            <Bot className="h-4 w-4" />
+          <span className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-xl border border-[#00E5FF]/45 bg-[#080B16] shrink-0">
+            <img
+              src="/assets/aistudio/726f6f6b-63d7-4b59-81b8-774853ccdad1_cc4d1e38.jpeg"
+              alt="KRYPTON AI"
+              loading="lazy"
+              decoding="async"
+              draggable={false}
+              className="h-full w-full object-cover select-none pointer-events-none"
+            />
           </span>
-          <span className="hidden sm:inline tracking-wide">KRYPTON AI</span>
+          <span className="hidden sm:inline-flex items-center gap-1.5 tracking-wide">
+            <span>KRYPTON AI</span>
+            <FacebookVerifiedBadge label={isAr ? 'حساب موثّق' : 'Verified'} />
+          </span>
         </button>
       ) : (
         <div
@@ -329,12 +357,20 @@ export function KryptonAiChat({
         >
           <div className="flex items-center justify-between gap-2 border-b border-white/10 bg-gradient-to-l from-[#0E1326] to-[#131A35] px-4 py-3">
             <div className="flex items-center gap-2.5">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#00E5FF]/15 border border-[#00E5FF]/35 text-[#00E5FF] shrink-0">
-                <Sparkles className="h-4 w-4" />
+              <div className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-xl border border-[#00E5FF]/45 bg-[#080B16] shrink-0">
+                <img
+                  src="/assets/aistudio/726f6f6b-63d7-4b59-81b8-774853ccdad1_cc4d1e38.jpeg"
+                  alt="KRYPTON AI"
+                  loading="lazy"
+                  decoding="async"
+                  draggable={false}
+                  className="h-full w-full object-cover select-none pointer-events-none"
+                />
               </div>
               <div>
-                <div className="font-display text-sm font-bold text-[#F8FAFC] tracking-wide">
-                  KRYPTON AI
+                <div className="font-display text-sm font-bold text-[#F8FAFC] tracking-wide inline-flex items-center gap-1.5">
+                  <span>KRYPTON AI</span>
+                  <FacebookVerifiedBadge label={isAr ? 'حساب موثّق' : 'Verified'} />
                 </div>
                 <div className="text-[11px] text-[#94A3B8]">
                   {isAr

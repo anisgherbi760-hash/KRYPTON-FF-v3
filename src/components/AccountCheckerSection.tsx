@@ -1,6 +1,8 @@
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Coins,
   Globe,
@@ -54,6 +56,100 @@ const REGION_LABELS: Record<ApiRegionCode, string> = {
   SG: 'SG — Singapore',
   ID: 'ID — Indonesia',
   TH: 'TH — Thailand',
+};
+
+interface RegionMeta {
+  flag: string;
+  nameEn: string;
+  nameAr: string;
+  nameFr: string;
+  descEn: string;
+  descAr: string;
+  descFr: string;
+}
+
+const REGION_META: Record<ApiRegionCode, RegionMeta> = {
+  AUTO: {
+    flag: 'AUTO',
+    nameEn: 'Auto-Detect',
+    nameAr: 'كشف تلقائي',
+    nameFr: 'Détection auto',
+    descEn: 'All active servers',
+    descAr: 'جميع السيرفرات النشطة',
+    descFr: 'Tous les serveurs actifs',
+  },
+  IND: {
+    flag: '🇮🇳',
+    nameEn: 'India',
+    nameAr: 'الهند',
+    nameFr: 'Inde',
+    descEn: 'India server',
+    descAr: 'سيرفر الهند',
+    descFr: 'Serveur Inde',
+  },
+  BD: {
+    flag: '🇧🇩',
+    nameEn: 'Bangladesh',
+    nameAr: 'بنغلاديش',
+    nameFr: 'Bangladesh',
+    descEn: 'Bangladesh server',
+    descAr: 'سيرفر بنغلاديش',
+    descFr: 'Serveur Bangladesh',
+  },
+  ME: {
+    flag: '🌍',
+    nameEn: 'Middle East',
+    nameAr: 'الشرق الأوسط',
+    nameFr: 'Moyen-Orient',
+    descEn: 'MENA server',
+    descAr: 'سيرفر الشرق الأوسط',
+    descFr: 'Serveur MENA',
+  },
+  EU: {
+    flag: '🇪🇺',
+    nameEn: 'Europe',
+    nameAr: 'أوروبا',
+    nameFr: 'Europe',
+    descEn: 'Europe server',
+    descAr: 'سيرفر أوروبا',
+    descFr: 'Serveur Europe',
+  },
+  BR: {
+    flag: '🇧🇷',
+    nameEn: 'Brazil',
+    nameAr: 'البرازيل',
+    nameFr: 'Brésil',
+    descEn: 'Brazil server',
+    descAr: 'سيرفر البرازيل',
+    descFr: 'Serveur Brésil',
+  },
+  SG: {
+    flag: '🇸🇬',
+    nameEn: 'Singapore',
+    nameAr: 'سنغافورة',
+    nameFr: 'Singapour',
+    descEn: 'Singapore server',
+    descAr: 'سيرفر سنغافورة',
+    descFr: 'Serveur Singapour',
+  },
+  ID: {
+    flag: '🇮🇩',
+    nameEn: 'Indonesia',
+    nameAr: 'إندونيسيا',
+    nameFr: 'Indonésie',
+    descEn: 'Indonesia server',
+    descAr: 'سيرفر إندونيسيا',
+    descFr: 'Serveur Indonésie',
+  },
+  TH: {
+    flag: '🇹🇭',
+    nameEn: 'Thailand',
+    nameAr: 'تايلاند',
+    nameFr: 'Thaïlande',
+    descEn: 'Thailand server',
+    descAr: 'سيرفر تايلاند',
+    descFr: 'Serveur Thaïlande',
+  },
 };
 
 const LIKES_PACKAGES: Array<{
@@ -110,6 +206,11 @@ export function AccountCheckerSection({
   const [progress, setProgress] = useState<CheckProgressState>({ stage: 'idle', percent: 0 });
   const [charImgError, setCharImgError] = useState(false);
   const [bannerImgError, setBannerImgError] = useState(false);
+  const [regionMenuOpen, setRegionMenuOpen] = useState(false);
+  const [regionSearch, setRegionSearch] = useState('');
+  const [regionHighlightIdx, setRegionHighlightIdx] = useState(0);
+  const regionDropdownRef = useRef<HTMLDivElement | null>(null);
+  const regionSearchInputRef = useRef<HTMLInputElement | null>(null);
 
   // Single inline Free Fire Likes panel inside inspected checker result
   const [likesDrawerOpen, setLikesDrawerOpen] = useState(false);
@@ -133,6 +234,101 @@ export function AccountCheckerSection({
       likesAbortRef.current?.abort();
     };
   }, []);
+
+  const filteredActiveRegions = useMemo<ApiRegionCode[]>(() => {
+    const q = regionSearch.trim().toLowerCase();
+    if (!q) return activeRegions;
+    return activeRegions.filter((code) => {
+      const meta = REGION_META[code];
+      return (
+        code.toLowerCase().includes(q) ||
+        (REGION_LABELS[code] || '').toLowerCase().includes(q) ||
+        meta?.nameEn.toLowerCase().includes(q) ||
+        meta?.nameAr.toLowerCase().includes(q) ||
+        meta?.nameFr.toLowerCase().includes(q)
+      );
+    });
+  }, [activeRegions, regionSearch]);
+
+  useEffect(() => {
+    if (!regionMenuOpen) return;
+    const activeIdx = Math.max(0, filteredActiveRegions.indexOf(region));
+    setRegionHighlightIdx(activeIdx);
+    const focusTimer = window.setTimeout(() => {
+      if (activeRegions.length > 4) {
+        regionSearchInputRef.current?.focus();
+      }
+    }, 20);
+    const handleClickOutside = (event: MouseEvent) => {
+      if (
+        regionDropdownRef.current &&
+        !regionDropdownRef.current.contains(event.target as Node)
+      ) {
+        setRegionMenuOpen(false);
+        setRegionSearch('');
+      }
+    };
+    const handleEsc = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setRegionMenuOpen(false);
+        setRegionSearch('');
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      window.clearTimeout(focusTimer);
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [regionMenuOpen, activeRegions.length, filteredActiveRegions, region]);
+
+  const getRegionName = (code: ApiRegionCode) => {
+    const meta = REGION_META[code];
+    if (!meta) return code;
+    return lang === 'ar' ? meta.nameAr : lang === 'fr' ? meta.nameFr : meta.nameEn;
+  };
+
+  const getRegionDesc = (code: ApiRegionCode) => {
+    const meta = REGION_META[code];
+    if (!meta) return REGION_LABELS[code] || code;
+    return lang === 'ar' ? meta.descAr : lang === 'fr' ? meta.descFr : meta.descEn;
+  };
+
+  const handleRegionSelect = (code: ApiRegionCode) => {
+    setRegion(code as CheckerRegion);
+    setRegionMenuOpen(false);
+    setRegionSearch('');
+  };
+
+  const handleRegionKeyDown = (event: React.KeyboardEvent) => {
+    if (!regionMenuOpen) {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        setRegionMenuOpen(true);
+      }
+      return;
+    }
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      setRegionHighlightIdx((prev) =>
+        filteredActiveRegions.length === 0 ? 0 : (prev + 1) % filteredActiveRegions.length
+      );
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      setRegionHighlightIdx((prev) =>
+        filteredActiveRegions.length === 0
+          ? 0
+          : (prev - 1 + filteredActiveRegions.length) % filteredActiveRegions.length
+      );
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      const target = filteredActiveRegions[regionHighlightIdx];
+      if (target) {
+        handleRegionSelect(target);
+      }
+    }
+  };
 
   useEffect(() => {
     if (!activeRegions.includes(region) && activeRegions[0]) {
@@ -466,25 +662,199 @@ export function AccountCheckerSection({
                   />
                 </div>
 
-                <div className="sm:col-span-4">
+                <div className={`sm:col-span-4 relative ${regionMenuOpen ? 'z-30' : 'z-10'}`} ref={regionDropdownRef}>
                   <label
                     htmlFor="ff-region-select"
                     className="block text-xs font-medium text-[#94A3B8] mb-1.5"
                   >
                     Supported Region
                   </label>
-                  <select
+                  <button
                     id="ff-region-select"
-                    value={region}
-                    onChange={(e) => setRegion(e.target.value as CheckerRegion)}
-                    className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2.5 text-sm text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none transition-colors"
+                    type="button"
+                    role="combobox"
+                    aria-haspopup="listbox"
+                    aria-expanded={regionMenuOpen}
+                    aria-controls="ff-region-listbox"
+                    onClick={() => setRegionMenuOpen((prev) => !prev)}
+                    onKeyDown={handleRegionKeyDown}
+                    className={`w-full min-h-[46px] flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2 text-sm text-[#F8FAFC] transition-all cursor-pointer ${
+                      regionMenuOpen
+                        ? 'border-[#00E5FF] bg-[#0B1122] ring-2 ring-[#00E5FF]/20 shadow-[0_0_20px_rgba(0,229,255,0.14)]'
+                        : 'border-white/15 bg-[#080B16] hover:border-[#00E5FF]/45 hover:bg-[#0B1122]'
+                    }`}
                   >
-                    {activeRegions.map((code) => (
-                      <option key={code} value={code}>
-                        {REGION_LABELS[code] || code}
-                      </option>
-                    ))}
-                  </select>
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border text-sm leading-none ${
+                          region === 'AUTO'
+                            ? 'border-[#00E5FF]/40 bg-[#00E5FF]/12 text-[#00E5FF]'
+                            : 'border-white/12 bg-white/5'
+                        }`}
+                      >
+                        {region === 'AUTO' ? (
+                          <Globe className="h-4 w-4" />
+                        ) : (
+                          REGION_META[region]?.flag || '🌐'
+                        )}
+                      </span>
+                      <span className="flex items-center gap-2 min-w-0">
+                        <span className="font-mono-tabular text-[11px] font-bold tracking-wide text-[#00E5FF] shrink-0">
+                          {region}
+                        </span>
+                        <span className="text-sm font-medium text-[#F8FAFC] truncate">
+                          {getRegionName(region)}
+                        </span>
+                      </span>
+                    </span>
+                    <ChevronDown
+                      className={`h-4 w-4 shrink-0 text-[#94A3B8] transition-transform duration-200 ${
+                        regionMenuOpen ? 'rotate-180 text-[#00E5FF]' : ''
+                      }`}
+                    />
+                  </button>
+
+                  {regionMenuOpen && (
+                    <div
+                      id="ff-region-listbox"
+                      role="listbox"
+                      aria-label={
+                        lang === 'ar'
+                          ? 'اختر سيرفر المنطقة'
+                          : lang === 'fr'
+                          ? 'Choisir la région du serveur'
+                          : 'Select server region'
+                      }
+                      className="absolute start-0 end-0 sm:min-w-[290px] top-[calc(100%+0.5rem)] z-50 rounded-2xl border border-[#00E5FF]/35 bg-[#0A0F1E]/98 backdrop-blur-xl shadow-[0_24px_64px_rgba(0,0,0,0.82),0_0_28px_rgba(0,229,255,0.14)] overflow-hidden"
+                    >
+                      <div className="flex items-center justify-between gap-2 border-b border-white/10 bg-[#0E1529]/90 px-3.5 py-2.5">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Server className="h-3.5 w-3.5 text-[#00E5FF] shrink-0" />
+                          <span className="text-[11px] font-bold tracking-wide text-[#E2E8F0] truncate">
+                            {lang === 'ar'
+                              ? 'سيرفرات Free Fire المتاحة'
+                              : lang === 'fr'
+                              ? 'Serveurs Free Fire actifs'
+                              : 'Active Free Fire Regions'}
+                          </span>
+                        </div>
+                        <span className="rounded-md border border-[#00E5FF]/30 bg-[#00E5FF]/12 px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold text-[#00E5FF] shrink-0">
+                          {activeRegions.length}
+                        </span>
+                      </div>
+
+                      {activeRegions.length > 4 && (
+                        <div className="border-b border-white/10 bg-[#080C18]/90 px-3 py-2">
+                          <div className="relative flex items-center">
+                            <Search className="pointer-events-none absolute start-2.5 h-3.5 w-3.5 text-[#64748B]" />
+                            <input
+                              ref={regionSearchInputRef}
+                              type="text"
+                              value={regionSearch}
+                              onChange={(e) => {
+                                setRegionSearch(e.target.value);
+                                setRegionHighlightIdx(0);
+                              }}
+                              onKeyDown={handleRegionKeyDown}
+                              placeholder={
+                                lang === 'ar'
+                                  ? 'ابحث عن دولة أو رمز...'
+                                  : lang === 'fr'
+                                  ? 'Rechercher un pays ou code...'
+                                  : 'Search region or code...'
+                              }
+                              className="w-full rounded-lg border border-white/10 bg-[#0F172A] ps-8 pe-7 py-1.5 text-xs text-[#F8FAFC] placeholder:text-[#64748B] focus:border-[#00E5FF]/60 focus:outline-none transition-colors"
+                            />
+                            {regionSearch && (
+                              <button
+                                type="button"
+                                onClick={() => setRegionSearch('')}
+                                aria-label="Clear search"
+                                className="absolute end-2 text-[#64748B] hover:text-[#F8FAFC] cursor-pointer"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="max-h-72 overflow-y-auto p-1.5 space-y-1">
+                        {filteredActiveRegions.length === 0 ? (
+                          <div className="px-3 py-5 text-center text-xs text-[#94A3B8]">
+                            {lang === 'ar'
+                              ? 'لا توجد منطقة مطابقة.'
+                              : lang === 'fr'
+                              ? 'Aucune région trouvée.'
+                              : 'No matching region found.'}
+                          </div>
+                        ) : (
+                          filteredActiveRegions.map((code, idx) => {
+                            const selected = code === region;
+                            const highlighted = idx === regionHighlightIdx;
+                            const isAuto = code === 'AUTO';
+                            return (
+                              <button
+                                key={code}
+                                type="button"
+                                role="option"
+                                aria-selected={selected}
+                                onMouseEnter={() => setRegionHighlightIdx(idx)}
+                                onClick={() => handleRegionSelect(code)}
+                                className={`w-full min-h-[46px] flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2 text-start transition-all cursor-pointer ${
+                                  selected
+                                    ? 'border-[#00E5FF]/45 bg-[#00E5FF]/12 text-[#F8FAFC] shadow-[inset_0_0_0_1px_rgba(0,229,255,0.12)]'
+                                    : highlighted
+                                    ? 'border-white/15 bg-white/[0.06] text-[#F8FAFC]'
+                                    : 'border-transparent bg-transparent text-[#CBD5E1] hover:border-white/10 hover:bg-white/[0.04]'
+                                }`}
+                              >
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <span
+                                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border text-base leading-none ${
+                                      selected || isAuto
+                                        ? 'border-[#00E5FF]/35 bg-[#00E5FF]/12 text-[#00E5FF]'
+                                        : 'border-white/10 bg-[#0F172A]'
+                                    }`}
+                                  >
+                                    {isAuto ? (
+                                      <Globe className="h-4 w-4" />
+                                    ) : (
+                                      REGION_META[code]?.flag || '🌐'
+                                    )}
+                                  </span>
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-2">
+                                      <span className="text-xs sm:text-sm font-semibold text-[#F8FAFC] truncate">
+                                        {getRegionName(code)}
+                                      </span>
+                                      <span
+                                        className={`rounded px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold tracking-wider shrink-0 ${
+                                          selected
+                                            ? 'bg-[#00E5FF]/20 text-[#00E5FF]'
+                                            : 'bg-white/10 text-[#94A3B8]'
+                                        }`}
+                                      >
+                                        {code}
+                                      </span>
+                                    </div>
+                                    <div className="text-[11px] text-[#94A3B8] truncate">
+                                      {getRegionDesc(code)}
+                                    </div>
+                                  </div>
+                                </div>
+                                {selected && (
+                                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#00E5FF]/20 border border-[#00E5FF]/45 text-[#00E5FF]">
+                                    <Check className="h-3.5 w-3.5" />
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <div className="sm:col-span-3 flex items-end">
@@ -780,26 +1150,18 @@ export function AccountCheckerSection({
           </div>
 
           {/* Right: Official Free Fire Character Artwork + Real Recent Lookups */}
-          <div className="lg:col-span-4 flex flex-col gap-6">
-            <div className="relative rounded-2xl overflow-hidden border border-white/10 bg-[#0E1326] min-h-[300px] lg:flex-1">
+          <div className="lg:col-span-4 flex flex-col gap-6 pt-3 sm:pt-4">
+            <div className="relative rounded-2xl overflow-hidden border border-white/10 bg-[#0E1326] min-h-[320px] lg:flex-1">
               {!charImgError ? (
-                <div className="relative h-full w-full min-h-[300px] flex items-end justify-center bg-[#080B16]">
+                <div className="relative h-full w-full min-h-[320px] flex items-end justify-center bg-[#080B16] overflow-hidden">
                   <img
-                    src="/assets/freefire/ff_chars_bg.jpg"
-                    alt="Official Garena Free Fire Backdrop"
-                    loading="lazy"
-                    decoding="async"
-                    referrerPolicy="no-referrer"
-                    className="absolute inset-0 h-full w-full object-cover opacity-55"
-                  />
-                  <img
-                    src="/assets/freefire/ff_char_1.png"
-                    alt="Official Garena Free Fire Character"
+                    src="/assets/aistudio/UPI_ID___bishal7491273_oksbi___500_send_me_please_____70753362.jpeg"
+                    alt="Free Fire Team Z 11 Artwork"
                     loading="lazy"
                     decoding="async"
                     referrerPolicy="no-referrer"
                     onError={() => setCharImgError(true)}
-                    className="relative z-10 h-72 sm:h-80 w-auto object-contain drop-shadow-2xl"
+                    className="absolute inset-0 h-full w-full object-cover object-[center_18%] scale-[1.03]"
                   />
                 </div>
               ) : (

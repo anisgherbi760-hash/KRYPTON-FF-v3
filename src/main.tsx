@@ -81,6 +81,20 @@ if (!import.meta.env.DEV && 'serviceWorker' in navigator) {
   });
 }
 
+document.addEventListener('contextmenu', (event) => {
+  const target = event.target as HTMLElement | null;
+  if (target?.tagName === 'IMG') {
+    event.preventDefault();
+  }
+});
+
+document.addEventListener('dragstart', (event) => {
+  const target = event.target as HTMLElement | null;
+  if (target?.tagName === 'IMG') {
+    event.preventDefault();
+  }
+});
+
 createRoot(document.getElementById('root')!).render(
   <ErrorBoundary>
     <App />
