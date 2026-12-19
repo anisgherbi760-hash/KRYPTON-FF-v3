@@ -37,25 +37,6 @@ export function DnaBackground3D() {
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-    const nav = typeof navigator !== 'undefined'
-      ? (navigator as Navigator & {
-          deviceMemory?: number;
-          connection?: { saveData?: boolean };
-        })
-      : null;
-    const isLowEndDevice =
-      typeof window !== 'undefined' &&
-      (window.innerWidth < 768 ||
-        prefersReducedMotion ||
-        Boolean(nav?.connection?.saveData) ||
-        (typeof nav?.hardwareConcurrency === 'number' && nav.hardwareConcurrency <= 4) ||
-        (typeof nav?.deviceMemory === 'number' && nav.deviceMemory <= 4));
-
-    if (isLowEndDevice) {
-      setWebglUnavailable(true);
-      return;
-    }
-
     const isSoftwareGl = detectSoftwareWebGL();
     if (isSoftwareGl) {
       setWebglUnavailable(true);
