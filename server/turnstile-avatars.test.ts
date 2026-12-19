@@ -702,6 +702,18 @@ test('6. Default curated assets exist on disk without legacy cartoon references 
   ];
 
   assert.ok(allAssetUrls.length > 0);
+  const bannerAndGalleryUrls = [
+    ...DEFAULT_BANNER_PRESETS.map((b) => b.url),
+    ...DEFAULT_GALLERY_ITEMS.map((g) => g.src),
+  ];
+  for (const bgUrl of bannerAndGalleryUrls) {
+    assert.equal(
+      bgUrl.includes('/assets/aistudio/'),
+      false,
+      `Profile-only avatar assets must not appear in banners or gallery: ${bgUrl}`
+    );
+  }
+
   for (const assetUrl of allAssetUrls) {
     assert.equal(
       assetUrl.includes('/assets/cartoon/'),

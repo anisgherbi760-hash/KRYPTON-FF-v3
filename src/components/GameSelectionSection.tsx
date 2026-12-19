@@ -174,7 +174,7 @@ export function GameSelectionSection({
           <article className="group relative overflow-hidden rounded-2xl border border-[#9333EA]/35 bg-[#0E1326] flex flex-col justify-between min-h-[280px] sm:min-h-[320px] transition-all hover:border-[#FF3D9A]/70 hover:shadow-[0_18px_48px_-16px_rgba(147,51,234,0.40)]">
             {!pubgBgError && (
               <img
-                src="/assets/aistudio/6226f295-a2d7-4c88-8900-aaa2e7f466c5_64910f75.jpeg"
+                src="/assets/pubg/pubg_official_1.jpg"
                 alt="PUBG Mobile official artwork"
                 loading="lazy"
                 decoding="async"
@@ -182,7 +182,7 @@ export function GameSelectionSection({
                 onLoad={() => setPubgBgLoaded(true)}
                 onError={() => setPubgBgError(true)}
                 className={`absolute inset-0 h-full w-full object-cover object-center transition-[opacity,transform] duration-500 group-hover:scale-105 ${
-                  pubgBgLoaded ? 'opacity-45' : 'opacity-0'
+                  pubgBgLoaded ? 'opacity-40' : 'opacity-0'
                 }`}
               />
             )}

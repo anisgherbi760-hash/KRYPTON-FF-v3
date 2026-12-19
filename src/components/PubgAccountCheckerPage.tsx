@@ -251,11 +251,11 @@ export function PubgAccountCheckerPage({
       <div className="relative overflow-hidden border-b border-white/10 bg-[#080B16]">
         {!heroImgError && (
           <img
-            src="/assets/aistudio/8c4de604-fef3-46a8-8a20-c4d8edd2075b_c7c26f3b.jpeg"
-            alt="PUBG Mobile hero banner artwork"
+            src="/assets/pubg/pubg_official_keyart.jpg"
+            alt="PUBG Mobile official key art backdrop"
             referrerPolicy="no-referrer"
             onError={() => setHeroImgError(true)}
-            className="absolute inset-0 h-full w-full object-cover object-[center_28%] opacity-40"
+            className="absolute inset-0 h-full w-full object-cover object-center opacity-35"
           />
         )}
         <div className="absolute inset-0 bg-gradient-to-b from-[#080B16]/65 via-[#080B16]/80 to-[#080B16]" />

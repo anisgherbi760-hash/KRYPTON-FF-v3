@@ -173,16 +173,30 @@ export async function saveAvatarPresets(
   return items;
 }
 
+const TEMPORARY_PROFILE_ONLY_BANNER_IDS = new Set([
+  'pubg-banner-lion',
+  'pubg-banner-collab',
+  'pubg-banner-helmet',
+  'anime-banner-itachi',
+  'anime-banner-gojo',
+  'anime-banner-minato',
+]);
+
 export async function getBannerPresets(): Promise<BannerPresetItem[]> {
+  let raw: BannerPresetItem[] | undefined;
   if (isSupabaseConfigured()) {
-    const items = await getAppSettingFromSupabase<BannerPresetItem[]>(
+    raw = await getAppSettingFromSupabase<BannerPresetItem[]>(
       'banner_presets',
       DEFAULT_BANNER_PRESETS
     );
-    return mergeWithCurrentDefaults(items, DEFAULT_BANNER_PRESETS);
+  } else {
+    const db = getDb();
+    raw = db.bannerPresets;
   }
-  const db = getDb();
-  return mergeWithCurrentDefaults(db.bannerPresets, DEFAULT_BANNER_PRESETS);
+  const withoutProfileOnly = Array.isArray(raw)
+    ? raw.filter((item) => item && !TEMPORARY_PROFILE_ONLY_BANNER_IDS.has(item.id))
+    : raw;
+  return mergeWithCurrentDefaults(withoutProfileOnly, DEFAULT_BANNER_PRESETS);
 }
 
 export async function saveBannerPresets(

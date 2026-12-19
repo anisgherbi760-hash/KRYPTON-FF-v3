@@ -101,13 +101,11 @@ const DEFAULT_BANNERS_FALLBACK: BannerPresetItem[] = [
   { id: 'ff-banner-esports', name: 'FF Esports Stage', category: 'freefire', badge: 'Free Fire', url: '/assets/freefire/ff_esports_bg.jpg', active: true },
   { id: 'ff-banner-event-1', name: 'World Series Drop', category: 'freefire', badge: 'Free Fire', url: '/assets/freefire/ff_event_1.jpg', active: true },
   { id: 'ff-banner-event-3', name: 'Booyah Day', category: 'freefire', badge: 'Free Fire', url: '/assets/freefire/ff_event_3.jpg', active: true },
-  { id: 'pubg-banner-lion', name: 'PUBG Mobile Lion Hero', category: 'pubg', badge: 'PUBG Mobile', url: '/assets/aistudio/8c4de604-fef3-46a8-8a20-c4d8edd2075b_c7c26f3b.jpeg', active: true },
-  { id: 'pubg-banner-collab', name: 'PUBG Mobile Collab Arena', category: 'pubg', badge: 'PUBG Mobile', url: '/assets/aistudio/a44dc621-22ef-45a5-85c1-97ea35424b4f_658b4056.jpeg', active: true },
-  { id: 'pubg-banner-helmet', name: 'PUBG Erangel Helmet', category: 'pubg', badge: 'PUBG Mobile', url: '/assets/aistudio/6226f295-a2d7-4c88-8900-aaa2e7f466c5_64910f75.jpeg', active: true },
+  { id: 'ff-banner-event-4', name: 'Squad Tactical Assault', category: 'freefire', badge: 'Free Fire', url: '/assets/freefire/ff_event_4.jpg', active: true },
+  { id: 'ff-banner-promo', name: 'Free Fire Reloaded', category: 'freefire', badge: 'Free Fire', url: '/assets/freefire/ff_promo_2025.jpg', active: true },
   { id: 'pubg-banner-1', name: 'Erangel Frontline', category: 'pubg', badge: 'PUBG Mobile', url: '/assets/pubg/pubg_official_1.jpg', active: true },
-  { id: 'anime-banner-itachi', name: 'Itachi Uchiha', category: 'anime', badge: 'Anime', url: '/assets/aistudio/Itachi_bb1e8553.jpeg', active: true },
-  { id: 'anime-banner-gojo', name: 'Satoru Gojo', category: 'anime', badge: 'Anime', url: '/assets/aistudio/Satoru_Gojo_a52b09f9.jpeg', active: true },
-  { id: 'anime-banner-minato', name: 'Minato Namikaze', category: 'anime', badge: 'Anime', url: '/assets/aistudio/Minato_105ca85e.jpeg', active: true },
+  { id: 'pubg-banner-2', name: 'PUBG Squad Drop', category: 'pubg', badge: 'PUBG Mobile', url: '/assets/pubg/pubg_official_2.jpg', active: true },
+  { id: 'pubg-banner-keyart', name: 'PUBG Battlegrounds Key Art', category: 'pubg', badge: 'PUBG Mobile', url: '/assets/pubg/pubg_official_keyart.jpg', active: true },
 ];
 
 const THEME_ACCENTS: Record<
@@ -1168,7 +1166,12 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setLibraryMediaType('banners')}
+                onClick={() => {
+                  setLibraryMediaType('banners');
+                  if (libraryFilter === 'anime' || libraryFilter === 'gaming') {
+                    setLibraryFilter('all');
+                  }
+                }}
                 className={`min-h-[38px] rounded-xl border px-3.5 py-1.5 text-xs font-bold cursor-pointer ${
                   libraryMediaType === 'banners'
                     ? activeAccent.softBg
@@ -1188,9 +1191,11 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
                   { id: 'all', label: isAr ? 'الكل' : 'All' },
                   { id: 'freefire', label: 'Free Fire' },
                   { id: 'pubg', label: 'PUBG Mobile' },
-                  { id: 'anime', label: 'Anime' },
                   ...(libraryMediaType === 'avatars'
-                    ? [{ id: 'gaming' as LibraryFilter, label: 'KRYPTON AI & BR' }]
+                    ? [
+                        { id: 'anime' as LibraryFilter, label: 'Anime' },
+                        { id: 'gaming' as LibraryFilter, label: 'KRYPTON AI & BR' },
+                      ]
                     : []),
                 ] as Array<{ id: LibraryFilter; label: string }>
               ).map((cat) => (
