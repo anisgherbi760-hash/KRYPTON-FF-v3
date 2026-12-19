@@ -60,8 +60,10 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
     setLoading(Boolean(normalizedSrc));
   }, [normalizedSrc]);
 
-  const displayName = (name || 'Player').trim();
-  const initial = displayName.charAt(0).toUpperCase() || 'P';
+  const displayName = (name || '').trim();
+  const lowerName = displayName.toLowerCase();
+  const isGeneric = !displayName || lowerName === 'guest' || lowerName === 'gamer' || lowerName === 'player' || lowerName === 'user';
+  const initial = isGeneric ? '' : displayName.charAt(0).toUpperCase();
   const radiusClass =
     shape === 'circle'
       ? 'rounded-full'
@@ -94,7 +96,7 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
           )}
           <img
             src={activeSrc}
-            alt={displayName}
+            alt={displayName || 'Player'}
             loading="lazy"
             decoding="async"
             referrerPolicy="no-referrer"
@@ -107,15 +109,11 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
         </>
       ) : (
         <div className="h-full w-full flex flex-col items-center justify-center bg-gradient-to-br from-[#0E1326] via-[#131c38] to-[#080B16] text-[#00E5FF]">
-          {size === 'xl' ? (
-            <>
-              <UserIcon className={ICON_SIZES[size]} />
-              <span className="text-[11px] font-mono-tabular mt-1 text-[#94A3B8]">
-                {initial}
-              </span>
-            </>
-          ) : (
-            <span className="font-bold leading-none">{initial}</span>
+          <UserIcon className={ICON_SIZES[size]} />
+          {!isGeneric && initial && size === 'xl' && (
+            <span className="text-[11px] font-mono-tabular mt-1 text-[#94A3B8]">
+              {initial}
+            </span>
           )}
         </div>
       )}

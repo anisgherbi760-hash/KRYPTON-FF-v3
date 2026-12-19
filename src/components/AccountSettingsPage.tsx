@@ -1704,9 +1704,9 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
               </div>
             </div>
 
-            {/* Language & App Theme */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-white/10">
-              <div className="space-y-2">
+            {/* Language Selection */}
+            <div className="pt-3 border-t border-white/10">
+              <div className="space-y-2 max-w-xs">
                 <div className="text-xs font-semibold text-[#CBD5E1] flex items-center gap-1.5">
                   <Globe className="h-3.5 w-3.5 text-[#00E5FF]" />
                   <span>{isAr ? 'اللغة' : 'Language'}</span>
@@ -1724,28 +1724,6 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
                       }`}
                     >
                       {l}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div className="space-y-2">
-                <div className="text-xs font-semibold text-[#CBD5E1]">
-                  {isAr ? 'مظهر المنصة' : 'Interface Theme'}
-                </div>
-                <div className="flex gap-2">
-                  {(['dark', 'light'] as SupportedTheme[]).map((t) => (
-                    <button
-                      key={t}
-                      type="button"
-                      onClick={() => setTheme(t)}
-                      className={`flex-1 min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-xl border text-xs font-bold cursor-pointer ${
-                        theme === t
-                          ? 'border-[#00E5FF]/50 bg-[#00E5FF]/15 text-[#00E5FF]'
-                          : 'border-white/10 bg-[#080B16] text-[#94A3B8]'
-                      }`}
-                    >
-                      {t === 'dark' ? <Moon className="h-3.5 w-3.5" /> : <Sun className="h-3.5 w-3.5" />}
-                      <span>{t === 'dark' ? (isAr ? 'داكن' : 'Dark') : isAr ? 'فاتح' : 'Light'}</span>
                     </button>
                   ))}
                 </div>

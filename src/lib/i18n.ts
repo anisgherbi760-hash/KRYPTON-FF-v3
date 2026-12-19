@@ -343,51 +343,26 @@ export function setStoredLang(lang: SupportedLanguage) {
 }
 
 export function getStoredTheme(): SupportedTheme {
-  if (typeof window === 'undefined') return 'dark';
-  try {
-    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
-    if (saved === 'dark' || saved === 'light') return saved;
-  } catch {
-    // ignore
-  }
   return 'dark';
 }
 
 export function getExplicitStoredTheme(): SupportedTheme | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
-    if (saved === 'dark' || saved === 'light') return saved;
-  } catch {
-    // ignore
-  }
   return null;
 }
 
-export function setStoredTheme(theme: SupportedTheme) {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(THEME_STORAGE_KEY, theme);
-  } catch {
-    // ignore
-  }
+export function setStoredTheme(_theme: SupportedTheme) {
+  // Theme toggle removed permanently per user request
 }
 
-export function applyHtmlAttributes(lang: SupportedLanguage, theme: SupportedTheme) {
+export function applyHtmlAttributes(lang: SupportedLanguage, _theme: SupportedTheme) {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
   root.lang = lang;
   root.dir = lang === 'ar' ? 'rtl' : 'ltr';
 
-  if (theme === 'light') {
-    root.classList.add('theme-light');
-    root.classList.remove('dark');
-    root.classList.remove('theme-dark');
-  } else {
-    root.classList.add('dark');
-    root.classList.add('theme-dark');
-    root.classList.remove('theme-light');
-  }
+  root.classList.add('dark');
+  root.classList.add('theme-dark');
+  root.classList.remove('theme-light');
 }
 
 interface I18nContextValue {

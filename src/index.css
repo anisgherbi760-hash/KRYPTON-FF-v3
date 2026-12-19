@@ -171,8 +171,32 @@ html.theme-light body {
 .theme-light h1,
 .theme-light h2,
 .theme-light h3,
-.theme-light h4 {
+.theme-light h4,
+.theme-light h5,
+.theme-light h6,
+.theme-light p,
+.theme-light span,
+.theme-light label,
+.theme-light div,
+.theme-light a {
+  color: inherit;
+}
+
+.theme-light {
   color: #0F172A;
+}
+
+.theme-light .text-white,
+.theme-light .text-\[\#F8FAFC\],
+.theme-light .text-\[\#E2E8F0\],
+.theme-light .text-\[\#CBD5E1\] {
+  color: #0F172A !important;
+}
+
+.theme-light .text-\[\#94A3B8\],
+.theme-light .text-\[\#64748B\],
+.theme-light .text-\[\#8A99AD\] {
+  color: #334155 !important;
 }
 
 .theme-light .krypton-gradient-purple-blue,
@@ -181,21 +205,22 @@ html.theme-light body {
   color: transparent;
 }
 
+.theme-light .text-\[\#00E5FF\],
+.theme-light .text-\[\#00FF87\],
+.theme-light .text-\[\#FBBF24\],
+.theme-light .text-\[\#A855F7\],
+.theme-light .text-\[\#FF3D9A\],
+.theme-light .text-\[\#FB7185\],
+.theme-light .text-amber-200,
+.theme-light .text-red-300,
+.theme-light .text-red-200,
+.theme-light .text-emerald-300 {
+  color: initial;
+}
+
 .theme-light .krypton-neon-cyan-glow {
   color: #0284C7;
   text-shadow: none;
-}
-
-.theme-light .text-\[\#F8FAFC\] {
-  color: #0F172A;
-}
-
-.theme-light .text-\[\#E2E8F0\] {
-  color: #1E293B;
-}
-
-.theme-light .text-\[\#94A3B8\] {
-  color: #475569;
 }
 
 .theme-light footer {
