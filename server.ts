@@ -9,6 +9,7 @@ import { z } from 'zod';
 import {
   buildChartsPayload,
   buildAdminUserSummaries,
+  checkFeatureGate,
   clearProfileMetaCache,
   computeOverviewStats,
   getAllUserProfilesMeta,
@@ -17,6 +18,7 @@ import {
   getBannerPresets,
   getCmsFaqs,
   getCmsGallery,
+  getFeatureFlags,
   getProfileSettings,
   getSecuritySettings,
   getSystemSettings,
@@ -29,6 +31,7 @@ import {
   saveBannerPresets,
   saveCmsFaqs,
   saveCmsGallery,
+  saveFeatureFlags,
   saveProfileSettings,
   saveSecuritySettings,
   saveSystemSettings,
@@ -36,6 +39,7 @@ import {
   saveVerificationSettings,
   saveWebsiteContent,
   toPublicAllowlistEntry,
+  updateSingleFeatureFlag,
 } from './server/adminAnalytics.ts';
 import {
   buildComplaintAutoReply,
@@ -1058,6 +1062,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       activePubgProvider,
       verif,
       sys,
+      featureFlags,
     ] = await Promise.all([
       isFreeFireApiConfiguredAsync(),
       resolveActiveProviderConfig(),
@@ -1067,7 +1072,14 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       resolveActivePubgProviderConfig(),
       getVerificationSettings(),
       getSystemSettings(),
+      getFeatureFlags(),
     ]);
+    const ffUiEnabled = sys.freeFireEnabled && (featureFlags.freefire_ui?.enabled ?? true);
+    const pubgUiEnabled = sys.pubgEnabled && (featureFlags.pubg_ui?.enabled ?? true);
+    const dnaEnabled = sys.dnaEnabled && (featureFlags.dna_card?.enabled ?? true);
+    const referralsEnabled = sys.referralsEnabled && (featureFlags.referrals?.enabled ?? true);
+    const aiEnabled = sys.aiEnabled && (featureFlags.ai_assistant?.enabled ?? true);
+    const complaintsEnabled = sys.complaintsEnabled && (featureFlags.complaints?.enabled ?? true);
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     res.json({
       platformMode: 'dual_checker',
@@ -1100,17 +1112,18 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       maintenanceMode: sys.maintenanceMode,
       firebaseAuthEnabled: isFirebaseAuthConfigured(),
       firebaseProjectId: getFirebaseProjectId() || null,
-      freeFireEnabled: sys.freeFireEnabled,
-      pubgEnabled: sys.pubgEnabled,
-      dnaEnabled: sys.dnaEnabled,
-      referralsEnabled: sys.referralsEnabled,
-      aiEnabled: sys.aiEnabled,
-      complaintsEnabled: sys.complaintsEnabled,
+      freeFireEnabled: ffUiEnabled,
+      pubgEnabled: pubgUiEnabled,
+      dnaEnabled,
+      referralsEnabled,
+      aiEnabled,
+      complaintsEnabled,
       musicEnabled: false,
       dnaCardCost: sys.dnaCardCost,
       referralBonusPoints: sys.referralBonusPoints,
       defaultMusicTrack: sys.defaultMusicTrack,
       defaultMusicVolume: sys.defaultMusicVolume,
+      featureFlags,
     });
   });
 
@@ -1170,17 +1183,27 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   }
 
   app.get('/api/content/public', async (_req, res) => {
-    const [gallery, faqs, avatarPresets, bannerPresets, profileSettings, websiteContent, verification, system] =
-      await Promise.all([
-        getCmsGallery(),
-        getCmsFaqs(),
-        getAvatarPresets(),
-        getBannerPresets(),
-        getProfileSettings(),
-        getWebsiteContent(),
-        getVerificationSettings(),
-        getSystemSettings(),
-      ]);
+    const [
+      gallery,
+      faqs,
+      avatarPresets,
+      bannerPresets,
+      profileSettings,
+      websiteContent,
+      verification,
+      system,
+      featureFlags,
+    ] = await Promise.all([
+      getCmsGallery(),
+      getCmsFaqs(),
+      getAvatarPresets(),
+      getBannerPresets(),
+      getProfileSettings(),
+      getWebsiteContent(),
+      getVerificationSettings(),
+      getSystemSettings(),
+      getFeatureFlags(),
+    ]);
     const isMaintenanceActive = system.maintenanceMode === true;
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     res.json({
@@ -1193,10 +1216,17 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       verification,
       system: {
         ...system,
+        freeFireEnabled: system.freeFireEnabled && (featureFlags.freefire_ui?.enabled ?? true),
+        pubgEnabled: system.pubgEnabled && (featureFlags.pubg_ui?.enabled ?? true),
+        dnaEnabled: system.dnaEnabled && (featureFlags.dna_card?.enabled ?? true),
+        referralsEnabled: system.referralsEnabled && (featureFlags.referrals?.enabled ?? true),
+        aiEnabled: system.aiEnabled && (featureFlags.ai_assistant?.enabled ?? true),
+        complaintsEnabled: system.complaintsEnabled && (featureFlags.complaints?.enabled ?? true),
         maintenanceMode: isMaintenanceActive,
         maintenanceMessage: isMaintenanceActive ? system.maintenanceMessage : '',
         musicEnabled: false,
       },
+      featureFlags,
     });
   });
 
@@ -1205,17 +1235,33 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   // --------------------------------------------------
 
   app.post('/api/freefire/likes', likesLimiter, optionalAuth, async (req, res) => {
+    const isAdminReq = Boolean(req.adminAccess);
     const sys = await getSystemSettings();
-    if (sys.maintenanceMode && !req.adminAccess) {
+    if (sys.maintenanceMode && !isAdminReq) {
       res.status(503).json({
         error: sys.maintenanceMessage || 'المنصة في وضع الصيانة المجدولة حالياً.',
         maintenanceMode: true,
       });
       return;
     }
-    if (!sys.freeFireEnabled && !req.adminAccess) {
+    const gate = await checkFeatureGate(['freefire_ui', 'freefire_likes'], isAdminReq);
+    if (!gate.allowed) {
+      res.status(gate.status).json({
+        error: gate.error,
+        featureDisabled: true,
+        featureId: gate.featureId,
+        alertTitle: gate.alertTitle,
+        alertMessage: gate.alertMessage,
+      });
+      return;
+    }
+    if (!sys.freeFireEnabled && !isAdminReq) {
       res.status(503).json({
         error: 'خدمة زيادة إعجابات Free Fire متوقفة مؤقتاً من قبل الإدارة.',
+        featureDisabled: true,
+        featureId: 'freefire_likes',
+        alertTitle: 'غير متوفر حالياً',
+        alertMessage: 'هذه الخدمة غير متوفرة حالياً، يرجى المحاولة لاحقاً.',
       });
       return;
     }
@@ -1303,8 +1349,9 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   });
 
   app.get('/api/info', checkerLimiter, optionalAuth, async (req, res) => {
+    const isAdminReq = Boolean(req.adminAccess);
     const sys = await getSystemSettings();
-    if (sys.maintenanceMode && !req.adminAccess) {
+    if (sys.maintenanceMode && !isAdminReq) {
       res.status(503).json({
         ok: false,
         errorCode: 'PROVIDER_UNAVAILABLE',
@@ -1314,12 +1361,30 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       });
       return;
     }
-    if (!sys.freeFireEnabled && !req.adminAccess) {
+    const gate = await checkFeatureGate(['freefire_ui', 'freefire_checker'], isAdminReq);
+    if (!gate.allowed) {
+      res.status(gate.status).json({
+        ok: false,
+        errorCode: 'PROVIDER_UNAVAILABLE',
+        providerStatus: 'disabled',
+        error: gate.error,
+        featureDisabled: true,
+        featureId: gate.featureId,
+        alertTitle: gate.alertTitle,
+        alertMessage: gate.alertMessage,
+      });
+      return;
+    }
+    if (!sys.freeFireEnabled && !isAdminReq) {
       res.status(503).json({
         ok: false,
         errorCode: 'PROVIDER_UNAVAILABLE',
         providerStatus: 'disabled',
         error: 'قسم فحص حسابات Free Fire متوقف مؤقتاً من قبل الإدارة.',
+        featureDisabled: true,
+        featureId: 'freefire_checker',
+        alertTitle: 'غير متوفر حالياً',
+        alertMessage: 'هذه الخدمة غير متوفرة حالياً، يرجى المحاولة لاحقاً.',
       });
       return;
     }
@@ -1397,8 +1462,9 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   });
 
   app.post('/api/freefire/check-account', checkerLimiter, optionalAuth, async (req, res) => {
+    const isAdminReq = Boolean(req.adminAccess);
     const sys = await getSystemSettings();
-    if (sys.maintenanceMode && !req.adminAccess) {
+    if (sys.maintenanceMode && !isAdminReq) {
       res.status(503).json({
         error: sys.maintenanceMessage || 'المنصة في وضع الصيانة المجدولة حالياً.',
         errorCode: 'PROVIDER_UNAVAILABLE',
@@ -1407,11 +1473,28 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       });
       return;
     }
-    if (!sys.freeFireEnabled && !req.adminAccess) {
+    const gate = await checkFeatureGate(['freefire_ui', 'freefire_checker'], isAdminReq);
+    if (!gate.allowed) {
+      res.status(gate.status).json({
+        error: gate.error,
+        errorCode: 'PROVIDER_UNAVAILABLE',
+        providerStatus: 'disabled',
+        featureDisabled: true,
+        featureId: gate.featureId,
+        alertTitle: gate.alertTitle,
+        alertMessage: gate.alertMessage,
+      });
+      return;
+    }
+    if (!sys.freeFireEnabled && !isAdminReq) {
       res.status(503).json({
         error: 'قسم فحص حسابات Free Fire متوقف مؤقتاً من قبل الإدارة.',
         errorCode: 'PROVIDER_UNAVAILABLE',
         providerStatus: 'disabled',
+        featureDisabled: true,
+        featureId: 'freefire_checker',
+        alertTitle: 'غير متوفر حالياً',
+        alertMessage: 'هذه الخدمة غير متوفرة حالياً، يرجى المحاولة لاحقاً.',
       });
       return;
     }
@@ -1582,17 +1665,33 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   // --------------------------------------------------
 
   app.post('/api/pubg/check-account', pubgCheckerLimiter, optionalAuth, async (req, res) => {
+    const isAdminReq = Boolean(req.adminAccess);
     const sys = await getSystemSettings();
-    if (sys.maintenanceMode && !req.adminAccess) {
+    if (sys.maintenanceMode && !isAdminReq) {
       res.status(503).json({
         error: sys.maintenanceMessage || 'المنصة في وضع الصيانة المجدولة حالياً.',
         maintenanceMode: true,
       });
       return;
     }
-    if (!sys.pubgEnabled && !req.adminAccess) {
+    const gate = await checkFeatureGate(['pubg_ui', 'pubg_checker'], isAdminReq);
+    if (!gate.allowed) {
+      res.status(gate.status).json({
+        error: gate.error,
+        featureDisabled: true,
+        featureId: gate.featureId,
+        alertTitle: gate.alertTitle,
+        alertMessage: gate.alertMessage,
+      });
+      return;
+    }
+    if (!sys.pubgEnabled && !isAdminReq) {
       res.status(503).json({
         error: 'قسم فحص حسابات PUBG Mobile متوقف مؤقتاً من قبل الإدارة.',
+        featureDisabled: true,
+        featureId: 'pubg_checker',
+        alertTitle: 'غير متوفر حالياً',
+        alertMessage: 'هذه الخدمة غير متوفرة حالياً، يرجى المحاولة لاحقاً.',
       });
       return;
     }
@@ -1752,16 +1851,34 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     }
     if (rejectClientRoleOverride(req, res)) return;
 
+    const isAdminReq = Boolean(req.adminAccess);
     const sys = await getSystemSettings();
-    if (sys.maintenanceMode && !req.adminAccess) {
+    if (sys.maintenanceMode && !isAdminReq) {
       res.status(503).json({
         error: sys.maintenanceMessage || 'المنصة في وضع الصيانة المجدولة حالياً.',
         maintenanceMode: true,
       });
       return;
     }
-    if (!sys.referralsEnabled) {
-      res.status(503).json({ error: 'نظام الدعوات والنقاط معطّل مؤقتاً من قبل الإدارة.' });
+    const gate = await checkFeatureGate(['referrals'], isAdminReq);
+    if (!gate.allowed) {
+      res.status(gate.status).json({
+        error: gate.error,
+        featureDisabled: true,
+        featureId: gate.featureId,
+        alertTitle: gate.alertTitle,
+        alertMessage: gate.alertMessage,
+      });
+      return;
+    }
+    if (!sys.referralsEnabled && !isAdminReq) {
+      res.status(503).json({
+        error: 'نظام الدعوات والنقاط معطّل مؤقتاً من قبل الإدارة.',
+        featureDisabled: true,
+        featureId: 'referrals',
+        alertTitle: 'غير متوفر حالياً',
+        alertMessage: 'هذه الخدمة غير متوفرة حالياً، يرجى المحاولة لاحقاً.',
+      });
       return;
     }
     const sec = await getSecuritySettings();
@@ -1818,16 +1935,34 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     }
     if (rejectClientRoleOverride(req, res)) return;
 
+    const isAdminReq = Boolean(req.adminAccess);
     const sys = await getSystemSettings();
-    if (sys.maintenanceMode && !req.adminAccess) {
+    if (sys.maintenanceMode && !isAdminReq) {
       res.status(503).json({
         error: sys.maintenanceMessage || 'المنصة في وضع الصيانة المجدولة حالياً.',
         maintenanceMode: true,
       });
       return;
     }
-    if (!sys.dnaEnabled) {
-      res.status(503).json({ error: 'قسم بطاقات KRYPTON DNA متوقف مؤقتاً من قبل الإدارة.' });
+    const gate = await checkFeatureGate(['dna_card'], isAdminReq);
+    if (!gate.allowed) {
+      res.status(gate.status).json({
+        error: gate.error,
+        featureDisabled: true,
+        featureId: gate.featureId,
+        alertTitle: gate.alertTitle,
+        alertMessage: gate.alertMessage,
+      });
+      return;
+    }
+    if (!sys.dnaEnabled && !isAdminReq) {
+      res.status(503).json({
+        error: 'قسم بطاقات KRYPTON DNA متوقف مؤقتاً من قبل الإدارة.',
+        featureDisabled: true,
+        featureId: 'dna_card',
+        alertTitle: 'غير متوفر حالياً',
+        alertMessage: 'هذه الخدمة غير متوفرة حالياً، يرجى المحاولة لاحقاً.',
+      });
       return;
     }
 
@@ -3892,16 +4027,34 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       return;
     }
 
+    const isAdminReq = Boolean(req.adminAccess);
     const sys = await getSystemSettings();
-    if (sys.maintenanceMode && !req.adminAccess) {
+    if (sys.maintenanceMode && !isAdminReq) {
       res.status(503).json({
         error: sys.maintenanceMessage || 'المنصة في وضع الصيانة المجدولة حالياً.',
         maintenanceMode: true,
       });
       return;
     }
-    if (!sys.complaintsEnabled) {
-      res.status(503).json({ error: 'قسم الشكاوى والدعم معطّل مؤقتاً من قبل الإدارة.' });
+    const gate = await checkFeatureGate(['complaints'], isAdminReq);
+    if (!gate.allowed) {
+      res.status(gate.status).json({
+        error: gate.error,
+        featureDisabled: true,
+        featureId: gate.featureId,
+        alertTitle: gate.alertTitle,
+        alertMessage: gate.alertMessage,
+      });
+      return;
+    }
+    if (!sys.complaintsEnabled && !isAdminReq) {
+      res.status(503).json({
+        error: 'قسم الشكاوى والدعم معطّل مؤقتاً من قبل الإدارة.',
+        featureDisabled: true,
+        featureId: 'complaints',
+        alertTitle: 'غير متوفر حالياً',
+        alertMessage: 'هذه الخدمة غير متوفرة حالياً، يرجى المحاولة لاحقاً.',
+      });
       return;
     }
 
@@ -4081,11 +4234,23 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   // --------------------------------------------------
 
   app.post('/api/ai/chat', aiLimiter, optionalAuth, async (req, res) => {
+    const isAdminReq = Boolean(req.adminAccess);
     const sys = await getSystemSettings();
-    if (sys.maintenanceMode && !req.adminAccess) {
+    if (sys.maintenanceMode && !isAdminReq) {
       res.status(503).json({
         error: sys.maintenanceMessage || 'المنصة في وضع الصيانة المجدولة حالياً.',
         maintenanceMode: true,
+      });
+      return;
+    }
+    const gate = await checkFeatureGate(['ai_assistant'], isAdminReq);
+    if (!gate.allowed) {
+      res.status(gate.status).json({
+        error: gate.error,
+        featureDisabled: true,
+        featureId: gate.featureId,
+        alertTitle: gate.alertTitle,
+        alertMessage: gate.alertMessage,
       });
       return;
     }
@@ -4094,8 +4259,14 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       ? await getAiSettingsFromSupabase()
       : getDb().aiSettings;
 
-    if (!sys.aiEnabled || !aiSettings.aiEnabled) {
-      res.status(503).json({ error: 'مساعد KRYPTON AI معطّل مؤقتاً من قبل الإدارة.' });
+    if ((!sys.aiEnabled || !aiSettings.aiEnabled) && !isAdminReq) {
+      res.status(503).json({
+        error: 'مساعد KRYPTON AI معطّل مؤقتاً من قبل الإدارة.',
+        featureDisabled: true,
+        featureId: 'ai_assistant',
+        alertTitle: 'غير متوفر حالياً',
+        alertMessage: 'هذه الخدمة غير متوفرة حالياً، يرجى المحاولة لاحقاً.',
+      });
       return;
     }
 
@@ -7080,6 +7251,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   });
 
   app.get('/api/admin/settings/system', requirePermission('settings'), async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     res.json({ system: await getSystemSettings() });
   });
   app.put('/api/admin/settings/system', requirePermission('settings'), async (req, res) => {
@@ -7098,6 +7270,120 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       ipAddress: getClientIp(req),
     });
     res.json({ system: next });
+  });
+
+  // --------------------------------------------------
+  // ADMIN FEATURE & SERVICE FLAGS MANAGEMENT
+  // --------------------------------------------------
+
+  const FeatureFlagPatchSchema = z.object({
+    enabled: z.boolean().optional(),
+    label: z.string().trim().min(1).max(80).optional(),
+    description: z.string().trim().min(1).max(320).optional(),
+    category: z.enum(['interface', 'checker', 'service', 'community']).optional(),
+    alertTitle: z.string().trim().min(1).max(120).optional(),
+    alertMessage: z.string().trim().min(1).max(400).optional(),
+  });
+
+  const syncSystemBooleansFromFeatures = async (
+    flags: Record<string, { enabled: boolean }>
+  ) => {
+    const sys = await getSystemSettings();
+    const patch: Partial<typeof sys> = {};
+    if (flags.freefire_ui) patch.freeFireEnabled = flags.freefire_ui.enabled;
+    if (flags.pubg_ui) patch.pubgEnabled = flags.pubg_ui.enabled;
+    if (flags.dna_card) patch.dnaEnabled = flags.dna_card.enabled;
+    if (flags.referrals) patch.referralsEnabled = flags.referrals.enabled;
+    if (flags.ai_assistant) patch.aiEnabled = flags.ai_assistant.enabled;
+    if (flags.complaints) patch.complaintsEnabled = flags.complaints.enabled;
+    if (Object.keys(patch).length > 0) {
+      await saveSystemSettings({ ...sys, ...patch });
+    }
+    clearSystemStatusCache();
+  };
+
+  app.get('/api/admin/features', requirePermission('features'), async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    const flags = await getFeatureFlags();
+    res.json({ featureFlags: flags });
+  });
+
+  app.put('/api/admin/features/:id', requirePermission('features'), async (req, res) => {
+    const featureId = String(req.params.id || '').trim().toLowerCase();
+    if (!/^[a-z0-9_-]{2,48}$/.test(featureId)) {
+      res.status(400).json({
+        error: 'معرّف الميزة غير صالح (استخدم أحرف إنجليزية صغيرة أو أرقام أو _ أو - فقط).',
+      });
+      return;
+    }
+    const parsed = FeatureFlagPatchSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message || 'بيانات الميزة غير صالحة.',
+      });
+      return;
+    }
+
+    try {
+      const { flags, updated } = await updateSingleFeatureFlag(
+        featureId,
+        parsed.data,
+        req.userRecord?.email ?? 'admin'
+      );
+      await syncSystemBooleansFromFeatures(flags);
+      await recordAuditLog({
+        actorUserId: req.userRecord?.id ?? null,
+        actorEmail: req.userRecord?.email ?? 'admin',
+        actorRole: req.adminAccess?.adminRole ?? 'admin',
+        action: 'FEATURE_FLAG_UPDATED',
+        targetType: 'feature_flag',
+        targetId: featureId,
+        details: {
+          enabled: updated.enabled,
+          alertTitle: updated.alertTitle,
+          category: updated.category,
+        },
+        ipAddress: getClientIp(req),
+      });
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ featureFlag: updated, featureFlags: flags });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'تعذّر حفظ إعدادات الميزة.';
+      const status = (err as { status?: number })?.status || 500;
+      res.status(status).json({ error: message });
+    }
+  });
+
+  app.put('/api/admin/features', requirePermission('features'), async (req, res) => {
+    const incoming = req.body?.featureFlags;
+    if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) {
+      res.status(400).json({ error: 'صيغة قائمة الميزات غير صالحة.' });
+      return;
+    }
+    try {
+      const saved = await saveFeatureFlags(incoming, req.userRecord?.email ?? 'admin');
+      await syncSystemBooleansFromFeatures(saved);
+      await recordAuditLog({
+        actorUserId: req.userRecord?.id ?? null,
+        actorEmail: req.userRecord?.email ?? 'admin',
+        actorRole: req.adminAccess?.adminRole ?? 'admin',
+        action: 'FEATURE_FLAGS_BULK_UPDATED',
+        targetType: 'feature_flag',
+        details: {
+          count: Object.keys(saved).length,
+          disabled: Object.values(saved)
+            .filter((f) => !f.enabled)
+            .map((f) => f.id),
+        },
+        ipAddress: getClientIp(req),
+      });
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ featureFlags: saved });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'تعذّر حفظ قائمة الميزات.';
+      const status = (err as { status?: number })?.status || 500;
+      res.status(status).json({ error: message });
+    }
   });
 
   app.get('/api/admin/cms/gallery', requirePermission('gallery'), async (_req, res) => {

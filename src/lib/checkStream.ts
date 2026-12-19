@@ -36,6 +36,10 @@ interface StreamAccountCheckResult<TProfile> {
   errorCode?: LookupErrorCode;
   providerStatus?: ProviderStatusType;
   providerDiagnostics?: LookupProviderDiagnostics;
+  featureDisabled?: boolean;
+  featureId?: string;
+  alertTitle?: string;
+  alertMessage?: string;
   aborted?: boolean;
 }
 
@@ -150,6 +154,10 @@ export async function streamAccountCheck<TProfile>({
         errorCode?: LookupErrorCode;
         providerStatus?: ProviderStatusType;
         providerDiagnostics?: LookupProviderDiagnostics;
+        featureDisabled?: boolean;
+        featureId?: string;
+        alertTitle?: string;
+        alertMessage?: string;
       } | null = null;
       try {
         parsed = rawText
@@ -159,6 +167,10 @@ export async function streamAccountCheck<TProfile>({
               errorCode?: LookupErrorCode;
               providerStatus?: ProviderStatusType;
               providerDiagnostics?: LookupProviderDiagnostics;
+              featureDisabled?: boolean;
+              featureId?: string;
+              alertTitle?: string;
+              alertMessage?: string;
             })
           : null;
       } catch {
@@ -186,6 +198,10 @@ export async function streamAccountCheck<TProfile>({
         errorCode: parsed?.errorCode,
         providerStatus: parsed?.providerStatus,
         providerDiagnostics: parsed?.providerDiagnostics,
+        featureDisabled: parsed?.featureDisabled,
+        featureId: parsed?.featureId,
+        alertTitle: parsed?.alertTitle,
+        alertMessage: parsed?.alertMessage,
       };
     }
 
@@ -300,6 +316,10 @@ export interface StreamLikesOrderResult {
   result?: FreeFireLikesOrderResult;
   error?: string;
   retryAfterSec?: number;
+  featureDisabled?: boolean;
+  featureId?: string;
+  alertTitle?: string;
+  alertMessage?: string;
   aborted?: boolean;
 }
 
@@ -412,6 +432,10 @@ export async function streamFreeFireLikesOrder({
         result?: FreeFireLikesOrderResult;
         error?: string;
         retryAfterSec?: number;
+        featureDisabled?: boolean;
+        featureId?: string;
+        alertTitle?: string;
+        alertMessage?: string;
       } | null = null;
       try {
         parsed = rawText
@@ -419,6 +443,10 @@ export async function streamFreeFireLikesOrder({
               result?: FreeFireLikesOrderResult;
               error?: string;
               retryAfterSec?: number;
+              featureDisabled?: boolean;
+              featureId?: string;
+              alertTitle?: string;
+              alertMessage?: string;
             })
           : null;
       } catch {
@@ -442,6 +470,10 @@ export async function streamFreeFireLikesOrder({
         status: res.status,
         error: parsed?.error,
         retryAfterSec: parsed?.retryAfterSec,
+        featureDisabled: parsed?.featureDisabled,
+        featureId: parsed?.featureId,
+        alertTitle: parsed?.alertTitle,
+        alertMessage: parsed?.alertMessage,
       };
     }
 

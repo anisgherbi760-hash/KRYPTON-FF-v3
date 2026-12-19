@@ -3,6 +3,7 @@ import { signOut } from 'firebase/auth';
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { AccountCheckerSection } from './components/AccountCheckerSection.tsx';
 import type { AuthDeepLinkPayload, PublicAuthTab } from './components/AuthModal.tsx';
+import { FeatureUnavailableModal } from './components/FeatureUnavailableModal.tsx';
 import { FeaturesAndFaqSection } from './components/FeaturesAndFaqSection.tsx';
 import { GameSelectionSection } from './components/GameSelectionSection.tsx';
 import { HeroSection } from './components/HeroSection.tsx';
@@ -201,6 +202,16 @@ function KryptonApp() {
     game: 'freefire',
     profile: null,
     idempotencySeed: '',
+  });
+  const [unavailableModal, setUnavailableModal] = useState<{
+    open: boolean;
+    title: string;
+    message: string;
+    featureLabel?: string;
+  }>({
+    open: false,
+    title: 'غير متوفر حالياً',
+    message: 'هذه الخدمة غير متوفرة حالياً، يرجى المحاولة لاحقاً.',
   });
   const [aiClientContext, setAiClientContext] = useState<AiClientContext>({
     page: checkIsAdminPath() ? 'admin' : checkIsPubgPath() ? 'pubg' : 'home',
@@ -452,7 +463,98 @@ function KryptonApp() {
     }, 60);
   };
 
+  const openFeatureDisabledModal = useCallback(
+    (info?: { title?: string; message?: string; featureLabel?: string }) => {
+      setUnavailableModal({
+        open: true,
+        title: info?.title || 'غير متوفر حالياً',
+        message: info?.message || 'هذه الخدمة غير متوفرة حالياً، يرجى المحاولة لاحقاً.',
+        featureLabel: info?.featureLabel,
+      });
+    },
+    []
+  );
+
+  const checkFeatureOrAlert = useCallback(
+    (featureId: string): boolean => {
+      if (currentUser?.role === 'admin') return true;
+      const flag = publicConfig?.featureFlags?.[featureId];
+      if (flag && flag.enabled === false) {
+        openFeatureDisabledModal({
+          title: flag.alertTitle,
+          message: flag.alertMessage,
+          featureLabel: flag.label,
+        });
+        return false;
+      }
+      if (featureId === 'freefire_ui' && publicConfig?.freeFireEnabled === false) {
+        openFeatureDisabledModal({ featureLabel: 'واجهة Free Fire' });
+        return false;
+      }
+      if (featureId === 'pubg_ui' && publicConfig?.pubgEnabled === false) {
+        openFeatureDisabledModal({ featureLabel: 'واجهة PUBG' });
+        return false;
+      }
+      if (featureId === 'dna_card' && publicConfig?.dnaEnabled === false) {
+        openFeatureDisabledModal({ featureLabel: 'بطاقة DNA' });
+        return false;
+      }
+      if (featureId === 'complaints' && publicConfig?.complaintsEnabled === false) {
+        openFeatureDisabledModal({ featureLabel: 'قسم الشكاوى والدعم' });
+        return false;
+      }
+      return true;
+    },
+    [currentUser?.role, publicConfig, openFeatureDisabledModal]
+  );
+
+  useEffect(() => {
+    if (!publicConfig || currentUser?.role === 'admin' || isAdminRoute) return;
+    if (activeView === 'checker' && publicConfig.featureFlags?.freefire_ui?.enabled === false) {
+      const f = publicConfig.featureFlags.freefire_ui;
+      openFeatureDisabledModal({
+        title: f.alertTitle,
+        message: f.alertMessage,
+        featureLabel: f.label,
+      });
+      setActiveView('home');
+      try {
+        window.history.replaceState(null, '', '/');
+      } catch {
+        // ignore
+      }
+    } else if (activeView === 'pubg' && publicConfig.featureFlags?.pubg_ui?.enabled === false) {
+      const f = publicConfig.featureFlags.pubg_ui;
+      openFeatureDisabledModal({
+        title: f.alertTitle,
+        message: f.alertMessage,
+        featureLabel: f.label,
+      });
+      setActiveView('home');
+      try {
+        window.history.replaceState(null, '', '/');
+      } catch {
+        // ignore
+      }
+    } else if (
+      activeView === 'complaints' &&
+      publicConfig.featureFlags?.complaints?.enabled === false
+    ) {
+      const f = publicConfig.featureFlags.complaints;
+      openFeatureDisabledModal({
+        title: f.alertTitle,
+        message: f.alertMessage,
+        featureLabel: f.label,
+      });
+      setActiveView('home');
+    }
+  }, [activeView, currentUser?.role, isAdminRoute, openFeatureDisabledModal, publicConfig]);
+
   const navigateView = (view: ActiveAppView) => {
+    if (view === 'checker' && !checkFeatureOrAlert('freefire_ui')) return;
+    if (view === 'pubg' && !checkFeatureOrAlert('pubg_ui')) return;
+    if (view === 'complaints' && !checkFeatureOrAlert('complaints')) return;
+
     setEnteredPlatform(true);
     setActiveView(view);
     try {
@@ -477,6 +579,7 @@ function KryptonApp() {
   };
 
   const handleQuickCheckUid = (uid: string) => {
+    if (!checkFeatureOrAlert('freefire_ui')) return;
     setQuickCheckUid(uid);
     navigateView('checker');
   };
@@ -485,6 +588,7 @@ function KryptonApp() {
     game: GameType,
     profile: FreeFireAccountProfile | PubgAccountProfile
   ) => {
+    if (!checkFeatureOrAlert('dna_card')) return;
     const seed =
       typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
         ? crypto.randomUUID()
@@ -636,6 +740,7 @@ function KryptonApp() {
                 dnaEnabled={dnaEnabled}
                 dnaCardCost={dnaCardCost}
                 onOpenDnaCard={(p) => openDnaCardModal('freefire', p)}
+                onFeatureDisabled={openFeatureDisabledModal}
                 onDiagnosticChange={handleDiagnosticChange}
               />
 
@@ -656,6 +761,7 @@ function KryptonApp() {
                   dnaEnabled={dnaEnabled}
                   dnaCardCost={dnaCardCost}
                   onOpenDnaCard={(p) => openDnaCardModal('pubg', p)}
+                  onFeatureDisabled={openFeatureDisabledModal}
                   onBackToHome={() => navigateView('home')}
                 />
               </Suspense>
@@ -801,6 +907,14 @@ function KryptonApp() {
           />
         </Suspense>
       )}
+
+      <FeatureUnavailableModal
+        open={unavailableModal.open}
+        title={unavailableModal.title}
+        message={unavailableModal.message}
+        featureLabel={unavailableModal.featureLabel}
+        onClose={() => setUnavailableModal((prev) => ({ ...prev, open: false }))}
+      />
     </div>
   );
 }

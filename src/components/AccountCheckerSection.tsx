@@ -43,6 +43,7 @@ interface AccountCheckerSectionProps {
   dnaEnabled?: boolean;
   dnaCardCost?: number;
   onOpenDnaCard?: (profile: FreeFireAccountProfile) => void;
+  onFeatureDisabled?: (info: { title?: string; message?: string; featureLabel?: string }) => void;
   onDiagnosticChange?: (ctx: Partial<AiClientContext>) => void;
 }
 
@@ -171,6 +172,7 @@ export function AccountCheckerSection({
   dnaEnabled = true,
   dnaCardCost = 5,
   onOpenDnaCard,
+  onFeatureDisabled,
   onDiagnosticChange,
 }: AccountCheckerSectionProps) {
   const { lang } = useI18n();
@@ -348,6 +350,21 @@ export function AccountCheckerSection({
 
   const runCheck = async (targetUid: string, targetRegion: ApiRegionCode) => {
     if (loading) return;
+    if (!isAdmin) {
+      const uiFlag = publicConfig?.featureFlags?.freefire_ui;
+      const checkerFlag = publicConfig?.featureFlags?.freefire_checker;
+      const blocked =
+        uiFlag?.enabled === false ? uiFlag : checkerFlag?.enabled === false ? checkerFlag : null;
+      if (blocked || sectionDisabled) {
+        onFeatureDisabled?.({
+          title: blocked?.alertTitle || 'غير متوفر حالياً',
+          message:
+            blocked?.alertMessage || 'هذه الخدمة غير متوفرة حالياً، يرجى المحاولة لاحقاً.',
+          featureLabel: blocked?.label || 'فحص حسابات Free Fire',
+        });
+        return;
+      }
+    }
     const cleanUid = targetUid.trim();
     if (!/^\d{6,12}$/.test(cleanUid)) {
       setProgress({ stage: 'idle', percent: 0 });
@@ -387,6 +404,18 @@ export function AccountCheckerSection({
       if (result.aborted) return;
 
       if (!result.ok || !result.profile) {
+        if (result.featureDisabled) {
+          onFeatureDisabled?.({
+            title: result.alertTitle || 'غير متوفر حالياً',
+            message:
+              result.alertMessage ||
+              result.error ||
+              'هذه الخدمة غير متوفرة حالياً، يرجى المحاولة لاحقاً.',
+            featureLabel: 'فحص حسابات Free Fire',
+          });
+          setError(null);
+          return;
+        }
         let errorMessage = '';
         if (result.error) {
           errorMessage = result.errorCode
@@ -484,6 +513,21 @@ export function AccountCheckerSection({
   }, [initialUid]);
 
   const handleToggleLikesDrawer = () => {
+    if (!likesDrawerOpen && !isAdmin) {
+      const uiFlag = publicConfig?.featureFlags?.freefire_ui;
+      const likesFlag = publicConfig?.featureFlags?.freefire_likes;
+      const blocked =
+        uiFlag?.enabled === false ? uiFlag : likesFlag?.enabled === false ? likesFlag : null;
+      if (blocked) {
+        onFeatureDisabled?.({
+          title: blocked.alertTitle || 'غير متوفر حالياً',
+          message:
+            blocked.alertMessage || 'هذه الخدمة غير متوفرة حالياً، يرجى المحاولة لاحقاً.',
+          featureLabel: blocked.label || 'خدمة زيادة الإعجابات',
+        });
+        return;
+      }
+    }
     setLikesDrawerOpen((prev) => {
       const next = !prev;
       if (next) {
@@ -496,6 +540,22 @@ export function AccountCheckerSection({
   const handleSendLikes = async () => {
     if (!profile) return;
     if (submittingLikesRef.current || likesLoading) return;
+
+    if (!isAdmin) {
+      const uiFlag = publicConfig?.featureFlags?.freefire_ui;
+      const likesFlag = publicConfig?.featureFlags?.freefire_likes;
+      const blocked =
+        uiFlag?.enabled === false ? uiFlag : likesFlag?.enabled === false ? likesFlag : null;
+      if (blocked) {
+        onFeatureDisabled?.({
+          title: blocked.alertTitle || 'غير متوفر حالياً',
+          message:
+            blocked.alertMessage || 'هذه الخدمة غير متوفرة حالياً، يرجى المحاولة لاحقاً.',
+          featureLabel: blocked.label || 'خدمة زيادة الإعجابات',
+        });
+        return;
+      }
+    }
 
     if (likesRetryAfterSec && likesRetryAfterSec > 0) {
       setLikesError(
@@ -539,6 +599,18 @@ export function AccountCheckerSection({
       if (outcome.aborted) return;
 
       if (!outcome.ok || !outcome.result) {
+        if (outcome.featureDisabled) {
+          onFeatureDisabled?.({
+            title: outcome.alertTitle || 'غير متوفر حالياً',
+            message:
+              outcome.alertMessage ||
+              outcome.error ||
+              'هذه الخدمة غير متوفرة حالياً، يرجى المحاولة لاحقاً.',
+            featureLabel: 'خدمة زيادة الإعجابات',
+          });
+          setLikesError(null);
+          return;
+        }
         if (typeof outcome.retryAfterSec === 'number' && outcome.retryAfterSec > 0) {
           setLikesRetryAfterSec(outcome.retryAfterSec);
         }

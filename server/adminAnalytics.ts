@@ -13,6 +13,9 @@ import type {
   CmsFaqItem,
   Complaint,
   DnaCardRecord,
+  FeatureFlagCategory,
+  FeatureFlagConfig,
+  FeatureFlagsMap,
   GalleryMediaItem,
   HumanVerificationSettings,
   MusicTrackId,
@@ -25,9 +28,12 @@ import type {
   WebsiteContentConfig,
 } from '../src/types/krypton.ts';
 import {
+  DEFAULT_ALERT_MESSAGE,
+  DEFAULT_ALERT_TITLE,
   DEFAULT_AVATAR_PRESETS,
   DEFAULT_BANNER_PRESETS,
   DEFAULT_FAQS,
+  DEFAULT_FEATURE_FLAGS,
   DEFAULT_GALLERY_ITEMS,
   DEFAULT_PROFILE_SETTINGS,
   DEFAULT_SECURITY_SETTINGS,
@@ -663,6 +669,201 @@ export async function saveSystemSettings(
   }
   saveDb();
   return normalized;
+}
+
+const VALID_FEATURE_CATEGORIES: FeatureFlagCategory[] = [
+  'interface',
+  'checker',
+  'service',
+  'community',
+];
+
+function sanitizeFeatureText(value: unknown, fallback: string, maxLen: number): string {
+  if (typeof value !== 'string') return fallback;
+  const trimmed = value.trim().slice(0, maxLen);
+  return trimmed.length > 0 ? trimmed : fallback;
+}
+
+export function normalizeFeatureFlags(raw?: unknown): FeatureFlagsMap {
+  const source = raw && typeof raw === 'object' && !Array.isArray(raw)
+    ? (raw as Record<string, unknown>)
+    : {};
+  const result: FeatureFlagsMap = {};
+
+  for (const [key, def] of Object.entries(DEFAULT_FEATURE_FLAGS)) {
+    const incoming =
+      source[key] && typeof source[key] === 'object' && !Array.isArray(source[key])
+        ? (source[key] as Record<string, unknown>)
+        : {};
+    const cat = String(incoming.category || def.category) as FeatureFlagCategory;
+    result[key] = {
+      id: key,
+      label: sanitizeFeatureText(incoming.label, def.label, 80),
+      description: sanitizeFeatureText(incoming.description, def.description, 320),
+      category: VALID_FEATURE_CATEGORIES.includes(cat) ? cat : def.category,
+      enabled: parseBooleanSetting(incoming.enabled, def.enabled),
+      alertTitle: sanitizeFeatureText(incoming.alertTitle, def.alertTitle || DEFAULT_ALERT_TITLE, 120),
+      alertMessage: sanitizeFeatureText(
+        incoming.alertMessage,
+        def.alertMessage || DEFAULT_ALERT_MESSAGE,
+        400
+      ),
+      updatedAt:
+        typeof incoming.updatedAt === 'string' && incoming.updatedAt.trim()
+          ? incoming.updatedAt
+          : def.updatedAt,
+      updatedBy: typeof incoming.updatedBy === 'string' ? incoming.updatedBy : null,
+    };
+  }
+
+  for (const [key, value] of Object.entries(source)) {
+    if (result[key]) continue;
+    if (!/^[a-z0-9_-]{2,48}$/i.test(key)) continue;
+    if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+    const incoming = value as Record<string, unknown>;
+    const cat = String(incoming.category || 'service') as FeatureFlagCategory;
+    result[key] = {
+      id: key,
+      label: sanitizeFeatureText(incoming.label, key, 80),
+      description: sanitizeFeatureText(incoming.description, 'ميزة مخصصة في المنصة.', 320),
+      category: VALID_FEATURE_CATEGORIES.includes(cat) ? cat : 'service',
+      enabled: parseBooleanSetting(incoming.enabled, true),
+      alertTitle: sanitizeFeatureText(incoming.alertTitle, DEFAULT_ALERT_TITLE, 120),
+      alertMessage: sanitizeFeatureText(incoming.alertMessage, DEFAULT_ALERT_MESSAGE, 400),
+      updatedAt:
+        typeof incoming.updatedAt === 'string' && incoming.updatedAt.trim()
+          ? incoming.updatedAt
+          : new Date().toISOString(),
+      updatedBy: typeof incoming.updatedBy === 'string' ? incoming.updatedBy : null,
+    };
+  }
+
+  return result;
+}
+
+export async function getFeatureFlags(): Promise<FeatureFlagsMap> {
+  if (isSupabaseConfigured()) {
+    const val = await getAppSettingFromSupabase<FeatureFlagsMap>(
+      'feature_flags',
+      DEFAULT_FEATURE_FLAGS
+    );
+    return normalizeFeatureFlags(val);
+  }
+  return normalizeFeatureFlags(getDb().featureFlags);
+}
+
+export async function saveFeatureFlags(
+  flags: FeatureFlagsMap,
+  actorEmail?: string | null
+): Promise<FeatureFlagsMap> {
+  const nowIso = new Date().toISOString();
+  const normalized = normalizeFeatureFlags(flags);
+  if (actorEmail) {
+    for (const entry of Object.values(normalized)) {
+      if (!entry.updatedBy) {
+        entry.updatedBy = actorEmail;
+      }
+      if (!entry.updatedAt || entry.updatedAt === new Date(0).toISOString()) {
+        entry.updatedAt = nowIso;
+      }
+    }
+  }
+  const db = getDb();
+  db.featureFlags = normalized;
+  if (isSupabaseConfigured()) {
+    await persistSettingStrict('feature_flags', normalized);
+    return normalized;
+  }
+  saveDb();
+  return normalized;
+}
+
+export async function updateSingleFeatureFlag(
+  id: string,
+  patch: Partial<Pick<FeatureFlagConfig, 'enabled' | 'label' | 'description' | 'category' | 'alertTitle' | 'alertMessage'>>,
+  actorEmail?: string | null
+): Promise<{ flags: FeatureFlagsMap; updated: FeatureFlagConfig }> {
+  const safeId = id.trim().toLowerCase();
+  if (!/^[a-z0-9_-]{2,48}$/.test(safeId)) {
+    throw new Error('معرّف الميزة غير صالح (استخدم أحرف إنجليزية صغيرة أو أرقام أو _ فقط).');
+  }
+  const current = await getFeatureFlags();
+  const existing = current[safeId];
+  const base: FeatureFlagConfig = existing || {
+    id: safeId,
+    label: sanitizeFeatureText(patch.label, safeId, 80),
+    description: sanitizeFeatureText(patch.description, 'ميزة مخصصة في المنصة.', 320),
+    category: VALID_FEATURE_CATEGORIES.includes(patch.category as FeatureFlagCategory)
+      ? (patch.category as FeatureFlagCategory)
+      : 'service',
+    enabled: true,
+    alertTitle: DEFAULT_ALERT_TITLE,
+    alertMessage: DEFAULT_ALERT_MESSAGE,
+    updatedAt: new Date().toISOString(),
+    updatedBy: actorEmail ?? null,
+  };
+
+  const nextEntry: FeatureFlagConfig = {
+    ...base,
+    label: patch.label !== undefined ? sanitizeFeatureText(patch.label, base.label, 80) : base.label,
+    description:
+      patch.description !== undefined
+        ? sanitizeFeatureText(patch.description, base.description, 320)
+        : base.description,
+    category:
+      patch.category !== undefined && VALID_FEATURE_CATEGORIES.includes(patch.category)
+        ? patch.category
+        : base.category,
+    enabled: patch.enabled !== undefined ? parseBooleanSetting(patch.enabled, base.enabled) : base.enabled,
+    alertTitle:
+      patch.alertTitle !== undefined
+        ? sanitizeFeatureText(patch.alertTitle, DEFAULT_ALERT_TITLE, 120)
+        : base.alertTitle,
+    alertMessage:
+      patch.alertMessage !== undefined
+        ? sanitizeFeatureText(patch.alertMessage, DEFAULT_ALERT_MESSAGE, 400)
+        : base.alertMessage,
+    updatedAt: new Date().toISOString(),
+    updatedBy: actorEmail ?? base.updatedBy ?? null,
+  };
+
+  const nextMap: FeatureFlagsMap = { ...current, [safeId]: nextEntry };
+  const saved = await saveFeatureFlags(nextMap, actorEmail);
+  return { flags: saved, updated: saved[safeId] };
+}
+
+export async function checkFeatureGate(
+  featureIds: string[],
+  isAdmin: boolean
+): Promise<
+  | { allowed: true }
+  | {
+      allowed: false;
+      status: 503;
+      featureId: string;
+      alertTitle: string;
+      alertMessage: string;
+      error: string;
+    }
+> {
+  if (isAdmin) return { allowed: true };
+  const flags = await getFeatureFlags();
+  for (const id of featureIds) {
+    const cfg = flags[id];
+    if (cfg && cfg.enabled === false) {
+      const title = cfg.alertTitle || DEFAULT_ALERT_TITLE;
+      const msg = cfg.alertMessage || DEFAULT_ALERT_MESSAGE;
+      return {
+        allowed: false,
+        status: 503,
+        featureId: id,
+        alertTitle: title,
+        alertMessage: msg,
+        error: msg,
+      };
+    }
+  }
+  return { allowed: true };
 }
 
 function buildTimeframeBuckets(params: {

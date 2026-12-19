@@ -847,4 +847,167 @@ test('12. Provider/source names are strictly hidden from guests and regular user
   assert.ok(adminCfg.activeProviderName && adminCfg.activeProviderName.length > 0);
 });
 
+test('13. Admin feature management enforces RBAC, disables Free Fire with custom alert without affecting PUBG, and restores immediately', async () => {
+  const adminToken = makeUserToken(adminUserId, 'admin');
+  const userToken = makeUserToken(regularUserId, 'user');
+
+  // Guest and regular user cannot access admin feature routes
+  const guestGet = await fetch(`${baseUrl}/api/admin/features`);
+  assert.ok(guestGet.status === 401 || guestGet.status === 403);
+
+  const userGet = await fetch(`${baseUrl}/api/admin/features`, {
+    headers: { Authorization: `Bearer ${userToken}` },
+  });
+  assert.equal(userGet.status, 403);
+
+  const userPut = await fetch(`${baseUrl}/api/admin/features/freefire_ui`, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${userToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ enabled: false }),
+  });
+  assert.equal(userPut.status, 403);
+
+  // Admin disables Free Fire UI with custom alert title & message
+  const customTitle = 'صيانة فري فاير';
+  const customMsg = 'واجهة Free Fire قيد التحديث الآن، جرب لاحقاً.';
+  const disableRes = await fetch(`${baseUrl}/api/admin/features/freefire_ui`, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${adminToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      enabled: false,
+      alertTitle: customTitle,
+      alertMessage: customMsg,
+    }),
+  });
+  assert.equal(disableRes.status, 200);
+  const disableJson = (await disableRes.json()) as {
+    featureFlag: { id: string; enabled: boolean; alertTitle: string; alertMessage: string };
+  };
+  assert.equal(disableJson.featureFlag.enabled, false);
+  assert.equal(disableJson.featureFlag.alertTitle, customTitle);
+  assert.equal(disableJson.featureFlag.alertMessage, customMsg);
+
+  // Public config reflects disabled Free Fire while PUBG remains enabled
+  const cfgDuring = (await fetch(`${baseUrl}/api/config/public`).then((r) =>
+    r.json()
+  )) as {
+    freeFireEnabled: boolean;
+    pubgEnabled: boolean;
+    featureFlags: Record<string, { enabled: boolean; alertTitle: string; alertMessage: string }>;
+  };
+  assert.equal(cfgDuring.freeFireEnabled, false);
+  assert.equal(cfgDuring.featureFlags.freefire_ui.enabled, false);
+  assert.equal(cfgDuring.featureFlags.freefire_ui.alertTitle, customTitle);
+  assert.equal(cfgDuring.featureFlags.freefire_ui.alertMessage, customMsg);
+  assert.equal(cfgDuring.pubgEnabled, true);
+  assert.equal(cfgDuring.featureFlags.pubg_ui.enabled, true);
+
+  // Non-admin Free Fire checker & likes return 503 with custom alert payload
+  const ffCheckBlocked = await fetch(`${baseUrl}/api/freefire/check-account`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ uid: '123456789', region: 'AUTO' }),
+  });
+  assert.equal(ffCheckBlocked.status, 503);
+  const ffCheckBlockedJson = (await ffCheckBlocked.json()) as {
+    featureDisabled?: boolean;
+    featureId?: string;
+    alertTitle?: string;
+    alertMessage?: string;
+  };
+  assert.equal(ffCheckBlockedJson.featureDisabled, true);
+  assert.equal(ffCheckBlockedJson.featureId, 'freefire_ui');
+  assert.equal(ffCheckBlockedJson.alertTitle, customTitle);
+  assert.equal(ffCheckBlockedJson.alertMessage, customMsg);
+
+  const ffLikesBlocked = await fetch(`${baseUrl}/api/freefire/likes`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ uid: '123456789', count: 25, region: 'AUTO' }),
+  });
+  assert.equal(ffLikesBlocked.status, 503);
+  const ffLikesBlockedJson = (await ffLikesBlocked.json()) as {
+    featureDisabled?: boolean;
+    alertTitle?: string;
+  };
+  assert.equal(ffLikesBlockedJson.featureDisabled, true);
+  assert.equal(ffLikesBlockedJson.alertTitle, customTitle);
+
+  // PUBG endpoint is NOT blocked by Free Fire flag (invalid UID returns 400 validation, not 503)
+  const pubgRes = await fetch(`${baseUrl}/api/pubg/check-account`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ uid: 'abc' }),
+  });
+  assert.equal(pubgRes.status, 400);
+
+  // Admin bypasses the disabled gate (invalid UID returns 400 validation, not 503)
+  const adminBypass = await fetch(`${baseUrl}/api/freefire/check-account`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${adminToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ uid: 'abc' }),
+  });
+  assert.equal(adminBypass.status, 400);
+
+  // Admin can add a custom future feature dynamically
+  const addCustom = await fetch(`${baseUrl}/api/admin/features/custom_vip_hub`, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${adminToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      enabled: true,
+      label: 'بوابة VIP',
+      description: 'ميزة مستقبلية مخصصة.',
+      category: 'service',
+      alertTitle: 'غير متوفر حالياً',
+      alertMessage: 'هذه الخدمة غير متوفرة حالياً، يرجى المحاولة لاحقاً.',
+    }),
+  });
+  assert.equal(addCustom.status, 200);
+  const addCustomJson = (await addCustom.json()) as {
+    featureFlags: Record<string, { label: string }>;
+  };
+  assert.equal(addCustomJson.featureFlags.custom_vip_hub?.label, 'بوابة VIP');
+
+  // Admin re-enables Free Fire UI -> service resumes immediately
+  const enableRes = await fetch(`${baseUrl}/api/admin/features/freefire_ui`, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${adminToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      enabled: true,
+      alertTitle: 'غير متوفر حالياً',
+      alertMessage: 'هذه الخدمة غير متوفرة حالياً، يرجى المحاولة لاحقاً.',
+    }),
+  });
+  assert.equal(enableRes.status, 200);
+
+  const cfgAfter = (await fetch(`${baseUrl}/api/config/public`).then((r) => r.json())) as {
+    freeFireEnabled: boolean;
+    featureFlags: Record<string, { enabled: boolean }>;
+  };
+  assert.equal(cfgAfter.freeFireEnabled, true);
+  assert.equal(cfgAfter.featureFlags.freefire_ui.enabled, true);
+
+  const ffAfterRes = await fetch(`${baseUrl}/api/freefire/check-account`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ uid: 'abc' }),
+  });
+  assert.equal(ffAfterRes.status, 400);
+});
+
 

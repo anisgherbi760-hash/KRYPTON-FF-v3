@@ -31,6 +31,7 @@ import {
   Settings,
   ShieldAlert,
   ShieldCheck,
+  Sliders,
   Users,
   X,
 } from 'lucide-react';
@@ -70,6 +71,7 @@ import { NFTOKEN_SUPPORTED_REGIONS } from '../types/krypton.ts';
 import { AdminAdminsManager } from './AdminAdminsManager.tsx';
 import { AdminApiManagerPanel } from './AdminApiManagerPanel.tsx';
 import { AdminCharts } from './AdminCharts.tsx';
+import { AdminFeatureManagerPanel } from './AdminFeatureManagerPanel.tsx';
 import { AdminLikesProviderCard } from './AdminLikesProviderCard.tsx';
 import { AdminLiveStatusPanel } from './AdminLiveStatusPanel.tsx';
 import { AdminMediaMonitorPanel } from './AdminMediaMonitorPanel.tsx';
@@ -119,7 +121,7 @@ const ADMIN_CATEGORIES: AdminCategory[] = [
   {
     id: 'system_security',
     label: { ar: 'الأمان وإعدادات النظام', en: 'Security & System', fr: 'Sécurité & Système' },
-    sections: ['security', 'verification', 'settings'],
+    sections: ['features', 'security', 'verification', 'settings'],
   },
 ];
 
@@ -148,6 +150,7 @@ const SIDEBAR_ITEMS: {
   { id: 'analytics', label: { ar: 'التحليلات والمخططات', en: 'Analytics & Charts', fr: 'Analytiques' }, icon: BarChart3 },
   { id: 'logs', label: { ar: 'سجلات النشاط والرقابة', en: 'Audit Logs', fr: "Journaux d'activité" }, icon: FileText },
   { id: 'security', label: { ar: 'مركز الأمان والحماية', en: 'Security Center', fr: 'Sécurité' }, icon: Lock },
+  { id: 'features', label: { ar: 'إدارة الخدمات والميزات', en: 'Services & Features', fr: 'Services & Fonctionnalités' }, icon: Sliders },
   { id: 'settings', label: { ar: 'إعدادات النظام والصيانة', en: 'System Settings', fr: 'Paramètres' }, icon: Settings },
 ];
 
@@ -4469,6 +4472,18 @@ export function AdminDashboardPage({
                 </div>
               </div>
             </div>
+          )}
+
+          {/* 16.5. FEATURE & SERVICE MANAGEMENT */}
+          {activeSection === 'features' && (
+            <AdminFeatureManagerPanel
+              authToken={authToken}
+              onChanged={() => {
+                void onCatalogUpdated();
+              }}
+              onNotice={showNotice}
+              onError={(msg) => setError(msg)}
+            />
           )}
 
           {/* 17. SYSTEM SETTINGS */}

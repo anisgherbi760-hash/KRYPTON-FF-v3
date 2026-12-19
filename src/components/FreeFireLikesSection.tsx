@@ -32,6 +32,7 @@ interface FreeFireLikesSectionProps {
   initialUid?: string;
   currentUser: AuthUser | null;
   publicConfig?: PublicAppConfig | null;
+  onFeatureDisabled?: (info: { title?: string; message?: string; featureLabel?: string }) => void;
 }
 
 const REGION_LABELS: Record<ApiRegionCode, { ar: string; en: string; fr: string }> = {
@@ -61,6 +62,7 @@ export function FreeFireLikesSection({
   initialUid,
   currentUser,
   publicConfig,
+  onFeatureDisabled,
 }: FreeFireLikesSectionProps) {
   const { lang } = useI18n();
   const isAdmin = currentUser?.role === 'admin';
@@ -129,6 +131,22 @@ export function FreeFireLikesSection({
     e.preventDefault();
     if (submittingRef.current || loading) return;
 
+    if (!isAdmin) {
+      const uiFlag = publicConfig?.featureFlags?.freefire_ui;
+      const likesFlag = publicConfig?.featureFlags?.freefire_likes;
+      const blocked =
+        uiFlag?.enabled === false ? uiFlag : likesFlag?.enabled === false ? likesFlag : null;
+      if (blocked) {
+        onFeatureDisabled?.({
+          title: blocked.alertTitle || 'غير متوفر حالياً',
+          message:
+            blocked.alertMessage || 'هذه الخدمة غير متوفرة حالياً، يرجى المحاولة لاحقاً.',
+          featureLabel: blocked.label || 'خدمة زيادة الإعجابات',
+        });
+        return;
+      }
+    }
+
     if (!isUidValid) {
       setErrorMsg(
         lang === 'ar'
@@ -182,6 +200,18 @@ export function FreeFireLikesSection({
       });
 
       if (!outcome.ok || !outcome.result) {
+        if (outcome.featureDisabled) {
+          onFeatureDisabled?.({
+            title: outcome.alertTitle || 'غير متوفر حالياً',
+            message:
+              outcome.alertMessage ||
+              outcome.error ||
+              'هذه الخدمة غير متوفرة حالياً، يرجى المحاولة لاحقاً.',
+            featureLabel: 'خدمة زيادة الإعجابات',
+          });
+          setErrorMsg(null);
+          return;
+        }
         const fallbackErr =
           outcome.status === 0
             ? lang === 'ar'

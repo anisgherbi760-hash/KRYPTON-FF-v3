@@ -562,6 +562,7 @@ export type AdminPermission =
   | 'analytics'
   | 'logs'
   | 'security'
+  | 'features'
   | 'settings';
 
 export type AnalyticsTimeframe = 'daily' | 'weekly' | 'monthly' | 'yearly';
@@ -1220,6 +1221,34 @@ export interface SystemSettings {
   defaultMusicVolume: number;
 }
 
+export type FeatureFlagId =
+  | 'freefire_ui'
+  | 'pubg_ui'
+  | 'freefire_checker'
+  | 'pubg_checker'
+  | 'freefire_likes'
+  | 'dna_card'
+  | 'gallery'
+  | 'referrals'
+  | 'ai_assistant'
+  | 'complaints';
+
+export type FeatureFlagCategory = 'interface' | 'checker' | 'service' | 'community';
+
+export interface FeatureFlagConfig {
+  id: string;
+  label: string;
+  description: string;
+  category: FeatureFlagCategory;
+  enabled: boolean;
+  alertTitle: string;
+  alertMessage: string;
+  updatedAt: string;
+  updatedBy?: string | null;
+}
+
+export type FeatureFlagsMap = Record<string, FeatureFlagConfig>;
+
 export interface PublicContentPayload {
   gallery: GalleryMediaItem[];
   faqs: CmsFaqItem[];
@@ -1229,6 +1258,7 @@ export interface PublicContentPayload {
   websiteContent: WebsiteContentConfig;
   verification: HumanVerificationSettings;
   system: SystemSettings;
+  featureFlags?: FeatureFlagsMap;
 }
 
 export interface PublicAppConfig {
@@ -1266,6 +1296,7 @@ export interface PublicAppConfig {
   likesProviderName?: string | null;
   likesSupportedRegions?: ApiRegionCode[];
   likesSupportedCounts?: FreeFireLikesCount[];
+  featureFlags?: FeatureFlagsMap;
 }
 
 export type KryptonChallengeType =

@@ -35,6 +35,7 @@ interface PubgAccountCheckerPageProps {
   dnaEnabled?: boolean;
   dnaCardCost?: number;
   onOpenDnaCard?: (profile: PubgAccountProfile) => void;
+  onFeatureDisabled?: (info: { title?: string; message?: string; featureLabel?: string }) => void;
   onBackToHome: () => void;
 }
 
@@ -57,6 +58,7 @@ export function PubgAccountCheckerPage({
   dnaEnabled = true,
   dnaCardCost = 5,
   onOpenDnaCard,
+  onFeatureDisabled,
   onBackToHome,
 }: PubgAccountCheckerPageProps) {
   const { lang } = useI18n();
@@ -91,6 +93,20 @@ export function PubgAccountCheckerPage({
   }, [supportedRegions, region]);
 
   const runPubgCheck = async (targetUid: string, targetRegion: PubgRegionCode) => {
+    if (!isAdmin) {
+      const uiFlag = publicConfig?.featureFlags?.pubg_ui;
+      const checkerFlag = publicConfig?.featureFlags?.pubg_checker;
+      const blocked = uiFlag?.enabled === false ? uiFlag : checkerFlag?.enabled === false ? checkerFlag : null;
+      if (blocked || sectionDisabled) {
+        onFeatureDisabled?.({
+          title: blocked?.alertTitle || 'غير متوفر حالياً',
+          message: blocked?.alertMessage || 'هذه الخدمة غير متوفرة حالياً، يرجى المحاولة لاحقاً.',
+          featureLabel: blocked?.label || 'فحص حسابات PUBG',
+        });
+        return;
+      }
+    }
+
     const cleanUid = targetUid.trim();
     if (!/^\d{5,15}$/.test(cleanUid)) {
       setProgress({ stage: 'idle', percent: 0 });
@@ -122,6 +138,15 @@ export function PubgAccountCheckerPage({
       });
 
       if (!result.ok || !result.profile) {
+        if (result.featureDisabled) {
+          onFeatureDisabled?.({
+            title: result.alertTitle || 'غير متوفر حالياً',
+            message: result.alertMessage || result.error || 'هذه الخدمة غير متوفرة حالياً، يرجى المحاولة لاحقاً.',
+            featureLabel: 'فحص حسابات PUBG',
+          });
+          setError(null);
+          return;
+        }
         if (result.error) {
           setError(result.error);
         } else if (result.status === 503) {

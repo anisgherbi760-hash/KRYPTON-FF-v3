@@ -24,6 +24,7 @@ import type {
   CmsFaqItem,
   Complaint,
   DnaCardRecord,
+  FeatureFlagsMap,
   FreeFireLikesLog,
   FreeFireLikesProviderPublicConfig,
   FreeFireProviderType,
@@ -182,6 +183,7 @@ export interface KryptonDatabase {
   verificationSettings: HumanVerificationSettings;
   securitySettings: SecuritySettings;
   systemSettings: SystemSettings;
+  featureFlags?: FeatureFlagsMap;
   securityEvents: SecurityEventRecord[];
   loginAttempts: LoginAttemptRecord[];
   securityAlerts: SecurityAlertRecord[];
@@ -212,6 +214,7 @@ export const ALL_ADMIN_PERMISSIONS: AdminPermission[] = [
   'analytics',
   'logs',
   'security',
+  'features',
   'settings',
 ];
 
@@ -237,6 +240,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<AdminRole, AdminPermission[]> = {
     'analytics',
     'logs',
     'security',
+    'features',
     'settings',
   ],
   moderator: [
@@ -752,6 +756,112 @@ export const DEFAULT_SYSTEM_SETTINGS: SystemSettings = {
   startingPointsPubg: 0,
   defaultMusicTrack: 'cyber_pulse',
   defaultMusicVolume: 0.25,
+};
+
+export const DEFAULT_ALERT_TITLE = 'غير متوفر حالياً';
+export const DEFAULT_ALERT_MESSAGE = 'هذه الخدمة غير متوفرة حالياً، يرجى المحاولة لاحقاً.';
+
+export const DEFAULT_FEATURE_FLAGS: FeatureFlagsMap = {
+  freefire_ui: {
+    id: 'freefire_ui',
+    label: 'واجهة Free Fire',
+    description: 'تتحكم في إتاحة قسم وواجهة Free Fire الكاملة للمستخدمين.',
+    category: 'interface',
+    enabled: true,
+    alertTitle: DEFAULT_ALERT_TITLE,
+    alertMessage: DEFAULT_ALERT_MESSAGE,
+    updatedAt: new Date(0).toISOString(),
+  },
+  pubg_ui: {
+    id: 'pubg_ui',
+    label: 'واجهة PUBG',
+    description: 'تتحكم في إتاحة صفحة وواجهة PUBG Mobile الكاملة (/pubg).',
+    category: 'interface',
+    enabled: true,
+    alertTitle: DEFAULT_ALERT_TITLE,
+    alertMessage: DEFAULT_ALERT_MESSAGE,
+    updatedAt: new Date(0).toISOString(),
+  },
+  freefire_checker: {
+    id: 'freefire_checker',
+    label: 'فحص حسابات Free Fire',
+    description: 'فحص معلومات حسابات Free Fire الحقيقية عبر معرّف اللاعب UID.',
+    category: 'checker',
+    enabled: true,
+    alertTitle: DEFAULT_ALERT_TITLE,
+    alertMessage: DEFAULT_ALERT_MESSAGE,
+    updatedAt: new Date(0).toISOString(),
+  },
+  pubg_checker: {
+    id: 'pubg_checker',
+    label: 'فحص حسابات PUBG',
+    description: 'فحص معلومات حسابات PUBG Mobile عبر Player ID.',
+    category: 'checker',
+    enabled: true,
+    alertTitle: DEFAULT_ALERT_TITLE,
+    alertMessage: DEFAULT_ALERT_MESSAGE,
+    updatedAt: new Date(0).toISOString(),
+  },
+  freefire_likes: {
+    id: 'freefire_likes',
+    label: 'خدمة زيادة الإعجابات',
+    description: 'إرسال إعجابات Free Fire الحقيقية للحسابات عبر الخادم.',
+    category: 'service',
+    enabled: true,
+    alertTitle: DEFAULT_ALERT_TITLE,
+    alertMessage: DEFAULT_ALERT_MESSAGE,
+    updatedAt: new Date(0).toISOString(),
+  },
+  dna_card: {
+    id: 'dna_card',
+    label: 'بطاقة DNA',
+    description: 'إنشاء ومشاركة بطاقات الهوية الاحترافية KRYPTON DNA للاعبين.',
+    category: 'service',
+    enabled: true,
+    alertTitle: DEFAULT_ALERT_TITLE,
+    alertMessage: DEFAULT_ALERT_MESSAGE,
+    updatedAt: new Date(0).toISOString(),
+  },
+  gallery: {
+    id: 'gallery',
+    label: 'مكتبة الصور والخلفيات',
+    description: 'عرض مكتبة الصور والأعمال الفنية والخلفيات في الموقع.',
+    category: 'community',
+    enabled: true,
+    alertTitle: DEFAULT_ALERT_TITLE,
+    alertMessage: DEFAULT_ALERT_MESSAGE,
+    updatedAt: new Date(0).toISOString(),
+  },
+  referrals: {
+    id: 'referrals',
+    label: 'نظام الإحالة والنقاط',
+    description: 'مشاركة روابط الدعوة وكسب نقاط المكافأة داخل المحفظة.',
+    category: 'community',
+    enabled: true,
+    alertTitle: DEFAULT_ALERT_TITLE,
+    alertMessage: DEFAULT_ALERT_MESSAGE,
+    updatedAt: new Date(0).toISOString(),
+  },
+  ai_assistant: {
+    id: 'ai_assistant',
+    label: 'مساعد KRYPTON AI',
+    description: 'المساعد الذكي للمنصة وتشخيص الأخطاء والإجابة عن الاستفسارات.',
+    category: 'service',
+    enabled: true,
+    alertTitle: DEFAULT_ALERT_TITLE,
+    alertMessage: DEFAULT_ALERT_MESSAGE,
+    updatedAt: new Date(0).toISOString(),
+  },
+  complaints: {
+    id: 'complaints',
+    label: 'قسم الشكاوى والدعم',
+    description: 'تقديم التذاكر والشكاوى ومتابعة ردود الإدارة.',
+    category: 'community',
+    enabled: true,
+    alertTitle: DEFAULT_ALERT_TITLE,
+    alertMessage: DEFAULT_ALERT_MESSAGE,
+    updatedAt: new Date(0).toISOString(),
+  },
 };
 
 export const NFTOKEN_PROVIDER_ID = 'nftoken-default';
@@ -1693,6 +1803,7 @@ function createInitialDb(): KryptonDatabase {
     verificationSettings: DEFAULT_VERIFICATION_SETTINGS,
     securitySettings: DEFAULT_SECURITY_SETTINGS,
     systemSettings: DEFAULT_SYSTEM_SETTINGS,
+    featureFlags: DEFAULT_FEATURE_FLAGS,
     securityEvents: [],
     loginAttempts: [],
     securityAlerts: [],
@@ -1926,6 +2037,10 @@ export function getDb(): KryptonDatabase {
         },
         securitySettings: mergedSecuritySettings,
         systemSettings: mergedSystemSettings,
+        featureFlags:
+          parsed.featureFlags && typeof parsed.featureFlags === 'object'
+            ? { ...DEFAULT_FEATURE_FLAGS, ...parsed.featureFlags }
+            : { ...DEFAULT_FEATURE_FLAGS },
         securityEvents: Array.isArray(parsed.securityEvents)
           ? parsed.securityEvents.slice(0, 500)
           : [],
