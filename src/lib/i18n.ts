@@ -320,7 +320,6 @@ export const DICTIONARY: Record<SupportedLanguage, Translations> = {
 };
 
 const LANG_STORAGE_KEY = 'krypton_lang';
-const THEME_STORAGE_KEY = 'krypton_theme';
 
 export function getStoredLang(): SupportedLanguage {
   if (typeof window === 'undefined') return 'ar';
@@ -351,10 +350,10 @@ export function getExplicitStoredTheme(): SupportedTheme | null {
 }
 
 export function setStoredTheme(_theme: SupportedTheme) {
-  // Theme toggle removed permanently per user request
+  // Platform locked permanently to dark gaming theme
 }
 
-export function applyHtmlAttributes(lang: SupportedLanguage, _theme: SupportedTheme) {
+export function applyHtmlAttributes(lang: SupportedLanguage, _theme?: SupportedTheme) {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
   root.lang = lang;
@@ -386,7 +385,6 @@ const I18nContext = createContext<I18nContextValue>({
 export function I18nProvider({
   children,
   initialLang,
-  initialTheme,
 }: {
   children: React.ReactNode;
   initialLang?: SupportedLanguage;
@@ -395,30 +393,25 @@ export function I18nProvider({
   const [lang, setLangState] = useState<SupportedLanguage>(
     () => initialLang || getStoredLang()
   );
-  const [theme, setThemeState] = useState<SupportedTheme>(
-    () => initialTheme || getStoredTheme()
-  );
 
   const setLang = useCallback((nextLang: SupportedLanguage) => {
     setLangState(nextLang);
     setStoredLang(nextLang);
-    applyHtmlAttributes(nextLang, theme);
-  }, [theme]);
+    applyHtmlAttributes(nextLang, 'dark');
+  }, []);
 
-  const setTheme = useCallback((nextTheme: SupportedTheme) => {
-    setThemeState(nextTheme);
-    setStoredTheme(nextTheme);
-    applyHtmlAttributes(lang, nextTheme);
+  const setTheme = useCallback((_nextTheme: SupportedTheme) => {
+    applyHtmlAttributes(lang, 'dark');
   }, [lang]);
 
   useEffect(() => {
-    applyHtmlAttributes(lang, theme);
-  }, [lang, theme]);
+    applyHtmlAttributes(lang, 'dark');
+  }, [lang]);
 
   const value: I18nContextValue = {
     lang,
     setLang,
-    theme,
+    theme: 'dark',
     setTheme,
     dir: lang === 'ar' ? 'rtl' : 'ltr',
     t: DICTIONARY[lang] || DICTIONARY.ar,

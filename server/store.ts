@@ -1750,12 +1750,21 @@ function createInitialDb(): KryptonDatabase {
 
 let dbCache: KryptonDatabase | null = null;
 
+export function isWritableLocalFs(): boolean {
+  return !process.env.VERCEL && !process.env.NETLIFY && !process.env.AWS_LAMBDA_FUNCTION_NAME;
+}
+
 export function ensureDataDirs(): void {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-  if (!fs.existsSync(AVATARS_DIR)) {
-    fs.mkdirSync(AVATARS_DIR, { recursive: true });
+  if (!isWritableLocalFs()) return;
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    if (!fs.existsSync(AVATARS_DIR)) {
+      fs.mkdirSync(AVATARS_DIR, { recursive: true });
+    }
+  } catch {
+    // Read-only filesystem fallback: callers fall back to cloud storage
   }
 }
 

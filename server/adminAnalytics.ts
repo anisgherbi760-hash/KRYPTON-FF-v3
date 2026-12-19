@@ -220,13 +220,23 @@ export async function saveProfileSettings(
   return merged;
 }
 
+const PROFILE_META_CACHE_TTL_MS = 15_000;
+let profileMetaCache: { expiresAt: number; data: Record<string, UserProfileMeta> } | null = null;
+const FORBIDDEN_META_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 export async function getAllUserProfilesMeta(): Promise<Record<string, UserProfileMeta>> {
   if (isSupabaseConfigured()) {
+    const now = Date.now();
+    if (profileMetaCache && profileMetaCache.expiresAt > now) {
+      return profileMetaCache.data;
+    }
     const map = await getAppSettingFromSupabase<Record<string, UserProfileMeta>>(
       'user_profiles_meta',
       {}
     );
-    return map && typeof map === 'object' && !Array.isArray(map) ? map : {};
+    const safeMap = map && typeof map === 'object' && !Array.isArray(map) ? map : {};
+    profileMetaCache = { expiresAt: now + PROFILE_META_CACHE_TTL_MS, data: safeMap };
+    return safeMap;
   }
   const db = getDb();
   return db.userProfilesMeta && typeof db.userProfilesMeta === 'object'
@@ -235,24 +245,29 @@ export async function getAllUserProfilesMeta(): Promise<Record<string, UserProfi
 }
 
 export async function getUserProfileMeta(userId: string): Promise<UserProfileMeta> {
-  if (!userId) return {};
+  if (!userId || FORBIDDEN_META_KEYS.has(userId)) return {};
   const map = await getAllUserProfilesMeta();
-  return map[userId] || {};
+  return Object.prototype.hasOwnProperty.call(map, userId) ? map[userId] || {} : {};
 }
 
 export async function saveUserProfileMeta(
   userId: string,
   meta: UserProfileMeta
 ): Promise<UserProfileMeta> {
+  if (!userId || FORBIDDEN_META_KEYS.has(userId)) {
+    throw new Error('Invalid user profile key.');
+  }
   const map = await getAllUserProfilesMeta();
+  const existing = Object.prototype.hasOwnProperty.call(map, userId) ? map[userId] || {} : {};
   const next: UserProfileMeta = {
-    ...(map[userId] || {}),
+    ...existing,
     ...meta,
     updatedAt: new Date().toISOString(),
   };
-  const updatedMap = { ...map, [userId]: next };
+  const updatedMap: Record<string, UserProfileMeta> = { ...map, [userId]: next };
   if (isSupabaseConfigured()) {
     await persistAppSettingToSupabase('user_profiles_meta', updatedMap);
+    profileMetaCache = { expiresAt: Date.now() + PROFILE_META_CACHE_TTL_MS, data: updatedMap };
   } else {
     const db = getDb();
     db.userProfilesMeta = updatedMap;

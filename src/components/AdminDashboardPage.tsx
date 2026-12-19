@@ -36,6 +36,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
+import { useI18n } from '../lib/i18n.ts';
 import type {
   AdminAuditLog,
   AdminOverviewData,
@@ -174,7 +175,8 @@ export function AdminDashboardPage({
     visibleSections[0]?.id || 'overview'
   );
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [lang, setLang] = useState<'en' | 'ar' | 'fr'>('ar');
+  const [sidebarSearch, setSidebarSearch] = useState('');
+  const { lang, setLang } = useI18n();
 
   const [overview, setOverview] = useState<AdminOverviewData | null>(null);
   const [loadingOverview, setLoadingOverview] = useState(false);
@@ -980,23 +982,51 @@ export function AdminDashboardPage({
       className="min-h-dvh w-full overflow-x-clip bg-[#080B16] text-[#F8FAFC] flex"
     >
       {/* Desktop Sidebar (260px) */}
-      <aside className="hidden lg:flex lg:w-[260px] lg:flex-col lg:shrink-0 border-r border-white/10 bg-[#080B16]">
-        <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between">
+      <aside className="hidden lg:flex lg:w-[268px] lg:flex-col lg:shrink-0 border-e border-white/10 bg-[#080B16] lg:sticky lg:top-0 lg:h-dvh">
+        <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between gap-2">
           <BrandLogo size="sm" showWordmark />
-          <span className="text-[10px] font-mono-tabular uppercase text-[#00E5FF]">
+          <span className="text-[10px] font-mono-tabular uppercase text-[#00E5FF] shrink-0">
             {currentUser.adminRole?.replace('_', ' ') || 'ADMIN'}
           </span>
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-3">
+        <div className="px-3 pt-3">
+          <div className="relative">
+            <Search className="h-3.5 w-3.5 text-[#64748B] absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="search"
+              value={sidebarSearch}
+              onChange={(e) => setSidebarSearch(e.target.value)}
+              placeholder={
+                lang === 'ar'
+                  ? 'بحث سريع في الأقسام...'
+                  : lang === 'fr'
+                  ? 'Filtrer les sections...'
+                  : 'Quick filter sections...'
+              }
+              className="w-full rounded-xl border border-white/10 bg-[#0E1326] ps-8 pe-3 py-2 text-xs text-[#F8FAFC] placeholder:text-[#64748B] focus:border-[#00E5FF]/60 focus:outline-none"
+            />
+          </div>
+        </div>
+
+        <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-3.5">
           {ADMIN_CATEGORIES.map((cat) => {
-            const catSections = cat.sections.filter((sId) =>
-              visibleSections.some((v) => v.id === sId)
-            );
+            const q = sidebarSearch.trim().toLowerCase();
+            const catSections = cat.sections.filter((sId) => {
+              const found = visibleSections.find((v) => v.id === sId);
+              if (!found) return false;
+              if (!q) return true;
+              return (
+                found.label.ar.toLowerCase().includes(q) ||
+                found.label.en.toLowerCase().includes(q) ||
+                found.label.fr.toLowerCase().includes(q) ||
+                found.id.toLowerCase().includes(q)
+              );
+            });
             if (catSections.length === 0) return null;
             return (
-              <div key={cat.id} className="space-y-1">
-                <div className="px-3 text-[10px] font-bold uppercase tracking-wider text-[#94A3B8]/60">
+              <div key={cat.id} className="space-y-1 rounded-xl border border-white/5 bg-[#0E1326]/35 p-1.5">
+                <div className="px-2.5 pt-1 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-[#94A3B8]/70">
                   {cat.label[lang]}
                 </div>
                 {catSections.map((sId) => {
@@ -1013,7 +1043,7 @@ export function AdminDashboardPage({
                         setNotice(null);
                         setError(null);
                       }}
-                      className={`w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium transition-all cursor-pointer ${
+                      className={`w-full flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium transition-all cursor-pointer ${
                         active
                           ? 'bg-[#00E5FF] text-[#080B16] font-bold shadow-md shadow-[#00E5FF]/20'
                           : 'text-[#94A3B8] hover:bg-[#0E1326] hover:text-[#F8FAFC]'
@@ -1035,8 +1065,14 @@ export function AdminDashboardPage({
             onClick={onBackToSite}
             className="w-full flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-[#0E1326] py-2 text-xs text-[#F8FAFC] hover:border-[#E2E8F0] cursor-pointer"
           >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            <span>Back to Public Site</span>
+            <ArrowLeft className={`h-3.5 w-3.5 ${lang === 'ar' ? 'rotate-180' : ''}`} />
+            <span>
+              {lang === 'ar'
+                ? 'العودة للموقع العام'
+                : lang === 'fr'
+                ? 'Retour au site'
+                : 'Back to Public Site'}
+            </span>
           </button>
           <button
             type="button"
@@ -1044,7 +1080,9 @@ export function AdminDashboardPage({
             className="w-full flex items-center justify-center gap-2 rounded-xl border border-red-400/30 py-2 text-xs text-red-300 hover:bg-red-500/10 cursor-pointer"
           >
             <LogOut className="h-3.5 w-3.5" />
-            <span>Sign Out</span>
+            <span>
+              {lang === 'ar' ? 'تسجيل الخروج' : lang === 'fr' ? 'Déconnexion' : 'Sign Out'}
+            </span>
           </button>
         </div>
       </aside>
@@ -1056,7 +1094,7 @@ export function AdminDashboardPage({
             className="fixed inset-0 bg-black/75"
             onClick={() => setSidebarOpen(false)}
           />
-          <aside className="relative z-10 w-72 max-w-[85vw] bg-[#080B16] border-r border-white/10 flex flex-col h-dvh pb-[env(safe-area-inset-bottom)]">
+          <aside className="relative z-10 w-72 max-w-[85vw] bg-[#080B16] border-e border-white/10 flex flex-col h-dvh pb-[env(safe-area-inset-bottom)]">
             <div className="px-4 py-4 pt-[max(1rem,env(safe-area-inset-top))] border-b border-white/10 flex items-center justify-between">
               <BrandLogo size="sm" showWordmark />
               <button
@@ -1068,15 +1106,42 @@ export function AdminDashboardPage({
                 <X className="h-5 w-5" />
               </button>
             </div>
+            <div className="px-3 pt-3">
+              <div className="relative">
+                <Search className="h-3.5 w-3.5 text-[#64748B] absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="search"
+                  value={sidebarSearch}
+                  onChange={(e) => setSidebarSearch(e.target.value)}
+                  placeholder={
+                    lang === 'ar'
+                      ? 'بحث في الأقسام...'
+                      : lang === 'fr'
+                      ? 'Filtrer...'
+                      : 'Filter sections...'
+                  }
+                  className="w-full rounded-xl border border-white/10 bg-[#0E1326] ps-8 pe-3 py-2 text-xs text-[#F8FAFC] placeholder:text-[#64748B] focus:border-[#00E5FF]/60 focus:outline-none"
+                />
+              </div>
+            </div>
             <nav className="flex-1 overflow-y-auto overscroll-contain p-3 space-y-3">
               {ADMIN_CATEGORIES.map((cat) => {
-                const catSections = cat.sections.filter((sId) =>
-                  visibleSections.some((v) => v.id === sId)
-                );
+                const q = sidebarSearch.trim().toLowerCase();
+                const catSections = cat.sections.filter((sId) => {
+                  const found = visibleSections.find((v) => v.id === sId);
+                  if (!found) return false;
+                  if (!q) return true;
+                  return (
+                    found.label.ar.toLowerCase().includes(q) ||
+                    found.label.en.toLowerCase().includes(q) ||
+                    found.label.fr.toLowerCase().includes(q) ||
+                    found.id.toLowerCase().includes(q)
+                  );
+                });
                 if (catSections.length === 0) return null;
                 return (
-                  <div key={cat.id} className="space-y-1">
-                    <div className="px-3 text-[10px] font-bold uppercase tracking-wider text-[#94A3B8]/60">
+                  <div key={cat.id} className="space-y-1 rounded-xl border border-white/5 bg-[#0E1326]/35 p-1.5">
+                    <div className="px-2.5 pt-1 text-[10px] font-bold uppercase tracking-wider text-[#94A3B8]/70">
                       {cat.label[lang]}
                     </div>
                     {catSections.map((sId) => {
@@ -1092,7 +1157,7 @@ export function AdminDashboardPage({
                             setActiveSection(item.id);
                             setSidebarOpen(false);
                           }}
-                          className={`w-full min-h-[42px] flex items-center gap-2.5 rounded-xl px-3.5 py-2 text-xs font-medium cursor-pointer transition-all ${
+                          className={`w-full min-h-[42px] flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium cursor-pointer transition-all ${
                             active
                               ? 'bg-[#00E5FF] text-[#080B16] font-bold shadow-md shadow-[#00E5FF]/20'
                               : 'text-[#94A3B8] hover:bg-[#0E1326]'
@@ -1113,14 +1178,14 @@ export function AdminDashboardPage({
                 onClick={onBackToSite}
                 className="flex-1 min-h-[42px] rounded-xl border border-white/15 py-2 text-xs text-[#F8FAFC] cursor-pointer"
               >
-                Public Site
+                {lang === 'ar' ? 'الموقع العام' : lang === 'fr' ? 'Site public' : 'Public Site'}
               </button>
               <button
                 type="button"
                 onClick={onLogout}
                 className="min-h-[42px] rounded-xl border border-red-400/30 px-3.5 py-2 text-xs text-red-300 cursor-pointer"
               >
-                Out
+                {lang === 'ar' ? 'خروج' : lang === 'fr' ? 'Sortir' : 'Out'}
               </button>
             </div>
           </aside>
@@ -1130,7 +1195,7 @@ export function AdminDashboardPage({
       {/* Main Content Workspace */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Top Bar */}
-        <header className="sticky top-0 z-30 border-b border-white/10 bg-[#080B16]/95 backdrop-blur-md px-3.5 sm:px-6 py-3 pt-[max(0.75rem,env(safe-area-inset-top))] flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
+        <header className="sticky top-0 z-30 border-b border-white/10 bg-[#080B16]/95 backdrop-blur-md px-3 sm:px-6 py-3 pt-[max(0.75rem,env(safe-area-inset-top))] flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
             <button
               type="button"
@@ -1177,10 +1242,12 @@ export function AdminDashboardPage({
               <RefreshCw
                 className={`h-3.5 w-3.5 ${loadingOverview ? 'animate-spin' : ''}`}
               />
-              <span>Refresh</span>
+              <span className="hidden sm:inline">
+                {lang === 'ar' ? 'تحديث' : lang === 'fr' ? 'Actualiser' : 'Refresh'}
+              </span>
             </button>
 
-            <div className="hidden sm:block text-right text-[11px] font-mono-tabular">
+            <div className="hidden sm:block text-end text-[11px] font-mono-tabular">
               <div className="text-[#F8FAFC]">{currentUser.email}</div>
               <div className="text-[#00E5FF]">
                 {currentUser.adminRole?.replace('_', ' ')}
@@ -1189,7 +1256,7 @@ export function AdminDashboardPage({
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 space-y-6 max-w-[1440px] w-full mx-auto">
+        <main className="flex-1 p-3 sm:p-6 space-y-5 sm:space-y-6 max-w-[1440px] w-full mx-auto min-w-0">
           {error && (
             <div className="rounded-xl border border-red-400/35 bg-red-500/10 px-4 py-3 text-xs text-red-200 flex items-center gap-2">
               <ShieldAlert className="h-4 w-4 shrink-0" />
@@ -1237,21 +1304,21 @@ export function AdminDashboardPage({
                     ? 'text-[#C084FC]'
                     : 'text-[#FF3D9A]';
                 const kpis = [
-                  { label: 'Total Users', value: stats.totalUsers, tone: 'text-[#F8FAFC]', accent: 'border-t-[#2563EB]/75' },
-                  { label: 'Active Users', value: stats.activeUsers, tone: 'text-[#00E5FF]', accent: 'border-t-[#00E5FF]/75' },
-                  { label: 'New Users (24h)', value: stats.newRegistrations24h, tone: 'text-[#C084FC]', accent: 'border-t-[#9333EA]/80' },
-                  { label: 'FF Points Circulating', value: `${stats.totalFfPointsCirculating.toLocaleString()} pts`, tone: 'text-[#00E5FF]', accent: 'border-t-[#00E5FF]/70' },
-                  { label: 'PUBG Points Circulating', value: `${stats.totalPubgPointsCirculating.toLocaleString()} pts`, tone: 'text-[#C084FC]', accent: 'border-t-[#9333EA]/75' },
-                  { label: 'FF Checks Total', value: stats.totalAccountChecks, tone: 'text-[#60A5FA]', accent: 'border-t-[#2563EB]/75' },
-                  { label: 'FF Checks OK', value: stats.successfulAccountChecks, tone: 'text-[#00E5FF]', accent: 'border-t-[#00E5FF]/75' },
-                  { label: 'PUBG Checks Total', value: stats.totalPubgChecks, tone: 'text-[#E2E8F0]', accent: 'border-t-[#2563EB]/60' },
-                  { label: 'PUBG Checks OK', value: stats.successfulPubgChecks, tone: 'text-[#C084FC]', accent: 'border-t-[#9333EA]/70' },
-                  { label: 'Referrals Credited', value: stats.totalReferrals, tone: 'text-[#60A5FA]', accent: 'border-t-[#2563EB]/75' },
-                  { label: 'DNA Cards Minted', value: stats.totalDnaCards, tone: 'text-[#00E5FF]', accent: 'border-t-[#00E5FF]/75' },
-                  { label: 'AI Requests', value: stats.aiRequestsTotal, tone: 'text-[#C084FC]', accent: 'border-t-[#9333EA]/75' },
-                  { label: 'Open Complaints', value: stats.openComplaints, tone: stats.openComplaints > 0 ? 'text-[#FF3D9A]' : 'text-[#E2E8F0]', accent: 'border-t-[#FF3D9A]/75' },
-                  { label: 'AuraFFX (Primary)', value: effAura, tone: stateColor(effAura), accent: effAura === 'ONLINE' ? 'border-t-[#00E5FF]' : 'border-t-[#FF3D9A]' },
-                  { label: 'PUBG API Provider', value: effPubg, tone: stateColor(effPubg), accent: 'border-t-[#9333EA]/80' },
+                  { label: lang === 'ar' ? 'إجمالي المستخدمين' : lang === 'fr' ? 'Utilisateurs totaux' : 'Total Users', value: stats.totalUsers, tone: 'text-[#F8FAFC]', accent: 'border-t-[#2563EB]/75' },
+                  { label: lang === 'ar' ? 'المستخدمون النشطون' : lang === 'fr' ? 'Utilisateurs actifs' : 'Active Users', value: stats.activeUsers, tone: 'text-[#00E5FF]', accent: 'border-t-[#00E5FF]/75' },
+                  { label: lang === 'ar' ? 'جدد (24 ساعة)' : lang === 'fr' ? 'Nouveaux (24h)' : 'New Users (24h)', value: stats.newRegistrations24h, tone: 'text-[#C084FC]', accent: 'border-t-[#9333EA]/80' },
+                  { label: lang === 'ar' ? 'نقاط Free Fire المتداولة' : lang === 'fr' ? 'Points FF' : 'FF Points Circulating', value: `${stats.totalFfPointsCirculating.toLocaleString()} pts`, tone: 'text-[#00E5FF]', accent: 'border-t-[#00E5FF]/70' },
+                  { label: lang === 'ar' ? 'نقاط PUBG المتداولة' : lang === 'fr' ? 'Points PUBG' : 'PUBG Points Circulating', value: `${stats.totalPubgPointsCirculating.toLocaleString()} pts`, tone: 'text-[#C084FC]', accent: 'border-t-[#9333EA]/75' },
+                  { label: lang === 'ar' ? 'إجمالي فحوصات FF' : lang === 'fr' ? 'Vérif. FF totales' : 'FF Checks Total', value: stats.totalAccountChecks, tone: 'text-[#60A5FA]', accent: 'border-t-[#2563EB]/75' },
+                  { label: lang === 'ar' ? 'فحوصات FF الناجحة' : lang === 'fr' ? 'Vérif. FF OK' : 'FF Checks OK', value: stats.successfulAccountChecks, tone: 'text-[#00E5FF]', accent: 'border-t-[#00E5FF]/75' },
+                  { label: lang === 'ar' ? 'إجمالي فحوصات PUBG' : lang === 'fr' ? 'Vérif. PUBG totales' : 'PUBG Checks Total', value: stats.totalPubgChecks, tone: 'text-[#E2E8F0]', accent: 'border-t-[#2563EB]/60' },
+                  { label: lang === 'ar' ? 'فحوصات PUBG الناجحة' : lang === 'fr' ? 'Vérif. PUBG OK' : 'PUBG Checks OK', value: stats.successfulPubgChecks, tone: 'text-[#C084FC]', accent: 'border-t-[#9333EA]/70' },
+                  { label: lang === 'ar' ? 'الدعوات المعتمدة' : lang === 'fr' ? 'Parrainages validés' : 'Referrals Credited', value: stats.totalReferrals, tone: 'text-[#60A5FA]', accent: 'border-t-[#2563EB]/75' },
+                  { label: lang === 'ar' ? 'بطاقات DNA المنشأة' : lang === 'fr' ? 'Cartes DNA' : 'DNA Cards Minted', value: stats.totalDnaCards, tone: 'text-[#00E5FF]', accent: 'border-t-[#00E5FF]/75' },
+                  { label: lang === 'ar' ? 'طلبات الذكاء الاصطناعي' : lang === 'fr' ? 'Requêtes IA' : 'AI Requests', value: stats.aiRequestsTotal, tone: 'text-[#C084FC]', accent: 'border-t-[#9333EA]/75' },
+                  { label: lang === 'ar' ? 'الشكاوى المفتوحة' : lang === 'fr' ? 'Plaintes ouvertes' : 'Open Complaints', value: stats.openComplaints, tone: stats.openComplaints > 0 ? 'text-[#FF3D9A]' : 'text-[#E2E8F0]', accent: 'border-t-[#FF3D9A]/75' },
+                  { label: lang === 'ar' ? 'مزود AuraFFX الرئيسي' : lang === 'fr' ? 'AuraFFX (Principal)' : 'AuraFFX (Primary)', value: effAura, tone: stateColor(effAura), accent: effAura === 'ONLINE' ? 'border-t-[#00E5FF]' : 'border-t-[#FF3D9A]' },
+                  { label: lang === 'ar' ? 'مزود فحص PUBG' : lang === 'fr' ? 'API PUBG' : 'PUBG API Provider', value: effPubg, tone: stateColor(effPubg), accent: 'border-t-[#9333EA]/80' },
                 ];
                 return (
                   <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">

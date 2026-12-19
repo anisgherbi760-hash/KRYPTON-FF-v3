@@ -32,6 +32,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiUrl, getApiBaseUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
+import { useI18n } from '../lib/i18n.ts';
 import {
   auth,
   mapFirebaseAuthError,
@@ -295,7 +296,18 @@ export function AuthModal({
   onOpenAdminDashboard,
   onOpenSettings,
 }: AuthModalProps) {
-  const [lang, setLang] = useState<AuthUiLang>('ar');
+  const { lang: globalLang, setLang: setGlobalLang } = useI18n();
+  const [lang, setLangState] = useState<AuthUiLang>(globalLang);
+  const setLang = useCallback(
+    (next: AuthUiLang) => {
+      setLangState(next);
+      setGlobalLang(next);
+    },
+    [setGlobalLang]
+  );
+  useEffect(() => {
+    setLangState(globalLang);
+  }, [globalLang]);
   const [tab, setTab] = useState<PublicAuthTab>(initialTab);
   const [loading, setLoading] = useState(false);
   const [oauthLoading, setOauthLoading] = useState<'google' | 'tiktok' | null>(null);

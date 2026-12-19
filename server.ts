@@ -1839,11 +1839,15 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     res.setHeader('Content-Type', contentType);
     res.setHeader('Cache-Control', 'public, max-age=86400');
 
-    const avatarsDir = path.resolve(getAvatarsDir());
-    const targetPath = path.resolve(avatarsDir, fileName);
-    if (targetPath.startsWith(avatarsDir + path.sep) && fs.existsSync(targetPath)) {
-      res.sendFile(targetPath);
-      return;
+    try {
+      const avatarsDir = path.resolve(getAvatarsDir());
+      const targetPath = path.resolve(avatarsDir, fileName);
+      if (targetPath.startsWith(avatarsDir + path.sep) && fs.existsSync(targetPath)) {
+        res.sendFile(targetPath);
+        return;
+      }
+    } catch {
+      // Fall through to Supabase Storage on read-only serverless runtimes
     }
 
     if (isSupabaseConfigured()) {
@@ -2834,7 +2838,6 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       req.userRecord.fullName = fullName || username;
     } else if (typeof fullName === 'string' && fullName.length > 0) {
       req.userRecord.fullName = fullName;
-      req.userRecord.username = fullName;
     }
 
     if (favoriteUid !== undefined) {
@@ -3093,20 +3096,31 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         return;
       }
       if (!isProductionRuntime()) {
-        const avatarsDir = path.resolve(getAvatarsDir());
-        const targetPath = path.resolve(avatarsDir, fileName);
-        if (targetPath.startsWith(avatarsDir + path.sep)) {
-          fs.writeFileSync(targetPath, buffer);
+        try {
+          const avatarsDir = path.resolve(getAvatarsDir());
+          const targetPath = path.resolve(avatarsDir, fileName);
+          if (targetPath.startsWith(avatarsDir + path.sep)) {
+            fs.writeFileSync(targetPath, buffer);
+          }
+        } catch {
+          // Non-fatal in dev when cloud upload already succeeded
         }
       }
     } else {
-      const avatarsDir = path.resolve(getAvatarsDir());
-      const targetPath = path.resolve(avatarsDir, fileName);
-      if (!targetPath.startsWith(avatarsDir + path.sep)) {
-        res.status(400).json({ error: 'Invalid upload destination.' });
+      try {
+        const avatarsDir = path.resolve(getAvatarsDir());
+        const targetPath = path.resolve(avatarsDir, fileName);
+        if (!targetPath.startsWith(avatarsDir + path.sep)) {
+          res.status(400).json({ error: 'Invalid upload destination.' });
+          return;
+        }
+        fs.writeFileSync(targetPath, buffer);
+      } catch {
+        res.status(503).json({
+          error: 'التخزين السحابي غير مفعّل لحفظ الصور على الخادم السحابي. يرجى ضبط Supabase Storage.',
+        });
         return;
       }
-      fs.writeFileSync(targetPath, buffer);
     }
 
     const prevAvatar = req.userRecord.avatarUrl ?? null;
@@ -3240,20 +3254,31 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         return;
       }
       if (!isProductionRuntime()) {
-        const avatarsDir = path.resolve(getAvatarsDir());
-        const targetPath = path.resolve(avatarsDir, fileName);
-        if (targetPath.startsWith(avatarsDir + path.sep)) {
-          fs.writeFileSync(targetPath, buffer);
+        try {
+          const avatarsDir = path.resolve(getAvatarsDir());
+          const targetPath = path.resolve(avatarsDir, fileName);
+          if (targetPath.startsWith(avatarsDir + path.sep)) {
+            fs.writeFileSync(targetPath, buffer);
+          }
+        } catch {
+          // Non-fatal when cloud upload already succeeded
         }
       }
     } else {
-      const avatarsDir = path.resolve(getAvatarsDir());
-      const targetPath = path.resolve(avatarsDir, fileName);
-      if (!targetPath.startsWith(avatarsDir + path.sep)) {
-        res.status(400).json({ error: 'Invalid upload destination.' });
+      try {
+        const avatarsDir = path.resolve(getAvatarsDir());
+        const targetPath = path.resolve(avatarsDir, fileName);
+        if (!targetPath.startsWith(avatarsDir + path.sep)) {
+          res.status(400).json({ error: 'Invalid upload destination.' });
+          return;
+        }
+        fs.writeFileSync(targetPath, buffer);
+      } catch {
+        res.status(503).json({
+          error: 'التخزين السحابي غير مفعّل لحفظ الغلاف على الخادم السحابي. يرجى ضبط Supabase Storage.',
+        });
         return;
       }
-      fs.writeFileSync(targetPath, buffer);
     }
 
     const currentMeta = await getUserProfileMeta(req.userRecord.id);

@@ -78,6 +78,34 @@ export function getAuthHeaders(
   return headers;
 }
 
+function getApiLang(): 'ar' | 'en' | 'fr' {
+  if (typeof window === 'undefined') return 'ar';
+  try {
+    const saved = window.localStorage.getItem('krypton_lang');
+    if (saved === 'en' || saved === 'fr' || saved === 'ar') return saved;
+  } catch {
+    // ignore
+  }
+  return 'ar';
+}
+
+function localizedServerErr(status: number, kind: 'generic' | 'nonJson' | 'invalidJson', contentType?: string): string {
+  const lang = getApiLang();
+  if (kind === 'nonJson') {
+    if (lang === 'en') return `Invalid server response (${status}) — unexpected content type (${contentType || 'unknown'}).`;
+    if (lang === 'fr') return `Réponse serveur invalide (${status}) — type inattendu (${contentType || 'inconnu'}).`;
+    return `استجابة غير صالحة من الخادم (${status}) - نوع المحتوى ليس JSON (${contentType || 'unknown'}).`;
+  }
+  if (kind === 'invalidJson') {
+    if (lang === 'en') return `Invalid JSON response from server (${status}). Please check connectivity.`;
+    if (lang === 'fr') return `Réponse JSON invalide du serveur (${status}). Vérifiez la connexion.`;
+    return `استجابة غير صالحة من الخادم (${status}). تأكد من اتصال الواجهة بالباك إند.`;
+  }
+  if (lang === 'en') return `Server error (${status}).`;
+  if (lang === 'fr') return `Erreur serveur (${status}).`;
+  return `خطأ من الخادم (${status}).`;
+}
+
 export async function readJsonSafe<T>(res: Response): Promise<{
   ok: boolean;
   status: number;
@@ -97,7 +125,7 @@ export async function readJsonSafe<T>(res: Response): Promise<{
       ok: res.ok,
       status: res.status,
       data: null,
-      error: res.ok ? undefined : `خطأ من الخادم (${res.status}).`,
+      error: res.ok ? undefined : localizedServerErr(res.status, 'generic'),
     };
   }
   if (!isJsonContentType) {
@@ -105,7 +133,7 @@ export async function readJsonSafe<T>(res: Response): Promise<{
       ok: false,
       status: res.status,
       data: null,
-      error: `استجابة غير صالحة من الخادم (${res.status}) - نوع المحتوى ليس JSON (${contentType || 'unknown'}).`,
+      error: localizedServerErr(res.status, 'nonJson', contentType),
     };
   }
   try {
@@ -114,14 +142,14 @@ export async function readJsonSafe<T>(res: Response): Promise<{
       ok: res.ok,
       status: res.status,
       data: parsed,
-      error: !res.ok ? parsed?.error || `خطأ من الخادم (${res.status}).` : undefined,
+      error: !res.ok ? parsed?.error || localizedServerErr(res.status, 'generic') : undefined,
     };
   } catch {
     return {
       ok: false,
       status: res.status,
       data: null,
-      error: `استجابة غير صالحة من الخادم (${res.status}). تأكد من اتصال الواجهة بالباك إند.`,
+      error: localizedServerErr(res.status, 'invalidJson'),
     };
   }
 }
@@ -189,12 +217,10 @@ export async function apiJson<T = any>(
     );
     const type = res.headers.get('content-type') || '';
     if (!type.includes('application/json')) {
-      throw new Error(
-        `الخادم لم يرجع JSON (${res.status}). تأكد أن الـ API منشور وأن التوجيه صحيح.`
-      );
+      throw new Error(localizedServerErr(res.status, 'nonJson', type));
     }
     const data = await res.json();
-    if (!res.ok) throw new Error(data?.error || `خطأ ${res.status}`);
+    if (!res.ok) throw new Error(data?.error || localizedServerErr(res.status, 'generic'));
     return data as T;
   })();
 

@@ -3,13 +3,10 @@ import {
   Globe,
   LayoutDashboard,
   Menu,
-  Moon,
-  Sun,
   User as UserIcon,
   X,
 } from 'lucide-react';
 import { useState } from 'react';
-import { apiUrl, getAuthHeaders, getStoredAuthToken } from '../lib/api.ts';
 import { useI18n } from '../lib/i18n.ts';
 import type { AuthUser, PublicAppConfig } from '../types/krypton.ts';
 import { BrandLogo } from './BrandLogo.tsx';
@@ -38,7 +35,7 @@ export function Navbar({
   onOpenAdminDashboard,
 }: NavbarProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const { lang, setLang, theme, setTheme, t } = useI18n();
+  const { lang, setLang, t } = useI18n();
 
   const handleViewClick = (view: ActiveAppView) => {
     setMobileMenuOpen(false);
@@ -47,23 +44,6 @@ export function Navbar({
 
   const isAdmin = currentUser?.role === 'admin';
   const displayName = currentUser?.fullName || currentUser?.username || 'Player';
-
-  const handleToggleTheme = () => {
-    const nextTheme = theme === 'dark' ? 'light' : 'dark';
-    setTheme(nextTheme);
-    if (currentUser) {
-      const token = getStoredAuthToken();
-      void fetch(apiUrl('/api/user/profile'), {
-        method: 'PUT',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          ...getAuthHeaders(token),
-        },
-        body: JSON.stringify({ preferredTheme: nextTheme }),
-      }).catch(() => {});
-    }
-  };
 
   const navItems: { id: ActiveAppView; label: string }[] = [
     { id: 'home', label: t.nav.home },
@@ -119,20 +99,8 @@ export function Navbar({
           })}
         </nav>
 
-        {/* Zone 3: Theme, Language, Admin & Account Actions */}
+        {/* Zone 3: Language, Admin & Account Actions */}
         <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-          <button
-            type="button"
-            onClick={handleToggleTheme}
-            className="inline-flex items-center justify-center rounded-lg border border-white/10 bg-[#0E1326] p-1.5 sm:p-2 text-[#94A3B8] hover:text-[#F8FAFC] hover:border-[#00E5FF]/50 transition-colors cursor-pointer min-h-[38px] min-w-[38px] sm:min-h-[40px] sm:min-w-[40px]"
-            title={theme === 'dark' ? t.settings.lightMode : t.settings.darkMode}
-          >
-            {theme === 'dark' ? (
-              <Sun className="h-4 w-4 text-[#00E5FF]" />
-            ) : (
-              <Moon className="h-4 w-4 text-[#9333EA]" />
-            )}
-          </button>
 
           <button
             type="button"

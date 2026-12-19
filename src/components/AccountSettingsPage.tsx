@@ -20,7 +20,6 @@ import {
   Layers,
   Loader2,
   LogOut,
-  Moon,
   Palette,
   RefreshCw,
   RotateCcw,
@@ -28,7 +27,6 @@ import {
   Settings,
   Shield,
   Sparkles,
-  Sun,
   Trash2,
   Trophy,
   Upload,
@@ -40,7 +38,6 @@ import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
 import {
   useI18n,
   type SupportedLanguage,
-  type SupportedTheme,
 } from '../lib/i18n.ts';
 import type {
   AuthUser,
@@ -218,7 +215,7 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
   onUserUpdated,
   onQuickCheckUid,
 }) => {
-  const { lang, setLang, theme, setTheme } = useI18n();
+  const { lang, setLang } = useI18n();
   const isAr = lang === 'ar';
   const isFr = lang === 'fr';
   const BackIcon = isAr ? ArrowRight : ArrowLeft;
@@ -518,7 +515,6 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
         profileBackground,
         privacy,
         preferredLanguage: lang,
-        preferredTheme: theme,
       };
       const res = await fetch(apiUrl('/api/user/profile'), {
         method: 'PUT',
@@ -721,13 +717,13 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
   const isFavoriteUrl = (url: string) => favorites.some((f) => f.url === url);
 
   return (
-    <div className="mx-auto max-w-4xl px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
+    <div className="mx-auto w-full max-w-5xl px-3.5 sm:px-6 lg:px-8 py-5 sm:py-8 space-y-5 sm:space-y-6">
       {/* Top Bar */}
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
         <button
           type="button"
           onClick={onBackToHome}
-          className="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-[#0E1326]/80 px-4 py-2 text-xs font-semibold text-[#CBD5E1] hover:text-white hover:border-white/20 transition cursor-pointer"
+          className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-white/10 bg-[#0E1326]/80 px-4 py-2 text-xs font-semibold text-[#CBD5E1] hover:text-white hover:border-white/20 transition cursor-pointer shrink-0"
         >
           <BackIcon className="h-4 w-4" />
           <span>{isAr ? 'العودة للرئيسية' : isFr ? 'Accueil' : 'Back Home'}</span>
@@ -736,7 +732,7 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
         {toast && (
           <div
             role="status"
-            className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold shadow-lg backdrop-blur-md ${
+            className={`max-w-full inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold shadow-lg backdrop-blur-md ${
               toast.type === 'success'
                 ? 'border-[#00FF87]/40 bg-[#00FF87]/12 text-[#00FF87]'
                 : 'border-red-400/40 bg-red-500/15 text-red-200'
@@ -747,7 +743,7 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
             ) : (
               <AlertCircle className="h-4 w-4 shrink-0" />
             )}
-            <span>{toast.text}</span>
+            <span className="break-words">{toast.text}</span>
           </div>
         )}
       </div>
@@ -756,14 +752,14 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
       <input
         ref={avatarInputRef}
         type="file"
-        accept="image/jpeg,image/png,image/webp,image/gif"
+        accept="image/jpeg,image/png,image/webp,image/gif,.jpg,.jpeg,.png,.webp,.gif"
         onChange={(e) => handleFileSelected(e, 'avatar')}
         className="sr-only"
       />
       <input
         ref={bannerInputRef}
         type="file"
-        accept="image/jpeg,image/png,image/webp"
+        accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
         onChange={(e) => handleFileSelected(e, 'banner')}
         className="sr-only"
       />

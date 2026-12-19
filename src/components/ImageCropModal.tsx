@@ -76,8 +76,28 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
   const [processing, setProcessing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [previewSize, setPreviewSize] = useState<{ w: number; h: number }>({
+    w: spec.previewW,
+    h: spec.previewH,
+  });
+
   const imgRef = useRef<HTMLImageElement | null>(null);
+  const viewportWrapRef = useRef<HTMLDivElement | null>(null);
   const dragStartRef = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null);
+
+  useEffect(() => {
+    const updateSize = () => {
+      const avail = viewportWrapRef.current?.clientWidth || window.innerWidth - 72;
+      const w = Math.max(180, Math.min(spec.previewW, avail));
+      const h = Math.round(w / spec.aspect);
+      setPreviewSize({ w, h });
+    };
+    if (isOpen) {
+      updateSize();
+      window.addEventListener('resize', updateSize);
+      return () => window.removeEventListener('resize', updateSize);
+    }
+  }, [isOpen, spec.aspect, spec.previewW]);
 
   const resetTransform = useCallback(() => {
     setZoom(1);
@@ -94,7 +114,9 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
     }
 
     const allowed = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif']);
-    if (!allowed.has(file.type.toLowerCase())) {
+    const mimeLower = (file.type || '').toLowerCase();
+    const extOk = /\.(jpe?g|png|webp|gif)$/i.test(file.name || '');
+    if (mimeLower ? !allowed.has(mimeLower) : !extOk) {
       setError(
         isAr
           ? 'صيغة الملف غير مدعومة. اختر JPG أو PNG أو WEBP.'
@@ -129,7 +151,7 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
 
   const getBaseScale = () => {
     if (!naturalSize) return 1;
-    return Math.max(spec.previewW / naturalSize.w, spec.previewH / naturalSize.h);
+    return Math.max(previewSize.w / naturalSize.w, previewSize.h / naturalSize.h);
   };
 
   const clampOffset = (nextX: number, nextY: number, currentZoom: number) => {
@@ -137,8 +159,8 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
     const base = getBaseScale();
     const drawnW = naturalSize.w * base * currentZoom;
     const drawnH = naturalSize.h * base * currentZoom;
-    const maxX = Math.max(0, (drawnW - spec.previewW) / 2);
-    const maxY = Math.max(0, (drawnH - spec.previewH) / 2);
+    const maxX = Math.max(0, (drawnW - previewSize.w) / 2);
+    const maxY = Math.max(0, (drawnH - previewSize.h) / 2);
     return {
       x: Math.max(-maxX, Math.min(maxX, nextX)),
       y: Math.max(-maxY, Math.min(maxY, nextY)),
@@ -198,8 +220,8 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
 
       const base = getBaseScale();
       const totalScale = base * zoom;
-      const ratioX = spec.outW / spec.previewW;
-      const ratioY = spec.outH / spec.previewH;
+      const ratioX = spec.outW / previewSize.w;
+      const ratioY = spec.outH / previewSize.h;
 
       const drawnW = naturalSize.w * totalScale * ratioX;
       const drawnH = naturalSize.h * totalScale * ratioY;
@@ -210,10 +232,14 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
       ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(img, drawX, drawY, drawnW, drawnH);
 
-      let encoded = encodeCanvasSafe(canvas, 0.86);
+      let encoded = encodeCanvasSafe(canvas, 0.85);
       let bytes = estimateBase64Bytes(encoded.dataUrl);
-      if (bytes > 1.8 * 1024 * 1024) {
+      if (bytes > 1.2 * 1024 * 1024) {
         encoded = encodeCanvasSafe(canvas, 0.72);
+        bytes = estimateBase64Bytes(encoded.dataUrl);
+      }
+      if (bytes > 1.2 * 1024 * 1024) {
+        encoded = encodeCanvasSafe(canvas, 0.58);
         bytes = estimateBase64Bytes(encoded.dataUrl);
       }
 
@@ -232,8 +258,8 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
   };
 
   const baseScale = getBaseScale();
-  const displayW = naturalSize ? naturalSize.w * baseScale * zoom : spec.previewW;
-  const displayH = naturalSize ? naturalSize.h * baseScale * zoom : spec.previewH;
+  const displayW = naturalSize ? naturalSize.w * baseScale * zoom : previewSize.w;
+  const displayH = naturalSize ? naturalSize.h * baseScale * zoom : previewSize.h;
 
   return (
     <div
@@ -288,15 +314,15 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
             </div>
           ) : (
             <>
-              <div className="flex flex-col items-center gap-2">
+              <div ref={viewportWrapRef} className="w-full flex flex-col items-center gap-2">
                 <div
                   onPointerDown={handlePointerDown}
                   onPointerMove={handlePointerMove}
                   onPointerUp={handlePointerUp}
                   onPointerCancel={handlePointerUp}
                   onWheel={handleWheel}
-                  style={{ width: spec.previewW, height: spec.previewH }}
-                  className={`relative overflow-hidden border-2 border-[#00E5FF]/60 bg-[#080B16] select-none touch-none ${
+                  style={{ width: previewSize.w, height: previewSize.h }}
+                  className={`relative overflow-hidden border-2 border-[#00E5FF]/60 bg-[#080B16] select-none touch-none max-w-full ${
                     mode === 'avatar' ? 'rounded-full' : 'rounded-2xl'
                   } ${dragging ? 'cursor-grabbing' : 'cursor-grab'}`}
                 >

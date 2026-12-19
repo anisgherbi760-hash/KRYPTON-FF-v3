@@ -3,36 +3,83 @@ import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import './index.css';
 
-if ('serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch(() => {});
-  });
+const CHUNK_RELOAD_KEY = 'krypton_chunk_reload_ts';
+const CHUNK_RELOAD_COOLDOWN_MS = 20_000;
+
+function isDynamicChunkError(text: string): boolean {
+  return (
+    text.includes('Failed to fetch dynamically imported module') ||
+    text.includes('Importing a module script failed') ||
+    text.includes('error loading dynamically imported module') ||
+    text.includes('Loading chunk') ||
+    text.includes('ChunkLoadError')
+  );
 }
 
-// Auto-reload on dynamic import chunk load failures (Vercel / Vite cache mismatch)
+function reloadOnceForStaleChunk(): void {
+  try {
+    const now = Date.now();
+    const last = Number(window.sessionStorage.getItem(CHUNK_RELOAD_KEY) || '0');
+    if (last > 0 && now - last < CHUNK_RELOAD_COOLDOWN_MS) {
+      return;
+    }
+    window.sessionStorage.setItem(CHUNK_RELOAD_KEY, String(now));
+  } catch {
+    return;
+  }
+
+  const refresh = () => window.location.reload();
+  if ('caches' in window) {
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((k) => k.startsWith('krypton-ff-'))
+            .map((k) => caches.delete(k))
+        )
+      )
+      .finally(refresh);
+    return;
+  }
+  refresh();
+}
+
+// Vite's built-in preload error hook for stale hashed chunks after a new deploy
+window.addEventListener('vite:preloadError', (event) => {
+  event.preventDefault();
+  reloadOnceForStaleChunk();
+});
+
 window.addEventListener('error', (event) => {
-  const message = event.message || '';
-  if (
-    message.includes('Failed to fetch dynamically imported module') ||
-    message.includes('Loading chunk') ||
-    message.includes('ChunkLoadError')
-  ) {
+  const message = String(event.message || event.error?.message || '');
+  if (isDynamicChunkError(message)) {
     event.preventDefault();
-    window.location.reload();
+    reloadOnceForStaleChunk();
   }
 });
 
 window.addEventListener('unhandledrejection', (event) => {
-  const reason = String(event.reason || '');
-  if (
-    reason.includes('Failed to fetch dynamically imported module') ||
-    reason.includes('Loading chunk') ||
-    reason.includes('ChunkLoadError')
-  ) {
+  const reason =
+    event.reason instanceof Error
+      ? event.reason.message
+      : String(event.reason || '');
+  if (isDynamicChunkError(reason)) {
     event.preventDefault();
-    window.location.reload();
+    reloadOnceForStaleChunk();
   }
 });
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker
+      .register('/sw.js')
+      .then((reg) => {
+        reg.update().catch(() => {});
+      })
+      .catch(() => {});
+  });
+}
 
 createRoot(document.getElementById('root')!).render(
   <ErrorBoundary>

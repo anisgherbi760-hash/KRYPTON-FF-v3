@@ -2005,17 +2005,19 @@ export async function uploadAvatarToSupabaseStorage(
     .from(AVATAR_STORAGE_BUCKET)
     .upload(fileName, buffer, {
       contentType,
+      cacheControl: '86400',
       upsert: true,
     });
   if (
     error &&
-    String(error.message || '').toLowerCase().includes('not found')
+    /(not found|bucket|does not exist)/i.test(String(error.message || ''))
   ) {
     await ensureAvatarStorageBucketInSupabase(client);
     const retry = await client.storage
       .from(AVATAR_STORAGE_BUCKET)
       .upload(fileName, buffer, {
         contentType,
+        cacheControl: '86400',
         upsert: true,
       });
     error = retry.error;

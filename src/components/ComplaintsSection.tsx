@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
+import { useI18n, type SupportedLanguage } from '../lib/i18n.ts';
 import type {
   AuthUser,
   Complaint,
@@ -24,23 +25,237 @@ interface ComplaintsSectionProps {
   onNotificationsSynced: (unreadCount: number) => void;
 }
 
-const CATEGORY_OPTIONS: { id: ComplaintCategory; label: string }[] = [
-  { id: 'account_checker', label: 'مشكلة فحص حساب Free Fire UID' },
-  { id: 'pubg_checker', label: 'مشكلة فحص حساب PUBG Mobile' },
-  { id: 'dna_card', label: 'مشكلة بطاقة KRYPTON DNA' },
-  { id: 'points_referral', label: 'النقاط ومكافآت الإحالة' },
-  { id: 'account_access', label: 'الحساب وتسجيل الدخول' },
-  { id: 'other', label: 'استفسار أو شكوى أخرى' },
+const CATEGORY_OPTIONS: {
+  id: ComplaintCategory;
+  labels: Record<SupportedLanguage, string>;
+}[] = [
+  {
+    id: 'account_checker',
+    labels: {
+      ar: 'مشكلة فحص حساب Free Fire UID',
+      en: 'Free Fire UID check issue',
+      fr: 'Problème de vérification Free Fire UID',
+    },
+  },
+  {
+    id: 'pubg_checker',
+    labels: {
+      ar: 'مشكلة فحص حساب PUBG Mobile',
+      en: 'PUBG Mobile check issue',
+      fr: 'Problème de vérification PUBG Mobile',
+    },
+  },
+  {
+    id: 'dna_card',
+    labels: {
+      ar: 'مشكلة بطاقة KRYPTON DNA',
+      en: 'KRYPTON DNA card issue',
+      fr: 'Problème de carte KRYPTON DNA',
+    },
+  },
+  {
+    id: 'points_referral',
+    labels: {
+      ar: 'النقاط ومكافآت الإحالة',
+      en: 'Points & referral rewards',
+      fr: 'Points et récompenses de parrainage',
+    },
+  },
+  {
+    id: 'account_access',
+    labels: {
+      ar: 'الحساب وتسجيل الدخول',
+      en: 'Account & sign-in',
+      fr: 'Compte et connexion',
+    },
+  },
+  {
+    id: 'other',
+    labels: {
+      ar: 'استفسار أو شكوى أخرى',
+      en: 'Other inquiry or ticket',
+      fr: 'Autre demande ou ticket',
+    },
+  },
 ];
 
 const STATUS_LABELS: Record<
   Complaint['status'],
-  { label: string; colorClass: string }
+  { labels: Record<SupportedLanguage, string>; colorClass: string }
 > = {
-  new: { label: 'جديدة — قيد انتظار رد الإدارة', colorClass: 'text-[#E2E8F0]' },
-  in_progress: { label: 'قيد المعالجة', colorClass: 'text-amber-300' },
-  replied: { label: 'تم رد الإدارة', colorClass: 'text-[#00E5FF]' },
-  closed: { label: 'مغلقة', colorClass: 'text-[#94A3B8]' },
+  new: {
+    labels: {
+      ar: 'جديدة — قيد انتظار رد الإدارة',
+      en: 'New — awaiting admin reply',
+      fr: 'Nouveau — en attente de réponse',
+    },
+    colorClass: 'text-[#E2E8F0]',
+  },
+  in_progress: {
+    labels: {
+      ar: 'قيد المعالجة',
+      en: 'In progress',
+      fr: 'En cours',
+    },
+    colorClass: 'text-amber-300',
+  },
+  replied: {
+    labels: {
+      ar: 'تم رد الإدارة',
+      en: 'Admin replied',
+      fr: 'Admin a répondu',
+    },
+    colorClass: 'text-[#00E5FF]',
+  },
+  closed: {
+    labels: {
+      ar: 'مغلقة',
+      en: 'Closed',
+      fr: 'Fermé',
+    },
+    colorClass: 'text-[#94A3B8]',
+  },
+};
+
+const COPY: Record<
+  SupportedLanguage,
+  {
+    eyebrow: string;
+    heading: string;
+    subtitle: string;
+    authTitle: string;
+    authDesc: string;
+    loginBtn: string;
+    registerBtn: string;
+    newTicketTitle: string;
+    categoryLabel: string;
+    titleLabel: string;
+    titlePlaceholder: string;
+    orderLabel: string;
+    orderPlaceholder: string;
+    detailsLabel: string;
+    detailsPlaceholder: string;
+    submitErr: string;
+    submitNetErr: string;
+    submitOk: (code: string) => string;
+    submitting: string;
+    submitBtn: string;
+    notificationsTitle: (count: number) => string;
+    markAllRead: string;
+    noNotifications: string;
+    newBadge: string;
+    myTicketsTitle: (count: number) => string;
+    noTickets: string;
+    adminNewReply: string;
+    followUpPlaceholder: string;
+    sendBtn: string;
+  }
+> = {
+  ar: {
+    eyebrow: 'SUPPORT & COMPLAINTS CENTER',
+    heading: 'قسم الشكاوى والإشعارات',
+    subtitle:
+      'أرسل شكواك ليتم حفظها في قاعدة البيانات برقم متابعة، مع رد استلام تلقائي فوري وإشعار داخل حسابك فور رد الإدارة.',
+    authTitle: 'سجّل الدخول لإرسال ومتابعة الشكاوى',
+    authDesc:
+      'نظام الشكاوى والإشعارات مرتبط بحسابك المسجّل لحماية خصوصية طلباتك وضمان وصول إشعارات ردود الإدارة إليك مباشرة.',
+    loginBtn: 'تسجيل الدخول',
+    registerBtn: 'إنشاء حساب جديد',
+    newTicketTitle: 'إرسال شكوى جديدة',
+    categoryLabel: 'تصنيف الشكوى',
+    titleLabel: 'عنوان الشكوى',
+    titlePlaceholder: 'مثال: تعذّر فحص معرف PUBG Mobile أو مشكلة في بطاقة DNA',
+    orderLabel: 'مرجع البطاقة / معرف اللاعب (اختياري)',
+    orderPlaceholder: 'DNA-XXXXXX أو Player UID',
+    detailsLabel: 'تفاصيل المشكلة',
+    detailsPlaceholder: 'اشرح تفاصيل المشكلة، معرف اللاعب (UID)، أو رمز شهادة DNA...',
+    submitErr: 'تعذّر إرسال الشكوى.',
+    submitNetErr: 'خطأ في الشبكة أثناء إرسال الشكوى.',
+    submitOk: (code) => `تم تسجيل شكواك برقم ${code} وإصدار الرد الآلي الفوري.`,
+    submitting: 'جاري التسجيل...',
+    submitBtn: 'إرسال الشكوى',
+    notificationsTitle: (count) => `الإشعارات (${count} غير مقروءة)`,
+    markAllRead: 'تحديد الكل كمقروء',
+    noNotifications:
+      'لا توجد إشعارات بعد. ستظهر هنا إشعارات ردود الإدارة على شكاواك وتحديثات النقاط والإحالات.',
+    newBadge: 'جديد',
+    myTicketsTitle: (count) => `شكاواي ومتابعة الردود (${count})`,
+    noTickets:
+      'لم تقم بإرسال أي شكوى بعد. يمكنك إرسال شكوى من النموذج المجاور وسيقوم النظام بتسجيلها وإصدار رد استلام فوري.',
+    adminNewReply: 'رد جديد من الإدارة',
+    followUpPlaceholder: 'أضف متابعة أو توضيحاً للإدارة...',
+    sendBtn: 'إرسال',
+  },
+  en: {
+    eyebrow: 'SUPPORT & COMPLAINTS CENTER',
+    heading: 'Support Tickets & Notifications',
+    subtitle:
+      'Submit a ticket saved with a tracking code, instant auto-acknowledgment, and in-account notifications when an admin replies.',
+    authTitle: 'Sign in to submit and track tickets',
+    authDesc:
+      'The support and notifications system is linked to your account to protect privacy and deliver admin replies directly to you.',
+    loginBtn: 'Sign In',
+    registerBtn: 'Create Account',
+    newTicketTitle: 'Submit a New Ticket',
+    categoryLabel: 'Category',
+    titleLabel: 'Ticket Subject',
+    titlePlaceholder: 'e.g. Unable to check PUBG Mobile UID or DNA card issue',
+    orderLabel: 'Card Ref / Player UID (optional)',
+    orderPlaceholder: 'DNA-XXXXXX or Player UID',
+    detailsLabel: 'Issue Details',
+    detailsPlaceholder: 'Describe the issue, player UID, or DNA certificate code...',
+    submitErr: 'Failed to submit ticket.',
+    submitNetErr: 'Network error while submitting ticket.',
+    submitOk: (code) => `Your ticket ${code} has been submitted with an instant auto-reply.`,
+    submitting: 'Submitting...',
+    submitBtn: 'Submit Ticket',
+    notificationsTitle: (count) => `Notifications (${count} unread)`,
+    markAllRead: 'Mark all as read',
+    noNotifications:
+      'No notifications yet. Admin replies, points updates, and referral alerts will appear here.',
+    newBadge: 'NEW',
+    myTicketsTitle: (count) => `My Tickets & Replies (${count})`,
+    noTickets:
+      'You have not submitted any tickets yet. Use the form to open one and receive an instant confirmation.',
+    adminNewReply: 'New admin reply',
+    followUpPlaceholder: 'Add a follow-up note for the team...',
+    sendBtn: 'Send',
+  },
+  fr: {
+    eyebrow: 'SUPPORT & COMPLAINTS CENTER',
+    heading: 'Tickets de support et notifications',
+    subtitle:
+      'Envoyez un ticket enregistré avec un code de suivi, un accusé automatique instantané et des notifications dès qu’un admin répond.',
+    authTitle: 'Connectez-vous pour ouvrir et suivre vos tickets',
+    authDesc:
+      'Le support est lié à votre compte pour protéger vos demandes et vous transmettre les réponses de l’équipe.',
+    loginBtn: 'Connexion',
+    registerBtn: 'Créer un compte',
+    newTicketTitle: 'Ouvrir un nouveau ticket',
+    categoryLabel: 'Catégorie',
+    titleLabel: 'Objet du ticket',
+    titlePlaceholder: 'ex. Impossible de vérifier un UID PUBG ou problème de carte DNA',
+    orderLabel: 'Réf. carte / UID joueur (optionnel)',
+    orderPlaceholder: 'DNA-XXXXXX ou Player UID',
+    detailsLabel: 'Détails du problème',
+    detailsPlaceholder: 'Décrivez le problème, l’UID joueur ou le code DNA...',
+    submitErr: 'Impossible d’envoyer le ticket.',
+    submitNetErr: 'Erreur réseau lors de l’envoi du ticket.',
+    submitOk: (code) => `Votre ticket ${code} a été enregistré avec une réponse automatique.`,
+    submitting: 'Envoi...',
+    submitBtn: 'Envoyer le ticket',
+    notificationsTitle: (count) => `Notifications (${count} non lues)`,
+    markAllRead: 'Tout marquer comme lu',
+    noNotifications:
+      'Aucune notification pour le moment. Les réponses admin et mises à jour de points apparaîtront ici.',
+    newBadge: 'NOUVEAU',
+    myTicketsTitle: (count) => `Mes tickets et réponses (${count})`,
+    noTickets:
+      'Vous n’avez encore envoyé aucun ticket. Utilisez le formulaire pour ouvrir une demande.',
+    adminNewReply: 'Nouvelle réponse admin',
+    followUpPlaceholder: 'Ajouter un message de suivi...',
+    sendBtn: 'Envoyer',
+  },
 };
 
 export function ComplaintsSection({
@@ -49,6 +264,8 @@ export function ComplaintsSection({
   onOpenAuth,
   onNotificationsSynced,
 }: ComplaintsSectionProps) {
+  const { lang, dir } = useI18n();
+  const c = COPY[lang] || COPY.ar;
   const [complaints, setComplaints] = useState<Complaint[]>([]);
   const [notifications, setNotifications] = useState<UserNotification[]>([]);
   const [loadingList, setLoadingList] = useState(false);
@@ -135,18 +352,16 @@ export function ComplaintsSection({
         error?: string;
       }>(res);
       if (!parsed.ok || !parsed.data?.complaint) {
-        setError(parsed.error || parsed.data?.error || 'تعذّر إرسال الشكوى.');
+        setError(parsed.error || parsed.data?.error || c.submitErr);
       } else {
-        setSuccessMsg(
-          `تم تسجيل شكواك برقم ${parsed.data.complaint.complaintCode} وإصدار الرد الآلي الفوري.`
-        );
+        setSuccessMsg(c.submitOk(parsed.data.complaint.complaintCode));
         setTitle('');
         setOrderCode('');
         setDetails('');
         await loadData();
       }
     } catch {
-      setError('خطأ في الشبكة أثناء إرسال الشكوى.');
+      setError(c.submitNetErr);
     } finally {
       setSubmitting(false);
     }
@@ -195,22 +410,21 @@ export function ComplaintsSection({
   return (
     <section
       id="complaints"
-      dir="rtl"
+      dir={dir}
       className="relative z-10 py-14 sm:py-20"
     >
       <div className="mx-auto max-w-7xl px-4 sm:px-6 space-y-8">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div>
             <p className="text-xs font-semibold tracking-wider text-[#00E5FF]">
-              SUPPORT & COMPLAINTS CENTER
+              {c.eyebrow}
             </p>
             <h2 className="mt-1 font-display text-2xl sm:text-4xl font-bold text-[#F8FAFC] text-balance">
-              قسم الشكاوى والإشعارات
+              {c.heading}
             </h2>
           </div>
           <p className="max-w-md text-sm text-[#94A3B8]">
-            أرسل شكواك ليتم حفظها في قاعدة البيانات برقم متابعة، مع رد استلام تلقائي فوري
-            وإشعار داخل حسابك فور رد الإدارة.
+            {c.subtitle}
           </p>
         </div>
 
@@ -221,11 +435,10 @@ export function ComplaintsSection({
             </div>
             <div className="space-y-2">
               <h3 className="font-display text-xl font-bold text-[#F8FAFC]">
-                سجّل الدخول لإرسال ومتابعة الشكاوى
+                {c.authTitle}
               </h3>
               <p className="text-sm text-[#94A3B8]">
-                نظام الشكاوى والإشعارات مرتبط بحسابك المسجّل لحماية خصوصية طلباتك وضمان
-                وصول إشعارات ردود الإدارة إليك مباشرة.
+                {c.authDesc}
               </p>
             </div>
             <div className="flex flex-wrap justify-center gap-3">
@@ -234,14 +447,14 @@ export function ComplaintsSection({
                 onClick={() => onOpenAuth('login')}
                 className="min-h-[44px] rounded-xl bg-[#00E5FF] px-6 py-3 text-sm font-bold text-[#080B16] hover:bg-[#38EEFF] cursor-pointer"
               >
-                تسجيل الدخول
+                {c.loginBtn}
               </button>
               <button
                 type="button"
                 onClick={() => onOpenAuth('register')}
                 className="min-h-[44px] rounded-xl border border-white/15 bg-[#0E1326] px-6 py-3 text-sm font-semibold text-[#F8FAFC] hover:border-[#E2E8F0] cursor-pointer"
               >
-                إنشاء حساب جديد
+                {c.registerBtn}
               </button>
             </div>
           </div>
@@ -253,7 +466,7 @@ export function ComplaintsSection({
                 <div className="flex items-center gap-2.5">
                   <MessageSquarePlus className="h-5 w-5 text-[#00E5FF]" />
                   <h3 className="font-display text-lg font-bold text-[#F8FAFC]">
-                    إرسال شكوى جديدة
+                    {c.newTicketTitle}
                   </h3>
                 </div>
 
@@ -263,7 +476,7 @@ export function ComplaintsSection({
                       htmlFor="cmp-cat"
                       className="block text-xs text-[#94A3B8] mb-1.5"
                     >
-                      تصنيف الشكوى
+                      {c.categoryLabel}
                     </label>
                     <select
                       id="cmp-cat"
@@ -275,7 +488,7 @@ export function ComplaintsSection({
                     >
                       {CATEGORY_OPTIONS.map((opt) => (
                         <option key={opt.id} value={opt.id}>
-                          {opt.label}
+                          {opt.labels[lang] || opt.labels.ar}
                         </option>
                       ))}
                     </select>
@@ -286,7 +499,7 @@ export function ComplaintsSection({
                       htmlFor="cmp-title"
                       className="block text-xs text-[#94A3B8] mb-1.5"
                     >
-                      عنوان الشكوى
+                      {c.titleLabel}
                     </label>
                     <input
                       id="cmp-title"
@@ -295,7 +508,7 @@ export function ComplaintsSection({
                       minLength={4}
                       value={title}
                       onChange={(e) => setTitle(e.target.value)}
-                      placeholder="مثال: تعذّر فحص معرف PUBG Mobile أو مشكلة في بطاقة DNA"
+                      placeholder={c.titlePlaceholder}
                       className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2.5 text-sm text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
                     />
                   </div>
@@ -305,14 +518,14 @@ export function ComplaintsSection({
                       htmlFor="cmp-order"
                       className="block text-xs text-[#94A3B8] mb-1.5"
                     >
-                      مرجع البطاقة / معرف اللاعب (اختياري)
+                      {c.orderLabel}
                     </label>
                     <input
                       id="cmp-order"
                       type="text"
                       value={orderCode}
                       onChange={(e) => setOrderCode(e.target.value.toUpperCase())}
-                      placeholder="DNA-XXXXXX أو Player UID"
+                      placeholder={c.orderPlaceholder}
                       className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2.5 text-sm font-mono-tabular text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
                     />
                   </div>
@@ -322,7 +535,7 @@ export function ComplaintsSection({
                       htmlFor="cmp-details"
                       className="block text-xs text-[#94A3B8] mb-1.5"
                     >
-                      تفاصيل المشكلة
+                      {c.detailsLabel}
                     </label>
                     <textarea
                       id="cmp-details"
@@ -331,7 +544,7 @@ export function ComplaintsSection({
                       rows={4}
                       value={details}
                       onChange={(e) => setDetails(e.target.value)}
-                      placeholder="اشرح تفاصيل المشكلة، معرف اللاعب (UID)، أو رمز شهادة DNA..."
+                      placeholder={c.detailsPlaceholder}
                       className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2.5 text-sm text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
                     />
                   </div>
@@ -359,7 +572,7 @@ export function ComplaintsSection({
                     ) : (
                       <Send className="h-4 w-4" />
                     )}
-                    <span>{submitting ? 'جاري التسجيل...' : 'إرسال الشكوى'}</span>
+                    <span>{submitting ? c.submitting : c.submitBtn}</span>
                   </button>
                 </form>
               </div>
@@ -370,7 +583,7 @@ export function ComplaintsSection({
                   <div className="flex items-center gap-2">
                     <Bell className="h-4 w-4 text-[#E2E8F0]" />
                     <h3 className="font-display text-base font-bold text-[#F8FAFC]">
-                      الإشعارات ({unreadNotesCount} غير مقروءة)
+                      {c.notificationsTitle(unreadNotesCount)}
                     </h3>
                   </div>
                   {unreadNotesCount > 0 && (
@@ -379,15 +592,14 @@ export function ComplaintsSection({
                       onClick={() => void handleMarkAllRead()}
                       className="text-xs text-[#00E5FF] hover:underline cursor-pointer"
                     >
-                      تحديد الكل كمقروء
+                      {c.markAllRead}
                     </button>
                   )}
                 </div>
 
                 {notifications.length === 0 ? (
                   <p className="text-xs text-[#94A3B8]">
-                    لا توجد إشعارات بعد. ستظهر هنا إشعارات ردود الإدارة على شكاواك
-                    وتحديثات النقاط والإحالات.
+                    {c.noNotifications}
                   </p>
                 ) : (
                   <div className="space-y-2 max-h-72 overflow-y-auto">
@@ -406,7 +618,7 @@ export function ComplaintsSection({
                           </span>
                           {!note.read && (
                             <span className="text-[10px] font-semibold text-[#00E5FF]">
-                              جديد
+                              {c.newBadge}
                             </span>
                           )}
                         </div>
@@ -422,7 +634,7 @@ export function ComplaintsSection({
             <div className="lg:col-span-7 min-w-0 space-y-4">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="font-display text-lg font-bold text-[#F8FAFC]">
-                  شكاواي ومتابعة الردود ({complaints.length})
+                  {c.myTicketsTitle(complaints.length)}
                 </h3>
                 {loadingList && (
                   <Loader2 className="h-4 w-4 animate-spin text-[#00E5FF]" />
@@ -431,48 +643,47 @@ export function ComplaintsSection({
 
               {complaints.length === 0 ? (
                 <div className="rounded-2xl krypton-surface p-6 sm:p-8 text-center text-sm text-[#94A3B8]">
-                  لم تقم بإرسال أي شكوى بعد. يمكنك إرسال شكوى من النموذج المجاور وسيقوم
-                  النظام بتسجيلها وإصدار رد استلام فوري.
+                  {c.noTickets}
                 </div>
               ) : (
                 <div className="space-y-4">
-                  {complaints.map((c) => {
-                    const statusMeta = STATUS_LABELS[c.status];
+                  {complaints.map((comp) => {
+                    const statusMeta = STATUS_LABELS[comp.status];
                     return (
                       <div
-                        key={c.id}
+                        key={comp.id}
                         className="rounded-2xl krypton-surface-elevated p-4 sm:p-6 space-y-4"
                       >
                         <div className="flex flex-wrap items-start justify-between gap-2 border-b border-white/10 pb-3">
                           <div>
                             <div className="flex flex-wrap items-center gap-2 text-xs">
                               <span className="font-mono-tabular font-bold text-[#00E5FF]">
-                                {c.complaintCode}
+                                {comp.complaintCode}
                               </span>
-                              {c.orderCode && (
+                              {comp.orderCode && (
                                 <span className="font-mono-tabular text-[#E2E8F0]">
-                                  · {c.orderCode}
+                                  · {comp.orderCode}
                                 </span>
                               )}
-                              {c.unreadByUser && (
+                              {comp.unreadByUser && (
                                 <span className="text-[#00E5FF] font-bold">
-                                  · رد جديد من الإدارة
+                                  · {c.adminNewReply}
                                 </span>
                               )}
                             </div>
                             <h4 className="mt-1 text-base font-bold text-[#F8FAFC]">
-                              {c.title}
+                              {comp.title}
                             </h4>
                           </div>
                           <span
                             className={`text-xs font-semibold ${statusMeta.colorClass}`}
                           >
-                            {statusMeta.label}
+                            {statusMeta.labels[lang] || statusMeta.labels.ar}
                           </span>
                         </div>
 
                         <div className="space-y-2.5">
-                          {c.messages.map((m) => (
+                          {comp.messages.map((m) => (
                             <div
                               key={m.id}
                               className={`rounded-xl border p-3.5 text-xs space-y-1.5 ${
@@ -504,27 +715,27 @@ export function ComplaintsSection({
                           ))}
                         </div>
 
-                        {c.status !== 'closed' && (
+                        {comp.status !== 'closed' && (
                           <div className="flex flex-col sm:flex-row gap-2 pt-2">
                             <input
                               type="text"
-                              value={replyTextMap[c.id] || ''}
+                              value={replyTextMap[comp.id] || ''}
                               onChange={(e) =>
                                 setReplyTextMap((prev) => ({
                                   ...prev,
-                                  [c.id]: e.target.value,
+                                  [comp.id]: e.target.value,
                                 }))
                               }
-                              placeholder="أضف متابعة أو توضيحاً للإدارة..."
+                              placeholder={c.followUpPlaceholder}
                               className="flex-1 min-w-0 min-h-[44px] rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2 text-xs text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
                             />
                             <button
                               type="button"
-                              disabled={sendingFollowUpId === c.id}
-                              onClick={() => void handleSendFollowUp(c.id)}
+                              disabled={sendingFollowUpId === comp.id}
+                              onClick={() => void handleSendFollowUp(comp.id)}
                               className="min-h-[44px] rounded-xl bg-[#0E1326] border border-white/15 px-4 py-2 text-xs font-semibold text-[#F8FAFC] hover:border-[#00E5FF] cursor-pointer"
                             >
-                              إرسال
+                              {c.sendBtn}
                             </button>
                           </div>
                         )}

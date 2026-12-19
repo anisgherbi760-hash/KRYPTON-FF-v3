@@ -33,20 +33,6 @@
   --kf-ivory: #E2E8F0;
 }
 
-html.theme-light {
-  --kf-bg: #F4F6FB;
-  --kf-surface: #FFFFFF;
-  --kf-surface-elevated: #EEF2FF;
-  --kf-text: #0F172A;
-  --kf-muted: #475569;
-  --kf-purple: #7E22CE;
-  --kf-cyan: #0284C7;
-  --kf-blue: #1D4ED8;
-  --kf-pink: #DB2777;
-  --kf-gold: #7E22CE;
-  --kf-ivory: #E2E8F0;
-}
-
 @layer base {
   html {
     scroll-behavior: smooth;
@@ -159,105 +145,6 @@ html.theme-light {
     linear-gradient(to right, rgba(147, 51, 234, 0.06) 1px, transparent 1px),
     linear-gradient(to bottom, rgba(0, 229, 255, 0.05) 1px, transparent 1px);
   background-size: 56px 56px;
-}
-
-/* Light Mode (.theme-light) Surface, Input & Text Contrast Styling */
-html.theme-light,
-html.theme-light body {
-  background-color: #F4F6FB;
-  color: #0F172A;
-}
-
-.theme-light h1,
-.theme-light h2,
-.theme-light h3,
-.theme-light h4,
-.theme-light h5,
-.theme-light h6,
-.theme-light p,
-.theme-light span,
-.theme-light label,
-.theme-light div,
-.theme-light a {
-  color: inherit;
-}
-
-.theme-light {
-  color: #0F172A;
-}
-
-.theme-light .text-white,
-.theme-light .text-\[\#F8FAFC\],
-.theme-light .text-\[\#E2E8F0\],
-.theme-light .text-\[\#CBD5E1\] {
-  color: #0F172A !important;
-}
-
-.theme-light .text-\[\#94A3B8\],
-.theme-light .text-\[\#64748B\],
-.theme-light .text-\[\#8A99AD\] {
-  color: #334155 !important;
-}
-
-.theme-light .krypton-gradient-purple-blue,
-.theme-light .krypton-gradient-cyan-purple,
-.theme-light .krypton-gradient-pink-purple {
-  color: transparent;
-}
-
-.theme-light .text-\[\#00E5FF\],
-.theme-light .text-\[\#00FF87\],
-.theme-light .text-\[\#FBBF24\],
-.theme-light .text-\[\#A855F7\],
-.theme-light .text-\[\#FF3D9A\],
-.theme-light .text-\[\#FB7185\],
-.theme-light .text-amber-200,
-.theme-light .text-red-300,
-.theme-light .text-red-200,
-.theme-light .text-emerald-300 {
-  color: initial;
-}
-
-.theme-light .krypton-neon-cyan-glow {
-  color: #0284C7;
-  text-shadow: none;
-}
-
-.theme-light footer {
-  background-color: rgba(244, 246, 251, 0.96) !important;
-  border-color: rgba(147, 51, 234, 0.25) !important;
-  color: #0F172A !important;
-}
-
-.theme-light header {
-  background-color: rgba(244, 246, 251, 0.94) !important;
-  border-color: rgba(147, 51, 234, 0.22) !important;
-  box-shadow: 0 4px 20px -6px rgba(37, 99, 235, 0.14);
-}
-
-.theme-light .krypton-surface {
-  background: rgba(255, 255, 255, 0.95) !important;
-  border-color: rgba(147, 51, 234, 0.22) !important;
-  color: #0F172A !important;
-  box-shadow: 0 12px 30px -10px rgba(37, 99, 235, 0.10);
-}
-
-.theme-light .krypton-surface-elevated {
-  background: linear-gradient(160deg, rgba(255, 255, 255, 0.98) 0%, rgba(238, 242, 255, 0.94) 100%) !important;
-  border-color: rgba(37, 99, 235, 0.30) !important;
-  color: #0F172A !important;
-  box-shadow: 0 16px 38px -12px rgba(147, 51, 234, 0.16);
-}
-
-.theme-light .krypton-surface input:not([type="checkbox"]):not([type="radio"]),
-.theme-light .krypton-surface textarea,
-.theme-light .krypton-surface select,
-.theme-light .krypton-surface-elevated input:not([type="checkbox"]):not([type="radio"]),
-.theme-light .krypton-surface-elevated textarea,
-.theme-light .krypton-surface-elevated select {
-  background-color: #FFFFFF;
-  color: #0F172A;
-  border-color: rgba(37, 99, 235, 0.35);
 }
 
 @keyframes krypton-progress-sheen {

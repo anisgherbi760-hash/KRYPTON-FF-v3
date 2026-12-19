@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
+import { useI18n, type SupportedLanguage } from '../lib/i18n.ts';
 import type { AiClientContext, AiDataSource } from '../types/krypton.ts';
 
 interface ChatMessage {
@@ -33,45 +34,59 @@ interface KryptonAiChatProps {
   onGoToComplaints: () => void;
 }
 
-const INITIAL_GREETING: ChatMessage = {
-  role: 'assistant',
-  text: 'مرحباً بك في مساعد KRYPTON AI! اسألني بالعربية، الدارجة الجزائرية، الفرنسية أو الإنجليزية حول فحص حسابات Free Fire وPUBG Mobile، تشخيص أخطاء الاتصال (مثل 503 أو 504 أو VPN 403)، زر زيادة الإعجابات، محافظ النقاط، الدعوات (+10 نقاط)، بطاقات KRYPTON DNA، أو متابعة شكاواك.',
-  dataSource: 'verified_local_kb',
+const GREETING_BY_LANG: Record<SupportedLanguage, string> = {
+  ar: 'مرحباً بك في مساعد KRYPTON AI! اسألني بالعربية، الدارجة الجزائرية، الفرنسية أو الإنجليزية حول فحص حسابات Free Fire وPUBG Mobile، تشخيص أخطاء الاتصال (مثل 503 أو 504 أو VPN 403)، زر زيادة الإعجابات، محافظ النقاط، الدعوات (+10 نقاط)، بطاقات KRYPTON DNA، أو متابعة شكاواك.',
+  en: 'Welcome to KRYPTON AI! Ask me about Free Fire & PUBG Mobile UID checks, connection diagnostics (503, 504, VPN 403), Free Fire Likes, point wallets, referrals (+10 pts), KRYPTON DNA cards, or tracking your support tickets.',
+  fr: 'Bienvenue sur KRYPTON AI ! Posez vos questions sur les vérifications Free Fire et PUBG Mobile, le diagnostic d’erreurs (503, 504, VPN 403), les Likes Free Fire, les portefeuilles, les parrainages (+10 pts), les cartes KRYPTON DNA ou vos tickets de support.',
 };
 
-const QUICK_PROMPTS = [
-  'كيفاش نربح نقاط الإحالة (+10 نقاط)؟',
-  'كيفاش نصنع بطاقة KRYPTON DNA لـ Free Fire أو PUBG؟',
-  'لماذا ظهر خطأ 504 أو 503 أثناء الفحص؟',
-  'كيف أستخدم زر زيادة الإعجابات داخل فاحص Free Fire؟',
-];
+const QUICK_PROMPTS_BY_LANG: Record<SupportedLanguage, string[]> = {
+  ar: [
+    'كيفاش نربح نقاط الإحالة (+10 نقاط)؟',
+    'كيفاش نصنع بطاقة KRYPTON DNA لـ Free Fire أو PUBG؟',
+    'لماذا ظهر خطأ 504 أو 503 أثناء الفحص؟',
+    'كيف أستخدم زر زيادة الإعجابات داخل فاحص Free Fire؟',
+  ],
+  en: [
+    'How do I earn referral points (+10 pts)?',
+    'How do I create a KRYPTON DNA card?',
+    'Why did a 504 or 503 error happen during check?',
+    'How do I send Free Fire likes from the checker?',
+  ],
+  fr: [
+    'Comment gagner des points de parrainage (+10 pts) ?',
+    'Comment créer une carte KRYPTON DNA ?',
+    'Pourquoi une erreur 504 ou 503 est apparue ?',
+    'Comment envoyer des Likes Free Fire ?',
+  ],
+};
 
 const DATA_SOURCE_META: Record<
   AiDataSource,
-  { label: string; className: string; icon: 'kb' | 'db' | 'diag' | 'llm' | 'fallback' }
+  { labels: Record<SupportedLanguage, string>; className: string; icon: 'kb' | 'db' | 'diag' | 'llm' | 'fallback' }
 > = {
   verified_local_kb: {
-    label: 'قاعدة معرفة موثّقة',
+    labels: { ar: 'قاعدة معرفة موثّقة', en: 'Verified KB', fr: 'Base vérifiée' },
     className: 'border-[#00FF87]/35 bg-[#00FF87]/10 text-[#7EFFBE]',
     icon: 'kb',
   },
   verified_user_db: {
-    label: 'بيانات حساب موثّقة',
+    labels: { ar: 'بيانات حساب موثّقة', en: 'Verified Account Data', fr: 'Données vérifiées' },
     className: 'border-[#00E5FF]/35 bg-[#00E5FF]/10 text-[#8FF2FF]',
     icon: 'db',
   },
   local_diagnostic: {
-    label: 'تشخيص تقني فوري',
+    labels: { ar: 'تشخيص تقني فوري', en: 'Live Diagnostic', fr: 'Diagnostic direct' },
     className: 'border-[#9333EA]/40 bg-[#9333EA]/15 text-[#D8B4FE]',
     icon: 'diag',
   },
   external_llm: {
-    label: 'تحليل ذكي AI',
+    labels: { ar: 'تحليل ذكي AI', en: 'AI Analysis', fr: 'Analyse IA' },
     className: 'border-[#2563EB]/45 bg-[#2563EB]/15 text-[#93C5FD]',
     icon: 'llm',
   },
   local_fallback: {
-    label: 'محرك KRYPTON المحلي',
+    labels: { ar: 'محرك KRYPTON المحلي', en: 'Local Engine', fr: 'Moteur local' },
     className: 'border-amber-400/35 bg-amber-500/10 text-amber-200',
     icon: 'fallback',
   },
@@ -92,13 +107,28 @@ export function KryptonAiChat({
   clientContext,
   onGoToComplaints,
 }: KryptonAiChatProps) {
+  const { lang, dir } = useI18n();
   const [open, setOpen] = useState(false);
   const [sessionId, setSessionId] = useState<string | undefined>(undefined);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [failedPrompt, setFailedPrompt] = useState<string | null>(null);
-  const [messages, setMessages] = useState<ChatMessage[]>([INITIAL_GREETING]);
+  const [messages, setMessages] = useState<ChatMessage[]>(() => [
+    {
+      role: 'assistant',
+      text: GREETING_BY_LANG[lang],
+      dataSource: 'verified_local_kb',
+    },
+  ]);
+
+  useEffect(() => {
+    setMessages((prev) =>
+      prev.length === 1 && prev[0].role === 'assistant'
+        ? [{ ...prev[0], text: GREETING_BY_LANG[lang] }]
+        : prev
+    );
+  }, [lang]);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const activeAbortRef = useRef<AbortController | null>(null);
@@ -117,10 +147,19 @@ export function KryptonAiChat({
     };
   }, [cancelActiveRequest]);
 
+  const langRef = useRef<SupportedLanguage>(lang);
+  langRef.current = lang;
+
   useEffect(() => {
     cancelActiveRequest();
     setSessionId(undefined);
-    setMessages([INITIAL_GREETING]);
+    setMessages([
+      {
+        role: 'assistant',
+        text: GREETING_BY_LANG[langRef.current],
+        dataSource: 'verified_local_kb',
+      },
+    ]);
     setError(null);
     setFailedPrompt(null);
     setLoading(false);
@@ -200,7 +239,11 @@ export function KryptonAiChat({
           setError(
             parsed.error ||
               parsed.data?.error ||
-              'تعذّر الحصول على رد من مساعد KRYPTON AI.'
+              (lang === 'ar'
+                ? 'تعذّر الحصول على رد من مساعد KRYPTON AI.'
+                : lang === 'fr'
+                ? 'Impossible d’obtenir une réponse de KRYPTON AI.'
+                : 'Unable to get a response from KRYPTON AI.')
           );
         } else {
           const data = parsed.data;
@@ -226,12 +269,24 @@ export function KryptonAiChat({
         if ((err as { name?: string })?.name === 'AbortError') {
           if (timedOutRef.current) {
             setFailedPrompt(trimmed);
-            setError('انتهت مهلة الاتصال بمساعد KRYPTON AI. حاول مجدداً.');
+            setError(
+              lang === 'ar'
+                ? 'انتهت مهلة الاتصال بمساعد KRYPTON AI. حاول مجدداً.'
+                : lang === 'fr'
+                ? 'Le délai de connexion à KRYPTON AI a expiré. Réessayez.'
+                : 'KRYPTON AI request timed out. Please try again.'
+            );
           }
           return;
         }
         setFailedPrompt(trimmed);
-        setError('خطأ في الشبكة أثناء التواصل مع KRYPTON AI.');
+        setError(
+          lang === 'ar'
+            ? 'خطأ في الشبكة أثناء التواصل مع KRYPTON AI.'
+            : lang === 'fr'
+            ? 'Erreur réseau lors de la communication avec KRYPTON AI.'
+            : 'Network error while contacting KRYPTON AI.'
+        );
       } finally {
         window.clearTimeout(timeoutId);
         if (activeAbortRef.current === controller) {
@@ -240,16 +295,26 @@ export function KryptonAiChat({
         setLoading(false);
       }
     },
-    [authToken, cancelActiveRequest, clientContext, loading, sessionId]
+    [authToken, cancelActiveRequest, clientContext, lang, loading, sessionId]
   );
 
+  const isAr = lang === 'ar';
+  const isFr = lang === 'fr';
+  const quickPrompts = QUICK_PROMPTS_BY_LANG[lang] || QUICK_PROMPTS_BY_LANG.ar;
+
   return (
-    <div className="fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] right-3 sm:right-4 z-50">
+    <div className="fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] end-3 sm:end-4 z-50">
       {!open ? (
         <button
           type="button"
           onClick={() => setOpen(true)}
-          aria-label="Open KRYPTON AI Assistant"
+          aria-label={
+            isAr
+              ? 'فتح مساعد KRYPTON AI'
+              : isFr
+              ? 'Ouvrir l’assistant KRYPTON AI'
+              : 'Open KRYPTON AI Assistant'
+          }
           className="min-h-[48px] inline-flex items-center gap-2.5 rounded-2xl border border-[#00E5FF]/45 bg-[#0E1326]/95 backdrop-blur-md px-4 py-3 text-sm font-bold text-[#F8FAFC] shadow-[0_10px_30px_rgba(0,0,0,0.45),0_0_24px_rgba(0,229,255,0.18)] hover:border-[#00E5FF] hover:bg-[#131A35] transition-colors cursor-pointer"
         >
           <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-[#00E5FF] via-[#2563EB] to-[#9333EA] text-[#080B16]">
@@ -259,8 +324,8 @@ export function KryptonAiChat({
         </button>
       ) : (
         <div
-          dir="rtl"
-          className="w-[calc(100vw-1.5rem)] sm:w-[400px] rounded-2xl border border-[#00E5FF]/30 bg-[#080B16]/98 backdrop-blur-xl shadow-[0_20px_60px_rgba(0,0,0,0.65),0_0_32px_rgba(0,229,255,0.12)] overflow-hidden flex flex-col max-h-[min(82dvh,590px)]"
+          dir={dir}
+          className="w-[calc(100vw-1.5rem)] max-w-[400px] rounded-2xl border border-[#00E5FF]/30 bg-[#080B16]/98 backdrop-blur-xl shadow-[0_20px_60px_rgba(0,0,0,0.65),0_0_32px_rgba(0,229,255,0.12)] overflow-hidden flex flex-col max-h-[min(82dvh,590px)]"
         >
           <div className="flex items-center justify-between gap-2 border-b border-white/10 bg-gradient-to-l from-[#0E1326] to-[#131A35] px-4 py-3">
             <div className="flex items-center gap-2.5">
@@ -272,13 +337,23 @@ export function KryptonAiChat({
                   KRYPTON AI
                 </div>
                 <div className="text-[11px] text-[#94A3B8]">
-                  مساعد ذكي وتشخيص فوري · AR / Darja / FR / EN
+                  {isAr
+                    ? 'مساعد ذكي وتشخيص فوري · AR / Darja / FR / EN'
+                    : isFr
+                    ? 'Assistant intelligent & diagnostic'
+                    : 'Smart Assistant & Live Diagnostics'}
                 </div>
               </div>
             </div>
             <button
               type="button"
-              aria-label="Close KRYPTON AI"
+              aria-label={
+                isAr
+                  ? 'إغلاق KRYPTON AI'
+                  : isFr
+                  ? 'Fermer KRYPTON AI'
+                  : 'Close KRYPTON AI'
+              }
               onClick={() => setOpen(false)}
               className="rounded-lg p-2 min-h-[40px] min-w-[40px] flex items-center justify-center text-[#94A3B8] hover:text-[#F8FAFC] hover:bg-white/5 cursor-pointer shrink-0 transition-colors"
             >
@@ -286,23 +361,28 @@ export function KryptonAiChat({
             </button>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-4 space-y-3 min-h-[240px]">
+          <div className="flex-1 overflow-y-auto p-4 space-y-3 min-h-[220px]">
             {clientContext?.lastFailedCode && (
               <div className="rounded-xl border border-[#9333EA]/35 bg-[#9333EA]/10 px-3 py-2 text-[11px] text-[#E9D5FF] flex items-center justify-between gap-2">
                 <span className="truncate">
-                  تم رصد آخر خطأ فحص: <strong className="font-mono-tabular">{clientContext.lastFailedCode}</strong>
+                  {isAr ? 'تم رصد آخر خطأ فحص:' : isFr ? 'Dernière erreur :' : 'Last check error:'}{' '}
+                  <strong className="font-mono-tabular">{clientContext.lastFailedCode}</strong>
                 </span>
                 <button
                   type="button"
                   onClick={() =>
                     void sendMessage(
-                      `لماذا ظهر الخطأ ${clientContext.lastFailedCode}${clientContext.lastCheckedUid ? ` للحساب ${clientContext.lastCheckedUid}` : ''}؟`
+                      isAr
+                        ? `لماذا ظهر الخطأ ${clientContext.lastFailedCode}${clientContext.lastCheckedUid ? ` للحساب ${clientContext.lastCheckedUid}` : ''}؟`
+                        : isFr
+                        ? `Pourquoi l’erreur ${clientContext.lastFailedCode}${clientContext.lastCheckedUid ? ` pour le compte ${clientContext.lastCheckedUid}` : ''} est-elle apparue ?`
+                        : `Why did error ${clientContext.lastFailedCode}${clientContext.lastCheckedUid ? ` for UID ${clientContext.lastCheckedUid}` : ''} happen?`
                     )
                   }
                   disabled={loading}
                   className="shrink-0 rounded-lg border border-[#00E5FF]/40 bg-[#00E5FF]/15 px-2.5 py-1 text-[10px] font-bold text-[#8FF2FF] hover:bg-[#00E5FF]/25 cursor-pointer disabled:opacity-50"
                 >
-                  تشخيص الخطأ
+                  {isAr ? 'تشخيص الخطأ' : isFr ? 'Diagnostiquer' : 'Diagnose Error'}
                 </button>
               </div>
             )}
@@ -316,8 +396,8 @@ export function KryptonAiChat({
                   key={idx}
                   className={`rounded-xl p-3 text-xs leading-relaxed space-y-2.5 ${
                     m.role === 'user'
-                      ? 'bg-gradient-to-l from-[#2563EB]/25 to-[#00E5FF]/15 border border-[#00E5FF]/35 text-[#F8FAFC] mr-6'
-                      : 'bg-[#0E1326] border border-white/10 text-[#E2E8F0] ml-3'
+                      ? 'bg-gradient-to-l from-[#2563EB]/25 to-[#00E5FF]/15 border border-[#00E5FF]/35 text-[#F8FAFC] ms-6'
+                      : 'bg-[#0E1326] border border-white/10 text-[#E2E8F0] me-3'
                   }`}
                 >
                   {m.role === 'assistant' && sourceMeta && (
@@ -326,11 +406,11 @@ export function KryptonAiChat({
                         className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-semibold ${sourceMeta.className}`}
                       >
                         <SourceIcon kind={sourceMeta.icon} />
-                        <span>{sourceMeta.label}</span>
+                        <span>{sourceMeta.labels[lang] || sourceMeta.labels.ar}</span>
                       </span>
                       {m.usedFallback && m.dataSource !== 'local_fallback' && (
                         <span className="inline-flex items-center gap-1 rounded-md border border-amber-400/30 bg-amber-500/10 px-2 py-0.5 text-[10px] text-amber-200">
-                          مسار بديل نشط
+                          {isAr ? 'مسار بديل نشط' : isFr ? 'Relais actif' : 'Fallback active'}
                         </span>
                       )}
                     </div>
@@ -342,7 +422,13 @@ export function KryptonAiChat({
                     <div className="rounded-lg border border-[#00FF87]/25 bg-[#00FF87]/5 p-2 space-y-1">
                       <div className="flex items-center gap-1.5 text-[10px] font-bold text-[#7EFFBE]">
                         <CheckCircle2 className="h-3 w-3 shrink-0" />
-                        <span>حقائق موثّقة من النظام</span>
+                        <span>
+                          {isAr
+                            ? 'حقائق موثّقة من النظام'
+                            : isFr
+                            ? 'Données système vérifiées'
+                            : 'Verified system facts'}
+                        </span>
                       </div>
                       <ul className="space-y-1 text-[11px] text-[#CBD5E1] list-disc list-inside">
                         {m.verifiedFacts.map((fact, fIdx) => (
@@ -361,7 +447,13 @@ export function KryptonAiChat({
                       }}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-[#00E5FF]/40 bg-[#00E5FF]/10 px-2.5 py-1.5 text-[11px] font-semibold text-[#8FF2FF] hover:bg-[#00E5FF]/20 cursor-pointer"
                     >
-                      <span>فتح قسم الشكاوى للتواصل مع الإدارة</span>
+                      <span>
+                        {isAr
+                          ? 'فتح قسم الشكاوى للتواصل مع الإدارة'
+                          : isFr
+                          ? 'Ouvrir le support pour contacter l’admin'
+                          : 'Open support to contact admin'}
+                      </span>
                     </button>
                   )}
 
@@ -387,7 +479,7 @@ export function KryptonAiChat({
             {loading && (
               <div className="inline-flex items-center gap-2 text-xs text-[#00E5FF] px-2">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                <span>جاري التحليل...</span>
+                <span>{isAr ? 'جاري التحليل...' : isFr ? 'Analyse...' : 'Analyzing...'}</span>
               </div>
             )}
 
@@ -404,7 +496,7 @@ export function KryptonAiChat({
                     className="inline-flex items-center gap-1.5 rounded-lg border border-red-400/40 bg-red-500/20 px-2.5 py-1 text-[11px] font-semibold text-red-100 hover:bg-red-500/30 cursor-pointer"
                   >
                     <RefreshCw className="h-3 w-3" />
-                    <span>إعادة المحاولة</span>
+                    <span>{isAr ? 'إعادة المحاولة' : isFr ? 'Réessayer' : 'Retry'}</span>
                   </button>
                 )}
               </div>
@@ -414,7 +506,7 @@ export function KryptonAiChat({
           </div>
 
           <div className="px-3 pb-2 flex flex-wrap gap-1.5 border-t border-white/5 pt-2">
-            {QUICK_PROMPTS.map((q) => (
+            {quickPrompts.map((q) => (
               <button
                 key={q}
                 type="button"
@@ -438,13 +530,19 @@ export function KryptonAiChat({
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="اكتب سؤالك أو رمز الخطأ..."
+              placeholder={
+                isAr
+                  ? 'اكتب سؤالك أو رمز الخطأ...'
+                  : isFr
+                  ? 'Posez votre question ou code...'
+                  : 'Type your question or error code...'
+              }
               className="flex-1 min-w-0 min-h-[42px] rounded-xl border border-white/15 bg-[#0E1326] px-3 py-2 text-xs text-[#F8FAFC] placeholder:text-[#64748B] focus:border-[#00E5FF] focus:outline-none transition-colors"
             />
             <button
               type="submit"
               disabled={loading || !input.trim()}
-              aria-label="Send message"
+              aria-label={isAr ? 'إرسال الرسالة' : isFr ? 'Envoyer le message' : 'Send message'}
               className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl bg-gradient-to-br from-[#00E5FF] to-[#2563EB] px-3.5 py-2 text-[#080B16] font-bold hover:brightness-110 disabled:opacity-50 cursor-pointer shrink-0 transition"
             >
               <Send className="h-4 w-4" />

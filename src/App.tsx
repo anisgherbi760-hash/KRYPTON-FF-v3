@@ -1,6 +1,6 @@
 import { AlertTriangle, Loader2 } from 'lucide-react';
 import { signOut } from 'firebase/auth';
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { AccountCheckerSection } from './components/AccountCheckerSection.tsx';
 import type { AuthDeepLinkPayload, PublicAuthTab } from './components/AuthModal.tsx';
 import { FeaturesAndFaqSection } from './components/FeaturesAndFaqSection.tsx';
@@ -20,7 +20,7 @@ import {
   setStoredAuthToken,
 } from './lib/api.ts';
 import { auth } from './lib/firebase.ts';
-import { I18nProvider, useI18n, getExplicitStoredTheme } from './lib/i18n.ts';
+import { I18nProvider, useI18n } from './lib/i18n.ts';
 import type {
   AiClientContext,
   AuthUser,
@@ -31,35 +31,79 @@ import type {
   PublicContentPayload,
 } from './types/krypton.ts';
 
-const AdminDashboardPage = lazy(() =>
-  import('./components/AdminDashboardPage.tsx').then((m) => ({ default: m.AdminDashboardPage }))
+function lazyWithRetry<
+  T extends Record<string, unknown>,
+  K extends keyof T,
+>(
+  importer: () => Promise<T>,
+  exportName: K,
+  options?: { optional?: boolean }
+) {
+  type Comp = T[K] extends React.ComponentType<infer P>
+    ? React.ComponentType<P>
+    : React.ComponentType<Record<string, unknown>>;
+  return lazy<Comp>(async () => {
+    try {
+      const mod = await importer();
+      return { default: mod[exportName] as Comp };
+    } catch (firstErr) {
+      try {
+        await new Promise((r) => setTimeout(r, 350));
+        const mod = await importer();
+        return { default: mod[exportName] as Comp };
+      } catch (retryErr) {
+        if (options?.optional) {
+          console.warn(
+            `Optional module "${String(exportName)}" skipped after load error:`,
+            retryErr || firstErr
+          );
+          return { default: (() => null) as unknown as Comp };
+        }
+        throw retryErr || firstErr;
+      }
+    }
+  });
+}
+
+const AdminDashboardPage = lazyWithRetry(
+  () => import('./components/AdminDashboardPage.tsx'),
+  'AdminDashboardPage'
 );
-const AccountSettingsPage = lazy(() =>
-  import('./components/AccountSettingsPage.tsx').then((m) => ({ default: m.AccountSettingsPage }))
+const AccountSettingsPage = lazyWithRetry(
+  () => import('./components/AccountSettingsPage.tsx'),
+  'AccountSettingsPage'
 );
-const PubgAccountCheckerPage = lazy(() =>
-  import('./components/PubgAccountCheckerPage.tsx').then((m) => ({
-    default: m.PubgAccountCheckerPage,
-  }))
+const PubgAccountCheckerPage = lazyWithRetry(
+  () => import('./components/PubgAccountCheckerPage.tsx'),
+  'PubgAccountCheckerPage'
 );
-const ComplaintsSection = lazy(() =>
-  import('./components/ComplaintsSection.tsx').then((m) => ({ default: m.ComplaintsSection }))
+const ComplaintsSection = lazyWithRetry(
+  () => import('./components/ComplaintsSection.tsx'),
+  'ComplaintsSection'
 );
-const AuthModal = lazy(() =>
-  import('./components/AuthModal.tsx').then((m) => ({ default: m.AuthModal }))
+const AuthModal = lazyWithRetry(
+  () => import('./components/AuthModal.tsx'),
+  'AuthModal'
 );
-const KryptonDnaCardModal = lazy(() =>
-  import('./components/KryptonDnaCardModal.tsx').then((m) => ({ default: m.KryptonDnaCardModal }))
+const KryptonDnaCardModal = lazyWithRetry(
+  () => import('./components/KryptonDnaCardModal.tsx'),
+  'KryptonDnaCardModal'
 );
-const KryptonAiChat = lazy(() =>
-  import('./components/KryptonAiChat.tsx').then((m) => ({ default: m.KryptonAiChat }))
+const KryptonAiChat = lazyWithRetry(
+  () => import('./components/KryptonAiChat.tsx'),
+  'KryptonAiChat',
+  { optional: true }
 );
-const DnaBackground3D = lazy(() =>
-  import('./components/DnaBackground3D.tsx').then((m) => ({ default: m.DnaBackground3D }))
+const DnaBackground3D = lazyWithRetry(
+  () => import('./components/DnaBackground3D.tsx'),
+  'DnaBackground3D',
+  { optional: true }
 );
 
-const ViewCardSkeleton = lazy(() =>
-  import('./components/Skeletons.tsx').then((m) => ({ default: m.ViewCardSkeleton }))
+const ViewCardSkeleton = lazyWithRetry(
+  () => import('./components/Skeletons.tsx'),
+  'ViewCardSkeleton',
+  { optional: true }
 );
 
 function ViewLoadingFallback() {
@@ -115,7 +159,7 @@ function shouldBypassWelcomeGate(): boolean {
 }
 
 function KryptonApp() {
-  const { lang, setLang, theme, setTheme } = useI18n();
+  const { lang, setLang } = useI18n();
 
   const [enteredPlatform, setEnteredPlatform] = useState<boolean>(() => shouldBypassWelcomeGate());
   const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() => checkIsAdminPath());
@@ -322,24 +366,6 @@ function KryptonApp() {
             setLang(user.preferredLanguage);
           }
 
-          const explicitLocalTheme = getExplicitStoredTheme();
-          if (explicitLocalTheme) {
-            setTheme(explicitLocalTheme);
-            if (user.preferredTheme !== explicitLocalTheme) {
-              void fetch(apiUrl('/api/user/profile'), {
-                method: 'PUT',
-                credentials: 'include',
-                headers: {
-                  'Content-Type': 'application/json',
-                  ...headers,
-                },
-                body: JSON.stringify({ preferredTheme: explicitLocalTheme }),
-              }).catch(() => {});
-            }
-          } else if (user.preferredTheme && ['dark', 'light'].includes(user.preferredTheme)) {
-            setTheme(user.preferredTheme);
-          }
-
           const noteRes = await fetch(apiUrl('/api/notifications/my'), {
             credentials: 'include',
             headers,
@@ -361,7 +387,7 @@ function KryptonApp() {
         setAuthChecked(true);
       }
     },
-    [setLang, setTheme]
+    [setLang]
   );
 
   useEffect(() => {
@@ -538,11 +564,7 @@ function KryptonApp() {
   const dnaCardCost = publicConfig?.dnaCardCost ?? 5;
 
   return (
-    <div
-      className={`relative min-h-dvh w-full overflow-x-clip transition-colors duration-200 ${
-        theme === 'light' ? 'bg-[#F4F6FB] text-[#0F172A]' : 'bg-[#080B16] text-[#F8FAFC]'
-      }`}
-    >
+    <div className="relative min-h-dvh w-full overflow-x-clip bg-[#080B16] text-[#F8FAFC]">
       {!enteredPlatform && <WelcomeGate onEnterPlatform={handleEnterPlatform} />}
       <Suspense fallback={null}>
         <DnaBackground3D />
@@ -690,9 +712,6 @@ function KryptonApp() {
                   if (updatedUser.preferredLanguage) {
                     setLang(updatedUser.preferredLanguage);
                   }
-                  if (updatedUser.preferredTheme) {
-                    setTheme(updatedUser.preferredTheme);
-                  }
                 }}
                 onQuickCheckUid={handleQuickCheckUid}
               />
@@ -757,9 +776,6 @@ function KryptonApp() {
               setCurrentUser(user);
               if (user.preferredLanguage) {
                 setLang(user.preferredLanguage);
-              }
-              if (user.preferredTheme) {
-                setTheme(user.preferredTheme);
               }
               setAuthToken(token);
               if (token) {

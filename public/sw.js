@@ -1,6 +1,6 @@
 
 const CACHE_PREFIX = 'krypton-ff-';
-const CACHE_NAME = 'krypton-ff-static-v3';
+const CACHE_NAME = 'krypton-ff-static-v4';
 
 const STATIC_ASSETS = [
   '/manifest.webmanifest',
@@ -139,9 +139,10 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // تخزين ملفات Vite الثابتة فقط
+  // تخزين الأيقونات والصور الثابتة فقط (تجنب تخزين ملفات JS/CSS الديناميكية لتفادي أخطاء الإصدارات القديمة)
   const isStaticAsset =
-    url.pathname.startsWith('/assets/') ||
+    (url.pathname.startsWith('/assets/') &&
+      /\.(?:png|jpe?g|webp|gif|ico|woff2?)$/i.test(url.pathname)) ||
     [
       '/pwa-192x192.png',
       '/pwa-512x512.png',
@@ -159,11 +160,14 @@ self.addEventListener('fetch', (event) => {
 
         const cacheControl =
           response.headers.get('Cache-Control') || '';
+        const contentType =
+          response.headers.get('Content-Type') || '';
 
-        // تخزين استجابات الملفات العامة فقط
+        // تخزين استجابات الملفات العامة الصحيحة فقط (رفض text/html حتى لا تُخزّن صفحة بديلة)
         if (
           response.ok &&
           response.type === 'basic' &&
+          !/text\/html/i.test(contentType) &&
           !/private|no-store/i.test(cacheControl) &&
           !response.headers.get('Vary')?.includes('*')
         ) {
