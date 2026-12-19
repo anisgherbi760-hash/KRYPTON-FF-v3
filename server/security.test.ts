@@ -806,4 +806,45 @@ test('11. Admin mutations include no-store headers and reflect immediately on ad
   assert.match(overviewRes.headers.get('cache-control') || '', /no-store/i);
 });
 
+test('12. Provider/source names are strictly hidden from guests and regular users, visible only to admins', async () => {
+  const adminToken = makeUserToken(adminUserId, 'admin');
+  const userToken = makeUserToken(regularUserId, 'user');
+
+  // Guest request to /api/config/public hides all provider names
+  const guestCfgRes = await fetch(`${baseUrl}/api/config/public`);
+  assert.equal(guestCfgRes.status, 200);
+  const guestCfg = (await guestCfgRes.json()) as {
+    activeProviderName: string | null;
+    likesProviderName: string | null;
+    pubgActiveProviderName: string | null;
+  };
+  assert.equal(guestCfg.activeProviderName, null);
+  assert.equal(guestCfg.likesProviderName, null);
+  assert.equal(guestCfg.pubgActiveProviderName, null);
+
+  // Regular user request to /api/config/public also hides all provider names
+  const userCfgRes = await fetch(`${baseUrl}/api/config/public`, {
+    headers: { Authorization: `Bearer ${userToken}` },
+  });
+  assert.equal(userCfgRes.status, 200);
+  const userCfg = (await userCfgRes.json()) as {
+    activeProviderName: string | null;
+    likesProviderName: string | null;
+    pubgActiveProviderName: string | null;
+  };
+  assert.equal(userCfg.activeProviderName, null);
+  assert.equal(userCfg.likesProviderName, null);
+  assert.equal(userCfg.pubgActiveProviderName, null);
+
+  // Admin request to /api/config/public reveals activeProviderName
+  const adminCfgRes = await fetch(`${baseUrl}/api/config/public`, {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(adminCfgRes.status, 200);
+  const adminCfg = (await adminCfgRes.json()) as {
+    activeProviderName: string | null;
+  };
+  assert.ok(adminCfg.activeProviderName && adminCfg.activeProviderName.length > 0);
+});
+
 

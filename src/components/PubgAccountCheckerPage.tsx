@@ -70,7 +70,8 @@ export function PubgAccountCheckerPage({
 
   const apiConfigured = Boolean(publicConfig?.pubgApiConfigured);
   const sectionDisabled = publicConfig?.pubgEnabled === false;
-  const activeProviderLabel = publicConfig?.pubgActiveProviderName || null;
+  const isAdmin = currentUser?.role === 'admin';
+  const activeProviderLabel = isAdmin ? (publicConfig?.pubgActiveProviderName || null) : null;
 
   const [playerId, setPlayerId] = useState('');
   const [region, setRegion] = useState<PubgRegionCode>(supportedRegions[0] || 'AUTO');
@@ -291,11 +292,11 @@ export function PubgAccountCheckerPage({
               <div className="inline-flex items-center gap-2 rounded-lg border border-amber-400/35 bg-amber-500/10 px-3 py-1.5 text-xs font-mono-tabular text-amber-200">
                 <Crosshair className="h-3.5 w-3.5 text-amber-300 shrink-0" />
                 <span>
-                  {activeProviderLabel
+                  {isAdmin && activeProviderLabel
                     ? `API: ${activeProviderLabel}`
                     : lang === 'ar'
-                    ? 'مسار مستقل: /pubg'
-                    : 'INDEPENDENT ROUTE: /pubg'}
+                    ? 'فحص مباشر: PUBG MOBILE'
+                    : 'LIVE CHECKER: PUBG MOBILE'}
                 </span>
               </div>
             </div>
@@ -354,11 +355,17 @@ export function PubgAccountCheckerPage({
                       : 'No Active PUBG API Provider Configured'}
                   </div>
                   <p className="text-amber-100/85 leading-relaxed">
-                    {lang === 'ar'
-                      ? 'لا يعرض النظام أي بيانات وهمية أو تخمينية. يجب على المشرف إضافة واختبار وتفعيل مزود حقيقي في قسم PUBG API PROVIDERS داخل لوحة الإدارة.'
-                      : lang === 'fr'
-                      ? 'Aucune donnée fictive n’est affichée. Un administrateur doit configurer, tester et activer un fournisseur dans PUBG API PROVIDERS.'
-                      : 'Zero mock results are shown. An administrator must configure, test, and activate a real provider in Admin -> PUBG API PROVIDERS.'}
+                    {isAdmin
+                      ? (lang === 'ar'
+                          ? 'لا يعرض النظام أي بيانات وهمية أو تخمينية. يجب على المشرف إضافة واختبار وتفعيل مزود حقيقي في قسم PUBG API PROVIDERS داخل لوحة الإدارة.'
+                          : lang === 'fr'
+                          ? 'Aucune donnée fictive n’est affichée. Un administrateur doit configurer, tester et activer un fournisseur dans PUBG API PROVIDERS.'
+                          : 'Zero mock results are shown. An administrator must configure, test, and activate a real provider in Admin -> PUBG API PROVIDERS.')
+                      : (lang === 'ar'
+                          ? 'لا يعرض النظام أي بيانات وهمية أو تخمينية. خدمة فحص PUBG Mobile غير متوفرة حالياً.'
+                          : lang === 'fr'
+                          ? 'Aucune donnée fictive n’est affichée. Le service PUBG Mobile est actuellement indisponible.'
+                          : 'Zero mock results are shown. PUBG Mobile checker is currently unavailable.')}
                   </p>
                 </div>
               </div>
@@ -574,7 +581,7 @@ export function PubgAccountCheckerPage({
                     <div className="text-xs font-mono-tabular text-[#94A3B8]">
                       Player ID: <span className="text-[#F8FAFC]">{profile.uid}</span>
                     </div>
-                    {profile.providerName && (
+                    {isAdmin && profile.providerName && (
                       <div className="text-[11px] text-amber-300 font-medium">
                         {profile.providerName}
                       </div>

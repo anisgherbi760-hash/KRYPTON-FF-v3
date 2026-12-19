@@ -34,6 +34,7 @@ interface AccountResultsDashboardProps {
   likesDrawerOpen: boolean;
   onToggleLikesDrawer: () => void;
   likesDrawerNode?: React.ReactNode;
+  isAdmin?: boolean;
 }
 
 function sourceLabel(src?: string): string {
@@ -125,12 +126,14 @@ function ItemGrid({
   brokenKeys,
   onBreak,
   prefix,
+  isAdmin,
 }: {
   items: FreeFireEquippedItem[];
   emptyText: string;
   brokenKeys: Record<string, boolean>;
   onBreak: (key: string) => void;
   prefix: string;
+  isAdmin?: boolean;
 }) {
   if (items.length === 0) {
     return (
@@ -168,7 +171,7 @@ function ItemGrid({
                 {item.name || `${item.category} #${item.id}`}
               </div>
               <div className="text-[10px] font-mono-tabular text-[#94A3B8] mt-0.5 truncate">
-                {[item.rarity, item.category, item.source ? sourceLabel(item.source) : null]
+                {[item.rarity, item.category, isAdmin && item.source ? sourceLabel(item.source) : null]
                   .filter(Boolean)
                   .join(' · ')}
               </div>
@@ -190,6 +193,7 @@ export function AccountResultsDashboard({
   likesDrawerOpen,
   onToggleLikesDrawer,
   likesDrawerNode,
+  isAdmin = false,
 }: AccountResultsDashboardProps) {
   const [brokenAssetKeys, setBrokenAssetKeys] = useState<Record<string, boolean>>({});
   const markBroken = (key: string) =>
@@ -259,10 +263,12 @@ export function AccountResultsDashboard({
 
         <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono-tabular">
           <div className="flex flex-wrap items-center gap-2 text-[#E2E8F0]">
-            <span className="text-[#00E5FF] font-semibold">Sources: {sourcesLine}</span>
+            {isAdmin && (
+              <span className="text-[#00E5FF] font-semibold">Sources: {sourcesLine}</span>
+            )}
             {profile.releaseVersion && (
               <span className="text-[#E2E8F0]">
-                · {profile.releaseVersion}
+                {isAdmin ? '· ' : ''}{profile.releaseVersion}
                 {profile.seasonId ? ` S${profile.seasonId}` : ''}
               </span>
             )}
@@ -357,9 +363,11 @@ export function AccountResultsDashboard({
               <Sparkles className="h-3.5 w-3.5 text-[#00E5FF]" />
               <span>معلومات الحساب / Account Information</span>
             </h4>
-            <span className="text-[10px] font-mono-tabular text-[#94A3B8]">
-              Source: {sourceLabel(profile.fieldSources?.level || profile.fieldSources?.nickname)}
-            </span>
+            {isAdmin && (
+              <span className="text-[10px] font-mono-tabular text-[#94A3B8]">
+                Source: {sourceLabel(profile.fieldSources?.level || profile.fieldSources?.nickname)}
+              </span>
+            )}
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
@@ -458,9 +466,11 @@ export function AccountResultsDashboard({
                 <Calendar className="h-3.5 w-3.5 text-[#00E5FF]" />
                 تاريخ ووقت الإنشاء
               </span>
-              <span className="text-[10px] font-mono-tabular text-[#94A3B8]">
-                {sourceLabel(profile.fieldSources?.accountCreatedAt)}
-              </span>
+              {isAdmin && (
+                <span className="text-[10px] font-mono-tabular text-[#94A3B8]">
+                  {sourceLabel(profile.fieldSources?.accountCreatedAt)}
+                </span>
+              )}
             </div>
             <div className="font-mono-tabular text-base font-extrabold text-[#F8FAFC]">
               {created.date}
@@ -478,9 +488,11 @@ export function AccountResultsDashboard({
                 <Clock className="h-3.5 w-3.5 text-[#00E5FF]" />
                 آخر تسجيل دخول
               </span>
-              <span className="text-[10px] font-mono-tabular text-[#94A3B8]">
-                {sourceLabel(profile.fieldSources?.lastLogin)}
-              </span>
+              {isAdmin && (
+                <span className="text-[10px] font-mono-tabular text-[#94A3B8]">
+                  {sourceLabel(profile.fieldSources?.lastLogin)}
+                </span>
+              )}
             </div>
             <div className="font-mono-tabular text-base font-extrabold text-[#F8FAFC]">
               {lastLogin.date}
@@ -525,9 +537,11 @@ export function AccountResultsDashboard({
                 <Users className="h-3.5 w-3.5 text-[#00E5FF]" />
                 <span>معلومات النقابة / Guild Information</span>
               </h4>
-              <span className="text-[10px] font-mono-tabular text-[#94A3B8]">
-                {sourceLabel(profile.fieldSources?.guildName)}
-              </span>
+              {isAdmin && (
+                <span className="text-[10px] font-mono-tabular text-[#94A3B8]">
+                  {sourceLabel(profile.fieldSources?.guildName)}
+                </span>
+              )}
             </div>
             {profile.guildName || profile.guildId ? (
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 font-mono-tabular text-xs">
@@ -575,7 +589,7 @@ export function AccountResultsDashboard({
                 <span>الرتب / Rank Information</span>
               </h4>
               <span className="text-[10px] font-mono-tabular text-[#94A3B8]">
-                {profile.seasonId ? `Season ${profile.seasonId}` : sourceLabel(profile.fieldSources?.brRank)}
+                {profile.seasonId ? `Season ${profile.seasonId}` : isAdmin ? sourceLabel(profile.fieldSources?.brRank) : null}
               </span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 font-mono-tabular text-xs">
@@ -707,10 +721,11 @@ export function AccountResultsDashboard({
           </div>
           <ItemGrid
             items={skinsItems}
-            emptyText="لم يرجع المصدر قائمة سكنات أو أزياء مجهزة لهذا الحساب."
+            emptyText="لم يتم العثور على سكنات أو أزياء مجهزة لهذا الحساب."
             brokenKeys={brokenAssetKeys}
             onBreak={markBroken}
             prefix="skin"
+            isAdmin={isAdmin}
           />
         </section>
 
@@ -726,10 +741,11 @@ export function AccountResultsDashboard({
           </div>
           <ItemGrid
             items={[...emotesItems, ...animItems]}
-            emptyText="بيانات الرقصات وحركات الدخول غير متاحة حالياً من المزوّد الأساسي (تظهر تلقائياً عند توفرها من MobileVerso)."
+            emptyText="بيانات الرقصات وحركات الدخول غير متاحة حالياً لهذا الحساب."
             brokenKeys={brokenAssetKeys}
             onBreak={markBroken}
             prefix="emote"
+            isAdmin={isAdmin}
           />
         </section>
 
@@ -740,9 +756,11 @@ export function AccountResultsDashboard({
               <UserCheck className="h-3.5 w-3.5 text-[#00E5FF]" />
               <span>إحصائيات Battle Royale (Solo · Duo · Squad)</span>
             </h4>
-            <span className="text-[10px] font-mono-tabular text-[#94A3B8]">
-              {brStats.length > 0 ? sourceLabel(profile.fieldSources?.brStatistics) : 'Unavailable'}
-            </span>
+            {isAdmin && (
+              <span className="text-[10px] font-mono-tabular text-[#94A3B8]">
+                {brStats.length > 0 ? sourceLabel(profile.fieldSources?.brStatistics) : 'Unavailable'}
+              </span>
+            )}
           </div>
           {brStats.length > 0 ? (
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -750,7 +768,7 @@ export function AccountResultsDashboard({
             </div>
           ) : (
             <div className="rounded-lg border border-dashed border-white/10 bg-[#080B16]/60 px-4 py-3 text-xs text-[#94A3B8]">
-              إحصائيات المباريات التفصيلية (Solo / Duo / Squad) غير متاحة حالياً من المصدر الأساسي AuraFFX؛ لا يتم عرض أرقام تقريبية أو وهمية.
+              إحصائيات المباريات التفصيلية (Solo / Duo / Squad) غير متاحة حالياً؛ لا يتم عرض أرقام تقريبية أو وهمية.
             </div>
           )}
         </section>
@@ -761,9 +779,11 @@ export function AccountResultsDashboard({
             <h4 className="font-display text-xs font-bold uppercase tracking-wider text-[#E2E8F0]">
               إحصائيات Clash Squad
             </h4>
-            <span className="text-[10px] font-mono-tabular text-[#94A3B8]">
-              {csFields.length > 0 ? sourceLabel(profile.fieldSources?.csStatistics) : 'Unavailable'}
-            </span>
+            {isAdmin && (
+              <span className="text-[10px] font-mono-tabular text-[#94A3B8]">
+                {csFields.length > 0 ? sourceLabel(profile.fieldSources?.csStatistics) : 'Unavailable'}
+              </span>
+            )}
           </div>
           {csFields.length > 0 ? (
             <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3 rounded-xl border border-white/10 bg-[#0C1124] p-4 font-mono-tabular text-xs">
@@ -778,7 +798,7 @@ export function AccountResultsDashboard({
             </div>
           ) : (
             <div className="rounded-lg border border-dashed border-white/10 bg-[#080B16]/60 px-4 py-3 text-xs text-[#94A3B8]">
-              إحصائيات Clash Squad التفصيلية غير متاحة حالياً من المصدر الأساسي AuraFFX.
+              إحصائيات Clash Squad التفصيلية غير متاحة حالياً.
             </div>
           )}
         </section>

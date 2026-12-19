@@ -63,6 +63,7 @@ export function FreeFireLikesSection({
   publicConfig,
 }: FreeFireLikesSectionProps) {
   const { lang } = useI18n();
+  const isAdmin = currentUser?.role === 'admin';
   const [uid, setUid] = useState(initialUid || currentUser?.favoriteUid || '');
   const [selectedCount, setSelectedCount] = useState<FreeFireLikesCount>(25);
   const [region, setRegion] = useState<ApiRegionCode>('AUTO');
@@ -264,13 +265,13 @@ export function FreeFireLikesSection({
               />
               <span className="text-[#94A3B8]">
                 {publicConfig?.likesApiConfigured
-                  ? publicConfig.likesProviderName ||
+                  ? (isAdmin && publicConfig.likesProviderName) ||
                     (lang === 'ar' ? 'المزوّد متصل' : 'Provider Connected')
                   : lang === 'ar'
-                  ? 'بانتظار ربط مزوّد API من الإدارة'
+                  ? (isAdmin ? 'بانتظار ربط مزوّد API من الإدارة' : 'الخدمة غير متوفرة حالياً')
                   : lang === 'fr'
-                  ? 'Fournisseur API en attente de config'
-                  : 'Awaiting Admin API Provider Setup'}
+                  ? (isAdmin ? 'Fournisseur API en attente de config' : 'Service indisponible')
+                  : (isAdmin ? 'Awaiting Admin API Provider Setup' : 'Service Unavailable')}
               </span>
             </div>
           </div>
@@ -281,16 +282,26 @@ export function FreeFireLikesSection({
               <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-400" />
               <div>
                 <p className="font-semibold">
-                  {lang === 'ar'
-                    ? 'لم يتم تفعيل مزوّد إرسال الإعجابات الخارجي بعد.'
+                  {isAdmin
+                    ? lang === 'ar'
+                      ? 'لم يتم تفعيل مزوّد إرسال الإعجابات الخارجي بعد.'
+                      : lang === 'fr'
+                      ? 'Aucun fournisseur API Likes actif n’est encore configuré.'
+                      : 'No active external Likes API provider is configured yet.'
+                    : lang === 'ar'
+                    ? 'خدمة إرسال الإعجابات غير متاحة حالياً.'
                     : lang === 'fr'
-                    ? 'Aucun fournisseur API Likes actif n’est encore configuré.'
-                    : 'No active external Likes API provider is configured yet.'}
+                    ? 'Le service de Likes est actuellement indisponible.'
+                    : 'Likes delivery service is currently unavailable.'}
                 </p>
                 <p className="mt-0.5 text-amber-200/80">
-                  {lang === 'ar'
-                    ? 'تلتزم KRYPTON FF بعدم عرض أي نجاح وهمي؛ عند الإرسال سيتم التحقق مباشرة من الخادم وإرجاع حالة الربط الفعلية.'
-                    : 'KRYPTON FF never shows fake results; submitting will return the live server status until an Admin connects a real Likes API endpoint.'}
+                  {isAdmin
+                    ? lang === 'ar'
+                      ? 'تلتزم KRYPTON FF بعدم عرض أي نجاح وهمي؛ عند الإرسال سيتم التحقق مباشرة من الخادم وإرجاع حالة الربط الفعلية.'
+                      : 'KRYPTON FF never shows fake results; submitting will return the live server status until an Admin connects a real Likes API endpoint.'
+                    : lang === 'ar'
+                    ? 'تلتزم KRYPTON FF بعدم عرض أي نتائج وهمية؛ يرجى المحاولة لاحقاً.'
+                    : 'KRYPTON FF never shows fake results; please try again later.'}
                 </p>
               </div>
             </div>
@@ -518,7 +529,7 @@ export function FreeFireLikesSection({
               stage={progress.stage}
               percent={progress.percent}
               lang={lang}
-              providerLabel={publicConfig?.likesProviderName || null}
+              providerLabel={isAdmin ? (publicConfig?.likesProviderName || null) : null}
             />
           )}
 
@@ -564,7 +575,7 @@ export function FreeFireLikesSection({
                         : 'Likes Delivered Successfully'}
                     </div>
                     <div className="text-xs text-[#94A3B8]">
-                      {orderResult.providerName} ·{' '}
+                      {isAdmin && orderResult.providerName ? `${orderResult.providerName} · ` : ''}
                       <span className="font-mono-tabular">{orderResult.latencyMs}ms</span>
                     </div>
                   </div>

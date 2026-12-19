@@ -193,8 +193,10 @@ export function AccountCheckerSection({
     return [25, 50, 100];
   }, [publicConfig?.likesSupportedCounts]);
 
-  const activeProviderLabel =
-    publicConfig?.activeProviderName || 'AuraFFX (DevYasinX) FF API';
+  const isAdmin = currentUser?.role === 'admin';
+  const activeProviderLabel = isAdmin
+    ? (publicConfig?.activeProviderName || 'AuraFFX (DevYasinX) FF API')
+    : null;
   const sectionDisabled = publicConfig?.freeFireEnabled === false;
 
   const [uid, setUid] = useState(initialUid || '');
@@ -395,17 +397,21 @@ export function AccountCheckerSection({
         } else if (result.errorCode === 'REGION_UNSUPPORTED') {
           errorMessage = `المنطقة المختارة غير مدعومة لدى المزوّدين المتاحين حالياً.`;
         } else if (result.errorCode === 'TIMEOUT' || result.status === 504) {
-          errorMessage = `انتهت مهلة الاتصال بمزوّدات ${activeProviderLabel} (TIMEOUT). يرجى المحاولة لاحقاً.`;
+          errorMessage = isAdmin && activeProviderLabel
+            ? `انتهت مهلة الاتصال بمزوّدات ${activeProviderLabel} (TIMEOUT). يرجى المحاولة لاحقاً.`
+            : 'انتهت مهلة الاتصال بالخادم (TIMEOUT). يرجى المحاولة لاحقاً.';
         } else if (result.errorCode === 'ACCOUNT_NOT_FOUND' || result.status === 404) {
-          errorMessage = `لم يتم العثور على الحساب لهذا الـ UID في ${activeProviderLabel} (404 Not Found).`;
+          errorMessage = 'لم يتم العثور على الحساب لهذا الـ UID (404 Not Found).';
         } else if (result.status === 403) {
           errorMessage = 'تم رفض الوصول من خادم الفحص (403 Forbidden).';
         } else if (result.status === 429) {
-          errorMessage = `تم تجاوز حد الطلبات المسموح به في ${activeProviderLabel}، يرجى الانتظار قليلاً (429).`;
+          errorMessage = 'تم تجاوز حد الطلبات المسموح به، يرجى الانتظار قليلاً (429).';
         } else if (result.errorCode === 'PROVIDER_UNAVAILABLE' || result.status >= 500) {
           errorMessage = `المزوّدات متعطلة مؤقتاً (${result.status || 503}) · هذا خلل مؤقت في الخدمة وليس دليلاً على عدم وجود الحساب.`;
         } else {
-          errorMessage = `تعذّر جلب بيانات الحساب من مزود ${activeProviderLabel}.`;
+          errorMessage = isAdmin && activeProviderLabel
+            ? `تعذّر جلب بيانات الحساب من مزود ${activeProviderLabel}.`
+            : 'تعذّر جلب بيانات الحساب حالياً.';
         }
         setError(errorMessage);
         onDiagnosticChange?.({
@@ -584,7 +590,7 @@ export function AccountCheckerSection({
         <div className="mb-8 flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div>
             <p className="text-xs font-semibold tracking-wider text-[#00E5FF]">
-              01. LIVE ACCOUNT CHECKER · {activeProviderLabel.toUpperCase()}
+              01. LIVE ACCOUNT CHECKER {isAdmin && activeProviderLabel ? `· ${activeProviderLabel.toUpperCase()}` : ''}
             </p>
             <h2 className="mt-1 font-display text-2xl sm:text-4xl font-bold text-[#F8FAFC] text-balance">
               Free Fire Account Information Checker
@@ -592,7 +598,7 @@ export function AccountCheckerSection({
           </div>
           <div className="flex flex-col items-start md:items-end gap-2">
             <p className="max-w-md text-sm text-[#94A3B8]">
-              Connected via <span className="text-[#F8FAFC] font-semibold">{activeProviderLabel}</span> on our secure backend with intelligent caching. No password or OTP is required, and no data is ever fabricated.
+              Connected via <span className="text-[#F8FAFC] font-semibold">{isAdmin && activeProviderLabel ? activeProviderLabel : 'KRYPTON Secure Engine'}</span> on our secure backend with intelligent caching. No password or OTP is required, and no data is ever fabricated.
             </p>
             <div className="inline-flex items-center gap-2 rounded-xl border border-[#00E5FF]/35 bg-[#00E5FF]/10 px-3.5 py-2 text-xs font-mono-tabular text-[#00E5FF]">
               <Coins className="h-3.5 w-3.5 shrink-0" />
@@ -627,7 +633,7 @@ export function AccountCheckerSection({
                 <AlertTriangle className="h-4 w-4 text-amber-300 shrink-0 mt-0.5" />
                 <div className="space-y-1">
                   <div className="font-bold">
-                    خدمة فحص {activeProviderLabel} متوقفة مؤقتاً من الإدارة
+                    خدمة فحص Free Fire متوقفة مؤقتاً من الإدارة
                   </div>
                   <p className="text-amber-100/85">
                     لا يعرض النظام أي نتائج وهمية عند إيقاف المزوّد. يرجى المحاولة لاحقاً.
@@ -902,6 +908,7 @@ export function AccountCheckerSection({
                 onOpenDnaCard={onOpenDnaCard}
                 likesDrawerOpen={likesDrawerOpen}
                 onToggleLikesDrawer={handleToggleLikesDrawer}
+                isAdmin={isAdmin}
                 likesDrawerNode={
                   likesDrawerOpen ? (
                     <div
@@ -1048,7 +1055,7 @@ export function AccountCheckerSection({
                       stage={likesProgress.stage}
                       percent={likesProgress.percent}
                       lang={lang}
-                      providerLabel={publicConfig?.likesProviderName || 'KRYPTON Likes API'}
+                      providerLabel={isAdmin ? (publicConfig?.likesProviderName || null) : null}
                     />
 
                     {likesError && (
@@ -1078,7 +1085,7 @@ export function AccountCheckerSection({
                           </div>
                           <span className="inline-flex items-center gap-1.5 text-[11px] font-mono-tabular text-[#E2E8F0]">
                             <Server className="h-3 w-3 text-[#00E5FF]" />
-                            {likesResult.providerName} · {likesResult.latencyMs}ms
+                            {isAdmin && likesResult.providerName ? `${likesResult.providerName} · ` : ''}{likesResult.latencyMs}ms
                           </span>
                         </div>
 
@@ -1144,7 +1151,9 @@ export function AccountCheckerSection({
                 أدخل معرف حساب Free Fire واضغط على{' '}
                 <strong className="text-[#F8FAFC]">Inspect UID</strong> لجلب
                 البيانات الحقيقية والصور مباشرة من{' '}
-                <strong className="text-[#00E5FF]">{activeProviderLabel}</strong>.
+                <strong className="text-[#00E5FF]">
+                  {isAdmin && activeProviderLabel ? activeProviderLabel : 'خوادم اللعبة الرسمية'}
+                </strong>.
               </div>
             )}
           </div>
@@ -1179,7 +1188,7 @@ export function AccountCheckerSection({
                 />
                 <div className="min-w-0">
                   <div className="text-xs text-[#E2E8F0]">
-                    {activeProviderLabel.toUpperCase()} · REAL-TIME DIAGNOSTICS
+                    {isAdmin && activeProviderLabel ? `${activeProviderLabel.toUpperCase()} · ` : 'KRYPTON · '}REAL-TIME DIAGNOSTICS
                   </div>
                   <div className="mt-0.5 text-base font-bold text-[#F8FAFC] truncate">
                     Live Keyless UID Verification

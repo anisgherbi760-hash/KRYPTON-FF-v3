@@ -201,7 +201,9 @@ export function GameSelectionSection({
                 </div>
                 <span className="text-[11px] font-mono-tabular text-[#94A3B8]">
                   {publicConfig?.pubgApiConfigured
-                    ? publicConfig.pubgActiveProviderName || 'API ONLINE'
+                    ? lang === 'ar'
+                      ? 'متصل · API نشط'
+                      : 'API ONLINE'
                     : '/pubg'}
                 </span>
               </div>

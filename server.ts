@@ -247,6 +247,7 @@ import type {
   Complaint,
   DnaCardRecord,
   GameType,
+  LookupProviderDiagnostics,
   PointTransaction,
   ProfileActivityStats,
   ProfileBackgroundId,
@@ -1047,7 +1048,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
   app.use('/api', apiGeneralLimiter);
 
-  app.get('/api/config/public', async (_req, res) => {
+  app.get('/api/config/public', optionalAuth, async (req, res) => {
     const [
       ffConfigured,
       activeProvider,
@@ -1076,17 +1077,17 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       turnstileTestKeyDetected: hasTurnstileTestKeyConfigured(),
       supabaseEnabled: isSupabaseConfigured(),
       freeFireApiConfigured: ffConfigured,
-      activeProviderName: activeProvider.name,
+      activeProviderName: req.adminAccess ? activeProvider.name : null,
       activeCheckerRegions:
         availableCheckerRegions.length > 0
           ? availableCheckerRegions
           : NFTOKEN_CONFIRMED_CHECKER_REGIONS,
       likesApiConfigured: likesConfig.configured,
-      likesProviderName: likesConfig.providerName,
+      likesProviderName: req.adminAccess ? likesConfig.providerName : null,
       likesSupportedRegions: likesConfig.supportedRegions,
       likesSupportedCounts: [...ALLOWED_LIKES_COUNTS],
       pubgApiConfigured: pubgConfigured,
-      pubgActiveProviderName: activePubgProvider?.name ?? null,
+      pubgActiveProviderName: req.adminAccess ? (activePubgProvider?.name ?? null) : null,
       pubgSupportedRegions:
         Array.isArray(activePubgProvider?.supportedRegions) &&
         activePubgProvider.supportedRegions.length > 0
@@ -1112,6 +1113,61 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       defaultMusicVolume: sys.defaultMusicVolume,
     });
   });
+
+  function sanitizeProfileForClient<T extends object>(
+    profile: T | undefined,
+    isAdmin: boolean
+  ): T | undefined {
+    if (!profile || isAdmin) return profile;
+    const cloned = { ...profile } as Record<string, unknown>;
+    delete cloned.providerName;
+    delete cloned.providerSource;
+    delete cloned.supplementarySourcesUsed;
+    delete cloned.fieldSources;
+    delete cloned.providerDiagnostics;
+    for (const key of ['equippedItems', 'emotes', 'arrivalAnimations']) {
+      if (Array.isArray(cloned[key])) {
+        cloned[key] = (cloned[key] as Array<Record<string, unknown>>).map((item) => {
+          if (!item || typeof item !== 'object') return item;
+          const rest = { ...item };
+          delete rest.source;
+          return rest;
+        });
+      }
+    }
+    return cloned as T;
+  }
+
+  function sanitizeDiagnosticsForClient(
+    diag: LookupProviderDiagnostics | undefined,
+    isAdmin: boolean
+  ): LookupProviderDiagnostics | undefined {
+    if (!diag || isAdmin) return diag;
+    return {
+      requestedUid: diag.requestedUid,
+      requestedRegion: diag.requestedRegion,
+      providerStatus: diag.providerStatus,
+      activeProviderId: 'krypton',
+      activeProviderName: 'KRYPTON',
+      errorCode: diag.errorCode,
+      totalAttempts: diag.totalAttempts,
+      totalLatencyMs: diag.totalLatencyMs,
+      usedFallback: diag.usedFallback,
+      attempts: [],
+    };
+  }
+
+  function sanitizeErrorMessageForClient(
+    msg: string | undefined,
+    isAdmin: boolean
+  ): string | undefined {
+    if (!msg || isAdmin) return msg;
+    return msg
+      .replace(/\b(AuraFFX|MobileVerso|NexFF|GameSkinbo|Jinix6|ansh-ff-api|free-ff-api)\b/gi, 'KRYPTON')
+      .replace(/\s*\([^)]*(?:AuraFFX|MobileVerso|NexFF|GameSkinbo|→|،)[^)]*\)/gi, '')
+      .replace(/(بجميع مزوّدي الفحص|جميع مزوّدي الفحص|من المزوّدات المتاحة|مزوّد الإعجابات)\s*\([^)]*\)/g, '$1')
+      .replace(/مزوّدات [^()]*\(TIMEOUT\)/g, 'الخادم (TIMEOUT)');
+  }
 
   app.get('/api/content/public', async (_req, res) => {
     const [gallery, faqs, avatarPresets, bannerPresets, profileSettings, websiteContent, verification, system] =
@@ -1201,13 +1257,14 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     });
 
     if (!outcome.ok) {
+      const sanitizedError = sanitizeErrorMessageForClient(outcome.error, Boolean(req.adminAccess));
       if (wantsProgressStream) {
         emitEvent({
           type: 'error',
           status: outcome.status,
-          error: outcome.error,
+          error: sanitizedError,
           retryAfterSec: outcome.retryAfterSec,
-          diagnosticDetail: outcome.diagnosticDetail,
+          diagnosticDetail: req.adminAccess ? outcome.diagnosticDetail : undefined,
         });
         res.end();
         return;
@@ -1217,25 +1274,32 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       }
       res.status(outcome.status).json({
         ok: false,
-        error: outcome.error,
+        error: sanitizedError,
         retryAfterSec: outcome.retryAfterSec,
-        diagnosticDetail: outcome.diagnosticDetail,
+        diagnosticDetail: req.adminAccess ? outcome.diagnosticDetail : undefined,
       });
       return;
     }
+
+    const sanitizedResult = outcome.result
+      ? {
+          ...outcome.result,
+          providerName: req.adminAccess ? outcome.result.providerName : undefined,
+        }
+      : undefined;
 
     if (wantsProgressStream) {
       emitEvent({
         type: 'result',
         stage: 'completed',
         percent: 100,
-        result: outcome.result,
+        result: sanitizedResult,
       });
       res.end();
       return;
     }
 
-    res.json({ ok: true, result: outcome.result });
+    res.json({ ok: true, result: sanitizedResult });
   });
 
   app.get('/api/info', checkerLimiter, optionalAuth, async (req, res) => {
@@ -1308,16 +1372,17 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     }
 
     const result = await lookupFreeFireAccount(rawUid, regionParsed.data);
+    const isAdmin = Boolean(req.adminAccess);
     if (!result.ok) {
       res.status(result.status).json({
         ok: false,
         errorCode: result.errorCode,
         providerStatus: result.providerStatus,
-        error: result.error,
+        error: sanitizeErrorMessageForClient(result.error, isAdmin),
         httpStatus: result.httpStatus ?? result.status,
         contentType: result.contentType,
-        diagnosticDetail: result.diagnosticDetail,
-        providerDiagnostics: result.providerDiagnostics,
+        diagnosticDetail: isAdmin ? result.diagnosticDetail : undefined,
+        providerDiagnostics: sanitizeDiagnosticsForClient(result.providerDiagnostics, isAdmin),
       });
       return;
     }
@@ -1326,8 +1391,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       ok: true,
       providerStatus: result.providerStatus,
       usedFallback: Boolean(result.usedFallback),
-      profile: result.profile,
-      providerDiagnostics: result.providerDiagnostics,
+      profile: sanitizeProfileForClient(result.profile, isAdmin),
+      providerDiagnostics: sanitizeDiagnosticsForClient(result.providerDiagnostics, isAdmin),
     });
   });
 
@@ -1428,15 +1493,19 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       saveDb();
     }
 
+    const isAdmin = Boolean(req.adminAccess);
+
     if (!result.ok) {
+      const sanitizedError = sanitizeErrorMessageForClient(result.error, isAdmin);
+      const sanitizedDiagnostics = sanitizeDiagnosticsForClient(result.providerDiagnostics, isAdmin);
       if (wantsProgressStream) {
         emitEvent({
           type: 'error',
           status: result.status,
-          error: result.error,
+          error: sanitizedError,
           errorCode: result.errorCode,
           providerStatus: result.providerStatus,
-          providerDiagnostics: result.providerDiagnostics,
+          providerDiagnostics: sanitizedDiagnostics,
           httpStatus: result.httpStatus ?? result.status,
           contentType: result.contentType,
         });
@@ -1444,34 +1513,37 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         return;
       }
       res.status(result.status).json({
-        error: result.error,
+        error: sanitizedError,
         errorCode: result.errorCode,
         providerStatus: result.providerStatus,
-        providerDiagnostics: result.providerDiagnostics,
+        providerDiagnostics: sanitizedDiagnostics,
         httpStatus: result.httpStatus ?? result.status,
         contentType: result.contentType,
       });
       return;
     }
 
+    const sanitizedProfile = sanitizeProfileForClient(result.profile, isAdmin);
+    const sanitizedDiagnostics = sanitizeDiagnosticsForClient(result.providerDiagnostics, isAdmin);
+
     if (wantsProgressStream) {
       emitEvent({
         type: 'result',
         stage: 'completed',
         percent: 100,
-        profile: result.profile,
+        profile: sanitizedProfile,
         providerStatus: result.providerStatus,
-        providerDiagnostics: result.providerDiagnostics,
+        providerDiagnostics: sanitizedDiagnostics,
       });
       res.end();
       return;
     }
 
     res.json({
-      profile: result.profile,
+      profile: sanitizedProfile,
       providerStatus: result.providerStatus,
       usedFallback: Boolean(result.usedFallback),
-      providerDiagnostics: result.providerDiagnostics,
+      providerDiagnostics: sanitizedDiagnostics,
     });
   });
 
@@ -1585,12 +1657,15 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       saveDb();
     }
 
+    const isAdmin = Boolean(req.adminAccess);
+
     if (!result.ok) {
+      const sanitizedError = sanitizeErrorMessageForClient(result.error, isAdmin);
       if (wantsProgressStream) {
         emitEvent({
           type: 'error',
           status: result.status,
-          error: result.error,
+          error: sanitizedError,
           httpStatus: result.httpStatus ?? result.status,
           contentType: result.contentType,
         });
@@ -1598,25 +1673,27 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         return;
       }
       res.status(result.status).json({
-        error: result.error,
+        error: sanitizedError,
         httpStatus: result.httpStatus ?? result.status,
         contentType: result.contentType,
       });
       return;
     }
 
+    const sanitizedProfile = sanitizeProfileForClient(result.profile, isAdmin);
+
     if (wantsProgressStream) {
       emitEvent({
         type: 'result',
         stage: 'completed',
         percent: 100,
-        profile: result.profile,
+        profile: sanitizedProfile,
       });
       res.end();
       return;
     }
 
-    res.json({ profile: result.profile });
+    res.json({ profile: sanitizedProfile });
   });
 
   // --------------------------------------------------

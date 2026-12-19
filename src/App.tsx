@@ -330,6 +330,7 @@ function KryptonApp() {
         signal: controller.signal,
         forceRefresh,
         cache: 'no-store',
+        headers: getAuthHeaders(authTokenRef.current),
       }).then((cfg) => {
         if (!controller.signal.aborted && cfg && typeof cfg === 'object') {
           setPublicConfig(cfg);
@@ -364,6 +365,11 @@ function KryptonApp() {
 
           if (user.preferredLanguage && ['ar', 'en', 'fr'].includes(user.preferredLanguage)) {
             setLang(user.preferredLanguage);
+          }
+
+          if (user.role === 'admin') {
+            invalidateApiCache('/api/config/public');
+            void loadConfigAndContent({ force: true });
           }
 
           const noteRes = await fetch(apiUrl('/api/notifications/my'), {
@@ -520,6 +526,8 @@ function KryptonApp() {
     setAuthToken(null);
     setUnreadNotifications(0);
     setAuthModalTab('login');
+    invalidateApiCache('/api/config/public');
+    void loadConfigAndContent({ force: true });
     if (isAdminRoute) {
       exitAdminDashboardRoute();
     }
