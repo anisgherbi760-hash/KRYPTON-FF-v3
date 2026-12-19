@@ -707,6 +707,44 @@ export interface AiSystemSettings {
   metrics?: AiRuntimeMetrics;
 }
 
+export type ProfileThemeId = 'cyber_cyan' | 'neon_purple' | 'emerald_core' | 'solar_gold' | 'crimson_edge';
+export type ProfileBackgroundId = 'obsidian_grid' | 'cyber_aurora' | 'emerald_matrix' | 'midnight_nebula' | 'carbon_stealth';
+
+export interface ProfilePrivacySettings {
+  showUid: boolean;
+  showActivity: boolean;
+  showFavorites: boolean;
+  showWallets: boolean;
+}
+
+export interface ProfileFavoriteItem {
+  id: string;
+  title: string;
+  category: 'freefire' | 'pubg' | 'anime' | 'avatar' | 'banner';
+  url: string;
+  addedAt: string;
+}
+
+export interface ProfileActivityStats {
+  ffChecksCount: number;
+  pubgChecksCount: number;
+  dnaCardsCount: number;
+  referralsCount: number;
+  complaintsCount: number;
+  totalChecks: number;
+}
+
+export interface UserProfileMeta {
+  bio?: string;
+  bannerUrl?: string | null;
+  previousBannerUrl?: string | null;
+  profileBackground?: ProfileBackgroundId;
+  profileTheme?: ProfileThemeId;
+  privacy?: ProfilePrivacySettings;
+  favorites?: ProfileFavoriteItem[];
+  updatedAt?: string;
+}
+
 export interface AuthUser {
   id: string;
   username: string;
@@ -716,6 +754,14 @@ export interface AuthUser {
   favoriteUid?: string;
   avatarUrl?: string | null;
   previousAvatarUrl?: string | null;
+  bio?: string;
+  bannerUrl?: string | null;
+  previousBannerUrl?: string | null;
+  profileBackground?: ProfileBackgroundId;
+  profileTheme?: ProfileThemeId;
+  privacy?: ProfilePrivacySettings;
+  favorites?: ProfileFavoriteItem[];
+  activityStats?: ProfileActivityStats;
   preferredLanguage?: 'ar' | 'en' | 'fr';
   preferredTheme?: 'dark' | 'light';
   ffPoints: number;
@@ -834,13 +880,86 @@ export interface GalleryMediaItem {
   active: boolean;
 }
 
+export type AvatarCategory = 'freefire' | 'pubg' | 'anime' | '3d_cartoon' | 'gaming';
+
 export interface AvatarPresetItem {
   id: string;
   name: string;
-  category: '3d_cartoon' | 'anime' | 'gaming';
+  category: AvatarCategory;
   badge: string;
   url: string;
   active: boolean;
+}
+
+export interface BannerPresetItem {
+  id: string;
+  name: string;
+  category: 'freefire' | 'pubg' | 'anime';
+  badge: string;
+  url: string;
+  active: boolean;
+}
+
+export interface ProfileSystemSettings {
+  defaultBio: string;
+  defaultTheme: ProfileThemeId;
+  defaultBackground: ProfileBackgroundId;
+  defaultAvatarUrl: string;
+  defaultBannerUrl: string;
+  allowCustomAvatarUpload: boolean;
+  allowCustomBannerUpload: boolean;
+  allowUsernameChange: boolean;
+  maxAvatarSizeMb: number;
+  maxBannerSizeMb: number;
+}
+
+export interface AvatarUploadLogEntry {
+  id: string;
+  userId: string;
+  userEmail: string;
+  kind: 'avatar' | 'banner';
+  status: 'success' | 'error';
+  reason: string | null;
+  mimeType: string | null;
+  sizeBytes: number | null;
+  createdAt: string;
+}
+
+export interface AdminAvatarMonitoringData {
+  stats: {
+    totalUploads: number;
+    successCount: number;
+    errorCount: number;
+    avatarErrors: number;
+    bannerErrors: number;
+    usersWithCustomAvatar: number;
+    usersWithCustomBanner: number;
+    localStoredFiles: number;
+    localStorageBytes: number;
+  };
+  recentLogs: AvatarUploadLogEntry[];
+  userAvatars: Array<{
+    userId: string;
+    username: string;
+    email: string;
+    avatarUrl: string | null;
+    bannerUrl: string | null;
+    updatedAt: string | null;
+  }>;
+}
+
+export interface AdminPerformanceStats {
+  uptimeSeconds: number;
+  memoryRssMb: number;
+  memoryHeapUsedMb: number;
+  memoryHeapTotalMb: number;
+  nodeVersion: string;
+  activeAvatarPresets: number;
+  activeBannerPresets: number;
+  activeGalleryItems: number;
+  totalAssetsMb: number;
+  storageMode: 'supabase' | 'local';
+  timestamp: string;
 }
 
 export interface CmsFaqItem {
@@ -1103,6 +1222,8 @@ export interface PublicContentPayload {
   gallery: GalleryMediaItem[];
   faqs: CmsFaqItem[];
   avatarPresets?: AvatarPresetItem[];
+  bannerPresets?: BannerPresetItem[];
+  profileSettings?: ProfileSystemSettings;
   websiteContent: WebsiteContentConfig;
   verification: HumanVerificationSettings;
   system: SystemSettings;

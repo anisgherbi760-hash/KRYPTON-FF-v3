@@ -212,3 +212,37 @@ export async function apiJson<T = any>(
   return requestPromise;
 }
 
+const getMemoryCache = new Map<string, { expiresAt: number; value: unknown }>();
+
+export async function apiJsonCached<T = any>(
+  path: string,
+  ttlMs = 30_000,
+  init?: RequestInit & { timeoutMs?: number }
+): Promise<T> {
+  const url = apiUrl(path);
+  const now = Date.now();
+  const cached = getMemoryCache.get(url);
+  if (cached && cached.expiresAt > now) {
+    return cached.value as T;
+  }
+  const value = await apiJson<T>(path, init);
+  if (getMemoryCache.size > 60) {
+    const oldestKey = getMemoryCache.keys().next().value;
+    if (oldestKey) getMemoryCache.delete(oldestKey);
+  }
+  getMemoryCache.set(url, { expiresAt: now + Math.max(1000, ttlMs), value });
+  return value;
+}
+
+export function invalidateApiCache(pathPrefix?: string): void {
+  if (!pathPrefix) {
+    getMemoryCache.clear();
+    return;
+  }
+  const normalized = apiUrl(pathPrefix);
+  for (const key of getMemoryCache.keys()) {
+    if (key.includes(normalized) || key.includes(pathPrefix)) {
+      getMemoryCache.delete(key);
+    }
+  }
+}

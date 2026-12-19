@@ -563,6 +563,21 @@ export async function buildPublicUserWithAccess(
   referredCount = 0
 ): Promise<AuthUser> {
   const adminAccess = await resolveLiveAdminAccess(user);
+  let meta: {
+    bio?: string;
+    bannerUrl?: string | null;
+    previousBannerUrl?: string | null;
+    profileBackground?: AuthUser['profileBackground'];
+    profileTheme?: AuthUser['profileTheme'];
+    privacy?: AuthUser['privacy'];
+    favorites?: AuthUser['favorites'];
+  } = {};
+  try {
+    const { getUserProfileMeta } = await import('./adminAnalytics.ts');
+    meta = await getUserProfileMeta(user.id);
+  } catch {
+    meta = {};
+  }
   return {
     id: user.id,
     username: user.username,
@@ -572,6 +587,18 @@ export async function buildPublicUserWithAccess(
     favoriteUid: user.favoriteUid,
     avatarUrl: user.avatarUrl ?? null,
     previousAvatarUrl: user.previousAvatarUrl ?? null,
+    bio: typeof meta.bio === 'string' ? meta.bio : '',
+    bannerUrl: meta.bannerUrl ?? null,
+    previousBannerUrl: meta.previousBannerUrl ?? null,
+    profileBackground: meta.profileBackground || 'obsidian_grid',
+    profileTheme: meta.profileTheme || 'cyber_cyan',
+    privacy: {
+      showUid: meta.privacy?.showUid !== false,
+      showActivity: meta.privacy?.showActivity !== false,
+      showFavorites: meta.privacy?.showFavorites !== false,
+      showWallets: meta.privacy?.showWallets !== false,
+    },
+    favorites: Array.isArray(meta.favorites) ? meta.favorites : [],
     preferredLanguage: user.preferredLanguage || 'ar',
     preferredTheme: user.preferredTheme || undefined,
     ffPoints: Math.max(0, Math.round(Number(user.ffPoints ?? 0) || 0)),

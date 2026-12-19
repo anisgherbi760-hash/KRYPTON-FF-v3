@@ -327,9 +327,8 @@ test('renderVpnBlockedHtml renders required copy and escapes untrusted HTML', ()
     cached: false,
     checkedAt: new Date().toISOString(),
   });
-  assert.match(html, /ACCESS DENIED/);
-  assert.match(html, /VPN OR PROXY DETECTED/);
-  assert.match(html, /Disable your VPN or Proxy connection to access KRYPTON FF\./);
+  assert.match(html, /يرجى إيقاف VPN للمتابعة/);
+  assert.match(html, /يرجى إيقاف VPN للمتابعة\. Please disable your VPN or Proxy connection to access KRYPTON FF\./);
   assert.match(html, /window\.location\.reload\(\)/);
   assert.doesNotMatch(html, /<script>alert\(1\)<\/script>/);
   assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
@@ -381,7 +380,7 @@ test('Express middleware enforces HTTP 403 on blocked HTML and API routes, keeps
   assert.equal(htmlRes.status, 403);
   const htmlBody = await htmlRes.text();
   assert.match(htmlBody, /ACCESS DENIED/);
-  assert.match(htmlBody, /VPN OR PROXY DETECTED/);
+  assert.match(htmlBody, /يرجى إيقاف VPN للمتابعة/);
 
   // Blocked API call returns HTTP 403 JSON
   const apiRes = await fetch(`${baseUrl}/api/info?uid=608823917&region=ME`, {

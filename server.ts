@@ -10,19 +10,28 @@ import {
   buildChartsPayload,
   buildAdminUserSummaries,
   computeOverviewStats,
+  getAllUserProfilesMeta,
   getAvatarPresets,
+  getAvatarUploadLogs,
+  getBannerPresets,
   getCmsFaqs,
   getCmsGallery,
+  getProfileSettings,
   getSecuritySettings,
   getSystemSettings,
+  getUserProfileMeta,
   getVerificationSettings,
   getWebsiteContent,
   recordAuditLog,
+  recordAvatarUploadLog,
   saveAvatarPresets,
+  saveBannerPresets,
   saveCmsFaqs,
   saveCmsGallery,
+  saveProfileSettings,
   saveSecuritySettings,
   saveSystemSettings,
+  saveUserProfileMeta,
   saveVerificationSettings,
   saveWebsiteContent,
   toPublicAllowlistEntry,
@@ -225,15 +234,22 @@ import {
 } from './server/turnstile.ts';
 import type {
   AccountCheckLog,
+  AdminAvatarMonitoringData,
+  AdminPerformanceStats,
   AdminPermission,
   AdminRole,
   AiConversationRecord,
   AvatarPresetItem,
+  BannerPresetItem,
   CheckerRegion,
   Complaint,
   DnaCardRecord,
   GameType,
   PointTransaction,
+  ProfileActivityStats,
+  ProfileBackgroundId,
+  ProfileSystemSettings,
+  ProfileThemeId,
   PubgCheckLog,
   PubgRegionCode,
   ReferralRecord,
@@ -1083,11 +1099,13 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   });
 
   app.get('/api/content/public', async (_req, res) => {
-    const [gallery, faqs, avatarPresets, websiteContent, verification, system] =
+    const [gallery, faqs, avatarPresets, bannerPresets, profileSettings, websiteContent, verification, system] =
       await Promise.all([
         getCmsGallery(),
         getCmsFaqs(),
         getAvatarPresets(),
+        getBannerPresets(),
+        getProfileSettings(),
         getWebsiteContent(),
         getVerificationSettings(),
         getSystemSettings(),
@@ -1098,6 +1116,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       gallery: gallery.filter((g) => g.active !== false),
       faqs: faqs.filter((f) => f.active !== false),
       avatarPresets: avatarPresets.filter((p) => p.active !== false),
+      bannerPresets: bannerPresets.filter((b) => b.active !== false),
+      profileSettings,
       websiteContent,
       verification,
       system: {
@@ -1778,6 +1798,19 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   app.get('/api/avatars/presets', async (_req, res) => {
     const avatars = await getAvatarPresets();
     res.json({ avatars: avatars.filter((a) => a.active !== false) });
+  });
+
+  app.get('/api/avatars/library', async (_req, res) => {
+    const [avatars, banners, profileSettings] = await Promise.all([
+      getAvatarPresets(),
+      getBannerPresets(),
+      getProfileSettings(),
+    ]);
+    res.json({
+      avatars: avatars.filter((a) => a.active !== false),
+      banners: banners.filter((b) => b.active !== false),
+      profileSettings,
+    });
   });
 
   app.get('/api/avatars/:fileName', async (req, res) => {
@@ -2607,14 +2640,65 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     res.json({ ok: true });
   });
 
+  async function computeUserActivityStats(
+    userId: string,
+    referredCount: number
+  ): Promise<ProfileActivityStats> {
+    try {
+      if (isSupabaseConfigured()) {
+        const [ffLogs, pubgLogs, dnaCards, complaints] = await Promise.all([
+          listRecentCheckLogsFromSupabase(200).catch(() => []),
+          listRecentPubgCheckLogsFromSupabase(200).catch(() => []),
+          listDnaCardsInSupabase({ userId, limit: 100 }).catch(() => []),
+          listComplaintsByUserInSupabase(userId).catch(() => []),
+        ]);
+        const ffChecksCount = ffLogs.filter((l) => l.userId === userId).length;
+        const pubgChecksCount = pubgLogs.filter((l) => l.userId === userId).length;
+        return {
+          ffChecksCount,
+          pubgChecksCount,
+          dnaCardsCount: dnaCards.length,
+          referralsCount: referredCount,
+          complaintsCount: complaints.length,
+          totalChecks: ffChecksCount + pubgChecksCount,
+        };
+      }
+      const db = getDb();
+      const ffChecksCount = db.checkLogs.filter((l) => l.userId === userId).length;
+      const pubgChecksCount = db.pubgCheckLogs.filter((l) => l.userId === userId).length;
+      const dnaCardsCount = db.dnaCards.filter((c) => c.userId === userId).length;
+      const complaintsCount = db.complaints.filter((c) => c.userId === userId).length;
+      return {
+        ffChecksCount,
+        pubgChecksCount,
+        dnaCardsCount,
+        referralsCount: referredCount,
+        complaintsCount,
+        totalChecks: ffChecksCount + pubgChecksCount,
+      };
+    } catch {
+      return {
+        ffChecksCount: 0,
+        pubgChecksCount: 0,
+        dnaCardsCount: 0,
+        referralsCount: referredCount,
+        complaintsCount: 0,
+        totalChecks: 0,
+      };
+    }
+  }
+
   app.get('/api/auth/me', requireAuth, async (req, res) => {
     if (!req.userRecord) {
       res.status(401).json({ error: 'غير مصرح.' });
       return;
     }
     const referredCount = await countUserReferrals(req.userRecord.id);
-    const user = await buildPublicUserWithAccess(req.userRecord, referredCount);
-    res.json({ user });
+    const [user, activityStats] = await Promise.all([
+      buildPublicUserWithAccess(req.userRecord, referredCount),
+      computeUserActivityStats(req.userRecord.id, referredCount),
+    ]);
+    res.json({ user: { ...user, activityStats } });
   });
 
   app.get('/api/user/profile', requireAuth, async (req, res) => {
@@ -2623,12 +2707,39 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       return;
     }
     const referredCount = await countUserReferrals(req.userRecord.id);
-    const user = await buildPublicUserWithAccess(req.userRecord, referredCount);
-    res.json({ user });
+    const [user, activityStats] = await Promise.all([
+      buildPublicUserWithAccess(req.userRecord, referredCount),
+      computeUserActivityStats(req.userRecord.id, referredCount),
+    ]);
+    res.json({ user: { ...user, activityStats } });
   });
 
+  const SafeMediaUrlSchema = z
+    .string()
+    .trim()
+    .max(512)
+    .refine(
+      (v) =>
+        v === '' ||
+        ((v.startsWith('/api/avatars/') ||
+          v.startsWith('/assets/') ||
+          v.startsWith('https://')) &&
+          !/\.svg(\?|#|$)/i.test(v)),
+      { message: 'رابط الصورة غير آمن أو غير مدعوم.' }
+    );
+
   const UpdateProfileSchema = z.object({
+    username: z
+      .string()
+      .trim()
+      .min(3, { message: 'اسم المستخدم يجب أن يكون 3 أحرف على الأقل.' })
+      .max(24, { message: 'اسم المستخدم يجب ألا يتجاوز 24 حرفاً.' })
+      .regex(/^[a-zA-Z0-9._\u0600-\u06FF -]+$/, {
+        message: 'اسم المستخدم يحتوي على رموز غير مسموحة.',
+      })
+      .optional(),
     fullName: z.string().trim().min(1).max(60).optional(),
+    bio: z.string().trim().max(240, { message: 'الوصف الشخصي يجب ألا يتجاوز 240 حرفاً.' }).optional(),
     favoriteUid: z
       .string()
       .trim()
@@ -2638,18 +2749,33 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       .optional(),
     preferredLanguage: z.enum(['ar', 'en', 'fr']).optional(),
     preferredTheme: z.enum(['dark', 'light']).optional(),
-    avatarUrl: z
-      .string()
-      .trim()
-      .max(512)
-      .refine(
-        (v) =>
-          v === '' ||
-          v.startsWith('/api/avatars/') ||
-          v.startsWith('/assets/') ||
-          v.startsWith('https://'),
-        { message: 'رابط الصورة غير آمن أو غير مدعوم.' }
+    avatarUrl: SafeMediaUrlSchema.optional(),
+    bannerUrl: SafeMediaUrlSchema.optional(),
+    profileBackground: z
+      .enum(['obsidian_grid', 'cyber_aurora', 'emerald_matrix', 'midnight_nebula', 'carbon_stealth'])
+      .optional(),
+    profileTheme: z
+      .enum(['cyber_cyan', 'neon_purple', 'emerald_core', 'solar_gold', 'crimson_edge'])
+      .optional(),
+    privacy: z
+      .object({
+        showUid: z.boolean(),
+        showActivity: z.boolean(),
+        showFavorites: z.boolean(),
+        showWallets: z.boolean(),
+      })
+      .optional(),
+    favorites: z
+      .array(
+        z.object({
+          id: z.string().trim().min(1).max(80),
+          title: z.string().trim().min(1).max(80),
+          category: z.enum(['freefire', 'pubg', 'anime', 'avatar', 'banner']),
+          url: SafeMediaUrlSchema.refine((v) => v.length > 0),
+          addedAt: z.string().trim().max(40),
+        })
       )
+      .max(24)
       .optional(),
   });
 
@@ -2669,12 +2795,29 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     }
 
     const {
+      username,
       fullName,
+      bio,
       favoriteUid,
       preferredLanguage,
       preferredTheme,
       avatarUrl,
+      bannerUrl,
+      profileBackground,
+      profileTheme,
+      privacy,
+      favorites,
     } = parsed.data;
+
+    const profileSettings = await getProfileSettings();
+    if (
+      typeof username === 'string' &&
+      username !== req.userRecord.username &&
+      profileSettings.allowUsernameChange === false
+    ) {
+      res.status(403).json({ error: 'تغيير اسم المستخدم معطّل حالياً من قبل الإدارة.' });
+      return;
+    }
 
     const prevSnapshot = {
       fullName: req.userRecord.fullName,
@@ -2686,7 +2829,10 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       previousAvatarUrl: req.userRecord.previousAvatarUrl,
     };
 
-    if (typeof fullName === 'string' && fullName.length > 0) {
+    if (typeof username === 'string' && username.length >= 3) {
+      req.userRecord.username = username;
+      req.userRecord.fullName = fullName || username;
+    } else if (typeof fullName === 'string' && fullName.length > 0) {
       req.userRecord.fullName = fullName;
       req.userRecord.username = fullName;
     }
@@ -2734,13 +2880,101 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       saveDb();
     }
 
-    const publicUser = await buildPublicUserWithAccess(req.userRecord);
-    res.json({ ok: true, user: publicUser });
+    // Persist extended profile metadata safely without altering SQL table schema
+    if (
+      bio !== undefined ||
+      bannerUrl !== undefined ||
+      profileBackground !== undefined ||
+      profileTheme !== undefined ||
+      privacy !== undefined ||
+      favorites !== undefined
+    ) {
+      const currentMeta = await getUserProfileMeta(req.userRecord.id);
+      const nextBanner = bannerUrl !== undefined ? bannerUrl || null : currentMeta.bannerUrl ?? null;
+      const previousBannerUrl =
+        bannerUrl !== undefined && currentMeta.bannerUrl && currentMeta.bannerUrl !== nextBanner
+          ? currentMeta.bannerUrl
+          : currentMeta.previousBannerUrl ?? null;
+      await saveUserProfileMeta(req.userRecord.id, {
+        bio: bio !== undefined ? bio : currentMeta.bio ?? '',
+        bannerUrl: nextBanner,
+        previousBannerUrl,
+        profileBackground: (profileBackground || currentMeta.profileBackground || 'obsidian_grid') as ProfileBackgroundId,
+        profileTheme: (profileTheme || currentMeta.profileTheme || 'cyber_cyan') as ProfileThemeId,
+        privacy: privacy || currentMeta.privacy,
+        favorites: favorites !== undefined ? favorites : currentMeta.favorites,
+      });
+    }
+
+    const referredCount = await countUserReferrals(req.userRecord.id);
+    const [publicUser, activityStats] = await Promise.all([
+      buildPublicUserWithAccess(req.userRecord, referredCount),
+      computeUserActivityStats(req.userRecord.id, referredCount),
+    ]);
+    res.json({ ok: true, user: { ...publicUser, activityStats } });
+  });
+
+  app.post('/api/user/profile/reset', requireAuth, async (req, res) => {
+    if (!req.userRecord) {
+      res.status(401).json({ error: 'غير مصرح.' });
+      return;
+    }
+    const defaults = await getProfileSettings();
+    const prevAvatar = req.userRecord.avatarUrl ?? null;
+    if (prevAvatar && prevAvatar !== defaults.defaultAvatarUrl) {
+      req.userRecord.previousAvatarUrl = prevAvatar;
+    }
+    req.userRecord.avatarUrl = defaults.defaultAvatarUrl || null;
+
+    if (isSupabaseConfigured()) {
+      await updateUserInSupabase(req.userRecord.id, {
+        avatarUrl: req.userRecord.avatarUrl,
+        previousAvatarUrl: req.userRecord.previousAvatarUrl,
+      }).catch(() => {});
+    } else {
+      saveDb();
+    }
+
+    const currentMeta = await getUserProfileMeta(req.userRecord.id);
+    await saveUserProfileMeta(req.userRecord.id, {
+      bio: defaults.defaultBio || '',
+      previousBannerUrl: currentMeta.bannerUrl ?? null,
+      bannerUrl: defaults.defaultBannerUrl || null,
+      profileBackground: defaults.defaultBackground || 'obsidian_grid',
+      profileTheme: defaults.defaultTheme || 'cyber_cyan',
+      privacy: {
+        showUid: true,
+        showActivity: true,
+        showFavorites: true,
+        showWallets: true,
+      },
+      favorites: currentMeta.favorites || [],
+    });
+
+    const referredCount = await countUserReferrals(req.userRecord.id);
+    const [publicUser, activityStats] = await Promise.all([
+      buildPublicUserWithAccess(req.userRecord, referredCount),
+      computeUserActivityStats(req.userRecord.id, referredCount),
+    ]);
+    res.json({ ok: true, user: { ...publicUser, activityStats } });
   });
 
   app.post('/api/user/avatar', requireAuth, async (req, res) => {
     if (!req.userRecord) {
       res.status(401).json({ error: 'غير مصرح.' });
+      return;
+    }
+
+    const profileSettings = await getProfileSettings();
+    if (profileSettings.allowCustomAvatarUpload === false) {
+      await recordAvatarUploadLog({
+        userId: req.userRecord.id,
+        userEmail: req.userRecord.email,
+        kind: 'avatar',
+        status: 'error',
+        reason: 'Custom avatar uploads disabled by admin',
+      });
+      res.status(403).json({ error: 'رفع الصور الشخصية المخصصة معطّل مؤقتاً من قبل الإدارة.' });
       return;
     }
 
@@ -2763,6 +2997,13 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         actorEmail: req.userRecord.email,
         userId: req.userRecord.id,
       });
+      await recordAvatarUploadLog({
+        userId: req.userRecord.id,
+        userEmail: req.userRecord.email,
+        kind: 'avatar',
+        status: 'error',
+        reason: 'Unsupported MIME type or invalid data URL',
+      });
       res.status(400).json({
         error: 'صيغة الصورة غير مدعومة. الصيغ المسموحة: PNG, JPG, WEBP, GIF.',
       });
@@ -2773,11 +3014,20 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     const base64Data = match[2];
     const buffer = Buffer.from(base64Data, 'base64');
 
-    const maxBytes = 3 * 1024 * 1024;
+    const maxMb = Math.min(5, Math.max(1, Number(profileSettings.maxAvatarSizeMb) || 3));
+    const maxBytes = maxMb * 1024 * 1024;
     if (buffer.byteLength > maxBytes) {
+      await recordAvatarUploadLog({
+        userId: req.userRecord.id,
+        userEmail: req.userRecord.email,
+        kind: 'avatar',
+        status: 'error',
+        reason: `File too large (${Math.round(buffer.byteLength / 1024)}KB > ${maxMb}MB)`,
+        mimeType: mime,
+        sizeBytes: buffer.byteLength,
+      });
       res.status(400).json({
-        error:
-          'حجم الصورة كبير جداً. الحد الأقصى المسموح به هو 3 ميجابايت (Max file size 3MB).',
+        error: `حجم الصورة كبير جداً. الحد الأقصى المسموح به هو ${maxMb} ميجابايت.`,
       });
       return;
     }
@@ -2794,6 +3044,15 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         ip: getClientIp(req),
         actorEmail: req.userRecord.email,
         userId: req.userRecord.id,
+      });
+      await recordAvatarUploadLog({
+        userId: req.userRecord.id,
+        userEmail: req.userRecord.email,
+        kind: 'avatar',
+        status: 'error',
+        reason: 'Invalid image magic bytes or active content detected',
+        mimeType: mime,
+        sizeBytes: buffer.byteLength,
       });
       res.status(400).json({
         error: 'ملف الصورة غير صالح أو محتواه لا يطابق صيغة صورة حقيقية.',
@@ -2819,6 +3078,15 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         mime === 'image/jpg' ? 'image/jpeg' : mime
       );
       if (!uploaded) {
+        await recordAvatarUploadLog({
+          userId: req.userRecord.id,
+          userEmail: req.userRecord.email,
+          kind: 'avatar',
+          status: 'error',
+          reason: 'Supabase Storage upload failed',
+          mimeType: mime,
+          sizeBytes: buffer.byteLength,
+        });
         res.status(500).json({
           error: 'تعذّر حفظ الصورة في التخزين السحابي. يرجى المحاولة لاحقاً.',
         });
@@ -2856,6 +3124,15 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       if (!upd.ok) {
         req.userRecord.avatarUrl = prevAvatar;
         req.userRecord.previousAvatarUrl = prevPreviousAvatar;
+        await recordAvatarUploadLog({
+          userId: req.userRecord.id,
+          userEmail: req.userRecord.email,
+          kind: 'avatar',
+          status: 'error',
+          reason: 'Database update failed after upload',
+          mimeType: mime,
+          sizeBytes: buffer.byteLength,
+        });
         res.status(503).json({
           error: upd.error || 'تعذّر ربط الصورة الشخصية بحسابك في قاعدة البيانات.',
         });
@@ -2865,8 +3142,158 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       saveDb();
     }
 
+    await recordAvatarUploadLog({
+      userId: req.userRecord.id,
+      userEmail: req.userRecord.email,
+      kind: 'avatar',
+      status: 'success',
+      mimeType: mime,
+      sizeBytes: buffer.byteLength,
+    });
+
     const publicUser = await buildPublicUserWithAccess(req.userRecord);
     res.json({ ok: true, avatarUrl, user: publicUser });
+  });
+
+  app.post('/api/user/banner', requireAuth, async (req, res) => {
+    if (!req.userRecord) {
+      res.status(401).json({ error: 'غير مصرح.' });
+      return;
+    }
+
+    const profileSettings = await getProfileSettings();
+    if (profileSettings.allowCustomBannerUpload === false) {
+      res.status(403).json({ error: 'رفع غلاف مخصص معطّل حالياً من قبل الإدارة.' });
+      return;
+    }
+
+    const dataUrl = typeof req.body?.dataUrl === 'string' ? req.body.dataUrl.trim() : '';
+    const match = dataUrl.match(/^data:(image\/(?:png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=]+)$/);
+    if (!match) {
+      await recordAvatarUploadLog({
+        userId: req.userRecord.id,
+        userEmail: req.userRecord.email,
+        kind: 'banner',
+        status: 'error',
+        reason: 'Unsupported banner format',
+      });
+      res.status(400).json({ error: 'صيغة الغلاف غير مدعومة. الصيغ المسموحة: PNG, JPG, WEBP.' });
+      return;
+    }
+
+    const mime = match[1].toLowerCase();
+    const buffer = Buffer.from(match[2], 'base64');
+    const maxMb = Math.min(5, Math.max(1, Number(profileSettings.maxBannerSizeMb) || 4));
+    if (buffer.byteLength > maxMb * 1024 * 1024) {
+      await recordAvatarUploadLog({
+        userId: req.userRecord.id,
+        userEmail: req.userRecord.email,
+        kind: 'banner',
+        status: 'error',
+        reason: `Banner too large (${Math.round(buffer.byteLength / 1024)}KB > ${maxMb}MB)`,
+        mimeType: mime,
+        sizeBytes: buffer.byteLength,
+      });
+      res.status(400).json({ error: `حجم الغلاف كبير جداً. الحد الأقصى هو ${maxMb} ميجابايت.` });
+      return;
+    }
+
+    if (
+      buffer.byteLength < 12 ||
+      !validateImageMagicBytes(buffer, mime) ||
+      containsDangerousActiveContent(buffer)
+    ) {
+      await recordAvatarUploadLog({
+        userId: req.userRecord.id,
+        userEmail: req.userRecord.email,
+        kind: 'banner',
+        status: 'error',
+        reason: 'Invalid banner magic bytes or dangerous payload',
+        mimeType: mime,
+        sizeBytes: buffer.byteLength,
+      });
+      res.status(400).json({ error: 'ملف الغلاف غير صالح أو تالف.' });
+      return;
+    }
+
+    const ext = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg';
+    const fileName = `banner_${crypto.randomBytes(8).toString('hex')}_${Date.now()}.${ext}`;
+    const bannerUrl = `/api/avatars/${fileName}`;
+
+    if (isSupabaseConfigured()) {
+      const uploaded = await uploadAvatarToSupabaseStorage(
+        fileName,
+        buffer,
+        mime === 'image/jpg' ? 'image/jpeg' : mime
+      );
+      if (!uploaded) {
+        await recordAvatarUploadLog({
+          userId: req.userRecord.id,
+          userEmail: req.userRecord.email,
+          kind: 'banner',
+          status: 'error',
+          reason: 'Supabase Storage banner upload failed',
+          mimeType: mime,
+          sizeBytes: buffer.byteLength,
+        });
+        res.status(500).json({ error: 'تعذّر حفظ صورة الغلاف في التخزين السحابي.' });
+        return;
+      }
+      if (!isProductionRuntime()) {
+        const avatarsDir = path.resolve(getAvatarsDir());
+        const targetPath = path.resolve(avatarsDir, fileName);
+        if (targetPath.startsWith(avatarsDir + path.sep)) {
+          fs.writeFileSync(targetPath, buffer);
+        }
+      }
+    } else {
+      const avatarsDir = path.resolve(getAvatarsDir());
+      const targetPath = path.resolve(avatarsDir, fileName);
+      if (!targetPath.startsWith(avatarsDir + path.sep)) {
+        res.status(400).json({ error: 'Invalid upload destination.' });
+        return;
+      }
+      fs.writeFileSync(targetPath, buffer);
+    }
+
+    const currentMeta = await getUserProfileMeta(req.userRecord.id);
+    await saveUserProfileMeta(req.userRecord.id, {
+      ...currentMeta,
+      previousBannerUrl: currentMeta.bannerUrl || null,
+      bannerUrl,
+    });
+
+    await recordAvatarUploadLog({
+      userId: req.userRecord.id,
+      userEmail: req.userRecord.email,
+      kind: 'banner',
+      status: 'success',
+      mimeType: mime,
+      sizeBytes: buffer.byteLength,
+    });
+
+    const publicUser = await buildPublicUserWithAccess(req.userRecord);
+    res.json({ ok: true, bannerUrl, user: publicUser });
+  });
+
+  app.post('/api/user/banner/revert', requireAuth, async (req, res) => {
+    if (!req.userRecord) {
+      res.status(401).json({ error: 'غير مصرح.' });
+      return;
+    }
+    const currentMeta = await getUserProfileMeta(req.userRecord.id);
+    if (!currentMeta.previousBannerUrl) {
+      res.status(400).json({ error: 'لا يوجد غلاف سابق للاستعادة.' });
+      return;
+    }
+    const nextBanner = currentMeta.previousBannerUrl;
+    await saveUserProfileMeta(req.userRecord.id, {
+      ...currentMeta,
+      bannerUrl: nextBanner,
+      previousBannerUrl: currentMeta.bannerUrl || null,
+    });
+    const publicUser = await buildPublicUserWithAccess(req.userRecord);
+    res.json({ ok: true, bannerUrl: nextBanner, user: publicUser });
   });
 
   // Stylize user avatar using AI (Gemini 3.1 Flash Lite Image) or Curated Stylized Avatar
@@ -6511,7 +6938,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     const schema = z.object({
       id: z.string().trim().min(1).max(64),
       name: z.string().trim().min(1).max(80),
-      category: z.enum(['3d_cartoon', 'anime', 'gaming']).default('3d_cartoon'),
+      category: z.enum(['freefire', 'pubg', 'anime', '3d_cartoon', 'gaming']).default('freefire'),
       badge: z.string().trim().min(1).max(30).default('Avatar'),
       url: z
         .string()
@@ -6557,6 +6984,209 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       ipAddress: getClientIp(req),
     });
     res.json({ avatars: saved });
+  });
+
+  app.get('/api/admin/cms/banners', requirePermission('gallery'), async (_req, res) => {
+    res.json({ banners: await getBannerPresets() });
+  });
+  app.put('/api/admin/cms/banners', requirePermission('gallery'), async (req, res) => {
+    const rawItems = Array.isArray(req.body?.banners) ? req.body.banners : [];
+    const schema = z.object({
+      id: z.string().trim().min(1).max(64),
+      name: z.string().trim().min(1).max(80),
+      category: z.enum(['freefire', 'pubg', 'anime']).default('freefire'),
+      badge: z.string().trim().min(1).max(30).default('Banner'),
+      url: z
+        .string()
+        .trim()
+        .min(1)
+        .max(512)
+        .refine(
+          (v) =>
+            (v.startsWith('/assets/') ||
+              v.startsWith('/api/avatars/') ||
+              v.startsWith('https://')) &&
+            !/\.svg(\?|#|$)/i.test(v),
+          { message: 'رابط الغلاف غير آمن.' }
+        ),
+      active: z.boolean().default(true),
+    });
+    const sanitized: BannerPresetItem[] = [];
+    for (const item of rawItems) {
+      const parsed = schema.safeParse(item);
+      if (parsed.success) {
+        sanitized.push(parsed.data);
+      }
+    }
+    if (sanitized.length === 0) {
+      res.status(400).json({ error: 'يجب توفر صورة غلاف صالحة واحدة على الأقل.' });
+      return;
+    }
+    const saved = await saveBannerPresets(sanitized);
+    res.json({ banners: saved });
+  });
+
+  app.get('/api/admin/profile-settings', requirePermission('gallery'), async (_req, res) => {
+    res.json({ settings: await getProfileSettings() });
+  });
+  app.put('/api/admin/profile-settings', requirePermission('gallery'), async (req, res) => {
+    const schema = z.object({
+      defaultBio: z.string().trim().max(240).optional(),
+      defaultTheme: z
+        .enum(['cyber_cyan', 'neon_purple', 'emerald_core', 'solar_gold', 'crimson_edge'])
+        .optional(),
+      defaultBackground: z
+        .enum(['obsidian_grid', 'cyber_aurora', 'emerald_matrix', 'midnight_nebula', 'carbon_stealth'])
+        .optional(),
+      defaultAvatarUrl: SafeMediaUrlSchema.optional(),
+      defaultBannerUrl: SafeMediaUrlSchema.optional(),
+      allowCustomAvatarUpload: z.boolean().optional(),
+      allowCustomBannerUpload: z.boolean().optional(),
+      allowUsernameChange: z.boolean().optional(),
+      maxAvatarSizeMb: z.number().min(1).max(5).optional(),
+      maxBannerSizeMb: z.number().min(1).max(5).optional(),
+    });
+    const parsed = schema.safeParse(req.body?.settings || req.body || {});
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'إعدادات الملف الشخصي غير صالحة.' });
+      return;
+    }
+    const saved: ProfileSystemSettings = await saveProfileSettings(parsed.data);
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'admin',
+      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      action: 'PROFILE_SETTINGS_UPDATED',
+      targetType: 'settings',
+      details: {
+        allowCustomAvatarUpload: saved.allowCustomAvatarUpload,
+        allowCustomBannerUpload: saved.allowCustomBannerUpload,
+        maxAvatarSizeMb: saved.maxAvatarSizeMb,
+      },
+      ipAddress: getClientIp(req),
+    });
+    res.json({ ok: true, settings: saved });
+  });
+
+  app.get('/api/admin/avatars/monitoring', requirePermission('gallery'), async (_req, res) => {
+    const [logs, metaMap, users] = await Promise.all([
+      getAvatarUploadLogs(),
+      getAllUserProfilesMeta(),
+      isSupabaseConfigured()
+        ? listAllUsersFromSupabase().catch(() => [])
+        : Promise.resolve(getDb().users),
+    ]);
+
+    let localStoredFiles = 0;
+    let localStorageBytes = 0;
+    try {
+      const avatarsDir = path.resolve(getAvatarsDir());
+      if (fs.existsSync(avatarsDir)) {
+        for (const f of fs.readdirSync(avatarsDir)) {
+          const stat = fs.statSync(path.join(avatarsDir, f));
+          if (stat.isFile()) {
+            localStoredFiles += 1;
+            localStorageBytes += stat.size;
+          }
+        }
+      }
+    } catch {
+      // Ignore fs inspection errors
+    }
+
+    const userAvatars = users
+      .map((u) => {
+        const meta = metaMap[u.id] || {};
+        return {
+          userId: u.id,
+          username: u.username,
+          email: u.email,
+          avatarUrl: u.avatarUrl || null,
+          bannerUrl: meta.bannerUrl || null,
+          updatedAt: meta.updatedAt || null,
+        };
+      })
+      .filter((u) => Boolean(u.avatarUrl || u.bannerUrl))
+      .slice(0, 60);
+
+    const monitoring: AdminAvatarMonitoringData = {
+      stats: {
+        totalUploads: logs.length,
+        successCount: logs.filter((l) => l.status === 'success').length,
+        errorCount: logs.filter((l) => l.status === 'error').length,
+        avatarErrors: logs.filter((l) => l.status === 'error' && l.kind === 'avatar').length,
+        bannerErrors: logs.filter((l) => l.status === 'error' && l.kind === 'banner').length,
+        usersWithCustomAvatar: users.filter((u) => (u.avatarUrl || '').startsWith('/api/avatars/')).length,
+        usersWithCustomBanner: Object.values(metaMap).filter((m) => (m?.bannerUrl || '').startsWith('/api/avatars/')).length,
+        localStoredFiles,
+        localStorageBytes,
+      },
+      recentLogs: logs.slice(0, 40),
+      userAvatars,
+    };
+
+    res.json(monitoring);
+  });
+
+  app.delete('/api/admin/users/:id/avatar', requirePermission('gallery'), async (req, res) => {
+    const userId = String(req.params.id || '').trim();
+    if (!userId) {
+      res.status(400).json({ error: 'User ID required.' });
+      return;
+    }
+    const defaults = await getProfileSettings();
+    if (isSupabaseConfigured()) {
+      await updateUserInSupabase(userId, { avatarUrl: defaults.defaultAvatarUrl || null }).catch(() => {});
+    } else {
+      const target = getDb().users.find((u) => u.id === userId);
+      if (target) {
+        target.avatarUrl = defaults.defaultAvatarUrl || null;
+        saveDb();
+      }
+    }
+    const currentMeta = await getUserProfileMeta(userId);
+    await saveUserProfileMeta(userId, {
+      ...currentMeta,
+      bannerUrl: currentMeta.bannerUrl,
+    });
+    res.json({ ok: true, avatarUrl: defaults.defaultAvatarUrl || null });
+  });
+
+  app.get('/api/admin/performance', requirePermission('overview'), async (_req, res) => {
+    const [avatars, banners, gallery] = await Promise.all([
+      getAvatarPresets(),
+      getBannerPresets(),
+      getCmsGallery(),
+    ]);
+    let totalAssetBytes = 0;
+    const scanDir = (dir: string) => {
+      try {
+        if (!fs.existsSync(dir)) return;
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          const full = path.join(dir, entry.name);
+          if (entry.isDirectory()) scanDir(full);
+          else if (entry.isFile()) totalAssetBytes += fs.statSync(full).size;
+        }
+      } catch {
+        // Ignore fs errors
+      }
+    };
+    scanDir(path.resolve(process.cwd(), 'public', 'assets'));
+    const mem = process.memoryUsage();
+    const perf: AdminPerformanceStats = {
+      uptimeSeconds: Math.round(process.uptime()),
+      memoryRssMb: Math.round((mem.rss / (1024 * 1024)) * 10) / 10,
+      memoryHeapUsedMb: Math.round((mem.heapUsed / (1024 * 1024)) * 10) / 10,
+      memoryHeapTotalMb: Math.round((mem.heapTotal / (1024 * 1024)) * 10) / 10,
+      nodeVersion: process.version,
+      activeAvatarPresets: avatars.filter((a) => a.active).length,
+      activeBannerPresets: banners.filter((b) => b.active).length,
+      activeGalleryItems: gallery.filter((g) => g.active).length,
+      totalAssetsMb: Math.round((totalAssetBytes / (1024 * 1024)) * 100) / 100,
+      storageMode: isSupabaseConfigured() ? 'supabase' : 'local',
+      timestamp: new Date().toISOString(),
+    };
+    res.json(perf);
   });
 
   app.get('/api/admin/cms/faqs', requirePermission('faqs'), async (_req, res) => {

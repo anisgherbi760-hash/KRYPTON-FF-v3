@@ -8,22 +8,28 @@ import type {
   AnalyticsSeriesPoint,
   AnalyticsTimeframe,
   AvatarPresetItem,
+  AvatarUploadLogEntry,
+  BannerPresetItem,
   CmsFaqItem,
   Complaint,
   DnaCardRecord,
   GalleryMediaItem,
   HumanVerificationSettings,
   MusicTrackId,
+  ProfileSystemSettings,
   PubgCheckLog,
   ReferralRecord,
   SecuritySettings,
   SystemSettings,
+  UserProfileMeta,
   WebsiteContentConfig,
 } from '../src/types/krypton.ts';
 import {
   DEFAULT_AVATAR_PRESETS,
+  DEFAULT_BANNER_PRESETS,
   DEFAULT_FAQS,
   DEFAULT_GALLERY_ITEMS,
+  DEFAULT_PROFILE_SETTINGS,
   DEFAULT_SECURITY_SETTINGS,
   DEFAULT_SYSTEM_SETTINGS,
   DEFAULT_VERIFICATION_SETTINGS,
@@ -145,6 +151,156 @@ export async function saveAvatarPresets(
   db.avatarPresets = items;
   saveDb();
   return items;
+}
+
+export async function getBannerPresets(): Promise<BannerPresetItem[]> {
+  if (isSupabaseConfigured()) {
+    const items = await getAppSettingFromSupabase<BannerPresetItem[]>(
+      'banner_presets',
+      DEFAULT_BANNER_PRESETS
+    );
+    return Array.isArray(items) && items.length > 0 ? items : DEFAULT_BANNER_PRESETS;
+  }
+  const db = getDb();
+  return db.bannerPresets?.length ? db.bannerPresets : DEFAULT_BANNER_PRESETS;
+}
+
+export async function saveBannerPresets(
+  items: BannerPresetItem[]
+): Promise<BannerPresetItem[]> {
+  if (isSupabaseConfigured()) {
+    await persistAppSettingToSupabase('banner_presets', items);
+    return items;
+  }
+  const db = getDb();
+  db.bannerPresets = items;
+  saveDb();
+  return items;
+}
+
+export async function getProfileSettings(): Promise<ProfileSystemSettings> {
+  if (isSupabaseConfigured()) {
+    const raw = await getAppSettingFromSupabase<Partial<ProfileSystemSettings>>(
+      'profile_settings_config',
+      DEFAULT_PROFILE_SETTINGS
+    );
+    return {
+      ...DEFAULT_PROFILE_SETTINGS,
+      ...(raw || {}),
+      maxAvatarSizeMb: Math.min(5, Math.max(1, Number(raw?.maxAvatarSizeMb) || DEFAULT_PROFILE_SETTINGS.maxAvatarSizeMb)),
+      maxBannerSizeMb: Math.min(5, Math.max(1, Number(raw?.maxBannerSizeMb) || DEFAULT_PROFILE_SETTINGS.maxBannerSizeMb)),
+    };
+  }
+  const raw = getDb().profileSettings;
+  return {
+    ...DEFAULT_PROFILE_SETTINGS,
+    ...(raw || {}),
+    maxAvatarSizeMb: Math.min(5, Math.max(1, Number(raw?.maxAvatarSizeMb) || DEFAULT_PROFILE_SETTINGS.maxAvatarSizeMb)),
+    maxBannerSizeMb: Math.min(5, Math.max(1, Number(raw?.maxBannerSizeMb) || DEFAULT_PROFILE_SETTINGS.maxBannerSizeMb)),
+  };
+}
+
+export async function saveProfileSettings(
+  settings: Partial<ProfileSystemSettings>
+): Promise<ProfileSystemSettings> {
+  const current = await getProfileSettings();
+  const merged: ProfileSystemSettings = {
+    ...current,
+    ...settings,
+    maxAvatarSizeMb: Math.min(5, Math.max(1, Number(settings.maxAvatarSizeMb ?? current.maxAvatarSizeMb) || 3)),
+    maxBannerSizeMb: Math.min(5, Math.max(1, Number(settings.maxBannerSizeMb ?? current.maxBannerSizeMb) || 4)),
+  };
+  if (isSupabaseConfigured()) {
+    await persistAppSettingToSupabase('profile_settings_config', merged);
+    return merged;
+  }
+  const db = getDb();
+  db.profileSettings = merged;
+  saveDb();
+  return merged;
+}
+
+export async function getAllUserProfilesMeta(): Promise<Record<string, UserProfileMeta>> {
+  if (isSupabaseConfigured()) {
+    const map = await getAppSettingFromSupabase<Record<string, UserProfileMeta>>(
+      'user_profiles_meta',
+      {}
+    );
+    return map && typeof map === 'object' && !Array.isArray(map) ? map : {};
+  }
+  const db = getDb();
+  return db.userProfilesMeta && typeof db.userProfilesMeta === 'object'
+    ? db.userProfilesMeta
+    : {};
+}
+
+export async function getUserProfileMeta(userId: string): Promise<UserProfileMeta> {
+  if (!userId) return {};
+  const map = await getAllUserProfilesMeta();
+  return map[userId] || {};
+}
+
+export async function saveUserProfileMeta(
+  userId: string,
+  meta: UserProfileMeta
+): Promise<UserProfileMeta> {
+  const map = await getAllUserProfilesMeta();
+  const next: UserProfileMeta = {
+    ...(map[userId] || {}),
+    ...meta,
+    updatedAt: new Date().toISOString(),
+  };
+  const updatedMap = { ...map, [userId]: next };
+  if (isSupabaseConfigured()) {
+    await persistAppSettingToSupabase('user_profiles_meta', updatedMap);
+  } else {
+    const db = getDb();
+    db.userProfilesMeta = updatedMap;
+    saveDb();
+  }
+  return next;
+}
+
+export async function recordAvatarUploadLog(params: {
+  userId: string;
+  userEmail: string;
+  kind: 'avatar' | 'banner';
+  status: 'success' | 'error';
+  reason?: string | null;
+  mimeType?: string | null;
+  sizeBytes?: number | null;
+}): Promise<AvatarUploadLogEntry> {
+  const entry: AvatarUploadLogEntry = {
+    id: crypto.randomUUID(),
+    userId: params.userId,
+    userEmail: params.userEmail,
+    kind: params.kind,
+    status: params.status,
+    reason: params.reason ? String(params.reason).slice(0, 220) : null,
+    mimeType: params.mimeType ? String(params.mimeType).slice(0, 40) : null,
+    sizeBytes: typeof params.sizeBytes === 'number' && Number.isFinite(params.sizeBytes) ? Math.round(params.sizeBytes) : null,
+    createdAt: new Date().toISOString(),
+  };
+  if (isSupabaseConfigured()) {
+    const existing = await getAppSettingFromSupabase<AvatarUploadLogEntry[]>('avatar_upload_logs', []);
+    const list = [entry, ...(Array.isArray(existing) ? existing : [])].slice(0, 200);
+    await persistAppSettingToSupabase('avatar_upload_logs', list).catch(() => {});
+  } else {
+    const db = getDb();
+    const list = [entry, ...(Array.isArray(db.avatarUploadLogs) ? db.avatarUploadLogs : [])].slice(0, 200);
+    db.avatarUploadLogs = list;
+    saveDb();
+  }
+  return entry;
+}
+
+export async function getAvatarUploadLogs(): Promise<AvatarUploadLogEntry[]> {
+  if (isSupabaseConfigured()) {
+    const items = await getAppSettingFromSupabase<AvatarUploadLogEntry[]>('avatar_upload_logs', []);
+    return Array.isArray(items) ? items : [];
+  }
+  const db = getDb();
+  return Array.isArray(db.avatarUploadLogs) ? db.avatarUploadLogs : [];
 }
 
 export async function getCmsFaqs(): Promise<CmsFaqItem[]> {

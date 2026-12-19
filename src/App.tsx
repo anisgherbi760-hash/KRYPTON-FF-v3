@@ -10,11 +10,12 @@ import { Navbar, type ActiveAppView } from './components/Navbar.tsx';
 import { PwaInstallBanner } from './components/PwaInstallBanner.tsx';
 import { WelcomeGate } from './components/WelcomeGate.tsx';
 import {
-  apiJson,
+  apiJsonCached,
   apiUrl,
   clearStoredAuthToken,
   getAuthHeaders,
   getStoredAuthToken,
+  invalidateApiCache,
   readJsonSafe,
   setStoredAuthToken,
 } from './lib/api.ts';
@@ -57,12 +58,26 @@ const DnaBackground3D = lazy(() =>
   import('./components/DnaBackground3D.tsx').then((m) => ({ default: m.DnaBackground3D }))
 );
 
+const ViewCardSkeleton = lazy(() =>
+  import('./components/Skeletons.tsx').then((m) => ({ default: m.ViewCardSkeleton }))
+);
+
 function ViewLoadingFallback() {
   return (
-    <div className="min-h-[260px] w-full flex items-center justify-center gap-2.5 text-sm text-[#94A3B8]">
-      <Loader2 className="h-5 w-5 animate-spin text-[#00E5FF]" />
-      <span>جاري التحميل...</span>
-    </div>
+    <Suspense
+      fallback={
+        <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 py-10 space-y-6 animate-pulse">
+          <div className="h-44 w-full rounded-3xl bg-[#0E1326]/90 border border-white/10" />
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="h-24 rounded-2xl bg-[#0E1326]/80 border border-white/10" />
+            <div className="h-24 rounded-2xl bg-[#0E1326]/80 border border-white/10" />
+            <div className="h-24 rounded-2xl bg-[#0E1326]/80 border border-white/10" />
+          </div>
+        </div>
+      }
+    >
+      <ViewCardSkeleton />
+    </Suspense>
   );
 }
 
@@ -265,8 +280,7 @@ function KryptonApp() {
     const controller = new AbortController();
     configAbortRef.current = controller;
 
-    apiJson<PublicAppConfig>('/api/config/public', {
-      cache: 'no-store',
+    apiJsonCached<PublicAppConfig>('/api/config/public', 25_000, {
       signal: controller.signal,
     })
       .then((cfg) => {
@@ -275,17 +289,15 @@ function KryptonApp() {
         }
       })
       .catch(() => {
-        // apiJson already enforces timeout & JSON validation; ignore aborted or offline failures
+        // apiJsonCached enforces timeout & JSON validation; ignore aborted or offline failures
       });
 
-    fetch(apiUrl('/api/content/public'), {
-      cache: 'no-store',
+    apiJsonCached<PublicContentPayload>('/api/content/public', 25_000, {
       signal: controller.signal,
     })
-      .then((res) => readJsonSafe<PublicContentPayload>(res))
-      .then((parsed) => {
-        if (!controller.signal.aborted && parsed.ok && parsed.data) {
-          setPublicContent(parsed.data);
+      .then((data) => {
+        if (!controller.signal.aborted && data) {
+          setPublicContent(data);
         }
       })
       .catch(() => {});
@@ -511,7 +523,11 @@ function KryptonApp() {
             publicConfig={publicConfig}
             onBackToSite={exitAdminDashboardRoute}
             onLogout={() => void handleLogout()}
-            onCatalogUpdated={() => void loadConfigAndContent()}
+            onCatalogUpdated={() => {
+              invalidateApiCache('/api/content/public');
+              invalidateApiCache('/api/config/public');
+              void loadConfigAndContent();
+            }}
           />
         </Suspense>
       );
@@ -662,6 +678,8 @@ function KryptonApp() {
                 currentUser={currentUser}
                 authToken={authToken}
                 avatarPresets={publicContent?.avatarPresets}
+                bannerPresets={publicContent?.bannerPresets}
+                profileSettings={publicContent?.profileSettings}
                 publicConfig={publicConfig}
                 onUserWalletUpdated={handleUserWalletUpdated}
                 onBackToHome={() => navigateView('home')}

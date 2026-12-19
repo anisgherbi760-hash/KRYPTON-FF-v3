@@ -2,26 +2,40 @@ import {
   AlertCircle,
   ArrowLeft,
   ArrowRight,
+  Bookmark,
+  Calendar,
   Camera,
   Check,
   CheckCircle2,
   Coins,
   Copy,
   Dna,
+  Eye,
+  EyeOff,
+  Flame,
   Gift,
   Globe,
+  Heart,
+  Image as ImageIcon,
+  Layers,
+  Loader2,
   LogOut,
   Moon,
+  Palette,
   RefreshCw,
   RotateCcw,
   Save,
+  Settings,
   Shield,
   Sparkles,
   Sun,
+  Trash2,
+  Trophy,
+  Upload,
   User as UserIcon,
-  Wand2,
+  X,
 } from 'lucide-react';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
 import {
   useI18n,
@@ -31,17 +45,26 @@ import {
 import type {
   AuthUser,
   AvatarPresetItem,
+  BannerPresetItem,
   DnaCardRecord,
   GameType,
   PointTransaction,
+  ProfileBackgroundId,
+  ProfileFavoriteItem,
+  ProfilePrivacySettings,
+  ProfileSystemSettings,
+  ProfileThemeId,
   PublicAppConfig,
 } from '../types/krypton.ts';
+import { ImageCropModal, type CropMode } from './ImageCropModal.tsx';
 import { resolveAvatarSrc, UserAvatar } from './UserAvatar.tsx';
 
 interface AccountSettingsPageProps {
   currentUser: AuthUser | null;
   authToken: string | null;
   avatarPresets?: AvatarPresetItem[];
+  bannerPresets?: BannerPresetItem[];
+  profileSettings?: ProfileSystemSettings;
   publicConfig?: PublicAppConfig | null;
   onUserWalletUpdated?: (ffPoints: number, pubgPoints: number) => void;
   onBackToHome: () => void;
@@ -51,90 +74,142 @@ interface AccountSettingsPageProps {
   onQuickCheckUid?: (uid: string) => void;
 }
 
-export type AvatarStyleCategory = 'all' | '3d_cartoon' | 'anime' | 'gaming';
+type ProfileTab = 'overview' | 'library' | 'wallets' | 'favorites' | 'settings';
+type LibraryFilter = 'all' | 'freefire' | 'pubg' | 'anime';
+type LibraryMediaType = 'avatars' | 'banners';
 
-export interface PresetAvatar {
-  id: string;
-  name: string;
-  category: '3d_cartoon' | 'anime' | 'gaming';
-  badge: string;
-  url: string;
-}
+const FALLBACK_AVATAR = '/assets/freefire/ff_char_1.png';
+const FALLBACK_BANNER = '/assets/freefire/ff_hero_bg.jpg';
 
-// Preset gamer avatars categorized by style
-const PRESET_AVATARS: PresetAvatar[] = [
-  // 3D Cartoon (Pixar / Overwatch 3D animation style)
-  {
-    id: 'phoenix',
-    name: 'Phoenix Neon',
-    category: '3d_cartoon',
-    badge: '3D Cartoon',
-    url: '/assets/cartoon/cartoon_phoenix_avatar.jpg',
-  },
-  {
-    id: 'cyberblade',
-    name: 'Cyber Blade',
-    category: '3d_cartoon',
-    badge: '3D Cartoon',
-    url: '/assets/cartoon/cartoon_cyberblade_avatar.jpg',
-  },
-  {
-    id: 'ghost',
-    name: 'Elite Ghost',
-    category: '3d_cartoon',
-    badge: '3D Cartoon',
-    url: '/assets/cartoon/cartoon_ghost_avatar.jpg',
-  },
-  {
-    id: 'viper',
-    name: 'Viper SpecOps',
-    category: '3d_cartoon',
-    badge: '3D Cartoon',
-    url: '/assets/cartoon/cartoon_viper_avatar.jpg',
-  },
-  {
-    id: 'valkyrie',
-    name: 'Valkyrie Striker',
-    category: '3d_cartoon',
-    badge: '3D Cartoon',
-    url: '/assets/cartoon/cartoon_valkyrie_avatar.jpg',
-  },
-  {
-    id: 'booyah',
-    name: 'Booyah Champion',
-    category: '3d_cartoon',
-    badge: '3D Cartoon',
-    url: '/assets/cartoon/cartoon_booyah_avatar.jpg',
-  },
-  // Anime Style (Japanese cel-shaded battle royale anime art)
-  {
-    id: 'anime_ninja',
-    name: 'Shinobi Flame',
-    category: 'anime',
-    badge: 'Anime',
-    url: '/assets/cartoon/anime_ninja_avatar.jpg',
-  },
-  {
-    id: 'anime_cyber',
-    name: 'Cyber Valkyrie',
-    category: 'anime',
-    badge: 'Anime',
-    url: '/assets/cartoon/anime_cyber_avatar.jpg',
-  },
-  // Gaming Avatar (Cyberpunk esports neon operative)
-  {
-    id: 'gaming_mecha',
-    name: 'Mecha Cyborg',
-    category: 'gaming',
-    badge: 'Gaming',
-    url: '/assets/cartoon/gaming_mecha_avatar.jpg',
-  },
+const DEFAULT_AVATARS_FALLBACK: AvatarPresetItem[] = [
+  { id: 'ff_char_1', name: 'FF Operative I', category: 'freefire', badge: 'Free Fire', url: '/assets/freefire/ff_char_1.png', active: true },
+  { id: 'ff_char_2', name: 'FF Operative II', category: 'freefire', badge: 'Free Fire', url: '/assets/freefire/ff_char_2.png', active: true },
+  { id: 'ff_char_3', name: 'FF Operative III', category: 'freefire', badge: 'Free Fire', url: '/assets/freefire/ff_char_3.png', active: true },
+  { id: 'ff_char_4', name: 'FF Operative IV', category: 'freefire', badge: 'Free Fire', url: '/assets/freefire/ff_char_4.png', active: true },
+  { id: 'booyah', name: 'Booyah Champion', category: 'freefire', badge: 'Free Fire', url: '/assets/cartoon/cartoon_booyah_avatar.jpg', active: true },
+  { id: 'phoenix', name: 'Phoenix Neon', category: 'freefire', badge: 'Free Fire', url: '/assets/cartoon/cartoon_phoenix_avatar.jpg', active: true },
+  { id: 'viper', name: 'Viper SpecOps', category: 'freefire', badge: 'Free Fire', url: '/assets/cartoon/cartoon_viper_avatar.jpg', active: true },
+  { id: 'pubg_icon', name: 'PUBG Emblem', category: 'pubg', badge: 'PUBG Mobile', url: '/assets/pubg/pubg_app_icon.png', active: true },
+  { id: 'pubg_keyart', name: 'PUBG Battleground', category: 'pubg', badge: 'PUBG Mobile', url: '/assets/pubg/pubg_official_keyart.jpg', active: true },
+  { id: 'ghost', name: 'Elite Ghost', category: 'pubg', badge: 'PUBG Mobile', url: '/assets/cartoon/cartoon_ghost_avatar.jpg', active: true },
+  { id: 'gaming_mecha', name: 'Mecha Cyborg', category: 'pubg', badge: 'PUBG Mobile', url: '/assets/cartoon/gaming_mecha_avatar.jpg', active: true },
+  { id: 'anime_ninja', name: 'Shinobi Flame', category: 'anime', badge: 'Anime', url: '/assets/cartoon/anime_ninja_avatar.jpg', active: true },
+  { id: 'anime_cyber', name: 'Cyber Valkyrie', category: 'anime', badge: 'Anime', url: '/assets/cartoon/anime_cyber_avatar.jpg', active: true },
+  { id: 'valkyrie', name: 'Valkyrie Striker', category: 'anime', badge: 'Anime', url: '/assets/cartoon/cartoon_valkyrie_avatar.jpg', active: true },
 ];
 
-export function AccountSettingsPage({
+const DEFAULT_BANNERS_FALLBACK: BannerPresetItem[] = [
+  { id: 'ff-banner-hero', name: 'Free Fire Arena', category: 'freefire', badge: 'Free Fire', url: '/assets/freefire/ff_hero_bg.jpg', active: true },
+  { id: 'ff-banner-esports', name: 'FF Esports Stage', category: 'freefire', badge: 'Free Fire', url: '/assets/freefire/ff_esports_bg.jpg', active: true },
+  { id: 'ff-banner-event-1', name: 'World Series Drop', category: 'freefire', badge: 'Free Fire', url: '/assets/freefire/ff_event_1.jpg', active: true },
+  { id: 'ff-banner-event-3', name: 'Booyah Day', category: 'freefire', badge: 'Free Fire', url: '/assets/freefire/ff_event_3.jpg', active: true },
+  { id: 'pubg-banner-1', name: 'Erangel Frontline', category: 'pubg', badge: 'PUBG Mobile', url: '/assets/pubg/pubg_official_1.jpg', active: true },
+  { id: 'pubg-banner-2', name: 'PUBG Night Ops', category: 'pubg', badge: 'PUBG Mobile', url: '/assets/pubg/pubg_official_2.jpg', active: true },
+  { id: 'pubg-banner-4', name: 'Royale Drop Zone', category: 'pubg', badge: 'PUBG Mobile', url: '/assets/pubg/pubg_official_4.jpg', active: true },
+  { id: 'anime-banner-arena', name: 'Neon Cyber Arena', category: 'anime', badge: 'Anime', url: '/assets/cartoon/cartoon_arena_banner.jpg', active: true },
+  { id: 'anime-banner-showcase', name: 'Anime Hero Showcase', category: 'anime', badge: 'Anime', url: '/assets/cartoon/cartoon_hero_showcase.jpg', active: true },
+];
+
+const THEME_ACCENTS: Record<
+  ProfileThemeId,
+  { labelAr: string; labelEn: string; labelFr: string; primary: string; ring: string; gradient: string; softBg: string }
+> = {
+  cyber_cyan: {
+    labelAr: 'سيان سايبر',
+    labelEn: 'Cyber Cyan',
+    labelFr: 'Cyan Cyber',
+    primary: '#00E5FF',
+    ring: 'ring-[#00E5FF]/60',
+    gradient: 'from-[#00E5FF] to-[#2563EB]',
+    softBg: 'bg-[#00E5FF]/12 text-[#00E5FF] border-[#00E5FF]/35',
+  },
+  neon_purple: {
+    labelAr: 'بنفسجي نيون',
+    labelEn: 'Neon Purple',
+    labelFr: 'Violet Néon',
+    primary: '#A855F7',
+    ring: 'ring-[#A855F7]/60',
+    gradient: 'from-[#A855F7] to-[#6366F1]',
+    softBg: 'bg-[#A855F7]/12 text-[#C084FC] border-[#A855F7]/35',
+  },
+  emerald_core: {
+    labelAr: 'زمردي كريبتون',
+    labelEn: 'Emerald Core',
+    labelFr: 'Émeraude',
+    primary: '#00FF87',
+    ring: 'ring-[#00FF87]/60',
+    gradient: 'from-[#00FF87] to-[#059669]',
+    softBg: 'bg-[#00FF87]/12 text-[#00FF87] border-[#00FF87]/35',
+  },
+  solar_gold: {
+    labelAr: 'ذهبي ملكي',
+    labelEn: 'Solar Gold',
+    labelFr: 'Or Solaire',
+    primary: '#FBBF24',
+    ring: 'ring-[#FBBF24]/60',
+    gradient: 'from-[#FBBF24] to-[#D97706]',
+    softBg: 'bg-[#FBBF24]/12 text-[#FBBF24] border-[#FBBF24]/35',
+  },
+  crimson_edge: {
+    labelAr: 'قرمزي ناري',
+    labelEn: 'Crimson Edge',
+    labelFr: 'Carmin',
+    primary: '#F43F5E',
+    ring: 'ring-[#F43F5E]/60',
+    gradient: 'from-[#F43F5E] to-[#9333EA]',
+    softBg: 'bg-[#F43F5E]/12 text-[#FB7185] border-[#F43F5E]/35',
+  },
+};
+
+const PROFILE_BACKGROUNDS: Record<
+  ProfileBackgroundId,
+  { labelAr: string; labelEn: string; labelFr: string; className: string }
+> = {
+  obsidian_grid: {
+    labelAr: 'أوبسيديان',
+    labelEn: 'Obsidian',
+    labelFr: 'Obsidienne',
+    className: 'bg-[#0E1326]/95',
+  },
+  cyber_aurora: {
+    labelAr: 'أورورا سايبر',
+    labelEn: 'Cyber Aurora',
+    labelFr: 'Aurore Cyber',
+    className: 'bg-[radial-gradient(ellipse_at_top_right,rgba(0,229,255,0.16),transparent_55%),radial-gradient(ellipse_at_bottom_left,rgba(147,51,234,0.16),transparent_55%),#0E1326]',
+  },
+  emerald_matrix: {
+    labelAr: 'زمردي تكتيكي',
+    labelEn: 'Emerald Matrix',
+    labelFr: 'Matrice Émeraude',
+    className: 'bg-[radial-gradient(ellipse_at_top,rgba(0,255,135,0.13),transparent_60%),#0B1419]',
+  },
+  midnight_nebula: {
+    labelAr: 'سديم الليل',
+    labelEn: 'Midnight Nebula',
+    labelFr: 'Nébuleuse',
+    className: 'bg-[radial-gradient(ellipse_at_top_left,rgba(168,85,247,0.2),transparent_55%),radial-gradient(ellipse_at_bottom_right,rgba(37,99,235,0.18),transparent_55%),#0A0D1C]',
+  },
+  carbon_stealth: {
+    labelAr: 'كاربون داكن',
+    labelEn: 'Carbon Stealth',
+    labelFr: 'Carbone',
+    className: 'bg-gradient-to-br from-[#0F172A] via-[#0B1120] to-[#060913]',
+  },
+};
+
+const DEFAULT_PRIVACY: ProfilePrivacySettings = {
+  showUid: true,
+  showActivity: true,
+  showFavorites: true,
+  showWallets: true,
+};
+
+export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
   currentUser,
   authToken,
   avatarPresets,
+  bannerPresets,
+  profileSettings,
   publicConfig,
   onUserWalletUpdated,
   onBackToHome,
@@ -142,1644 +217,1644 @@ export function AccountSettingsPage({
   onLogout,
   onUserUpdated,
   onQuickCheckUid,
-}: AccountSettingsPageProps) {
-  const { lang, setLang, theme, setTheme, dir, t } = useI18n();
+}) => {
+  const { lang, setLang, theme, setTheme } = useI18n();
+  const isAr = lang === 'ar';
+  const isFr = lang === 'fr';
+  const BackIcon = isAr ? ArrowRight : ArrowLeft;
 
-  const activePresetAvatars: PresetAvatar[] = React.useMemo(() => {
-    if (avatarPresets && avatarPresets.length > 0) {
-      const enabled = avatarPresets.filter((p) => p.active !== false);
-      if (enabled.length > 0) {
-        return enabled.map((p) => ({
-          id: p.id,
-          name: p.name,
-          category: p.category,
-          badge: p.badge,
-          url: p.url,
-        }));
-      }
-    }
-    return PRESET_AVATARS;
-  }, [avatarPresets]);
+  const [activeTab, setActiveTab] = useState<ProfileTab>('overview');
+  const [libraryFilter, setLibraryFilter] = useState<LibraryFilter>('all');
+  const [libraryMediaType, setLibraryMediaType] = useState<LibraryMediaType>('avatars');
 
-  // Form states
-  const [fullName, setFullName] = useState<string>(
-    currentUser?.fullName || currentUser?.username || ''
+  // Form states synced with currentUser
+  const [username, setUsername] = useState(currentUser?.username || '');
+  const [fullName, setFullName] = useState(currentUser?.fullName || currentUser?.username || '');
+  const [bio, setBio] = useState(currentUser?.bio || '');
+  const [favoriteUid, setFavoriteUid] = useState(currentUser?.favoriteUid || '');
+  const [profileTheme, setProfileTheme] = useState<ProfileThemeId>(
+    currentUser?.profileTheme || profileSettings?.defaultTheme || 'cyber_cyan'
   );
-  const [favoriteUid, setFavoriteUid] = useState<string>(
-    currentUser?.favoriteUid || ''
+  const [profileBackground, setProfileBackground] = useState<ProfileBackgroundId>(
+    currentUser?.profileBackground || profileSettings?.defaultBackground || 'obsidian_grid'
   );
-  const [avatarUrl, setAvatarUrl] = useState<string>(
-    currentUser?.avatarUrl || ''
+  const [privacy, setPrivacy] = useState<ProfilePrivacySettings>(
+    currentUser?.privacy || DEFAULT_PRIVACY
+  );
+  const [favorites, setFavorites] = useState<ProfileFavoriteItem[]>(
+    currentUser?.favorites || []
   );
 
-  // Dual Wallets, Referrals & DNA Cards
-  const [walletTransactions, setWalletTransactions] = useState<PointTransaction[]>([]);
-  const [invitedCount, setInvitedCount] = useState<number>(currentUser?.referredCount ?? 0);
+  // Preview modal before applying a library image
+  const [previewItem, setPreviewItem] = useState<{
+    type: 'avatar' | 'banner';
+    id: string;
+    name: string;
+    category: 'freefire' | 'pubg' | 'anime';
+    url: string;
+  } | null>(null);
+
+  // Crop modal state for uploads
+  const [cropFile, setCropFile] = useState<File | null>(null);
+  const [cropMode, setCropMode] = useState<CropMode>('avatar');
+  const [cropOpen, setCropOpen] = useState(false);
+
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
+  const bannerInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Status / toast feedback
+  const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [uploadingMedia, setUploadingMedia] = useState(false);
+  const [revertingAvatar, setRevertingAvatar] = useState(false);
+  const [revertingBanner, setRevertingBanner] = useState(false);
+  const [resettingProfile, setResettingProfile] = useState(false);
+  const [copiedId, setCopiedId] = useState<'uid' | 'ref' | 'userid' | null>(null);
+  const [bannerError, setBannerError] = useState(false);
+
+  // Wallets & DNA cards
+  const [loadingEconomy, setLoadingEconomy] = useState(false);
+  const [transactions, setTransactions] = useState<PointTransaction[]>([]);
   const [dnaCards, setDnaCards] = useState<DnaCardRecord[]>([]);
-  const [loadingWallet, setLoadingWallet] = useState(false);
-  const [redeemCodeInput, setRedeemCodeInput] = useState('');
-  const [redeemGameChoice, setRedeemGameChoice] = useState<GameType>('freefire');
-  const [redeemingCode, setRedeemingCode] = useState(false);
-  const [redeemError, setRedeemError] = useState<string | null>(null);
-  const [redeemSuccess, setRedeemSuccess] = useState<string | null>(null);
-  const [copiedReferral, setCopiedReferral] = useState(false);
+  const [redeemCode, setRedeemCode] = useState('');
+  const [redeemGame, setRedeemGame] = useState<GameType>('freefire');
+  const [redeemingRef, setRedeemingRef] = useState(false);
 
-  // Status feedback
-  const [saving, setSaving] = useState(false);
-  const [uploadingAvatar, setUploadingAvatar] = useState(false);
-  const [savingAvatarUrl, setSavingAvatarUrl] = useState<string | null>(null);
-  const [presetLoadedMap, setPresetLoadedMap] = useState<Record<string, boolean>>({});
-  const [presetErrorMap, setPresetErrorMap] = useState<Record<string, boolean>>({});
-  const [selectedCategory, setSelectedCategory] =
-    useState<AvatarStyleCategory>('all');
-  const [stylizeOptionsOpen, setStylizeOptionsOpen] = useState<boolean>(false);
-  const [selectedStyle, setSelectedStyle] = useState<
-    '3d_cartoon' | 'anime' | 'gaming'
-  >('3d_cartoon');
-  const [stylizing, setStylizing] = useState<boolean>(false);
-  const [reverting, setReverting] = useState<boolean>(false);
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [showSignOutModal, setShowSignOutModal] = useState(false);
-
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-
-  // Synchronize initial user state if prop changes
-  React.useEffect(() => {
-    if (currentUser) {
-      setFullName(currentUser.fullName || currentUser.username || '');
-      setFavoriteUid(currentUser.favoriteUid || '');
-      setAvatarUrl(currentUser.avatarUrl || '');
-    }
+  // Keep form synced whenever user object refreshes
+  useEffect(() => {
+    if (!currentUser) return;
+    setUsername(currentUser.username || '');
+    setFullName(currentUser.fullName || currentUser.username || '');
+    setBio(currentUser.bio || '');
+    setFavoriteUid(currentUser.favoriteUid || '');
+    if (currentUser.profileTheme) setProfileTheme(currentUser.profileTheme);
+    if (currentUser.profileBackground) setProfileBackground(currentUser.profileBackground);
+    if (currentUser.privacy) setPrivacy(currentUser.privacy);
+    if (Array.isArray(currentUser.favorites)) setFavorites(currentUser.favorites);
+    setBannerError(false);
   }, [currentUser]);
 
-  const onUserWalletUpdatedRef = useRef(onUserWalletUpdated);
-  onUserWalletUpdatedRef.current = onUserWalletUpdated;
+  // Auto-dismiss toast
+  useEffect(() => {
+    if (!toast) return;
+    const t = window.setTimeout(() => setToast(null), 4200);
+    return () => window.clearTimeout(t);
+  }, [toast]);
 
-  const currentUserId = currentUser?.id ?? null;
+  const showSuccess = useCallback((text: string) => setToast({ type: 'success', text }), []);
+  const showError = useCallback((text: string) => setToast({ type: 'error', text }), []);
 
-  const loadMyWalletData = React.useCallback(async () => {
-    if (!currentUserId) return;
-    setLoadingWallet(true);
+  // Load economy data when opening wallets/overview
+  const loadEconomyData = useCallback(async () => {
+    if (!currentUser) return;
+    setLoadingEconomy(true);
     try {
-      const res = await fetch(apiUrl('/api/wallets/me'), {
+      const res = await fetch(apiUrl('/api/user/referrals'), {
         credentials: 'include',
         headers: getAuthHeaders(authToken),
       });
       const parsed = await readJsonSafe<{
-        ffPoints?: number;
-        pubgPoints?: number;
-        invitedCount?: number;
         transactions?: PointTransaction[];
         dnaCards?: DnaCardRecord[];
+        ffPoints?: number;
+        pubgPoints?: number;
       }>(res);
       if (parsed.ok && parsed.data) {
-        if (parsed.data.transactions) setWalletTransactions(parsed.data.transactions);
-        if (typeof parsed.data.invitedCount === 'number') {
-          setInvitedCount(parsed.data.invitedCount);
-        }
-        if (parsed.data.dnaCards) setDnaCards(parsed.data.dnaCards);
+        if (Array.isArray(parsed.data.transactions)) setTransactions(parsed.data.transactions);
+        if (Array.isArray(parsed.data.dnaCards)) setDnaCards(parsed.data.dnaCards);
         if (
           typeof parsed.data.ffPoints === 'number' &&
           typeof parsed.data.pubgPoints === 'number' &&
-          onUserWalletUpdatedRef.current
+          onUserWalletUpdated
         ) {
-          onUserWalletUpdatedRef.current(
-            parsed.data.ffPoints,
-            parsed.data.pubgPoints
-          );
+          onUserWalletUpdated(parsed.data.ffPoints, parsed.data.pubgPoints);
         }
       }
     } catch {
-      // ignore offline
+      // ignore transient errors
     } finally {
-      setLoadingWallet(false);
+      setLoadingEconomy(false);
     }
-  }, [currentUserId, authToken]);
+  }, [currentUser, authToken, onUserWalletUpdated]);
 
   useEffect(() => {
-    if (currentUserId) {
-      void loadMyWalletData();
+    if (currentUser && (activeTab === 'wallets' || activeTab === 'overview')) {
+      void loadEconomyData();
     }
-  }, [currentUserId, loadMyWalletData]);
+  }, [currentUser, activeTab, loadEconomyData]);
 
-  const handleCopyReferralLink = async () => {
-    if (!currentUser?.referralCode) return;
-    const shareUrl = `${window.location.origin}/?ref=${encodeURIComponent(
-      currentUser.referralCode
-    )}`;
+  // Normalized real library lists
+  const normalizedAvatars = useMemo(() => {
+    const source =
+      Array.isArray(avatarPresets) && avatarPresets.length > 0
+        ? avatarPresets.filter((a) => a.active !== false)
+        : DEFAULT_AVATARS_FALLBACK;
+    return source.map((item) => ({
+      ...item,
+      normCategory: (item.category === 'pubg'
+        ? 'pubg'
+        : item.category === 'anime'
+        ? 'anime'
+        : 'freefire') as 'freefire' | 'pubg' | 'anime',
+    }));
+  }, [avatarPresets]);
+
+  const normalizedBanners = useMemo(() => {
+    const source =
+      Array.isArray(bannerPresets) && bannerPresets.length > 0
+        ? bannerPresets.filter((b) => b.active !== false)
+        : DEFAULT_BANNERS_FALLBACK;
+    return source;
+  }, [bannerPresets]);
+
+  const filteredAvatars = useMemo(() => {
+    if (libraryFilter === 'all') return normalizedAvatars;
+    return normalizedAvatars.filter((a) => a.normCategory === libraryFilter);
+  }, [normalizedAvatars, libraryFilter]);
+
+  const filteredBanners = useMemo(() => {
+    if (libraryFilter === 'all') return normalizedBanners;
+    return normalizedBanners.filter((b) => b.category === libraryFilter);
+  }, [normalizedBanners, libraryFilter]);
+
+  const activeAccent = THEME_ACCENTS[profileTheme] || THEME_ACCENTS.cyber_cyan;
+  const activeBg = PROFILE_BACKGROUNDS[profileBackground] || PROFILE_BACKGROUNDS.obsidian_grid;
+
+  const copyText = (value: string, key: 'uid' | 'ref' | 'userid') => {
+    navigator.clipboard?.writeText(value).catch(() => {});
+    setCopiedId(key);
+    window.setTimeout(() => setCopiedId(null), 1800);
+  };
+
+  const handleFileSelected = (e: React.ChangeEvent<HTMLInputElement>, mode: CropMode) => {
+    const file = e.target.files?.[0] || null;
+    e.target.value = '';
+    if (!file) return;
+    setCropMode(mode);
+    setCropFile(file);
+    setCropOpen(true);
+  };
+
+  const handleCropConfirmed = async (dataUrl: string) => {
+    setUploadingMedia(true);
     try {
-      await navigator.clipboard.writeText(shareUrl);
-      setCopiedReferral(true);
-      setTimeout(() => setCopiedReferral(false), 2500);
+      const endpoint = cropMode === 'avatar' ? '/api/user/avatar' : '/api/user/banner';
+      const res = await fetch(apiUrl(endpoint), {
+        method: 'POST',
+        credentials: 'include',
+        headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ dataUrl }),
+      });
+      const parsed = await readJsonSafe<{ ok?: boolean; user?: AuthUser; error?: string }>(res);
+      if (!parsed.ok || !parsed.data?.user) {
+        showError(
+          parsed.error ||
+            (isAr ? 'فشل رفع الصورة. تأكد من الصيغة والحجم.' : 'Image upload failed.')
+        );
+        return;
+      }
+      onUserUpdated(parsed.data.user);
+      setBannerError(false);
+      setCropOpen(false);
+      setCropFile(null);
+      showSuccess(
+        cropMode === 'avatar'
+          ? isAr
+            ? 'تم قص وحفظ الصورة الشخصية بنجاح!'
+            : isFr
+            ? 'Avatar recadré et enregistré !'
+            : 'Avatar cropped and saved successfully!'
+          : isAr
+          ? 'تم قص وحفظ صورة الغلاف بنجاح!'
+          : isFr
+          ? 'Bannière recadrée et enregistrée !'
+          : 'Banner cropped and saved successfully!'
+      );
     } catch {
-      // ignore clipboard restriction
+      showError(isAr ? 'تعذّر الاتصال بالخادم أثناء رفع الصورة.' : 'Network error uploading image.');
+    } finally {
+      setUploadingMedia(false);
+    }
+  };
+
+  const handleApplyPreset = async (
+    type: 'avatar' | 'banner',
+    url: string,
+    label: string
+  ) => {
+    setSavingProfile(true);
+    try {
+      const body = type === 'avatar' ? { avatarUrl: url } : { bannerUrl: url };
+      const res = await fetch(apiUrl('/api/user/profile'), {
+        method: 'PUT',
+        credentials: 'include',
+        headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify(body),
+      });
+      const parsed = await readJsonSafe<{ ok?: boolean; user?: AuthUser; error?: string }>(res);
+      if (!parsed.ok || !parsed.data?.user) {
+        showError(parsed.error || (isAr ? 'تعذّر حفظ الصورة المختارة.' : 'Failed to apply image.'));
+        return;
+      }
+      onUserUpdated(parsed.data.user);
+      setBannerError(false);
+      setPreviewItem(null);
+      showSuccess(
+        isAr
+          ? `تم اعتماد "${label}" بنجاح!`
+          : isFr
+          ? `"${label}" appliqué avec succès !`
+          : `"${label}" applied successfully!`
+      );
+    } catch {
+      showError(isAr ? 'حدث خطأ أثناء الاتصال بالخادم.' : 'Network error.');
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const handleRevertMedia = async (type: 'avatar' | 'banner') => {
+    if (type === 'avatar') setRevertingAvatar(true);
+    else setRevertingBanner(true);
+    try {
+      const endpoint = type === 'avatar' ? '/api/user/avatar/revert' : '/api/user/banner/revert';
+      const res = await fetch(apiUrl(endpoint), {
+        method: 'POST',
+        credentials: 'include',
+        headers: getAuthHeaders(authToken),
+      });
+      const parsed = await readJsonSafe<{ user?: AuthUser; error?: string }>(res);
+      if (!parsed.ok || !parsed.data?.user) {
+        showError(parsed.error || (isAr ? 'لا توجد صورة سابقة.' : 'No previous image found.'));
+        return;
+      }
+      onUserUpdated(parsed.data.user);
+      setBannerError(false);
+      showSuccess(
+        isAr
+          ? type === 'avatar'
+            ? 'تمت استعادة الصورة الشخصية السابقة.'
+            : 'تمت استعادة صورة الغلاف السابقة.'
+          : 'Previous image restored.'
+      );
+    } catch {
+      showError(isAr ? 'خطأ أثناء الاستعادة.' : 'Failed to revert.');
+    } finally {
+      setRevertingAvatar(false);
+      setRevertingBanner(false);
+    }
+  };
+
+  const handleSaveProfileSettings = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    setSavingProfile(true);
+    try {
+      const payload: Record<string, unknown> = {
+        username: username.trim(),
+        fullName: fullName.trim() || username.trim(),
+        bio: bio.trim(),
+        favoriteUid: favoriteUid.trim(),
+        profileTheme,
+        profileBackground,
+        privacy,
+        preferredLanguage: lang,
+        preferredTheme: theme,
+      };
+      const res = await fetch(apiUrl('/api/user/profile'), {
+        method: 'PUT',
+        credentials: 'include',
+        headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify(payload),
+      });
+      const parsed = await readJsonSafe<{ user?: AuthUser; error?: string }>(res);
+      if (!parsed.ok || !parsed.data?.user) {
+        showError(parsed.error || (isAr ? 'تعذّر حفظ الإعدادات.' : 'Failed to save settings.'));
+        return;
+      }
+      onUserUpdated(parsed.data.user);
+      showSuccess(
+        isAr
+          ? 'تم حفظ إعدادات ملفك الشخصي بنجاح!'
+          : isFr
+          ? 'Paramètres enregistrés !'
+          : 'Profile settings saved successfully!'
+      );
+    } catch {
+      showError(isAr ? 'خطأ أثناء الاتصال بالخادم.' : 'Network error saving profile.');
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const handleToggleFavorite = async (item: {
+    id: string;
+    title: string;
+    category: 'freefire' | 'pubg' | 'anime' | 'avatar' | 'banner';
+    url: string;
+  }) => {
+    const exists = favorites.some((f) => f.url === item.url);
+    const next = exists
+      ? favorites.filter((f) => f.url !== item.url)
+      : [
+          {
+            id: item.id,
+            title: item.title,
+            category: item.category,
+            url: item.url,
+            addedAt: new Date().toISOString(),
+          },
+          ...favorites,
+        ].slice(0, 24);
+    setFavorites(next);
+    try {
+      const res = await fetch(apiUrl('/api/user/profile'), {
+        method: 'PUT',
+        credentials: 'include',
+        headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ favorites: next }),
+      });
+      const parsed = await readJsonSafe<{ user?: AuthUser }>(res);
+      if (parsed.ok && parsed.data?.user) {
+        onUserUpdated(parsed.data.user);
+      }
+      showSuccess(
+        exists
+          ? isAr
+            ? 'تمت الإزالة من المفضلة.'
+            : 'Removed from favorites.'
+          : isAr
+          ? 'تمت الإضافة إلى المفضلة!'
+          : 'Added to favorites!'
+      );
+    } catch {
+      setFavorites(favorites);
+      showError(isAr ? 'تعذّر تحديث المفضلة.' : 'Could not update favorites.');
+    }
+  };
+
+  const handleResetDefaults = async () => {
+    setResettingProfile(true);
+    try {
+      const res = await fetch(apiUrl('/api/user/profile/reset'), {
+        method: 'POST',
+        credentials: 'include',
+        headers: getAuthHeaders(authToken),
+      });
+      const parsed = await readJsonSafe<{ user?: AuthUser; error?: string }>(res);
+      if (!parsed.ok || !parsed.data?.user) {
+        showError(parsed.error || (isAr ? 'تعذّرت إعادة الضبط.' : 'Failed to reset profile.'));
+        return;
+      }
+      onUserUpdated(parsed.data.user);
+      showSuccess(
+        isAr
+          ? 'تمت إعادة مظهر الملف الشخصي إلى الإعدادات الافتراضية.'
+          : 'Profile appearance reset to defaults.'
+      );
+    } catch {
+      showError(isAr ? 'خطأ في الشبكة.' : 'Network error.');
+    } finally {
+      setResettingProfile(false);
     }
   };
 
   const handleRedeemReferral = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!currentUser) return;
-    const cleanCode = redeemCodeInput.trim().toUpperCase();
-    if (!cleanCode) {
-      setRedeemError(
-        lang === 'ar' ? 'أدخل رمز الدعوة أولاً.' : 'Please enter a referral code.'
-      );
-      return;
-    }
-    setRedeemingCode(true);
-    setRedeemError(null);
-    setRedeemSuccess(null);
+    if (!redeemCode.trim()) return;
+    setRedeemingRef(true);
     try {
-      const res = await fetch(apiUrl('/api/referrals/redeem'), {
+      const res = await fetch(apiUrl('/api/user/referrals/redeem'), {
         method: 'POST',
         credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          ...getAuthHeaders(authToken),
-        },
-        body: JSON.stringify({
-          referralCode: cleanCode,
-          gameContext: redeemGameChoice,
-        }),
+        headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ code: redeemCode.trim(), game: redeemGame }),
       });
       const parsed = await readJsonSafe<{
-        ok?: boolean;
-        game?: GameType;
-        bonusPoints?: number;
         ffPoints?: number;
         pubgPoints?: number;
         error?: string;
       }>(res);
-      if (!parsed.ok || !parsed.data) {
-        setRedeemError(
-          parsed.error ||
-            (lang === 'ar'
-              ? 'تعذر تفعيل رمز الدعوة.'
-              : 'Failed to redeem referral code.')
-        );
+      if (!parsed.ok) {
+        showError(parsed.error || (isAr ? 'رمز الدعوة غير صالح.' : 'Invalid referral code.'));
         return;
       }
-      const nextFf =
-        typeof parsed.data.ffPoints === 'number'
-          ? parsed.data.ffPoints
-          : currentUser.ffPoints ?? 0;
-      const nextPubg =
-        typeof parsed.data.pubgPoints === 'number'
-          ? parsed.data.pubgPoints
-          : currentUser.pubgPoints ?? 0;
-      onUserUpdated({
-        ...currentUser,
-        ffPoints: nextFf,
-        pubgPoints: nextPubg,
-        referredByUserId: currentUser.referredByUserId || 'redeemed',
-        referralContext: parsed.data.game ?? redeemGameChoice,
-      });
-      const bonus = parsed.data.bonusPoints ?? publicConfig?.referralBonusPoints ?? 10;
-      const targetWalletLabel =
-        (parsed.data.game ?? redeemGameChoice) === 'pubg' ? 'PUBG Mobile' : 'Free Fire';
-      setRedeemSuccess(
-        lang === 'ar'
-          ? `تم تفعيل الدعوة وإضافة +${bonus} نقطة إلى محفظة ${targetWalletLabel}!`
-          : `Referral redeemed! +${bonus} points credited to your ${targetWalletLabel} wallet.`
-      );
-      setRedeemCodeInput('');
-      void loadMyWalletData();
+      setRedeemCode('');
+      if (
+        typeof parsed.data?.ffPoints === 'number' &&
+        typeof parsed.data?.pubgPoints === 'number' &&
+        onUserWalletUpdated
+      ) {
+        onUserWalletUpdated(parsed.data.ffPoints, parsed.data.pubgPoints);
+      }
+      showSuccess(isAr ? 'تم تفعيل رمز الدعوة وإضافة النقاط!' : 'Referral code redeemed!');
+      void loadEconomyData();
     } catch {
-      setRedeemError(
-        lang === 'ar' ? 'تعذر الاتصال بالخادم.' : 'Network connection failed.'
-      );
+      showError(isAr ? 'تعذّر تفعيل الرمز.' : 'Network error.');
     } finally {
-      setRedeemingCode(false);
+      setRedeemingRef(false);
     }
   };
 
-  const handleAvatarFileSelected = async (
-    e: React.ChangeEvent<HTMLInputElement>
-  ) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  // Unauthenticated view
+  if (!currentUser) {
+    return (
+      <div className="mx-auto max-w-3xl px-4 py-16">
+        <div className="rounded-3xl border border-white/10 bg-[#0E1326]/90 backdrop-blur-xl p-8 sm:p-10 text-center space-y-5 shadow-2xl">
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-[#00E5FF]/15 text-[#00E5FF] border border-[#00E5FF]/30">
+            <UserIcon className="h-8 w-8" />
+          </div>
+          <h2 className="font-display text-2xl font-bold text-[#F8FAFC]">
+            {isAr ? 'ملفك الشخصي الاحترافي' : isFr ? 'Votre Profil Gaming' : 'Your Gaming Profile'}
+          </h2>
+          <p className="text-sm text-[#94A3B8] max-w-md mx-auto leading-relaxed">
+            {isAr
+              ? 'سجّل الدخول لتخصيص صورتك الشخصية، الغلاف، مكتبة صور Free Fire وPUBG والأنمي، وإدارة محافظ النقاط وبطاقات DNA.'
+              : 'Sign in to customize your avatar, banner, Free Fire / PUBG / Anime image library, wallets, and DNA cards.'}
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => onOpenAuth('login')}
+              className="min-h-[44px] rounded-xl bg-gradient-to-r from-[#00E5FF] to-[#2563EB] px-6 py-2.5 text-sm font-bold text-[#080B16] cursor-pointer"
+            >
+              {isAr ? 'تسجيل الدخول' : isFr ? 'Connexion' : 'Sign In'}
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenAuth('register')}
+              className="min-h-[44px] rounded-xl border border-white/15 bg-white/5 px-6 py-2.5 text-sm font-semibold text-[#F8FAFC] hover:bg-white/10 cursor-pointer"
+            >
+              {isAr ? 'إنشاء حساب' : isFr ? 'Créer un compte' : 'Create Account'}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
-    // Validate mime type
-    const validTypes = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif'];
-    if (!validTypes.includes(file.type.toLowerCase())) {
-      setErrorMessage(
-        lang === 'ar'
-          ? 'صيغة الصورة غير مدعومة. يرجى اختيار ملف PNG أو JPG أو WEBP أو GIF.'
-          : lang === 'fr'
-          ? 'Format d’image non pris en charge. Veuillez choisir PNG, JPG, WEBP ou GIF.'
-          : 'Unsupported image format. Please select PNG, JPG, WEBP, or GIF.'
-      );
-      return;
-    }
+  const resolvedBanner =
+    bannerError || !currentUser.bannerUrl
+      ? profileSettings?.defaultBannerUrl || FALLBACK_BANNER
+      : resolveAvatarSrc(currentUser.bannerUrl) || FALLBACK_BANNER;
 
-    // Validate size (max 3MB)
-    const maxBytes = 3 * 1024 * 1024;
-    if (file.size > maxBytes) {
-      setErrorMessage(
-        lang === 'ar'
-          ? 'حجم الصورة يتجاوز الحد الأقصى (3 ميجابايت). يرجى اختيار صورة أصغر.'
-          : lang === 'fr'
-          ? 'La taille de l’image dépasse 3 Mo. Veuillez sélectionner un fichier plus petit.'
-          : 'Image size exceeds 3MB limit. Please choose a smaller image.'
-      );
-      return;
-    }
+  const stats = currentUser.activityStats;
+  const joinedFormatted = currentUser.createdAt
+    ? new Date(currentUser.createdAt).toLocaleDateString(
+        isAr ? 'ar-EG' : isFr ? 'fr-FR' : 'en-US',
+        { year: 'numeric', month: 'short', day: 'numeric' }
+      )
+    : '—';
 
-    setUploadingAvatar(true);
-    setErrorMessage(null);
+  const referralUrl =
+    typeof window !== 'undefined'
+      ? `${window.location.origin}/?ref=${encodeURIComponent(currentUser.referralCode)}`
+      : `/?ref=${currentUser.referralCode}`;
 
-    try {
-      const reader = new FileReader();
-      reader.onload = async () => {
-        const dataUrl = reader.result as string;
-        try {
-          const res = await fetch(apiUrl('/api/user/avatar'), {
-            method: 'POST',
-            credentials: 'include',
-            headers: {
-              'Content-Type': 'application/json',
-              ...getAuthHeaders(authToken),
-            },
-            body: JSON.stringify({ dataUrl }),
-          });
+  const tabs: Array<{ id: ProfileTab; icon: React.ReactNode; label: string }> = [
+    { id: 'overview', icon: <UserIcon className="h-4 w-4" />, label: isAr ? 'نظرة عامة' : isFr ? 'Aperçu' : 'Overview' },
+    { id: 'library', icon: <ImageIcon className="h-4 w-4" />, label: isAr ? 'مكتبة الصور' : isFr ? 'Bibliothèque' : 'Media Library' },
+    { id: 'wallets', icon: <Coins className="h-4 w-4" />, label: isAr ? 'المحافظ وDNA' : isFr ? 'Portefeuilles' : 'Wallets & DNA' },
+    { id: 'favorites', icon: <Heart className="h-4 w-4" />, label: isAr ? `المفضلة (${favorites.length})` : `Favorites (${favorites.length})` },
+    { id: 'settings', icon: <Settings className="h-4 w-4" />, label: isAr ? 'الإعدادات' : isFr ? 'Paramètres' : 'Settings' },
+  ];
 
-          const parsed = await readJsonSafe<{
-            avatarUrl?: string;
-            user?: AuthUser;
-            error?: string;
-          }>(res);
-
-          if (!parsed.ok || !parsed.data) {
-            throw new Error(parsed.error || 'Failed to upload avatar');
-          }
-
-          if (parsed.data.avatarUrl) {
-            setAvatarUrl(parsed.data.avatarUrl);
-          }
-          if (parsed.data.user) {
-            onUserUpdated(parsed.data.user);
-          }
-
-          setSuccessMessage(
-            lang === 'ar'
-              ? 'تم رفع وحفظ صورتك الشخصية بنجاح!'
-              : lang === 'fr'
-              ? 'Photo de profil téléversée avec succès !'
-              : 'Profile picture uploaded successfully!'
-          );
-          setTimeout(() => setSuccessMessage(null), 4000);
-        } catch (err: unknown) {
-          const message =
-            err instanceof Error ? err.message : 'Upload failed';
-          setErrorMessage(message);
-        } finally {
-          setUploadingAvatar(false);
-        }
-      };
-
-      reader.onerror = () => {
-        setErrorMessage(
-          lang === 'ar' ? 'تعذّر قراءة ملف الصورة.' : 'Failed to read image file.'
-        );
-        setUploadingAvatar(false);
-      };
-
-      reader.readAsDataURL(file);
-    } catch {
-      setErrorMessage(
-        lang === 'ar' ? 'حدث خطأ أثناء معالجة الصورة.' : 'Error processing avatar.'
-      );
-      setUploadingAvatar(false);
-    } finally {
-      e.target.value = '';
-    }
-  };
-
-  const handleSelectPresetAvatar = async (presetUrl: string) => {
-    if (savingAvatarUrl || uploadingAvatar || stylizing || reverting) return;
-    if (!currentUser) {
-      setAvatarUrl(presetUrl);
-      return;
-    }
-
-    const previousLocalAvatar = avatarUrl;
-    setSavingAvatarUrl(presetUrl);
-    setErrorMessage(null);
-    setSuccessMessage(null);
-
-    try {
-      const res = await fetch(apiUrl('/api/user/profile'), {
-        method: 'PUT',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          ...getAuthHeaders(authToken),
-        },
-        body: JSON.stringify({ avatarUrl: presetUrl }),
-      });
-
-      const parsed = await readJsonSafe<{ user?: AuthUser; error?: string }>(
-        res
-      );
-
-      if (!parsed.ok || !parsed.data?.user) {
-        throw new Error(
-          parsed.error ||
-            parsed.data?.error ||
-            (lang === 'ar'
-              ? 'تعذّر حفظ الصورة الرمزية في قاعدة البيانات.'
-              : 'Failed to save avatar to database.')
-        );
-      }
-
-      const persistedUser = parsed.data.user;
-      setAvatarUrl(persistedUser.avatarUrl || presetUrl);
-      onUserUpdated(persistedUser);
-
-      setSuccessMessage(
-        lang === 'ar'
-          ? 'تم اختيار وحفظ الصورة الرمزية في حسابك بنجاح!'
-          : lang === 'fr'
-          ? 'Avatar sélectionné et enregistré avec succès !'
-          : 'Avatar selected and saved to your profile!'
-      );
-      setTimeout(() => setSuccessMessage(null), 3500);
-    } catch (err: unknown) {
-      setAvatarUrl(previousLocalAvatar);
-      setErrorMessage(
-        err instanceof Error
-          ? err.message
-          : lang === 'ar'
-          ? 'تعذّر حفظ الصورة الرمزية.'
-          : 'Failed to save selected avatar.'
-      );
-    } finally {
-      setSavingAvatarUrl(null);
-    }
-  };
-
-  const handleStylizeAvatar = async (style: '3d_cartoon' | 'anime' | 'gaming') => {
-    if (!currentUser) return;
-    setStylizing(true);
-    setErrorMessage(null);
-    setSuccessMessage(null);
-
-    try {
-      const res = await fetch(apiUrl('/api/user/avatar/stylize'), {
-        method: 'POST',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          ...getAuthHeaders(authToken),
-        },
-        body: JSON.stringify({ style }),
-      });
-
-      const parsed = await readJsonSafe<{
-        avatarUrl?: string;
-        user?: AuthUser;
-        error?: string;
-      }>(res);
-
-      if (!parsed.ok || !parsed.data) {
-        throw new Error(parsed.error || 'Failed to stylize avatar');
-      }
-
-      if (parsed.data.avatarUrl) {
-        setAvatarUrl(parsed.data.avatarUrl);
-      }
-      if (parsed.data.user) {
-        onUserUpdated(parsed.data.user);
-      }
-
-      const styleNames: Record<string, string> = {
-        '3d_cartoon': lang === 'ar' ? '3D كرتوني' : '3D Cartoon',
-        'anime': lang === 'ar' ? 'أنمي ياباني' : 'Anime',
-        'gaming': lang === 'ar' ? 'أفاتار سيبراني' : 'Gaming Avatar',
-      };
-
-      setSuccessMessage(
-        lang === 'ar'
-          ? `تم تحويل الصورة بنجاح إلى نمط ${styleNames[style]}!`
-          : lang === 'fr'
-          ? 'Photo transformée avec succès !'
-          : `Avatar transformed to ${styleNames[style]} successfully!`
-      );
-      setStylizeOptionsOpen(false);
-      setTimeout(() => setSuccessMessage(null), 5000);
-    } catch (err: unknown) {
-      setErrorMessage(
-        err instanceof Error ? err.message : 'Error converting avatar.'
-      );
-    } finally {
-      setStylizing(false);
-    }
-  };
-
-  const handleRevertAvatar = async () => {
-    if (!currentUser || !currentUser.previousAvatarUrl) return;
-    setReverting(true);
-    setErrorMessage(null);
-    setSuccessMessage(null);
-
-    try {
-      const res = await fetch(apiUrl('/api/user/avatar/revert'), {
-        method: 'POST',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          ...getAuthHeaders(authToken),
-        },
-      });
-
-      const parsed = await readJsonSafe<{
-        avatarUrl?: string;
-        user?: AuthUser;
-        error?: string;
-      }>(res);
-
-      if (!parsed.ok || !parsed.data) {
-        throw new Error(parsed.error || 'Failed to revert avatar');
-      }
-
-      if (parsed.data.avatarUrl) {
-        setAvatarUrl(parsed.data.avatarUrl);
-      }
-      if (parsed.data.user) {
-        onUserUpdated(parsed.data.user);
-      }
-
-      setSuccessMessage(
-        lang === 'ar'
-          ? 'تمت استعادة الصورة السابقة بنجاح!'
-          : lang === 'fr'
-          ? 'Photo précédente restaurée avec succès !'
-          : 'Previous avatar restored successfully!'
-      );
-      setTimeout(() => setSuccessMessage(null), 4000);
-    } catch (err: unknown) {
-      setErrorMessage(
-        err instanceof Error ? err.message : 'Error reverting avatar.'
-      );
-    } finally {
-      setReverting(false);
-    }
-  };
-
-  const handleSaveProfile = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!currentUser) return;
-
-    setSaving(true);
-    setErrorMessage(null);
-    setSuccessMessage(null);
-
-    // Validate UID format if provided
-    const cleanUid = favoriteUid.trim();
-    if (cleanUid && !/^\d{6,12}$/.test(cleanUid)) {
-      setErrorMessage(
-        lang === 'ar'
-          ? 'معرف Free Fire (UID) يجب أن يتكون من 6 إلى 12 رقماً.'
-          : 'Free Fire UID must be between 6 and 12 digits.'
-      );
-      setSaving(false);
-      return;
-    }
-
-    try {
-      const res = await fetch(apiUrl('/api/user/profile'), {
-        method: 'PUT',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          ...getAuthHeaders(authToken),
-        },
-        body: JSON.stringify({
-          fullName: fullName.trim() || currentUser.username,
-          favoriteUid: cleanUid,
-          avatarUrl: avatarUrl || '',
-          preferredLanguage: lang,
-          preferredTheme: theme,
-        }),
-      });
-
-      const parsed = await readJsonSafe<{ user?: AuthUser; error?: string }>(
-        res
-      );
-      if (!parsed.ok || !parsed.data) {
-        throw new Error(parsed.error || t.settings.errorSaving);
-      }
-
-      if (parsed.data.user) {
-        setAvatarUrl(parsed.data.user.avatarUrl || '');
-        onUserUpdated(parsed.data.user);
-      }
-
-      setSuccessMessage(t.settings.savedSuccessfully);
-      setTimeout(() => setSuccessMessage(null), 5000);
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : t.settings.errorSaving;
-      setErrorMessage(msg);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleLanguageChange = (newLang: SupportedLanguage) => {
-    setLang(newLang);
-    if (currentUser) {
-      // Background sync to user profile
-      fetch(apiUrl('/api/user/profile'), {
-        method: 'PUT',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          ...getAuthHeaders(authToken),
-        },
-        body: JSON.stringify({ preferredLanguage: newLang }),
-      }).catch(() => {});
-    }
-  };
-
-  const handleThemeChange = (newTheme: SupportedTheme) => {
-    setTheme(newTheme);
-    if (currentUser) {
-      // Background sync to user profile
-      fetch(apiUrl('/api/user/profile'), {
-        method: 'PUT',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          ...getAuthHeaders(authToken),
-        },
-        body: JSON.stringify({ preferredTheme: newTheme }),
-      }).catch(() => {});
-    }
-  };
-
-  const BackArrow = dir === 'rtl' ? ArrowRight : ArrowLeft;
+  const isFavoriteUrl = (url: string) => favorites.some((f) => f.url === url);
 
   return (
-    <div className="relative z-10 py-6 sm:py-8 px-3 sm:px-6 lg:px-8 max-w-5xl mx-auto w-full">
-      {/* Top Header Navigation */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-8">
-        <div>
-          <button
-            type="button"
-            onClick={onBackToHome}
-            className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-[#00E5FF] hover:text-[#38EEFF] transition-colors mb-2 cursor-pointer group"
-          >
-            <BackArrow className="h-4 w-4 transition-transform group-hover:-translate-x-1" />
-            <span>{t.settings.backToHome}</span>
-          </button>
-          <h1 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight">
-            {t.settings.pageTitle}
-          </h1>
-          <p className="text-xs sm:text-sm text-[#94A3B8] mt-1">
-            {t.settings.pageSubtitle}
-          </p>
-        </div>
+    <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
+      {/* Top Bar */}
+      <div className="flex items-center justify-between gap-3">
+        <button
+          type="button"
+          onClick={onBackToHome}
+          className="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-[#0E1326]/80 px-4 py-2 text-xs font-semibold text-[#CBD5E1] hover:text-white hover:border-white/20 transition cursor-pointer"
+        >
+          <BackIcon className="h-4 w-4" />
+          <span>{isAr ? 'العودة للرئيسية' : isFr ? 'Accueil' : 'Back Home'}</span>
+        </button>
 
-        {currentUser && (
-          <button
-            type="button"
-            onClick={() => setShowSignOutModal(true)}
-            className="inline-flex items-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2 text-xs font-semibold text-red-400 hover:bg-red-500/20 hover:border-red-500/50 transition-colors cursor-pointer"
+        {toast && (
+          <div
+            role="status"
+            className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold shadow-lg backdrop-blur-md ${
+              toast.type === 'success'
+                ? 'border-[#00FF87]/40 bg-[#00FF87]/12 text-[#00FF87]'
+                : 'border-red-400/40 bg-red-500/15 text-red-200'
+            }`}
           >
-            <LogOut className="h-4 w-4" />
-            <span>{t.nav.signOut}</span>
-          </button>
+            {toast.type === 'success' ? (
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+            ) : (
+              <AlertCircle className="h-4 w-4 shrink-0" />
+            )}
+            <span>{toast.text}</span>
+          </div>
         )}
       </div>
 
-      {/* Guest Alert if not signed in */}
-      {!currentUser && (
-        <div className="mb-8 rounded-2xl krypton-surface p-6 border-amber-500/30 bg-amber-500/10 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <UserIcon className="h-8 w-8 text-amber-400 shrink-0" />
-            <div>
-              <h3 className="text-sm font-bold text-amber-200">
-                {lang === 'ar'
-                  ? 'أنت تتصفح كزائر'
-                  : lang === 'fr'
-                  ? 'Vous naviguez en tant qu’invité'
-                  : 'You are browsing as a guest'}
-              </h3>
-              <p className="text-xs text-amber-300/80 mt-0.5">
-                {lang === 'ar'
-                  ? 'سجّل دخولك لحفظ بيانات ملفك الشخصي وصورتك ومعرفك المفضل. يمكنك تغيير اللغة والمظهر بحرية الآن.'
-                  : lang === 'fr'
-                  ? 'Connectez-vous pour enregistrer votre profil et UID favori. Vous pouvez ajuster la langue et le thème librement.'
-                  : 'Sign in to save your custom profile, avatar, and favorite Free Fire UID. You can still adjust language and theme.'}
-              </p>
-            </div>
+      {/* Hidden File Inputs */}
+      <input
+        ref={avatarInputRef}
+        type="file"
+        accept="image/jpeg,image/png,image/webp,image/gif"
+        onChange={(e) => handleFileSelected(e, 'avatar')}
+        className="sr-only"
+      />
+      <input
+        ref={bannerInputRef}
+        type="file"
+        accept="image/jpeg,image/png,image/webp"
+        onChange={(e) => handleFileSelected(e, 'banner')}
+        className="sr-only"
+      />
+
+      {/* Discord / Steam / Free Fire Inspired Hero Profile Card */}
+      <section
+        className={`relative overflow-hidden rounded-3xl border border-white/10 shadow-2xl backdrop-blur-xl ${activeBg.className}`}
+      >
+        {/* Banner */}
+        <div className="relative h-44 sm:h-56 w-full overflow-hidden bg-[#080B16]">
+          <img
+            src={resolvedBanner}
+            alt="Profile banner"
+            loading="eager"
+            decoding="async"
+            referrerPolicy="no-referrer"
+            onError={() => setBannerError(true)}
+            className="h-full w-full object-cover object-center transition-transform duration-700 hover:scale-[1.02]"
+          />
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#080B16] via-[#080B16]/40 to-transparent" />
+
+          {/* Banner quick actions */}
+          <div className="absolute top-3 end-3 flex items-center gap-2">
+            {currentUser.previousBannerUrl && (
+              <button
+                type="button"
+                disabled={revertingBanner}
+                onClick={() => void handleRevertMedia('banner')}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-white/20 bg-black/55 backdrop-blur-md px-3 py-1.5 text-xs font-semibold text-white hover:bg-black/75 cursor-pointer"
+                title={isAr ? 'استعادة الغلاف السابق' : 'Revert banner'}
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">{isAr ? 'الغلاف السابق' : 'Revert'}</span>
+              </button>
+            )}
+            {profileSettings?.allowCustomBannerUpload !== false && (
+              <button
+                type="button"
+                onClick={() => bannerInputRef.current?.click()}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-white/25 bg-black/55 backdrop-blur-md px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-black/75 transition cursor-pointer"
+              >
+                <Camera className="h-3.5 w-3.5 text-[#00E5FF]" />
+                <span>{isAr ? 'تغيير الغلاف' : isFr ? 'Bannière' : 'Edit Banner'}</span>
+              </button>
+            )}
           </div>
-          <button
-            type="button"
-            onClick={() => onOpenAuth('login')}
-            className="shrink-0 rounded-xl bg-[#00E5FF] px-5 py-2.5 text-xs font-bold text-[#080B16] hover:bg-[#38EEFF] transition-colors cursor-pointer"
-          >
-            {t.nav.signIn}
-          </button>
         </div>
-      )}
 
-      {/* Global Success / Error Banners */}
-      {successMessage && (
-        <div className="mb-6 rounded-xl border border-[#00E5FF]/40 bg-[#00E5FF]/10 p-4 flex items-center gap-3 text-sm text-[#00E5FF] animate-in fade-in">
-          <CheckCircle2 className="h-5 w-5 shrink-0" />
-          <span>{successMessage}</span>
-        </div>
-      )}
-
-      {errorMessage && (
-        <div className="mb-6 rounded-xl border border-red-500/40 bg-red-500/10 p-4 flex items-center gap-3 text-sm text-red-400 animate-in fade-in">
-          <AlertCircle className="h-5 w-5 shrink-0" />
-          <span>{errorMessage}</span>
-        </div>
-      )}
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 sm:gap-8">
-        {/* Left Column: Profile Card & Avatar */}
-        <div className="lg:col-span-2 min-w-0 space-y-6 sm:space-y-8">
-          {/* Profile Section */}
-          <section className="rounded-2xl krypton-surface p-4 sm:p-6 lg:p-8 space-y-6">
-            <div className="flex items-center justify-between border-b border-white/10 pb-4">
-              <div className="flex items-center gap-3">
-                <div className="h-10 w-10 rounded-xl bg-[#00E5FF]/15 border border-[#00E5FF]/30 flex items-center justify-center text-[#00E5FF]">
-                  <UserIcon className="h-5 w-5" />
-                </div>
-                <div>
-                  <h2 className="font-display text-lg font-bold">
-                    {t.settings.profileTab}
-                  </h2>
-                  <p className="text-xs text-[#94A3B8]">
-                    {t.settings.profileDesc}
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            {/* Avatar Upload Area */}
-            <div className="flex flex-col sm:flex-row items-center sm:items-start gap-5 sm:gap-6 pt-2">
-              <div className="relative group shrink-0">
-                <div className="relative">
+        {/* Identity Row */}
+        <div className="px-5 sm:px-8 pb-6 -mt-14 sm:-mt-16 relative z-10">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+            <div className="flex flex-col sm:flex-row sm:items-end gap-4 min-w-0">
+              {/* Oversized Avatar with camera trigger */}
+              <div className="relative group w-fit">
+                <div className={`rounded-3xl p-1 bg-gradient-to-br ${activeAccent.gradient} shadow-xl`}>
                   <UserAvatar
-                    src={avatarUrl}
-                    fallbackSrc={currentUser?.previousAvatarUrl || undefined}
-                    name={fullName || currentUser?.username || 'Player'}
+                    src={currentUser.avatarUrl || profileSettings?.defaultAvatarUrl || FALLBACK_AVATAR}
+                    fallbackSrc={FALLBACK_AVATAR}
+                    name={currentUser.username}
                     size="xl"
                     shape="rounded"
-                    className="border-2 border-[#00E5FF]/40 bg-[#0E1326] shadow-lg shadow-[#00E5FF]/10"
+                    className="!h-24 !w-24 sm:!h-28 sm:!w-28 !border-4 !border-[#080B16] !rounded-[20px]"
                   />
-                  {(uploadingAvatar || Boolean(savingAvatarUrl) || stylizing || reverting) && (
-                    <div className="absolute inset-0 z-20 rounded-2xl bg-black/60 backdrop-blur-[1px] flex items-center justify-center">
-                      <RefreshCw className="h-6 w-6 animate-spin text-[#00E5FF]" />
-                    </div>
-                  )}
                 </div>
-
-                {/* Upload Trigger Button */}
-                {currentUser && (
+                {profileSettings?.allowCustomAvatarUpload !== false && (
                   <button
                     type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    disabled={uploadingAvatar || Boolean(savingAvatarUrl)}
-                    className="absolute -bottom-2 -end-2 z-30 h-10 w-10 rounded-xl bg-[#00E5FF] text-[#080B16] flex items-center justify-center shadow-md hover:bg-[#38EEFF] transition-transform hover:scale-105 cursor-pointer disabled:opacity-50"
-                    title={t.settings.changeAvatar}
-                    aria-label={t.settings.changeAvatar}
+                    onClick={() => avatarInputRef.current?.click()}
+                    aria-label={isAr ? 'رفع صورة شخصية' : 'Upload avatar'}
+                    className="absolute -bottom-1 -end-1 flex h-9 w-9 items-center justify-center rounded-xl border-2 border-[#080B16] bg-[#00E5FF] text-[#080B16] shadow-lg transition hover:scale-105 cursor-pointer"
                   >
-                    {uploadingAvatar ? (
-                      <RefreshCw className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <Camera className="h-4 w-4" />
-                    )}
+                    <Camera className="h-4 w-4" />
                   </button>
                 )}
-
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp,image/gif"
-                  className="hidden"
-                  onChange={handleAvatarFileSelected}
-                />
               </div>
 
-              <div className="space-y-2 text-center sm:text-start flex-1">
-                <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
-                  <h3 className="font-display font-bold text-base">
-                    {fullName || currentUser?.username || 'Guest Player'}
-                  </h3>
-                  {currentUser?.role === 'admin' && (
-                    <span className="inline-flex items-center gap-1 rounded-full border border-[#E2E8F0]/40 bg-[#E2E8F0]/15 px-2.5 py-0.5 text-[10px] font-bold text-[#E2E8F0]">
+              <div className="min-w-0 space-y-1.5 pb-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#F8FAFC] truncate">
+                    {currentUser.fullName || currentUser.username}
+                  </h1>
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-0.5 text-[11px] font-bold ${
+                      currentUser.role === 'admin'
+                        ? 'border-[#FBBF24]/45 bg-[#FBBF24]/15 text-[#FBBF24]'
+                        : activeAccent.softBg
+                    }`}
+                  >
+                    {currentUser.role === 'admin' ? (
                       <Shield className="h-3 w-3" />
-                      <span>{currentUser.adminRole || 'ADMIN'}</span>
+                    ) : (
+                      <Sparkles className="h-3 w-3" />
+                    )}
+                    <span>
+                      {currentUser.role === 'admin'
+                        ? isAr
+                          ? 'إدارة KRYPTON'
+                          : 'Admin'
+                        : isAr
+                        ? 'عضو موثّق'
+                        : 'Verified Player'}
                     </span>
-                  )}
-                  {currentUser?.emailVerified && (
-                    <span className="inline-flex items-center gap-1 rounded-full border border-[#00E5FF]/40 bg-[#00E5FF]/15 px-2.5 py-0.5 text-[10px] font-bold text-[#00E5FF]">
-                      <Check className="h-3 w-3" />
-                      <span>{t.settings.verified}</span>
-                    </span>
-                  )}
+                  </span>
                 </div>
 
-                <p className="text-xs text-[#94A3B8]">
-                  {currentUser
-                    ? t.settings.uploadHint
-                    : lang === 'ar'
-                    ? 'سجّل دخولك لتغيير ورفع صورتك الشخصية.'
-                    : 'Sign in to upload your custom avatar image.'}
-                </p>
-
-                {currentUser && (
-                  <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 pt-1">
-                    {/* Upload button */}
-                    <button
-                      type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      disabled={uploadingAvatar || Boolean(savingAvatarUrl)}
-                      className="min-h-[40px] inline-flex items-center gap-1.5 rounded-lg border border-white/20 bg-white/5 px-3 py-2 text-xs font-semibold hover:bg-white/10 transition-colors cursor-pointer disabled:opacity-50"
-                    >
-                      <Camera className="h-3.5 w-3.5 text-[#00E5FF]" />
-                      <span>{t.settings.changeAvatar}</span>
-                    </button>
-
-                    {/* AI Cartoon Stylizer trigger */}
-                    <button
-                      type="button"
-                      onClick={() => setStylizeOptionsOpen((prev) => !prev)}
-                      className={`min-h-[40px] inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
-                        stylizeOptionsOpen
-                          ? 'border-[#E2E8F0] bg-[#E2E8F0]/20 text-[#E2E8F0]'
-                          : 'border-[#E2E8F0]/30 bg-[#E2E8F0]/10 text-[#E2E8F0] hover:bg-[#E2E8F0]/15'
-                      }`}
-                    >
-                      <Wand2 className="h-3.5 w-3.5 text-[#E2E8F0]" />
-                      <span>
-                        {lang === 'ar'
-                          ? 'تحويل لكرتون (AI)'
-                          : lang === 'fr'
-                          ? 'Cartooniser (IA)'
-                          : 'Cartoonize (AI)'}
-                      </span>
-                    </button>
-
-                    {/* Revert to previous photo button */}
-                    {currentUser.previousAvatarUrl && (
-                      <button
-                        type="button"
-                        onClick={handleRevertAvatar}
-                        disabled={reverting || Boolean(savingAvatarUrl)}
-                        className="min-h-[40px] inline-flex items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-300 hover:bg-amber-500/20 transition-colors cursor-pointer disabled:opacity-50"
-                        title={
-                          lang === 'ar'
-                            ? 'استعادة صورتك الشخصية السابقة'
-                            : 'Revert to previous avatar'
-                        }
-                      >
-                        {reverting ? (
-                          <RefreshCw className="h-3.5 w-3.5 animate-spin text-amber-400" />
-                        ) : (
-                          <RotateCcw className="h-3.5 w-3.5 text-amber-400" />
-                        )}
-                        <span>
-                          {lang === 'ar'
-                            ? 'إعادة الصورة السابقة'
-                            : lang === 'fr'
-                            ? 'Restaurer précédente'
-                            : 'Restore Previous'}
-                        </span>
-                      </button>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#94A3B8]">
+                  <span className="font-mono-tabular text-[#CBD5E1]">@{currentUser.username}</span>
+                  <button
+                    type="button"
+                    onClick={() => copyText(currentUser.id, 'userid')}
+                    className="inline-flex items-center gap-1 font-mono-tabular hover:text-white transition cursor-pointer"
+                    title={isAr ? 'نسخ معرّف المستخدم' : 'Copy User ID'}
+                  >
+                    <span>ID: {currentUser.id.slice(0, 8)}</span>
+                    {copiedId === 'userid' ? (
+                      <Check className="h-3 w-3 text-[#00FF87]" />
+                    ) : (
+                      <Copy className="h-3 w-3" />
                     )}
-                  </div>
+                  </button>
+                  <span className="inline-flex items-center gap-1">
+                    <Calendar className="h-3.5 w-3.5" />
+                    {joinedFormatted}
+                  </span>
+                </div>
+
+                {bio && (
+                  <p className="text-xs sm:text-sm text-[#CBD5E1] max-w-xl leading-relaxed pt-0.5">
+                    {bio}
+                  </p>
                 )}
               </div>
             </div>
 
-            {/* AI Cartoon Stylizer Expandable Panel */}
-            {currentUser && stylizeOptionsOpen && (
-              <div className="rounded-xl border border-[#E2E8F0]/30 bg-[#E2E8F0]/5 p-4 space-y-3 animate-in fade-in duration-200">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2 text-xs font-bold text-[#E2E8F0]">
-                    <Sparkles className="h-4 w-4" />
-                    <span>
-                      {lang === 'ar'
-                        ? 'تحويل صورتك الشخصية إلى نمط كرتوني احترافي'
-                        : 'Transform Your Photo into a Cartoon Gamer Avatar'}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setStylizeOptionsOpen(false)}
-                    className="text-xs text-[#94A3B8] hover:text-white cursor-pointer"
-                  >
-                    ✕
-                  </button>
-                </div>
-                <p className="text-[11px] text-[#94A3B8]">
-                  {lang === 'ar'
-                    ? 'اختر النمط المطلوب لتحويل صورتك الشخصية الحالية باستخدام الذكاء الاصطناعي مع حفظ ملامحك وهويتك:'
-                    : 'Choose your desired aesthetic to transform your portrait into a stylized gamer avatar:'}
-                </p>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
-                  {/* 3D Cartoon */}
-                  <button
-                    type="button"
-                    onClick={() => setSelectedStyle('3d_cartoon')}
-                    className={`p-3 rounded-xl border text-start transition-all cursor-pointer ${
-                      selectedStyle === '3d_cartoon'
-                        ? 'border-[#00E5FF] bg-[#00E5FF]/15 text-[#00E5FF] ring-1 ring-[#00E5FF]'
-                        : 'border-white/10 bg-white/5 hover:bg-white/10 text-[#F8FAFC]'
-                    }`}
-                  >
-                    <div className="font-bold text-xs flex items-center justify-between mb-1">
-                      <span>🎨 3D Cartoon</span>
-                      {selectedStyle === '3d_cartoon' && <Check className="h-3.5 w-3.5" />}
-                    </div>
-                    <p className="text-[10px] text-[#94A3B8] leading-tight">
-                      {lang === 'ar'
-                        ? 'أسلوب ثلاثي الأبعاد مجسم مثل ألعاب Overwatch و Pixar'
-                        : 'Pixar / Overwatch 3D animation video game style'}
-                    </p>
-                  </button>
-
-                  {/* Anime */}
-                  <button
-                    type="button"
-                    onClick={() => setSelectedStyle('anime')}
-                    className={`p-3 rounded-xl border text-start transition-all cursor-pointer ${
-                      selectedStyle === 'anime'
-                        ? 'border-[#E2E8F0] bg-[#E2E8F0]/15 text-[#E2E8F0] ring-1 ring-[#E2E8F0]'
-                        : 'border-white/10 bg-white/5 hover:bg-white/10 text-[#F8FAFC]'
-                    }`}
-                  >
-                    <div className="font-bold text-xs flex items-center justify-between mb-1">
-                      <span>⚡ Anime</span>
-                      {selectedStyle === 'anime' && <Check className="h-3.5 w-3.5" />}
-                    </div>
-                    <p className="text-[10px] text-[#94A3B8] leading-tight">
-                      {lang === 'ar'
-                        ? 'رسوم أنمي يابانية حادة ومظللة بألوان حيوية'
-                        : 'Japanese cel-shaded anime battle royale art style'}
-                    </p>
-                  </button>
-
-                  {/* Gaming */}
-                  <button
-                    type="button"
-                    onClick={() => setSelectedStyle('gaming')}
-                    className={`p-3 rounded-xl border text-start transition-all cursor-pointer ${
-                      selectedStyle === 'gaming'
-                        ? 'border-[#00E5FF] bg-[#00E5FF]/15 text-[#00E5FF] ring-1 ring-[#00E5FF]'
-                        : 'border-white/10 bg-white/5 hover:bg-white/10 text-[#F8FAFC]'
-                    }`}
-                  >
-                    <div className="font-bold text-xs flex items-center justify-between mb-1">
-                      <span>🎮 Gaming Avatar</span>
-                      {selectedStyle === 'gaming' && <Check className="h-3.5 w-3.5" />}
-                    </div>
-                    <p className="text-[10px] text-[#94A3B8] leading-tight">
-                      {lang === 'ar'
-                        ? 'أفاتار سيبراني متطور مع خوّذة وعتاد إلكتروني'
-                        : 'Futuristic cyberpunk tactical esports gamer avatar'}
-                    </p>
-                  </button>
-                </div>
-
-                <div className="pt-2 flex justify-end">
-                  <button
-                    type="button"
-                    disabled={stylizing}
-                    onClick={() => handleStylizeAvatar(selectedStyle)}
-                    className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#00E5FF] to-[#E2E8F0] px-4 py-2 text-xs font-bold text-[#080B16] hover:opacity-95 transition-opacity cursor-pointer disabled:opacity-50"
-                  >
-                    {stylizing ? (
-                      <>
-                        <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                        <span>
-                          {lang === 'ar' ? 'جاري التحويل الكرتوني...' : 'Processing cartoon conversion...'}
-                        </span>
-                      </>
-                    ) : (
-                      <>
-                        <Wand2 className="h-3.5 w-3.5" />
-                        <span>
-                          {lang === 'ar' ? 'تطبيق التحويل وحفظ الصورة' : 'Apply Cartoon Transformation'}
-                        </span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* Quick Preset Avatars Picker with Category Filtering */}
-            {currentUser && (
-              <div className="pt-2 border-t border-white/10 space-y-3">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div>
-                    <label className="text-xs font-semibold text-[#94A3B8] block">
-                      {lang === 'ar' ? 'الصور الرمزية الكرتونية الجاهزة للاختيار:' : t.settings.defaultAvatars}
-                    </label>
-                    <span className="text-[11px] text-[#94A3B8]/70">
-                      {lang === 'ar'
-                        ? 'اختر صورة جاهزة فوراً لحسابك، محفوظة بشكل مستقل'
-                        : 'Pick a ready-made avatar, saved independently to your account'}
-                    </span>
-                  </div>
-
-                  {/* Style Category Filter Pills */}
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    {[
-                      { id: 'all', label: lang === 'ar' ? 'الكل' : 'All' },
-                      { id: '3d_cartoon', label: '3D Cartoon' },
-                      { id: 'anime', label: 'Anime' },
-                      { id: 'gaming', label: 'Gaming' },
-                    ].map((cat) => (
-                      <button
-                        key={cat.id}
-                        type="button"
-                        onClick={() => setSelectedCategory(cat.id as AvatarStyleCategory)}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
-                          selectedCategory === cat.id
-                            ? 'bg-[#00E5FF] text-[#080B16]'
-                            : 'bg-white/5 text-[#94A3B8] hover:bg-white/10 hover:text-white'
-                        }`}
-                      >
-                        {cat.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 min-[380px]:grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2.5 sm:gap-3">
-                  {activePresetAvatars.filter(
-                    (p) => selectedCategory === 'all' || p.category === selectedCategory
-                  ).map((preset) => {
-                    const resolvedPresetSrc = resolveAvatarSrc(preset.url);
-                    const isSelected =
-                      avatarUrl === preset.url ||
-                      (Boolean(avatarUrl) && resolveAvatarSrc(avatarUrl) === resolvedPresetSrc);
-                    const isSavingThis = savingAvatarUrl === preset.url;
-                    const isLoaded = Boolean(presetLoadedMap[preset.id]);
-                    const isBroken = Boolean(presetErrorMap[preset.id]);
-
-                    return (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        disabled={Boolean(savingAvatarUrl) || uploadingAvatar}
-                        onClick={() => void handleSelectPresetAvatar(preset.url)}
-                        className={`relative rounded-xl overflow-hidden aspect-square border-2 transition-all cursor-pointer group flex flex-col justify-end bg-[#0E1326] disabled:opacity-70 ${
-                          isSelected
-                            ? 'border-[#00E5FF] ring-2 ring-[#00E5FF]/40 scale-[1.03]'
-                            : 'border-white/15 hover:border-[#00E5FF]/60'
-                        }`}
-                        title={preset.name}
-                      >
-                        {!isLoaded && !isBroken && resolvedPresetSrc && (
-                          <div className="absolute inset-0 z-10 flex items-center justify-center bg-[#0E1326]">
-                            <RefreshCw className="h-4 w-4 animate-spin text-[#00E5FF]/80" />
-                          </div>
-                        )}
-                        {resolvedPresetSrc && !isBroken ? (
-                          <img
-                            src={resolvedPresetSrc}
-                            alt={preset.name}
-                            onLoad={() =>
-                              setPresetLoadedMap((prev) => ({
-                                ...prev,
-                                [preset.id]: true,
-                              }))
-                            }
-                            onError={() =>
-                              setPresetErrorMap((prev) => ({
-                                ...prev,
-                                [preset.id]: true,
-                              }))
-                            }
-                            className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-300 absolute inset-0"
-                          />
-                        ) : (
-                          <div className="absolute inset-0 flex items-center justify-center bg-gradient-to-br from-[#0E1326] to-[#1a232f] text-[#00E5FF] font-bold text-lg">
-                            {preset.name.charAt(0).toUpperCase()}
-                          </div>
-                        )}
-                        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/50 to-transparent p-1 z-10">
-                          <span className="block text-[9px] font-bold text-white truncate text-center">
-                            {preset.name}
-                          </span>
-                        </div>
-                        {isSavingThis ? (
-                          <div className="absolute inset-0 bg-black/60 flex items-center justify-center z-20">
-                            <RefreshCw className="h-5 w-5 animate-spin text-[#00E5FF]" />
-                          </div>
-                        ) : isSelected ? (
-                          <div className="absolute inset-0 bg-[#00E5FF]/30 flex items-center justify-center z-20">
-                            <Check className="h-5 w-5 text-white font-bold" />
-                          </div>
-                        ) : null}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {/* Profile Inputs Form */}
-            {currentUser ? (
-              <form onSubmit={handleSaveProfile} className="space-y-4 pt-2">
-                <div>
-                  <label className="block text-xs font-semibold text-[#94A3B8] mb-1.5">
-                    {t.settings.displayName}
-                  </label>
-                  <input
-                    type="text"
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    placeholder={t.settings.displayNamePlaceholder}
-                    maxLength={60}
-                    className="w-full rounded-xl border border-white/15 bg-[#0E1326]/90 px-4 py-2.5 text-sm font-medium focus:border-[#00E5FF] focus:outline-none transition-colors"
-                  />
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <label className="block text-xs font-semibold text-[#94A3B8]">
-                      {t.settings.email}
-                    </label>
-                    <span className="text-[11px] font-mono-tabular text-amber-400">
-                      🔒 Read-Only
-                    </span>
-                  </div>
-                  <input
-                    type="email"
-                    value={currentUser.email}
-                    readOnly
-                    disabled
-                    className="w-full rounded-xl border border-white/10 bg-black/40 px-4 py-2.5 text-sm font-mono-tabular text-[#94A3B8] cursor-not-allowed select-all"
-                  />
-                  <p className="text-[11px] text-[#94A3B8]/80 mt-1">
-                    {t.settings.emailReadOnlyNotice}
-                  </p>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-[#94A3B8] mb-1.5">
-                    {t.settings.favoriteUid}
-                  </label>
-                  <div className="flex flex-col sm:flex-row gap-2">
-                    <input
-                      type="text"
-                      value={favoriteUid}
-                      onChange={(e) =>
-                        setFavoriteUid(e.target.value.replace(/\D/g, '').slice(0, 12))
-                      }
-                      placeholder={t.settings.favoriteUidPlaceholder}
-                      className="flex-1 min-w-0 min-h-[44px] rounded-xl border border-white/15 bg-[#0E1326]/90 px-4 py-2.5 text-sm font-mono-tabular focus:border-[#00E5FF] focus:outline-none transition-colors"
-                    />
-                    {favoriteUid && onQuickCheckUid && (
-                      <button
-                        type="button"
-                        onClick={() => onQuickCheckUid(favoriteUid)}
-                        className="min-h-[44px] rounded-xl border border-[#E2E8F0]/40 bg-[#E2E8F0]/10 px-4 py-2 text-xs font-semibold text-[#E2E8F0] hover:bg-[#E2E8F0]/20 transition-colors cursor-pointer whitespace-nowrap"
-                        title="Test UID in Checker"
-                      >
-                        {lang === 'ar' ? 'فحص الآن' : 'Test UID'}
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                <div className="pt-4 flex items-center justify-end">
-                  <button
-                    type="submit"
-                    disabled={saving}
-                    className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#00E5FF] px-6 py-3 text-sm font-bold text-[#080B16] hover:bg-[#38EEFF] transition-all hover:scale-[1.02] shadow-lg shadow-[#00E5FF]/20 cursor-pointer disabled:opacity-50"
-                  >
-                    {saving ? (
-                      <>
-                        <RefreshCw className="h-4 w-4 animate-spin" />
-                        <span>{t.settings.saving}</span>
-                      </>
-                    ) : (
-                      <>
-                        <Save className="h-4 w-4" />
-                        <span>{t.settings.saveChanges}</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </form>
-            ) : (
-              <div className="pt-2 text-center py-6 text-xs text-[#94A3B8]">
-                {lang === 'ar'
-                  ? 'سجّل دخولك لحفظ بيانات ملفك الشخصي.'
-                  : 'Please sign in to view and edit your profile.'}
-              </div>
-            )}
-          </section>
-
-          {/* Isolated Dual Wallets, Referrals & DNA Cards */}
-          {currentUser && (
-            <section className="rounded-2xl krypton-surface p-4 sm:p-6 lg:p-8 space-y-5">
-              <div className="flex items-center justify-between border-b border-white/10 pb-3">
-                <div className="flex items-center gap-3">
-                  <div className="h-9 w-9 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400">
-                    <Coins className="h-4 w-4" />
-                  </div>
-                  <div>
-                    <h3 className="font-display font-bold text-base">
-                      {lang === 'ar'
-                        ? 'المحافظ المستقلة والدعوات وبطاقات DNA'
-                        : lang === 'fr'
-                        ? 'Portefeuilles isolés, Parrainage & DNA'
-                        : 'Isolated Wallets, Referrals & DNA'}
-                    </h3>
-                    <p className="text-[11px] text-[#94A3B8]">
-                      {lang === 'ar'
-                        ? 'رصيد Free Fire ورصيد PUBG منفصلان تماماً ولا يمكن تحويل النقاط بينهما.'
-                        : 'Free Fire and PUBG Mobile point wallets are strictly isolated and non-transferable.'}
-                    </p>
-                  </div>
-                </div>
+            {/* Action Cluster */}
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {currentUser.previousAvatarUrl && (
                 <button
                   type="button"
-                  onClick={() => void loadMyWalletData()}
-                  disabled={loadingWallet}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 text-[11px] text-[#94A3B8] hover:text-white cursor-pointer disabled:opacity-50"
+                  disabled={revertingAvatar}
+                  onClick={() => void handleRevertMedia('avatar')}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-semibold text-[#CBD5E1] hover:text-white hover:bg-white/10 transition cursor-pointer"
                 >
-                  <RefreshCw className={`h-3.5 w-3.5 ${loadingWallet ? 'animate-spin' : ''}`} />
-                  <span>{lang === 'ar' ? 'تحديث' : 'Refresh'}</span>
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>{isAr ? 'الصورة السابقة' : 'Revert Avatar'}</span>
                 </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setActiveTab('library')}
+                className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-gradient-to-r ${activeAccent.gradient} px-4 py-2 text-xs font-bold text-[#080B16] shadow-lg transition hover:opacity-95 cursor-pointer`}
+              >
+                <ImageIcon className="h-4 w-4" />
+                <span>{isAr ? 'تغيير الصورة / الغلاف' : 'Change Look'}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Activity KPI Strip */}
+          {privacy.showActivity && (
+            <div className="mt-6 grid grid-cols-2 sm:grid-cols-4 gap-3 pt-5 border-t border-white/10">
+              <div className="rounded-2xl border border-white/10 bg-[#080B16]/55 p-3.5">
+                <div className="flex items-center justify-between text-[11px] text-[#94A3B8]">
+                  <span>{isAr ? 'نقاط Free Fire' : 'Free Fire Pts'}</span>
+                  <Flame className="h-3.5 w-3.5 text-[#00E5FF]" />
+                </div>
+                <div className="mt-1 font-mono-tabular text-xl font-bold text-[#F8FAFC]">
+                  {privacy.showWallets ? currentUser.ffPoints : '•••'}
+                </div>
               </div>
+              <div className="rounded-2xl border border-white/10 bg-[#080B16]/55 p-3.5">
+                <div className="flex items-center justify-between text-[11px] text-[#94A3B8]">
+                  <span>{isAr ? 'نقاط PUBG' : 'PUBG Pts'}</span>
+                  <Trophy className="h-3.5 w-3.5 text-[#FBBF24]" />
+                </div>
+                <div className="mt-1 font-mono-tabular text-xl font-bold text-[#F8FAFC]">
+                  {privacy.showWallets ? currentUser.pubgPoints : '•••'}
+                </div>
+              </div>
+              <div className="rounded-2xl border border-white/10 bg-[#080B16]/55 p-3.5">
+                <div className="flex items-center justify-between text-[11px] text-[#94A3B8]">
+                  <span>{isAr ? 'عمليات الفحص' : 'Total Checks'}</span>
+                  <Layers className="h-3.5 w-3.5 text-[#A855F7]" />
+                </div>
+                <div className="mt-1 font-mono-tabular text-xl font-bold text-[#F8FAFC]">
+                  {stats?.totalChecks ?? 0}
+                </div>
+              </div>
+              <div className="rounded-2xl border border-white/10 bg-[#080B16]/55 p-3.5">
+                <div className="flex items-center justify-between text-[11px] text-[#94A3B8]">
+                  <span>{isAr ? 'بطاقات DNA' : 'DNA Cards'}</span>
+                  <Dna className="h-3.5 w-3.5 text-[#00FF87]" />
+                </div>
+                <div className="mt-1 font-mono-tabular text-xl font-bold text-[#F8FAFC]">
+                  {stats?.dnaCardsCount ?? dnaCards.length}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="rounded-xl border border-[#00E5FF]/30 bg-[#00E5FF]/10 p-4 space-y-1">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[#00E5FF]">
-                    Free Fire Wallet
-                  </span>
-                  <div className="font-mono-tabular text-2xl font-extrabold text-[#F8FAFC]">
-                    {currentUser.ffPoints ?? 0}{' '}
-                    <span className="text-xs font-semibold text-[#00E5FF]">pts</span>
+      {/* Navigation Tabs */}
+      <nav
+        aria-label="Profile sections"
+        className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar"
+      >
+        {tabs.map((tab) => {
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`inline-flex shrink-0 min-h-[42px] items-center gap-2 rounded-xl border px-4 py-2 text-xs font-bold transition cursor-pointer ${
+                active
+                  ? activeAccent.softBg
+                  : 'border-white/10 bg-[#0E1326]/70 text-[#94A3B8] hover:text-white hover:border-white/20'
+              }`}
+            >
+              {tab.icon}
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* TAB: OVERVIEW */}
+      {activeTab === 'overview' && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+          <div className="lg:col-span-2 space-y-5">
+            {/* Player Info Card */}
+            <div className="rounded-2xl border border-white/10 bg-[#0E1326]/90 p-5 sm:p-6 space-y-4">
+              <h2 className="font-display text-base font-bold text-[#F8FAFC]">
+                {isAr ? 'معلومات اللاعب' : isFr ? 'Informations Joueur' : 'Player Information'}
+              </h2>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div className="rounded-xl border border-white/10 bg-[#080B16]/60 p-3.5">
+                  <div className="text-[#94A3B8]">{isAr ? 'البريد الإلكتروني' : 'Email'}</div>
+                  <div className="mt-1 font-mono-tabular text-[#F8FAFC] truncate">{currentUser.email}</div>
+                </div>
+                <div className="rounded-xl border border-white/10 bg-[#080B16]/60 p-3.5">
+                  <div className="text-[#94A3B8]">{isAr ? 'رمز الإحالة الخاص بك' : 'Referral Code'}</div>
+                  <div className="mt-1 flex items-center justify-between gap-2">
+                    <span className="font-mono-tabular font-bold text-[#00E5FF]">{currentUser.referralCode}</span>
+                    <button
+                      type="button"
+                      onClick={() => copyText(referralUrl, 'ref')}
+                      className="inline-flex items-center gap-1 rounded-lg border border-white/10 px-2 py-1 text-[11px] text-[#CBD5E1] hover:text-white cursor-pointer"
+                    >
+                      {copiedId === 'ref' ? <Check className="h-3 w-3 text-[#00FF87]" /> : <Copy className="h-3 w-3" />}
+                      <span>{isAr ? 'نسخ الرابط' : 'Copy'}</span>
+                    </button>
                   </div>
                 </div>
-                <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 space-y-1">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-amber-300">
-                    PUBG Mobile Wallet
-                  </span>
-                  <div className="font-mono-tabular text-2xl font-extrabold text-[#F8FAFC]">
-                    {currentUser.pubgPoints ?? 0}{' '}
-                    <span className="text-xs font-semibold text-amber-300">pts</span>
+                {privacy.showUid && (
+                  <div className="rounded-xl border border-white/10 bg-[#080B16]/60 p-3.5">
+                    <div className="text-[#94A3B8]">{isAr ? 'UID المفضّل (Free Fire)' : 'Favorite Free Fire UID'}</div>
+                    <div className="mt-1 flex items-center justify-between gap-2">
+                      <span className="font-mono-tabular text-[#F8FAFC]">
+                        {currentUser.favoriteUid || (isAr ? 'غير محدد' : 'Not set')}
+                      </span>
+                      {currentUser.favoriteUid && onQuickCheckUid && (
+                        <button
+                          type="button"
+                          onClick={() => onQuickCheckUid(currentUser.favoriteUid!)}
+                          className="rounded-lg bg-[#00E5FF]/15 border border-[#00E5FF]/35 px-2.5 py-1 text-[11px] font-bold text-[#00E5FF] cursor-pointer"
+                        >
+                          {isAr ? 'فحص سريع' : 'Quick Check'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+                <div className="rounded-xl border border-white/10 bg-[#080B16]/60 p-3.5">
+                  <div className="text-[#94A3B8]">{isAr ? 'الدعوات الناجحة' : 'Referrals'}</div>
+                  <div className="mt-1 font-mono-tabular font-bold text-[#00FF87]">
+                    {stats?.referralsCount ?? currentUser.referredCount ?? 0}
                   </div>
                 </div>
               </div>
+            </div>
 
-              {/* Referral Link & Stats */}
-              <div className="rounded-xl border border-white/10 bg-black/25 p-4 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-xs font-bold text-[#F8FAFC]">
-                    <Gift className="h-4 w-4 text-[#E2E8F0]" />
-                    <span>
-                      {lang === 'ar'
-                        ? `رابط الدعوة الخاص بك (+${publicConfig?.referralBonusPoints ?? 10} نقاط لكل دعوة)`
-                        : `Your Referral Link (+${publicConfig?.referralBonusPoints ?? 10} pts / invite)`}
-                    </span>
-                  </div>
-                  <span className="text-[11px] font-mono-tabular text-[#94A3B8]">
-                    {lang === 'ar' ? 'المدعوون:' : 'Invited:'}{' '}
-                    <strong className="text-[#F8FAFC]">
-                      {invitedCount}
-                    </strong>
-                  </span>
-                </div>
-
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <input
-                    type="text"
-                    readOnly
-                    value={`${window.location.origin}/?ref=${currentUser.referralCode || ''}`}
-                    className="flex-1 min-w-0 rounded-xl border border-white/10 bg-[#0E1326] px-3 py-2 text-xs font-mono-tabular text-[#E2E8F0]"
-                  />
+            {/* Favorites Preview */}
+            {privacy.showFavorites && (
+              <div className="rounded-2xl border border-white/10 bg-[#0E1326]/90 p-5 sm:p-6 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h2 className="font-display text-base font-bold text-[#F8FAFC]">
+                    {isAr ? 'الأعمال والصور المفضلة' : 'Favorite Artworks'}
+                  </h2>
                   <button
                     type="button"
-                    onClick={() => void handleCopyReferralLink()}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#E2E8F0] px-4 py-2 text-xs font-bold text-[#080B16] hover:bg-[#00E5FF] transition-colors cursor-pointer whitespace-nowrap"
+                    onClick={() => setActiveTab('library')}
+                    className="text-xs font-semibold text-[#00E5FF] hover:underline cursor-pointer"
                   >
-                    <Copy className="h-3.5 w-3.5" />
-                    <span>
-                      {copiedReferral
-                        ? lang === 'ar'
-                          ? 'تم النسخ!'
-                          : 'Copied!'
-                        : lang === 'ar'
-                        ? 'نسخ الرابط'
-                        : 'Copy Link'}
-                    </span>
+                    {isAr ? 'تصفح المكتبة' : 'Browse Library'}
                   </button>
                 </div>
-
-                {!currentUser.referredByUserId &&
-                  publicConfig?.referralsEnabled !== false && (
-                    <form
-                      onSubmit={handleRedeemReferral}
-                      className="pt-2 border-t border-white/10 space-y-2"
-                    >
-                      <div className="text-[11px] font-semibold text-[#94A3B8]">
-                        {lang === 'ar'
-                          ? 'هل لديك رمز دعوة من صديق؟ فعّله لمرة واحدة:'
-                          : 'Have a referral code? Redeem once:'}
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                        <input
-                          type="text"
-                          value={redeemCodeInput}
-                          onChange={(e) =>
-                            setRedeemCodeInput(e.target.value.toUpperCase())
-                          }
-                          placeholder="KRP-XXXXXX"
-                          className="rounded-xl border border-white/15 bg-[#0E1326] px-3 py-2 text-xs font-mono-tabular text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
+                {favorites.length === 0 ? (
+                  <p className="text-xs text-[#94A3B8] py-4">
+                    {isAr
+                      ? 'لم تقم بإضافة أي صور إلى المفضلة بعد. تصفح مكتبة Free Fire وPUBG والأنمي لحفظ صورك المفضلة.'
+                      : 'No favorites saved yet. Explore the Free Fire, PUBG & Anime library to bookmark your favorites.'}
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-3 sm:grid-cols-4 gap-3">
+                    {favorites.slice(0, 4).map((fav) => (
+                      <div key={fav.url} className="group relative aspect-square overflow-hidden rounded-xl border border-white/10 bg-[#080B16]">
+                        <img
+                          src={resolveAvatarSrc(fav.url) || FALLBACK_AVATAR}
+                          alt={fav.title}
+                          loading="lazy"
+                          decoding="async"
+                          referrerPolicy="no-referrer"
+                          className="h-full w-full object-cover transition group-hover:scale-105"
                         />
-                        <select
-                          value={redeemGameChoice}
-                          onChange={(e) =>
-                            setRedeemGameChoice(e.target.value as GameType)
-                          }
-                          className="rounded-xl border border-white/15 bg-[#0E1326] px-3 py-2 text-xs text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
-                        >
-                          <option value="freefire">Free Fire Wallet</option>
-                          <option value="pubg">PUBG Mobile Wallet</option>
-                        </select>
-                        <button
-                          type="submit"
-                          disabled={redeemingCode}
-                          className="rounded-xl bg-[#00E5FF] px-4 py-2 text-xs font-bold text-[#080B16] hover:bg-[#38EEFF] transition-colors cursor-pointer disabled:opacity-50"
-                        >
-                          {redeemingCode
-                            ? lang === 'ar'
-                              ? 'جارٍ التفعيل...'
-                              : 'Redeeming...'
-                            : lang === 'ar'
-                            ? 'تفعيل الرمز'
-                            : 'Redeem Code'}
-                        </button>
+                        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 to-transparent p-2">
+                          <div className="text-[10px] font-bold text-white truncate">{fav.title}</div>
+                        </div>
                       </div>
-                      {redeemError && (
-                        <p className="text-[11px] text-red-400">{redeemError}</p>
-                      )}
-                      {redeemSuccess && (
-                        <p className="text-[11px] text-[#00E5FF]">{redeemSuccess}</p>
-                      )}
-                    </form>
-                  )}
+                    ))}
+                  </div>
+                )}
               </div>
+            )}
+          </div>
 
-              {/* Recent DNA Cards & Transactions Summary */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                <div className="rounded-xl border border-white/10 bg-white/5 p-3.5 space-y-2">
-                  <div className="flex items-center justify-between font-bold text-[#F8FAFC]">
-                    <span className="inline-flex items-center gap-1.5">
-                      <Dna className="h-3.5 w-3.5 text-[#E2E8F0]" />
-                      {lang === 'ar' ? 'بطاقات DNA المنشأة' : 'Generated DNA Cards'}
-                    </span>
-                    <span className="font-mono-tabular text-[#E2E8F0]">
-                      {dnaCards.length}
-                    </span>
-                  </div>
-                  {dnaCards.length === 0 ? (
-                    <p className="text-[11px] text-[#94A3B8]">
-                      {lang === 'ar'
-                        ? 'افحص حساب Free Fire أو PUBG ثم أنشئ بطاقة KRYPTON DNA.'
-                        : 'Check a Free Fire or PUBG profile to mint your DNA card.'}
-                    </p>
-                  ) : (
-                    <div className="space-y-1.5 max-h-28 overflow-y-auto">
-                      {dnaCards.slice(0, 4).map((card) => (
-                        <div
-                          key={card.id}
-                          className="flex items-center justify-between rounded-lg bg-black/30 px-2.5 py-1.5 text-[11px]"
-                        >
-                          <span className="truncate font-semibold text-[#F8FAFC]">
-                            {card.nickname} ({card.game === 'pubg' ? 'PUBG' : 'FF'})
-                          </span>
-                          <span className="font-mono-tabular text-[#94A3B8]">
-                            -{card.pointsCost} pts
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <div className="rounded-xl border border-white/10 bg-white/5 p-3.5 space-y-2">
-                  <div className="flex items-center justify-between font-bold text-[#F8FAFC]">
-                    <span>{lang === 'ar' ? 'سجل النقاط الأخير' : 'Recent Point Ledger'}</span>
-                    <span className="font-mono-tabular text-[#00E5FF]">
-                      {walletTransactions.length}
-                    </span>
-                  </div>
-                  {walletTransactions.length === 0 ? (
-                    <p className="text-[11px] text-[#94A3B8]">
-                      {lang === 'ar'
-                        ? 'لا توجد معاملات نقاط مسجلة بعد.'
-                        : 'No point transactions recorded yet.'}
-                    </p>
-                  ) : (
-                    <div className="space-y-1.5 max-h-28 overflow-y-auto">
-                      {walletTransactions.slice(0, 4).map((tx) => (
-                        <div
-                          key={tx.id}
-                          className="flex items-center justify-between rounded-lg bg-black/30 px-2.5 py-1.5 text-[11px]"
-                        >
-                          <span className="truncate text-[#94A3B8]">
-                            [{tx.game === 'pubg' ? 'PUBG' : 'FF'}] {tx.description}
-                          </span>
-                          <span
-                            className={`font-mono-tabular font-bold ${
-                              tx.amount >= 0 ? 'text-[#00E5FF]' : 'text-amber-300'
-                            }`}
-                          >
-                            {tx.amount >= 0 ? `+${tx.amount}` : tx.amount}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-            </section>
-          )}
-
-          {/* Account Details & Badges */}
-          {currentUser && (
-            <section className="rounded-2xl krypton-surface p-4 sm:p-6 lg:p-8 space-y-4">
-              <h3 className="font-display font-bold text-sm tracking-wide uppercase text-[#94A3B8]">
-                {lang === 'ar' ? 'بيانات الحساب والنظام' : 'Account System Info'}
-              </h3>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-                <div className="rounded-xl bg-white/5 p-3.5 border border-white/5 space-y-1">
-                  <span className="text-[#94A3B8] block">
-                    {t.settings.accountStatus}
-                  </span>
-                  <div className="flex items-center gap-2 font-semibold">
-                    <span className="h-2 w-2 rounded-full bg-[#00E5FF] animate-pulse" />
-                    <span>{currentUser.status === 'suspended' ? t.settings.suspended : t.settings.active}</span>
-                  </div>
-                </div>
-
-                <div className="rounded-xl bg-white/5 p-3.5 border border-white/5 space-y-1">
-                  <span className="text-[#94A3B8] block">
-                    {t.settings.authProvider}
-                  </span>
-                  <div className="font-semibold capitalize text-[#E2E8F0]">
-                    {currentUser.authProvider || 'Firebase / Local'}
-                  </div>
-                </div>
-
-                <div className="rounded-xl bg-white/5 p-3.5 border border-white/5 space-y-1">
-                  <span className="text-[#94A3B8] block">
-                    {t.settings.joinedAt}
-                  </span>
-                  <div className="font-mono-tabular font-medium text-[#F8FAFC]">
-                    {currentUser.createdAt
-                      ? new Date(currentUser.createdAt).toLocaleDateString(
-                          lang === 'ar' ? 'ar-DZ' : 'en-US',
-                          { year: 'numeric', month: 'long', day: 'numeric' }
-                        )
-                      : '—'}
-                  </div>
-                </div>
-
-                <div className="rounded-xl bg-white/5 p-3.5 border border-white/5 space-y-1">
-                  <span className="text-[#94A3B8] block">
-                    {lang === 'ar' ? 'آخر تسجيل دخول' : 'Last Login'}
-                  </span>
-                  <div className="font-mono-tabular font-medium text-[#F8FAFC]">
-                    {currentUser.lastLoginAt
-                      ? new Date(currentUser.lastLoginAt).toLocaleTimeString([], {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })
-                      : '—'}
-                  </div>
-                </div>
-              </div>
-            </section>
-          )}
-        </div>
-
-        {/* Right Column: Language, Appearance & Theme Controls */}
-        <div className="space-y-8">
-          {/* Language Selection Card */}
-          <section className="rounded-2xl krypton-surface p-6 space-y-4">
-            <div className="flex items-center gap-3 border-b border-white/10 pb-3">
-              <div className="h-9 w-9 rounded-xl bg-[#E2E8F0]/15 border border-[#E2E8F0]/30 flex items-center justify-center text-[#E2E8F0]">
-                <Globe className="h-4 w-4" />
-              </div>
-              <div>
-                <h3 className="font-display font-bold text-base">
-                  {t.settings.languageTitle}
-                </h3>
-                <p className="text-[11px] text-[#94A3B8]">
-                  {t.settings.languageDesc}
-                </p>
-              </div>
-            </div>
-
-            <div className="space-y-2.5 pt-1">
-              {/* Arabic */}
+          {/* Right Quick Actions Card */}
+          <div className="rounded-2xl border border-white/10 bg-[#0E1326]/90 p-5 sm:p-6 space-y-4 h-fit">
+            <h2 className="font-display text-base font-bold text-[#F8FAFC]">
+              {isAr ? 'تخصيص سريع' : 'Quick Actions'}
+            </h2>
+            <div className="space-y-2.5">
+              {profileSettings?.allowCustomAvatarUpload !== false && (
+                <button
+                  type="button"
+                  onClick={() => avatarInputRef.current?.click()}
+                  className="w-full min-h-[44px] flex items-center gap-3 rounded-xl border border-[#00E5FF]/35 bg-[#00E5FF]/10 px-4 py-2.5 text-xs font-bold text-[#00E5FF] hover:bg-[#00E5FF]/15 transition cursor-pointer"
+                >
+                  <Upload className="h-4 w-4" />
+                  <span>{isAr ? 'رفع وقص صورة شخصية جديدة' : 'Upload & Crop Avatar'}</span>
+                </button>
+              )}
+              {profileSettings?.allowCustomBannerUpload !== false && (
+                <button
+                  type="button"
+                  onClick={() => bannerInputRef.current?.click()}
+                  className="w-full min-h-[44px] flex items-center gap-3 rounded-xl border border-white/15 bg-white/5 px-4 py-2.5 text-xs font-semibold text-[#F8FAFC] hover:bg-white/10 transition cursor-pointer"
+                >
+                  <Camera className="h-4 w-4 text-[#A855F7]" />
+                  <span>{isAr ? 'رفع وقص غلاف الحساب' : 'Upload & Crop Banner'}</span>
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => handleLanguageChange('ar')}
-                className={`w-full flex items-center justify-between p-3.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
-                  lang === 'ar'
-                    ? 'border-[#00E5FF] bg-[#00E5FF]/15 text-[#00E5FF] shadow-sm shadow-[#00E5FF]/20'
-                    : 'border-white/10 bg-white/5 hover:bg-white/10 text-[#F8FAFC]'
-                }`}
+                onClick={() => setActiveTab('settings')}
+                className="w-full min-h-[44px] flex items-center gap-3 rounded-xl border border-white/10 bg-[#080B16]/60 px-4 py-2.5 text-xs font-semibold text-[#CBD5E1] hover:text-white transition cursor-pointer"
               >
-                <div className="flex items-center gap-2.5">
-                  <span className="text-base">🇸🇦</span>
-                  <div className="text-start">
-                    <div>{t.settings.arabic}</div>
-                    <span className="text-[10px] font-normal text-[#94A3B8]">
-                      الاتجاه من اليمين إلى اليسار (RTL)
-                    </span>
-                  </div>
-                </div>
-                {lang === 'ar' && <Check className="h-4 w-4 shrink-0" />}
-              </button>
-
-              {/* English */}
-              <button
-                type="button"
-                onClick={() => handleLanguageChange('en')}
-                className={`w-full flex items-center justify-between p-3.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
-                  lang === 'en'
-                    ? 'border-[#00E5FF] bg-[#00E5FF]/15 text-[#00E5FF] shadow-sm shadow-[#00E5FF]/20'
-                    : 'border-white/10 bg-white/5 hover:bg-white/10 text-[#F8FAFC]'
-                }`}
-              >
-                <div className="flex items-center gap-2.5">
-                  <span className="text-base">🇬🇧</span>
-                  <div className="text-start">
-                    <div>{t.settings.english}</div>
-                    <span className="text-[10px] font-normal text-[#94A3B8]">
-                      Left-to-Right layout (LTR)
-                    </span>
-                  </div>
-                </div>
-                {lang === 'en' && <Check className="h-4 w-4 shrink-0" />}
-              </button>
-
-              {/* French */}
-              <button
-                type="button"
-                onClick={() => handleLanguageChange('fr')}
-                className={`w-full flex items-center justify-between p-3.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
-                  lang === 'fr'
-                    ? 'border-[#00E5FF] bg-[#00E5FF]/15 text-[#00E5FF] shadow-sm shadow-[#00E5FF]/20'
-                    : 'border-white/10 bg-white/5 hover:bg-white/10 text-[#F8FAFC]'
-                }`}
-              >
-                <div className="flex items-center gap-2.5">
-                  <span className="text-base">🇫🇷</span>
-                  <div className="text-start">
-                    <div>{t.settings.french}</div>
-                    <span className="text-[10px] font-normal text-[#94A3B8]">
-                      Disposition de gauche à droite (LTR)
-                    </span>
-                  </div>
-                </div>
-                {lang === 'fr' && <Check className="h-4 w-4 shrink-0" />}
-              </button>
-            </div>
-          </section>
-
-          {/* Appearance & Brightness Selection Card */}
-          <section className="rounded-2xl krypton-surface p-6 space-y-4">
-            <div className="flex items-center gap-3 border-b border-white/10 pb-3">
-              <div className="h-9 w-9 rounded-xl bg-[#00E5FF]/15 border border-[#00E5FF]/30 flex items-center justify-center text-[#00E5FF]">
-                <Sun className="h-4 w-4" />
-              </div>
-              <div>
-                <h3 className="font-display font-bold text-base">
-                  {t.settings.appearanceTitle}
-                </h3>
-                <p className="text-[11px] text-[#94A3B8]">
-                  {t.settings.appearanceDesc}
-                </p>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-              {/* Dark Mode */}
-              <button
-                type="button"
-                onClick={() => handleThemeChange('dark')}
-                className={`flex flex-col items-start justify-between p-4 rounded-xl border text-xs transition-all cursor-pointer ${
-                  theme === 'dark'
-                    ? 'border-[#00E5FF] bg-[#00E5FF]/15 text-[#00E5FF] shadow-md shadow-[#00E5FF]/15 scale-[1.02]'
-                    : 'border-white/10 bg-white/5 hover:bg-white/10 text-[#F8FAFC]'
-                }`}
-              >
-                <div className="flex items-center justify-between w-full mb-3">
-                  <div className="h-8 w-8 rounded-lg bg-black/60 flex items-center justify-center text-amber-300">
-                    <Moon className="h-4 w-4" />
-                  </div>
-                  {theme === 'dark' && <Check className="h-4 w-4" />}
-                </div>
-                <div className="text-start space-y-1">
-                  <span className="font-bold block text-sm">
-                    {t.settings.darkMode}
-                  </span>
-                  <p className="text-[10px] text-[#94A3B8] leading-tight">
-                    {t.settings.darkModeDesc}
-                  </p>
-                </div>
-              </button>
-
-              {/* Light Mode */}
-              <button
-                type="button"
-                onClick={() => handleThemeChange('light')}
-                className={`flex flex-col items-start justify-between p-4 rounded-xl border text-xs transition-all cursor-pointer ${
-                  theme === 'light'
-                    ? 'border-[#00E5FF] bg-[#00E5FF]/15 text-[#00E5FF] shadow-md shadow-[#00E5FF]/15 scale-[1.02]'
-                    : 'border-white/10 bg-white/5 hover:bg-white/10 text-[#F8FAFC]'
-                }`}
-              >
-                <div className="flex items-center justify-between w-full mb-3">
-                  <div className="h-8 w-8 rounded-lg bg-amber-500/20 flex items-center justify-center text-amber-400">
-                    <Sun className="h-4 w-4" />
-                  </div>
-                  {theme === 'light' && <Check className="h-4 w-4" />}
-                </div>
-                <div className="text-start space-y-1">
-                  <span className="font-bold block text-sm">
-                    {t.settings.lightMode}
-                  </span>
-                  <p className="text-[10px] text-[#94A3B8] leading-tight">
-                    {t.settings.lightModeDesc}
-                  </p>
-                </div>
-              </button>
-            </div>
-
-            {/* Note on 3D Background */}
-            <div className="rounded-xl border border-[#00E5FF]/30 bg-[#00E5FF]/10 p-3 text-[11px] text-[#E2E8F0] flex items-start gap-2.5">
-              <Sparkles className="h-4 w-4 text-[#00E5FF] shrink-0 mt-0.5" />
-              <span>
-                {lang === 'ar'
-                  ? 'ملاحظة: الخلفية ثلاثية الأبعاد التفاعلية تظل نشطة ومتحركة دائماً في كلا الوضعين دون انقطاع.'
-                  : lang === 'fr'
-                  ? 'Remarque : L’arrière-plan 3D interactif reste fluide et animé en continu dans les deux modes.'
-                  : 'Notice: The interactive 3D animated background continues animating live in both modes.'}
-              </span>
-            </div>
-          </section>
-        </div>
-      </div>
-
-      {/* Confirmation Sign Out Modal */}
-      {showSignOutModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in">
-          <div className="w-full max-w-sm rounded-2xl krypton-surface p-6 border-red-500/30 space-y-4">
-            <div className="flex items-center gap-3 text-red-400">
-              <div className="h-10 w-10 rounded-xl bg-red-500/20 flex items-center justify-center">
-                <LogOut className="h-5 w-5" />
-              </div>
-              <h3 className="font-bold text-base">
-                {t.nav.signOut}
-              </h3>
-            </div>
-            <p className="text-xs text-[#94A3B8] leading-relaxed">
-              {t.settings.signOutConfirm}
-            </p>
-            <div className="flex items-center gap-3 pt-2">
-              <button
-                type="button"
-                onClick={() => setShowSignOutModal(false)}
-                className="flex-1 min-h-[44px] rounded-xl border border-white/15 py-2.5 text-xs font-semibold hover:bg-white/5 transition-colors cursor-pointer"
-              >
-                {t.common.cancel}
+                <Palette className="h-4 w-4 text-[#00FF87]" />
+                <span>{isAr ? 'تخصيص الألوان والخصوصية' : 'Customize Theme & Privacy'}</span>
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setShowSignOutModal(false);
-                  onLogout();
-                }}
-                className="flex-1 min-h-[44px] rounded-xl bg-red-500 py-2.5 text-xs font-bold text-white hover:bg-red-600 transition-colors cursor-pointer"
+                onClick={onLogout}
+                className="w-full min-h-[44px] flex items-center gap-3 rounded-xl border border-red-400/25 bg-red-500/10 px-4 py-2.5 text-xs font-semibold text-red-300 hover:bg-red-500/15 transition cursor-pointer"
               >
-                {t.nav.signOut}
+                <LogOut className="h-4 w-4" />
+                <span>{isAr ? 'تسجيل الخروج' : 'Sign Out'}</span>
               </button>
             </div>
           </div>
         </div>
       )}
+
+      {/* TAB: GAMING & ANIME IMAGE LIBRARY */}
+      {activeTab === 'library' && (
+        <div className="rounded-2xl border border-white/10 bg-[#0E1326]/90 p-5 sm:p-6 space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h2 className="font-display text-lg font-bold text-[#F8FAFC]">
+                {isAr ? 'مكتبة صور الألعاب والأنمي' : 'Gaming & Anime Media Library'}
+              </h2>
+              <p className="text-xs text-[#94A3B8] mt-0.5">
+                {isAr
+                  ? 'اختر صورة Free Fire أو PUBG Mobile أو Anime، أو ارفع صورتك الخاصة مع القص والتكبير.'
+                  : 'Choose curated Free Fire, PUBG Mobile, or Anime visuals, or upload & crop your own.'}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setLibraryMediaType('avatars')}
+                className={`min-h-[38px] rounded-xl border px-3.5 py-1.5 text-xs font-bold cursor-pointer ${
+                  libraryMediaType === 'avatars'
+                    ? activeAccent.softBg
+                    : 'border-white/10 bg-white/5 text-[#94A3B8]'
+                }`}
+              >
+                {isAr ? `الصور الشخصية (${normalizedAvatars.length})` : `Avatars (${normalizedAvatars.length})`}
+              </button>
+              <button
+                type="button"
+                onClick={() => setLibraryMediaType('banners')}
+                className={`min-h-[38px] rounded-xl border px-3.5 py-1.5 text-xs font-bold cursor-pointer ${
+                  libraryMediaType === 'banners'
+                    ? activeAccent.softBg
+                    : 'border-white/10 bg-white/5 text-[#94A3B8]'
+                }`}
+              >
+                {isAr ? `الأغلفة (${normalizedBanners.length})` : `Banners (${normalizedBanners.length})`}
+              </button>
+            </div>
+          </div>
+
+          {/* Category Filter + Upload Buttons */}
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/10">
+            <div className="flex flex-wrap items-center gap-2">
+              {(
+                [
+                  { id: 'all', label: isAr ? 'الكل' : 'All' },
+                  { id: 'freefire', label: 'Free Fire' },
+                  { id: 'pubg', label: 'PUBG Mobile' },
+                  { id: 'anime', label: 'Anime' },
+                ] as Array<{ id: LibraryFilter; label: string }>
+              ).map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setLibraryFilter(cat.id)}
+                  className={`min-h-[36px] rounded-lg border px-3 py-1 text-xs font-semibold transition cursor-pointer ${
+                    libraryFilter === cat.id
+                      ? 'border-[#00E5FF]/50 bg-[#00E5FF]/15 text-[#00E5FF]'
+                      : 'border-white/10 bg-[#080B16]/60 text-[#94A3B8] hover:text-white'
+                  }`}
+                >
+                  {cat.label}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                libraryMediaType === 'avatars'
+                  ? avatarInputRef.current?.click()
+                  : bannerInputRef.current?.click()
+              }
+              className="inline-flex min-h-[38px] items-center gap-2 rounded-xl border border-[#00FF87]/40 bg-[#00FF87]/12 px-4 py-1.5 text-xs font-bold text-[#00FF87] hover:bg-[#00FF87]/20 cursor-pointer"
+            >
+              <Upload className="h-3.5 w-3.5" />
+              <span>
+                {libraryMediaType === 'avatars'
+                  ? isAr
+                    ? 'رفع صورة من جهازك'
+                    : 'Upload Custom Avatar'
+                  : isAr
+                  ? 'رفع غلاف من جهازك'
+                  : 'Upload Custom Banner'}
+              </span>
+            </button>
+          </div>
+
+          {/* Grid */}
+          {libraryMediaType === 'avatars' ? (
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3.5">
+              {filteredAvatars.map((item) => {
+                const isSelected = currentUser.avatarUrl === item.url;
+                const fav = isFavoriteUrl(item.url);
+                return (
+                  <div
+                    key={item.id}
+                    className={`group relative overflow-hidden rounded-2xl border transition ${
+                      isSelected
+                        ? 'border-[#00E5FF] ring-2 ring-[#00E5FF]/40 bg-[#00E5FF]/10'
+                        : 'border-white/10 bg-[#080B16]/70 hover:border-white/25'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPreviewItem({
+                          type: 'avatar',
+                          id: item.id,
+                          name: item.name,
+                          category: item.normCategory,
+                          url: item.url,
+                        })
+                      }
+                      className="block w-full aspect-square overflow-hidden cursor-pointer"
+                    >
+                      <img
+                        src={resolveAvatarSrc(item.url) || FALLBACK_AVATAR}
+                        alt={item.name}
+                        loading="lazy"
+                        decoding="async"
+                        referrerPolicy="no-referrer"
+                        onError={(e) => {
+                          e.currentTarget.src = FALLBACK_AVATAR;
+                        }}
+                        className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                      />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleToggleFavorite({
+                          id: item.id,
+                          title: item.name,
+                          category: item.normCategory,
+                          url: item.url,
+                        })
+                      }
+                      aria-label="Toggle favorite"
+                      className="absolute top-2 end-2 flex h-8 w-8 items-center justify-center rounded-lg bg-black/60 backdrop-blur-sm border border-white/15 text-white hover:scale-105 transition cursor-pointer"
+                    >
+                      <Heart className={`h-3.5 w-3.5 ${fav ? 'fill-rose-500 text-rose-500' : ''}`} />
+                    </button>
+                    <div className="p-2.5 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-[#F8FAFC] truncate">{item.name}</div>
+                        <div className="text-[10px] text-[#94A3B8]">{item.badge}</div>
+                      </div>
+                      {isSelected && <CheckCircle2 className="h-4 w-4 shrink-0 text-[#00E5FF]" />}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {filteredBanners.map((item) => {
+                const isSelected = currentUser.bannerUrl === item.url;
+                const fav = isFavoriteUrl(item.url);
+                return (
+                  <div
+                    key={item.id}
+                    className={`group relative overflow-hidden rounded-2xl border transition ${
+                      isSelected
+                        ? 'border-[#00E5FF] ring-2 ring-[#00E5FF]/40 bg-[#00E5FF]/10'
+                        : 'border-white/10 bg-[#080B16]/70 hover:border-white/25'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPreviewItem({
+                          type: 'banner',
+                          id: item.id,
+                          name: item.name,
+                          category: item.category,
+                          url: item.url,
+                        })
+                      }
+                      className="block w-full aspect-[3/1] overflow-hidden cursor-pointer"
+                    >
+                      <img
+                        src={resolveAvatarSrc(item.url) || FALLBACK_BANNER}
+                        alt={item.name}
+                        loading="lazy"
+                        decoding="async"
+                        referrerPolicy="no-referrer"
+                        onError={(e) => {
+                          e.currentTarget.src = FALLBACK_BANNER;
+                        }}
+                        className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                      />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleToggleFavorite({
+                          id: item.id,
+                          title: item.name,
+                          category: item.category,
+                          url: item.url,
+                        })
+                      }
+                      aria-label="Toggle favorite"
+                      className="absolute top-2 end-2 flex h-8 w-8 items-center justify-center rounded-lg bg-black/60 backdrop-blur-sm border border-white/15 text-white cursor-pointer"
+                    >
+                      <Heart className={`h-3.5 w-3.5 ${fav ? 'fill-rose-500 text-rose-500' : ''}`} />
+                    </button>
+                    <div className="p-3 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-[#F8FAFC] truncate">{item.name}</div>
+                        <div className="text-[10px] text-[#94A3B8]">{item.badge}</div>
+                      </div>
+                      {isSelected && <CheckCircle2 className="h-4 w-4 shrink-0 text-[#00E5FF]" />}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB: WALLETS & DNA */}
+      {activeTab === 'wallets' && (
+        <div className="space-y-5">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="rounded-2xl border border-[#00E5FF]/25 bg-[#0E1326]/90 p-5 flex items-center justify-between">
+              <div>
+                <div className="text-xs text-[#94A3B8]">{isAr ? 'محفظة Free Fire' : 'Free Fire Wallet'}</div>
+                <div className="font-mono-tabular text-3xl font-extrabold text-[#00E5FF] mt-1">
+                  {currentUser.ffPoints}
+                </div>
+              </div>
+              <Flame className="h-10 w-10 text-[#00E5FF]/70" />
+            </div>
+            <div className="rounded-2xl border border-[#FBBF24]/25 bg-[#0E1326]/90 p-5 flex items-center justify-between">
+              <div>
+                <div className="text-xs text-[#94A3B8]">{isAr ? 'محفظة PUBG Mobile' : 'PUBG Mobile Wallet'}</div>
+                <div className="font-mono-tabular text-3xl font-extrabold text-[#FBBF24] mt-1">
+                  {currentUser.pubgPoints}
+                </div>
+              </div>
+              <Trophy className="h-10 w-10 text-[#FBBF24]/70" />
+            </div>
+          </div>
+
+          {/* Redeem Referral */}
+          <form
+            onSubmit={(e) => void handleRedeemReferral(e)}
+            className="rounded-2xl border border-white/10 bg-[#0E1326]/90 p-5 flex flex-col sm:flex-row items-stretch sm:items-end gap-3"
+          >
+            <div className="flex-1 space-y-1.5">
+              <label className="text-xs font-semibold text-[#CBD5E1] flex items-center gap-1.5">
+                <Gift className="h-4 w-4 text-[#00FF87]" />
+                <span>{isAr ? 'تفعيل رمز دعوة صديق' : 'Redeem Referral Code'}</span>
+              </label>
+              <input
+                value={redeemCode}
+                onChange={(e) => setRedeemCode(e.target.value)}
+                placeholder="KRP-XXXXXX"
+                className="w-full min-h-[42px] rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2 text-xs font-mono-tabular text-white"
+              />
+            </div>
+            <select
+              value={redeemGame}
+              onChange={(e) => setRedeemGame(e.target.value as GameType)}
+              className="min-h-[42px] rounded-xl border border-white/15 bg-[#080B16] px-3 py-2 text-xs text-white"
+            >
+              <option value="freefire">Free Fire</option>
+              <option value="pubg">PUBG Mobile</option>
+            </select>
+            <button
+              type="submit"
+              disabled={redeemingRef || !redeemCode.trim()}
+              className="min-h-[42px] rounded-xl bg-[#00FF87] px-5 py-2 text-xs font-bold text-[#080B16] disabled:opacity-50 cursor-pointer"
+            >
+              {redeemingRef ? <Loader2 className="h-4 w-4 animate-spin mx-auto" /> : isAr ? 'تفعيل' : 'Redeem'}
+            </button>
+          </form>
+
+          {/* Economy & DNA History */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="rounded-2xl border border-white/10 bg-[#0E1326]/90 p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="font-display text-sm font-bold text-[#F8FAFC]">
+                  {isAr ? `سجل النقاط (${transactions.length})` : `Point History (${transactions.length})`}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => void loadEconomyData()}
+                  className="rounded-lg border border-white/10 p-1.5 text-[#94A3B8] hover:text-white cursor-pointer"
+                  aria-label="Refresh"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${loadingEconomy ? 'animate-spin' : ''}`} />
+                </button>
+              </div>
+              {loadingEconomy ? (
+                <div className="space-y-2 animate-pulse">
+                  <div className="h-12 rounded-xl bg-white/5" />
+                  <div className="h-12 rounded-xl bg-white/5" />
+                </div>
+              ) : transactions.length === 0 ? (
+                <p className="text-xs text-[#94A3B8] py-4">{isAr ? 'لا توجد حركات نقاط بعد.' : 'No transactions yet.'}</p>
+              ) : (
+                <div className="space-y-2 max-h-72 overflow-y-auto">
+                  {transactions.slice(0, 12).map((tx) => (
+                    <div key={tx.id} className="rounded-xl border border-white/10 bg-[#080B16]/60 px-3.5 py-2.5 flex items-center justify-between text-xs">
+                      <div className="min-w-0">
+                        <div className="font-semibold text-[#F8FAFC] truncate">{tx.description}</div>
+                        <div className="text-[10px] text-[#94A3B8]">{tx.game.toUpperCase()}</div>
+                      </div>
+                      <span className={`font-mono-tabular font-bold ${tx.amount >= 0 ? 'text-[#00FF87]' : 'text-red-300'}`}>
+                        {tx.amount >= 0 ? `+${tx.amount}` : tx.amount}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-2xl border border-white/10 bg-[#0E1326]/90 p-5 space-y-3">
+              <h3 className="font-display text-sm font-bold text-[#F8FAFC]">
+                {isAr ? `بطاقات DNA (${dnaCards.length})` : `DNA Cards (${dnaCards.length})`}
+              </h3>
+              {loadingEconomy ? (
+                <div className="space-y-2 animate-pulse">
+                  <div className="h-12 rounded-xl bg-white/5" />
+                  <div className="h-12 rounded-xl bg-white/5" />
+                </div>
+              ) : dnaCards.length === 0 ? (
+                <p className="text-xs text-[#94A3B8] py-4">{isAr ? 'لم تنشئ أي بطاقة DNA بعد.' : 'No DNA cards generated yet.'}</p>
+              ) : (
+                <div className="space-y-2 max-h-72 overflow-y-auto">
+                  {dnaCards.slice(0, 12).map((card) => (
+                    <div key={card.id} className="rounded-xl border border-white/10 bg-[#080B16]/60 px-3.5 py-2.5 flex items-center justify-between text-xs">
+                      <div className="min-w-0">
+                        <div className="font-semibold text-[#F8FAFC] truncate">{card.nickname}</div>
+                        <div className="text-[10px] text-[#94A3B8] font-mono-tabular">
+                          {card.game.toUpperCase()} · UID {card.uid}
+                        </div>
+                      </div>
+                      <span className="rounded-lg border border-[#00FF87]/30 bg-[#00FF87]/10 px-2 py-0.5 text-[10px] font-bold text-[#00FF87]">
+                        DNA
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+          {publicConfig?.dnaCardCost != null && (
+            <p className="text-[11px] text-[#94A3B8] text-center">
+              {isAr
+                ? `تكلفة توليد بطاقة DNA: ${publicConfig.dnaCardCost} نقاط من محفظة اللعبة.`
+                : `DNA card generation cost: ${publicConfig.dnaCardCost} points per card.`}
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* TAB: FAVORITES */}
+      {activeTab === 'favorites' && (
+        <div className="rounded-2xl border border-white/10 bg-[#0E1326]/90 p-5 sm:p-6 space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="font-display text-lg font-bold text-[#F8FAFC] flex items-center gap-2">
+              <Bookmark className="h-5 w-5 text-[#00E5FF]" />
+              <span>{isAr ? 'الصور والأعمال المفضلة' : 'Saved Favorites'}</span>
+            </h2>
+            <button
+              type="button"
+              onClick={() => setActiveTab('library')}
+              className="rounded-xl border border-[#00E5FF]/35 bg-[#00E5FF]/10 px-3.5 py-1.5 text-xs font-bold text-[#00E5FF] cursor-pointer"
+            >
+              {isAr ? 'إضافة المزيد' : 'Add More'}
+            </button>
+          </div>
+          {favorites.length === 0 ? (
+            <div className="py-10 text-center space-y-2 text-xs text-[#94A3B8]">
+              <Heart className="h-8 w-8 mx-auto text-[#475569]" />
+              <p>{isAr ? 'مفضلتك فارغة حالياً.' : 'Your favorites collection is empty.'}</p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3.5">
+              {favorites.map((fav) => (
+                <div key={fav.url} className="group relative overflow-hidden rounded-2xl border border-white/10 bg-[#080B16]">
+                  <img
+                    src={resolveAvatarSrc(fav.url) || FALLBACK_AVATAR}
+                    alt={fav.title}
+                    loading="lazy"
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    onError={(e) => {
+                      e.currentTarget.src = FALLBACK_AVATAR;
+                    }}
+                    className="aspect-square w-full object-cover"
+                  />
+                  <div className="p-2.5 flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-white truncate">{fav.title}</span>
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleFavorite(fav)}
+                      className="rounded-lg border border-red-400/30 p-1.5 text-red-300 hover:bg-red-500/15 cursor-pointer"
+                      aria-label="Remove favorite"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB: SETTINGS & PRIVACY */}
+      {activeTab === 'settings' && (
+        <form onSubmit={(e) => void handleSaveProfileSettings(e)} className="space-y-5">
+          <div className="rounded-2xl border border-white/10 bg-[#0E1326]/90 p-5 sm:p-6 space-y-5">
+            <h2 className="font-display text-lg font-bold text-[#F8FAFC]">
+              {isAr ? 'تعديل الملف الشخصي' : 'Edit Profile Details'}
+            </h2>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+              <div className="space-y-1.5">
+                <label className="font-semibold text-[#CBD5E1]">
+                  {isAr ? 'اسم المستخدم (Username)' : 'Username'}
+                </label>
+                <input
+                  value={username}
+                  disabled={profileSettings?.allowUsernameChange === false}
+                  onChange={(e) => setUsername(e.target.value)}
+                  maxLength={24}
+                  className="w-full min-h-[42px] rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2 text-white disabled:opacity-60"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label className="font-semibold text-[#CBD5E1]">
+                  {isAr ? 'الاسم المعروض' : 'Display Name'}
+                </label>
+                <input
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  maxLength={60}
+                  className="w-full min-h-[42px] rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2 text-white"
+                />
+              </div>
+              <div className="space-y-1.5 md:col-span-2">
+                <label className="font-semibold text-[#CBD5E1]">
+                  {isAr ? 'الوصف الشخصي (Bio)' : 'Bio'}
+                </label>
+                <textarea
+                  value={bio}
+                  onChange={(e) => setBio(e.target.value)}
+                  maxLength={240}
+                  rows={3}
+                  placeholder={isAr ? 'اكتب نبذة قصيرة عنك كلاعب...' : 'Tell players about your squad, rank, or style...'}
+                  className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2.5 text-white resize-none"
+                />
+                <div className="text-end text-[10px] text-[#64748B] font-mono-tabular">{bio.length}/240</div>
+              </div>
+              <div className="space-y-1.5">
+                <label className="font-semibold text-[#CBD5E1]">
+                  {isAr ? 'معرّف Free Fire المفضل (UID)' : 'Favorite Free Fire UID'}
+                </label>
+                <input
+                  value={favoriteUid}
+                  onChange={(e) => setFavoriteUid(e.target.value.replace(/\D/g, '').slice(0, 12))}
+                  placeholder="123456789"
+                  className="w-full min-h-[42px] rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2 font-mono-tabular text-white"
+                />
+              </div>
+            </div>
+
+            {/* Theme Accent Picker */}
+            <div className="space-y-2.5 pt-3 border-t border-white/10">
+              <div className="text-xs font-semibold text-[#CBD5E1]">
+                {isAr ? 'الثيم اللوني للملف الشخصي' : 'Profile Accent Theme'}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {(Object.keys(THEME_ACCENTS) as ProfileThemeId[]).map((id) => {
+                  const accent = THEME_ACCENTS[id];
+                  const selected = profileTheme === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setProfileTheme(id)}
+                      className={`inline-flex min-h-[38px] items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                        selected
+                          ? 'border-white/50 bg-white/10 text-white'
+                          : 'border-white/10 bg-[#080B16]/70 text-[#94A3B8]'
+                      }`}
+                    >
+                      <span
+                        className="h-3.5 w-3.5 rounded-full"
+                        style={{ backgroundColor: accent.primary }}
+                      />
+                      <span>{isAr ? accent.labelAr : isFr ? accent.labelFr : accent.labelEn}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Background Picker */}
+            <div className="space-y-2.5 pt-3 border-t border-white/10">
+              <div className="text-xs font-semibold text-[#CBD5E1]">
+                {isAr ? 'خلفية بطاقة الملف الشخصي' : 'Profile Card Background'}
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                {(Object.keys(PROFILE_BACKGROUNDS) as ProfileBackgroundId[]).map((id) => {
+                  const bg = PROFILE_BACKGROUNDS[id];
+                  const selected = profileBackground === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setProfileBackground(id)}
+                      className={`rounded-xl border p-3 text-center text-[11px] font-semibold transition cursor-pointer ${bg.className} ${
+                        selected ? 'border-[#00E5FF] ring-2 ring-[#00E5FF]/40 text-white' : 'border-white/10 text-[#94A3B8]'
+                      }`}
+                    >
+                      {isAr ? bg.labelAr : isFr ? bg.labelFr : bg.labelEn}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Privacy Controls */}
+            <div className="space-y-3 pt-3 border-t border-white/10">
+              <div className="text-xs font-semibold text-[#CBD5E1]">
+                {isAr ? 'إعدادات الخصوصية' : 'Privacy Settings'}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {(
+                  [
+                    { key: 'showUid', labelAr: 'إظهار UID المفضل', labelEn: 'Show Favorite UID' },
+                    { key: 'showActivity', labelAr: 'إظهار إحصائيات النشاط', labelEn: 'Show Activity Stats' },
+                    { key: 'showFavorites', labelAr: 'إظهار قسم المفضلة', labelEn: 'Show Favorites' },
+                    { key: 'showWallets', labelAr: 'إظهار رصيد النقاط', labelEn: 'Show Point Balances' },
+                  ] as const
+                ).map((item) => {
+                  const on = privacy[item.key];
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() => setPrivacy((p) => ({ ...p, [item.key]: !p[item.key] }))}
+                      className={`min-h-[42px] flex items-center justify-between rounded-xl border px-3.5 py-2 text-xs font-semibold transition cursor-pointer ${
+                        on
+                          ? 'border-[#00FF87]/35 bg-[#00FF87]/10 text-[#F8FAFC]'
+                          : 'border-white/10 bg-[#080B16]/70 text-[#94A3B8]'
+                      }`}
+                    >
+                      <span>{isAr ? item.labelAr : item.labelEn}</span>
+                      {on ? (
+                        <Eye className="h-4 w-4 text-[#00FF87]" />
+                      ) : (
+                        <EyeOff className="h-4 w-4 text-[#64748B]" />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Language & App Theme */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-white/10">
+              <div className="space-y-2">
+                <div className="text-xs font-semibold text-[#CBD5E1] flex items-center gap-1.5">
+                  <Globe className="h-3.5 w-3.5 text-[#00E5FF]" />
+                  <span>{isAr ? 'اللغة' : 'Language'}</span>
+                </div>
+                <div className="flex gap-2">
+                  {(['ar', 'en', 'fr'] as SupportedLanguage[]).map((l) => (
+                    <button
+                      key={l}
+                      type="button"
+                      onClick={() => setLang(l)}
+                      className={`flex-1 min-h-[38px] rounded-xl border text-xs font-bold uppercase cursor-pointer ${
+                        lang === l
+                          ? 'border-[#00E5FF]/50 bg-[#00E5FF]/15 text-[#00E5FF]'
+                          : 'border-white/10 bg-[#080B16] text-[#94A3B8]'
+                      }`}
+                    >
+                      {l}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="space-y-2">
+                <div className="text-xs font-semibold text-[#CBD5E1]">
+                  {isAr ? 'مظهر المنصة' : 'Interface Theme'}
+                </div>
+                <div className="flex gap-2">
+                  {(['dark', 'light'] as SupportedTheme[]).map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => setTheme(t)}
+                      className={`flex-1 min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-xl border text-xs font-bold cursor-pointer ${
+                        theme === t
+                          ? 'border-[#00E5FF]/50 bg-[#00E5FF]/15 text-[#00E5FF]'
+                          : 'border-white/10 bg-[#080B16] text-[#94A3B8]'
+                      }`}
+                    >
+                      {t === 'dark' ? <Moon className="h-3.5 w-3.5" /> : <Sun className="h-3.5 w-3.5" />}
+                      <span>{t === 'dark' ? (isAr ? 'داكن' : 'Dark') : isAr ? 'فاتح' : 'Light'}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Save & Reset Actions */}
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-white/10">
+              <button
+                type="button"
+                disabled={resettingProfile}
+                onClick={() => void handleResetDefaults()}
+                className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-xs font-semibold text-[#CBD5E1] hover:text-white cursor-pointer"
+              >
+                <RotateCcw className={`h-4 w-4 ${resettingProfile ? 'animate-spin' : ''}`} />
+                <span>{isAr ? 'إعادة الإعدادات الافتراضية' : 'Reset Defaults'}</span>
+              </button>
+              <button
+                type="submit"
+                disabled={savingProfile}
+                className={`inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-gradient-to-r ${activeAccent.gradient} px-6 py-2 text-xs font-bold text-[#080B16] shadow-lg disabled:opacity-50 cursor-pointer`}
+              >
+                {savingProfile ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                <span>{isAr ? 'حفظ التغييرات' : 'Save Changes'}</span>
+              </button>
+            </div>
+          </div>
+        </form>
+      )}
+
+      {/* Preview Modal before applying Library Image */}
+      {previewItem && (
+        <div
+          className="fixed inset-0 z-[85] flex items-center justify-center bg-black/80 backdrop-blur-md p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md rounded-3xl border border-white/15 bg-[#0E1326] overflow-hidden shadow-2xl">
+            <div className="flex items-center justify-between border-b border-white/10 px-5 py-3.5">
+              <div>
+                <h3 className="font-display text-sm font-bold text-[#F8FAFC]">{previewItem.name}</h3>
+                <p className="text-[11px] text-[#94A3B8] uppercase">{previewItem.category}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewItem(null)}
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 text-[#94A3B8] hover:text-white cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="p-5 flex flex-col items-center gap-4">
+              <img
+                src={resolveAvatarSrc(previewItem.url) || FALLBACK_AVATAR}
+                alt={previewItem.name}
+                referrerPolicy="no-referrer"
+                className={`border-2 border-[#00E5FF]/50 object-cover ${
+                  previewItem.type === 'avatar'
+                    ? 'h-56 w-56 rounded-3xl'
+                    : 'w-full aspect-[3/1] rounded-2xl'
+                }`}
+              />
+              <div className="flex w-full items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setPreviewItem(null)}
+                  className="min-h-[42px] rounded-xl border border-white/15 px-4 py-2 text-xs font-semibold text-[#CBD5E1] cursor-pointer"
+                >
+                  {isAr ? 'إلغاء' : 'Cancel'}
+                </button>
+                <button
+                  type="button"
+                  disabled={savingProfile}
+                  onClick={() =>
+                    void handleApplyPreset(previewItem.type, previewItem.url, previewItem.name)
+                  }
+                  className="min-h-[42px] inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#00E5FF] to-[#2563EB] px-5 py-2 text-xs font-bold text-[#080B16] cursor-pointer"
+                >
+                  {savingProfile ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
+                  <span>
+                    {previewItem.type === 'avatar'
+                      ? isAr
+                        ? 'اعتماد كصورة شخصية'
+                        : 'Set as Avatar'
+                      : isAr
+                      ? 'اعتماد كغلاف'
+                      : 'Set as Banner'}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Crop / Zoom / Pan Modal for Custom Uploads */}
+      <ImageCropModal
+        isOpen={cropOpen}
+        file={cropFile}
+        mode={cropMode}
+        lang={lang}
+        isSaving={uploadingMedia}
+        onClose={() => {
+          if (uploadingMedia) return;
+          setCropOpen(false);
+          setCropFile(null);
+        }}
+        onConfirm={(dataUrl) => void handleCropConfirmed(dataUrl)}
+      />
     </div>
   );
-}
+};

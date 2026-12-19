@@ -82,21 +82,21 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
 
   return (
     <div
-      className={`relative overflow-hidden shrink-0 border border-[#D4AF37]/45 bg-[#1F1F1F] flex items-center justify-center select-none ${SIZE_CLASSES[size]} ${radiusClass} ${className}`}
+      className={`relative overflow-hidden shrink-0 border border-[#00E5FF]/35 bg-[#0E1326] flex items-center justify-center select-none ${SIZE_CLASSES[size]} ${radiusClass} ${className}`}
     >
       {activeSrc && !failed ? (
         <>
           {loading && showLoadingSpinner && (
             <div
               aria-hidden="true"
-              className="absolute inset-0 z-10 flex items-center justify-center bg-[#1F1F1F]/80"
-            >
-              <div className="h-3.5 w-3.5 rounded-full border-2 border-[#D4AF37]/30 border-t-[#D4AF37] animate-spin" />
-            </div>
+              className="absolute inset-0 z-10 bg-white/5 animate-pulse"
+            />
           )}
           <img
             src={activeSrc}
             alt={displayName}
+            loading="lazy"
+            decoding="async"
             referrerPolicy="no-referrer"
             onLoad={() => setLoading(false)}
             onError={handleError}
@@ -106,11 +106,11 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
           />
         </>
       ) : (
-        <div className="h-full w-full flex flex-col items-center justify-center bg-gradient-to-br from-[#1F1F1F] to-[#1a2431] text-[#D4AF37]">
+        <div className="h-full w-full flex flex-col items-center justify-center bg-gradient-to-br from-[#0E1326] via-[#131c38] to-[#080B16] text-[#00E5FF]">
           {size === 'xl' ? (
             <>
               <UserIcon className={ICON_SIZES[size]} />
-              <span className="text-[10px] font-mono-tabular mt-1 text-[#94A3B8]">
+              <span className="text-[11px] font-mono-tabular mt-1 text-[#94A3B8]">
                 {initial}
               </span>
             </>

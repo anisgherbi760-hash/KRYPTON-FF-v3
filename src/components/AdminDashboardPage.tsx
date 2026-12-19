@@ -71,6 +71,7 @@ import { AdminApiManagerPanel } from './AdminApiManagerPanel.tsx';
 import { AdminCharts } from './AdminCharts.tsx';
 import { AdminLikesProviderCard } from './AdminLikesProviderCard.tsx';
 import { AdminLiveStatusPanel } from './AdminLiveStatusPanel.tsx';
+import { AdminMediaMonitorPanel } from './AdminMediaMonitorPanel.tsx';
 import { AdminPubgProvidersPanel } from './AdminPubgProvidersPanel.tsx';
 import { AdminVpnProtectionPanel } from './AdminVpnProtectionPanel.tsx';
 import { BrandLogo } from './BrandLogo.tsx';
@@ -249,8 +250,8 @@ export function AdminDashboardPage({
   const [newGallerySubtitle, setNewGallerySubtitle] = useState('');
   const [avatarPresets, setAvatarPresets] = useState<AvatarPresetItem[]>([]);
   const [newPresetName, setNewPresetName] = useState('');
-  const [newPresetCategory, setNewPresetCategory] = useState<'3d_cartoon' | 'anime' | 'gaming'>('3d_cartoon');
-  const [newPresetBadge, setNewPresetBadge] = useState('3D');
+  const [newPresetCategory, setNewPresetCategory] = useState<'freefire' | 'pubg' | 'anime' | '3d_cartoon' | 'gaming'>('freefire');
+  const [newPresetBadge, setNewPresetBadge] = useState('Free Fire');
   const [newPresetUrl, setNewPresetUrl] = useState('');
 
   // FAQ CMS
@@ -3276,13 +3277,15 @@ export function AdminDashboardPage({
                     value={newPresetCategory}
                     onChange={(e) =>
                       setNewPresetCategory(
-                        e.target.value as '3d_cartoon' | 'anime' | 'gaming'
+                        e.target.value as 'freefire' | 'pubg' | 'anime' | '3d_cartoon' | 'gaming'
                       )
                     }
                     className="rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 min-h-[40px]"
                   >
-                    <option value="3d_cartoon">3D Cartoon</option>
+                    <option value="freefire">Free Fire</option>
+                    <option value="pubg">PUBG Mobile</option>
                     <option value="anime">Anime</option>
+                    <option value="3d_cartoon">3D Cartoon</option>
                     <option value="gaming">Gaming</option>
                   </select>
                   <input
@@ -3336,6 +3339,14 @@ export function AdminDashboardPage({
                   Save Avatar Presets
                 </button>
               </div>
+
+              <AdminMediaMonitorPanel
+                authToken={authToken}
+                onNotify={(_type, message) => {
+                  setNotice(message);
+                  onCatalogUpdated();
+                }}
+              />
             </div>
           )}
 

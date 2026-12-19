@@ -976,8 +976,8 @@ export function renderVpnBlockedHtml(result: VpnCheckResult): string {
     </div>
     <div class="brand">KRYPTON FF SECURITY SHIELD</div>
     <h1>ACCESS DENIED</h1>
-    <h2>VPN OR PROXY DETECTED</h2>
-    <p>Disable your VPN or Proxy connection to access KRYPTON FF.</p>
+    <h2>يرجى إيقاف VPN للمتابعة</h2>
+    <p>يرجى إيقاف VPN للمتابعة. Please disable your VPN or Proxy connection to access KRYPTON FF.</p>
     <div class="meta">
       <span class="chip chip-pink">REASON: ${safeReason}</span>
       <span class="chip">IP: ${safeIp}</span>
@@ -985,7 +985,7 @@ export function renderVpnBlockedHtml(result: VpnCheckResult): string {
     </div>
     <div class="detail">${safeDetail}</div>
     <button type="button" onclick="window.location.reload()">
-      Retry &amp; Recheck IP
+      إعادة المحاولة / Retry &amp; Recheck IP
     </button>
   </main>
 </body>

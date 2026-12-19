@@ -37,7 +37,31 @@ export function DnaBackground3D() {
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+    const nav = typeof navigator !== 'undefined'
+      ? (navigator as Navigator & {
+          deviceMemory?: number;
+          connection?: { saveData?: boolean };
+        })
+      : null;
+    const isLowEndDevice =
+      typeof window !== 'undefined' &&
+      (window.innerWidth < 768 ||
+        prefersReducedMotion ||
+        Boolean(nav?.connection?.saveData) ||
+        (typeof nav?.hardwareConcurrency === 'number' && nav.hardwareConcurrency <= 4) ||
+        (typeof nav?.deviceMemory === 'number' && nav.deviceMemory <= 4));
+
+    if (isLowEndDevice) {
+      setWebglUnavailable(true);
+      return;
+    }
+
     const isSoftwareGl = detectSoftwareWebGL();
+    if (isSoftwareGl) {
+      setWebglUnavailable(true);
+      return;
+    }
+
     let renderer: THREE.WebGLRenderer | null = null;
     let disposed = false;
     let frameId = 0;
@@ -47,9 +71,9 @@ export function DnaBackground3D() {
 
     try {
       renderer = new THREE.WebGLRenderer({
-        antialias: !isSoftwareGl,
+        antialias: false,
         alpha: true,
-        powerPreference: 'high-performance',
+        powerPreference: 'default',
       });
 
       const width = Math.max(1, container.clientWidth || window.innerWidth || 1);
@@ -58,9 +82,7 @@ export function DnaBackground3D() {
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
       renderer.toneMappingExposure = 1.08;
-      renderer.setPixelRatio(
-        isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2)
-      );
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
       renderer.setSize(width, height);
       renderer.setClearColor(0x080b16, 1);
 
@@ -268,41 +290,20 @@ export function DnaBackground3D() {
       };
       window.addEventListener('resize', handleResize);
 
-      function afterDraw(cb: () => void) {
-        try {
-          const gl = renderer?.getContext() as WebGL2RenderingContext | undefined;
-          if (!gl || typeof gl.fenceSync !== 'function') {
-            frameId = window.setTimeout(cb, 80);
-            return;
-          }
-          const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-          if (!sync) {
-            frameId = window.setTimeout(cb, 80);
-            return;
-          }
-          gl.flush();
-          const poll = () => {
-            if (disposed || contextLost) return;
-            try {
-              const state = gl.getSyncParameter(sync, gl.SYNC_STATUS);
-              if (state === gl.UNSIGNALED) {
-                frameId = window.setTimeout(poll, 5);
-              } else {
-                gl.deleteSync(sync);
-                frameId = window.setTimeout(cb, 80);
-              }
-            } catch {
-              frameId = window.setTimeout(cb, 80);
-            }
-          };
-          frameId = window.setTimeout(poll, 5);
-        } catch {
-          frameId = window.setTimeout(cb, 80);
+      let isTabVisible = typeof document !== 'undefined' ? !document.hidden : true;
+      const handleVisibilityChange = () => {
+        isTabVisible = !document.hidden;
+        if (isTabVisible && !disposed && !contextLost && !prefersReducedMotion) {
+          cancelAnimationFrame(frameId);
+          frameId = requestAnimationFrame(tick);
         }
+      };
+      if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', handleVisibilityChange);
       }
 
       const tick = () => {
-        if (disposed || contextLost || !renderer) return;
+        if (disposed || contextLost || !renderer || !isTabVisible) return;
         try {
           const elapsed = clock.getElapsedTime();
 
@@ -328,12 +329,8 @@ export function DnaBackground3D() {
 
           renderer.render(scene, camera);
 
-          if (!prefersReducedMotion) {
-            if (isSoftwareGl) {
-              afterDraw(tick);
-            } else {
-              frameId = requestAnimationFrame(tick);
-            }
+          if (!prefersReducedMotion && isTabVisible) {
+            frameId = requestAnimationFrame(tick);
           }
         } catch {
           disposed = true;
@@ -345,6 +342,9 @@ export function DnaBackground3D() {
 
       cleanupResources = () => {
         window.removeEventListener('resize', handleResize);
+        if (typeof document !== 'undefined') {
+          document.removeEventListener('visibilitychange', handleVisibilityChange);
+        }
         if (canvas) {
           canvas.removeEventListener('webglcontextlost', handleContextLost);
           canvas.removeEventListener(

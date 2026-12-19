@@ -541,3 +541,149 @@ test('4. Admin Avatar CMS: requires admin (403 for user), rejects unsafe URLs, u
   assert.equal(contentJson.avatarPresets.some((a) => a.id === 'av-ninja-custom'), true);
   assert.equal(contentJson.avatarPresets.some((a) => a.id === 'av-hidden'), false);
 });
+
+test('5. Extended gaming profile: bio/theme/privacy/favorites, banner upload & revert, profile reset, library & admin monitoring/perf', async () => {
+  const userToken = makeToken(regularUserId, 'user');
+  const adminToken = makeToken(adminUserId, 'admin');
+
+  // Update extended profile metadata
+  const updRes = await fetch(`${baseUrl}/api/user/profile`, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${userToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      username: 'krypton_pro',
+      bio: 'Grandmaster Free Fire & PUBG player',
+      profileTheme: 'emerald_core',
+      profileBackground: 'cyber_aurora',
+      privacy: {
+        showUid: true,
+        showActivity: true,
+        showFavorites: false,
+        showWallets: true,
+      },
+      favorites: [
+        {
+          id: 'fav-1',
+          title: 'FF Operative I',
+          category: 'freefire',
+          url: '/assets/freefire/ff_char_1.png',
+          addedAt: new Date().toISOString(),
+        },
+      ],
+    }),
+  });
+  assert.equal(updRes.status, 200);
+  const updJson = (await updRes.json()) as {
+    ok: boolean;
+    user: {
+      username: string;
+      bio: string;
+      profileTheme: string;
+      profileBackground: string;
+      privacy: { showFavorites: boolean };
+      favorites: Array<{ id: string }>;
+    };
+  };
+  assert.equal(updJson.user.username, 'krypton_pro');
+  assert.equal(updJson.user.bio, 'Grandmaster Free Fire & PUBG player');
+  assert.equal(updJson.user.profileTheme, 'emerald_core');
+  assert.equal(updJson.user.profileBackground, 'cyber_aurora');
+  assert.equal(updJson.user.privacy.showFavorites, false);
+  assert.equal(updJson.user.favorites.length, 1);
+
+  // Banner magic-bytes rejection
+  const forgedBanner = Buffer.from('fake banner file').toString('base64');
+  const badBannerRes = await fetch(`${baseUrl}/api/user/banner`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${userToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ dataUrl: `data:image/png;base64,${forgedBanner}` }),
+  });
+  assert.equal(badBannerRes.status, 400);
+
+  // Valid banner upload twice + revert
+  const validPng =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+  const b1 = await fetch(`${baseUrl}/api/user/banner`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${userToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ dataUrl: `data:image/png;base64,${validPng}` }),
+  });
+  assert.equal(b1.status, 200);
+  const b1Json = (await b1.json()) as { ok: boolean; bannerUrl: string };
+  assert.match(b1Json.bannerUrl, /^\/api\/avatars\/banner_/);
+
+  const b2 = await fetch(`${baseUrl}/api/user/banner`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${userToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ dataUrl: `data:image/png;base64,${validPng}` }),
+  });
+  assert.equal(b2.status, 200);
+
+  const revertBanner = await fetch(`${baseUrl}/api/user/banner/revert`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${userToken}` },
+  });
+  assert.equal(revertBanner.status, 200);
+  const revJson = (await revertBanner.json()) as { bannerUrl: string };
+  assert.equal(revJson.bannerUrl, b1Json.bannerUrl);
+
+  // Categorized media library
+  const libRes = await fetch(`${baseUrl}/api/avatars/library`);
+  assert.equal(libRes.status, 200);
+  const libJson = (await libRes.json()) as {
+    avatars: Array<{ id: string }>;
+    banners: Array<{ id: string }>;
+    profileSettings: { maxAvatarSizeMb: number };
+  };
+  assert.ok(Array.isArray(libJson.avatars) && libJson.avatars.length > 0);
+  assert.ok(Array.isArray(libJson.banners) && libJson.banners.length > 0);
+  assert.ok(libJson.profileSettings.maxAvatarSizeMb >= 1);
+
+  // Admin monitoring & performance endpoints
+  const monRes = await fetch(`${baseUrl}/api/admin/avatars/monitoring`, {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(monRes.status, 200);
+  const monJson = (await monRes.json()) as {
+    stats: { totalUploads: number; successCount: number; errorCount: number };
+  };
+  assert.ok(monJson.stats.totalUploads >= 3);
+  assert.ok(monJson.stats.successCount >= 2);
+  assert.ok(monJson.stats.errorCount >= 1);
+
+  const perfRes = await fetch(`${baseUrl}/api/admin/performance`, {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(perfRes.status, 200);
+  const perfJson = (await perfRes.json()) as { totalAssetsMb: number; memoryRssMb: number };
+  assert.ok(perfJson.totalAssetsMb > 0);
+  assert.ok(perfJson.memoryRssMb > 0);
+
+  // Reset profile appearance defaults (preserves account & favorites)
+  const resetRes = await fetch(`${baseUrl}/api/user/profile/reset`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${userToken}` },
+  });
+  assert.equal(resetRes.status, 200);
+  const resetJson = (await resetRes.json()) as {
+    ok: boolean;
+    user: { bio: string; profileTheme: string; favorites: Array<{ id: string }> };
+  };
+  assert.equal(resetJson.ok, true);
+  assert.equal(resetJson.user.bio, '');
+  assert.equal(resetJson.user.profileTheme, 'cyber_cyan');
+  assert.equal(resetJson.user.favorites.length, 1);
+});
+
