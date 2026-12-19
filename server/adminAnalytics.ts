@@ -148,16 +148,31 @@ function mergeWithCurrentDefaults<T extends { id: string; url: string }>(
   return [...cleaned, ...missingDefaults];
 }
 
+const LEGACY_REPLACED_AVATAR_IDS = new Set([
+  'ff_char_1',
+  'ff_char_2',
+  'ff_char_3',
+  'ff_char_4',
+  'ff_icon',
+  'pubg_icon',
+  'pubg_keyart',
+]);
+
 export async function getAvatarPresets(): Promise<AvatarPresetItem[]> {
+  let raw: AvatarPresetItem[] | undefined;
   if (isSupabaseConfigured()) {
-    const items = await getAppSettingFromSupabase<AvatarPresetItem[]>(
+    raw = await getAppSettingFromSupabase<AvatarPresetItem[]>(
       'avatar_presets',
       DEFAULT_AVATAR_PRESETS
     );
-    return mergeWithCurrentDefaults(items, DEFAULT_AVATAR_PRESETS);
+  } else {
+    const db = getDb();
+    raw = db.avatarPresets;
   }
-  const db = getDb();
-  return mergeWithCurrentDefaults(db.avatarPresets, DEFAULT_AVATAR_PRESETS);
+  const withoutLegacyDefaults = Array.isArray(raw)
+    ? raw.filter((item) => item && !LEGACY_REPLACED_AVATAR_IDS.has(item.id))
+    : raw;
+  return mergeWithCurrentDefaults(withoutLegacyDefaults, DEFAULT_AVATAR_PRESETS);
 }
 
 export async function saveAvatarPresets(
@@ -212,6 +227,17 @@ export async function saveBannerPresets(
   return items;
 }
 
+function normalizeDefaultAvatarUrl(url: string | undefined): string {
+  if (
+    !url ||
+    url.includes('/assets/cartoon/') ||
+    url === '/assets/freefire/ff_char_1.png'
+  ) {
+    return DEFAULT_PROFILE_SETTINGS.defaultAvatarUrl;
+  }
+  return url;
+}
+
 export async function getProfileSettings(): Promise<ProfileSystemSettings> {
   if (isSupabaseConfigured()) {
     const raw = await getAppSettingFromSupabase<Partial<ProfileSystemSettings>>(
@@ -221,6 +247,7 @@ export async function getProfileSettings(): Promise<ProfileSystemSettings> {
     return {
       ...DEFAULT_PROFILE_SETTINGS,
       ...(raw || {}),
+      defaultAvatarUrl: normalizeDefaultAvatarUrl(raw?.defaultAvatarUrl),
       maxAvatarSizeMb: Math.min(5, Math.max(1, Number(raw?.maxAvatarSizeMb) || DEFAULT_PROFILE_SETTINGS.maxAvatarSizeMb)),
       maxBannerSizeMb: Math.min(5, Math.max(1, Number(raw?.maxBannerSizeMb) || DEFAULT_PROFILE_SETTINGS.maxBannerSizeMb)),
     };
@@ -229,6 +256,7 @@ export async function getProfileSettings(): Promise<ProfileSystemSettings> {
   return {
     ...DEFAULT_PROFILE_SETTINGS,
     ...(raw || {}),
+    defaultAvatarUrl: normalizeDefaultAvatarUrl(raw?.defaultAvatarUrl),
     maxAvatarSizeMb: Math.min(5, Math.max(1, Number(raw?.maxAvatarSizeMb) || DEFAULT_PROFILE_SETTINGS.maxAvatarSizeMb)),
     maxBannerSizeMb: Math.min(5, Math.max(1, Number(raw?.maxBannerSizeMb) || DEFAULT_PROFILE_SETTINGS.maxBannerSizeMb)),
   };

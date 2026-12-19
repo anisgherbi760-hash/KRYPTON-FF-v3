@@ -479,47 +479,6 @@ export const DEFAULT_GALLERY_ITEMS: GalleryMediaItem[] = [
 ];
 
 export const DEFAULT_AVATAR_PRESETS: AvatarPresetItem[] = [
-  // Free Fire
-  {
-    id: 'ff_char_1',
-    name: 'FF Operative I',
-    category: 'freefire',
-    badge: 'Free Fire',
-    url: '/assets/freefire/ff_char_1.png',
-    active: true,
-  },
-  {
-    id: 'ff_char_2',
-    name: 'FF Operative II',
-    category: 'freefire',
-    badge: 'Free Fire',
-    url: '/assets/freefire/ff_char_2.png',
-    active: true,
-  },
-  {
-    id: 'ff_char_3',
-    name: 'FF Operative III',
-    category: 'freefire',
-    badge: 'Free Fire',
-    url: '/assets/freefire/ff_char_3.png',
-    active: true,
-  },
-  {
-    id: 'ff_char_4',
-    name: 'FF Operative IV',
-    category: 'freefire',
-    badge: 'Free Fire',
-    url: '/assets/freefire/ff_char_4.png',
-    active: true,
-  },
-  {
-    id: 'ff_icon',
-    name: 'Free Fire Emblem',
-    category: 'freefire',
-    badge: 'Free Fire',
-    url: '/assets/freefire/ff_app_icon.png',
-    active: true,
-  },
   // PUBG Mobile
   {
     id: 'pubg_helmet',
@@ -543,22 +502,6 @@ export const DEFAULT_AVATAR_PRESETS: AvatarPresetItem[] = [
     category: 'pubg',
     badge: 'PUBG Mobile',
     url: '/assets/aistudio/a44dc621-22ef-45a5-85c1-97ea35424b4f_658b4056.jpeg',
-    active: true,
-  },
-  {
-    id: 'pubg_icon',
-    name: 'PUBG Emblem',
-    category: 'pubg',
-    badge: 'PUBG Mobile',
-    url: '/assets/pubg/pubg_app_icon.png',
-    active: true,
-  },
-  {
-    id: 'pubg_keyart',
-    name: 'PUBG Battleground',
-    category: 'pubg',
-    badge: 'PUBG Mobile',
-    url: '/assets/pubg/pubg_official_keyart.jpg',
     active: true,
   },
   // Anime
@@ -684,7 +627,7 @@ export const DEFAULT_PROFILE_SETTINGS: ProfileSystemSettings = {
   defaultBio: '',
   defaultTheme: 'cyber_cyan',
   defaultBackground: 'obsidian_grid',
-  defaultAvatarUrl: '/assets/freefire/ff_char_1.png',
+  defaultAvatarUrl: '/assets/aistudio/Game_Streamer_9920a294.jpeg',
   defaultBannerUrl: '/assets/freefire/ff_hero_bg.jpg',
   allowCustomAvatarUpload: true,
   allowCustomBannerUpload: true,

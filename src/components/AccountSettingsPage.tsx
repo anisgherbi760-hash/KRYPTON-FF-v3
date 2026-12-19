@@ -75,20 +75,23 @@ type ProfileTab = 'overview' | 'library' | 'wallets' | 'favorites' | 'settings';
 type LibraryFilter = 'all' | 'freefire' | 'pubg' | 'anime' | 'gaming';
 type LibraryMediaType = 'avatars' | 'banners';
 
-const FALLBACK_AVATAR = '/assets/freefire/ff_char_1.png';
+const FALLBACK_AVATAR = '/assets/aistudio/Game_Streamer_9920a294.jpeg';
 const FALLBACK_BANNER = '/assets/freefire/ff_hero_bg.jpg';
 
+const LEGACY_REPLACED_AVATAR_IDS = new Set([
+  'ff_char_1',
+  'ff_char_2',
+  'ff_char_3',
+  'ff_char_4',
+  'ff_icon',
+  'pubg_icon',
+  'pubg_keyart',
+]);
+
 const DEFAULT_AVATARS_FALLBACK: AvatarPresetItem[] = [
-  { id: 'ff_char_1', name: 'FF Operative I', category: 'freefire', badge: 'Free Fire', url: '/assets/freefire/ff_char_1.png', active: true },
-  { id: 'ff_char_2', name: 'FF Operative II', category: 'freefire', badge: 'Free Fire', url: '/assets/freefire/ff_char_2.png', active: true },
-  { id: 'ff_char_3', name: 'FF Operative III', category: 'freefire', badge: 'Free Fire', url: '/assets/freefire/ff_char_3.png', active: true },
-  { id: 'ff_char_4', name: 'FF Operative IV', category: 'freefire', badge: 'Free Fire', url: '/assets/freefire/ff_char_4.png', active: true },
-  { id: 'ff_icon', name: 'Free Fire Emblem', category: 'freefire', badge: 'Free Fire', url: '/assets/freefire/ff_app_icon.png', active: true },
   { id: 'pubg_helmet', name: 'PUBG Level 3 Helmet', category: 'pubg', badge: 'PUBG Mobile', url: '/assets/aistudio/6226f295-a2d7-4c88-8900-aaa2e7f466c5_64910f75.jpeg', active: true },
   { id: 'pubg_lion_hero', name: 'PUBG Mobile Lion Hero', category: 'pubg', badge: 'PUBG Mobile', url: '/assets/aistudio/8c4de604-fef3-46a8-8a20-c4d8edd2075b_c7c26f3b.jpeg', active: true },
   { id: 'pubg_shinobi_collab', name: 'PUBG Mobile x Shinobi', category: 'pubg', badge: 'PUBG Mobile', url: '/assets/aistudio/a44dc621-22ef-45a5-85c1-97ea35424b4f_658b4056.jpeg', active: true },
-  { id: 'pubg_icon', name: 'PUBG Emblem', category: 'pubg', badge: 'PUBG Mobile', url: '/assets/pubg/pubg_app_icon.png', active: true },
-  { id: 'pubg_keyart', name: 'PUBG Battleground', category: 'pubg', badge: 'PUBG Mobile', url: '/assets/pubg/pubg_official_keyart.jpg', active: true },
   { id: 'anime_itachi', name: 'Itachi Uchiha', category: 'anime', badge: 'Anime', url: '/assets/aistudio/Itachi_bb1e8553.jpeg', active: true },
   { id: 'anime_gojo', name: 'Satoru Gojo', category: 'anime', badge: 'Anime', url: '/assets/aistudio/Satoru_Gojo_a52b09f9.jpeg', active: true },
   { id: 'anime_minato', name: 'Minato Namikaze', category: 'anime', badge: 'Anime', url: '/assets/aistudio/Minato_105ca85e.jpeg', active: true },
@@ -345,7 +348,12 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
   const normalizedAvatars = useMemo(() => {
     const source =
       Array.isArray(avatarPresets) && avatarPresets.length > 0
-        ? avatarPresets.filter((a) => a.active !== false && !a.url.includes('/assets/cartoon/'))
+        ? avatarPresets.filter(
+            (a) =>
+              a.active !== false &&
+              !a.url.includes('/assets/cartoon/') &&
+              !LEGACY_REPLACED_AVATAR_IDS.has(a.id)
+          )
         : DEFAULT_AVATARS_FALLBACK;
     const effective = source.length > 0 ? source : DEFAULT_AVATARS_FALLBACK;
     return effective.map((item) => ({
@@ -1189,7 +1197,10 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
               {(
                 [
                   { id: 'all', label: isAr ? 'الكل' : 'All' },
-                  { id: 'freefire', label: 'Free Fire' },
+                  ...(libraryMediaType === 'banners' ||
+                  normalizedAvatars.some((a) => a.normCategory === 'freefire')
+                    ? [{ id: 'freefire' as LibraryFilter, label: 'Free Fire' }]
+                    : []),
                   { id: 'pubg', label: 'PUBG Mobile' },
                   ...(libraryMediaType === 'avatars'
                     ? [

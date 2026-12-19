@@ -3457,7 +3457,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       } else if (style === 'gaming') {
         finalAvatarUrl = '/assets/aistudio/Game_Streamer_9920a294.jpeg';
       } else {
-        finalAvatarUrl = '/assets/freefire/ff_char_1.png';
+        finalAvatarUrl = '/assets/aistudio/Itachi_bb1e8553.jpeg';
       }
     }
 

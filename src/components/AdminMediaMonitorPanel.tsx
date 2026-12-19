@@ -46,7 +46,7 @@ export const AdminMediaMonitorPanel: React.FC<AdminMediaMonitorPanelProps> = ({
     defaultBio: '',
     defaultTheme: 'cyber_cyan',
     defaultBackground: 'obsidian_grid',
-    defaultAvatarUrl: '/assets/freefire/ff_char_1.png',
+    defaultAvatarUrl: '/assets/aistudio/Game_Streamer_9920a294.jpeg',
     defaultBannerUrl: '/assets/freefire/ff_hero_bg.jpg',
     allowCustomAvatarUpload: true,
     allowCustomBannerUpload: true,

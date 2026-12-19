@@ -702,6 +702,14 @@ test('6. Default curated assets exist on disk without legacy cartoon references 
   ];
 
   assert.ok(allAssetUrls.length > 0);
+  assert.equal(DEFAULT_AVATAR_PRESETS.length, 8);
+  for (const av of DEFAULT_AVATAR_PRESETS) {
+    assert.match(
+      av.url,
+      /^\/assets\/aistudio\/.+\.jpeg$/,
+      `Default avatar presets must contain only the 8 user-sent profile avatars: ${av.url}`
+    );
+  }
   const bannerAndGalleryUrls = [
     ...DEFAULT_BANNER_PRESETS.map((b) => b.url),
     ...DEFAULT_GALLERY_ITEMS.map((g) => g.src),
