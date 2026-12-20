@@ -1,14 +1,16 @@
 import {
+  AlertCircle,
   Bell,
   Bot,
   CheckCircle2,
   Loader2,
   Lock,
   MessageSquarePlus,
+  RefreshCw,
   Send,
   ShieldCheck,
 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
 import { useI18n, type SupportedLanguage } from '../lib/i18n.ts';
 import type {
@@ -23,6 +25,11 @@ interface ComplaintsSectionProps {
   authToken: string | null;
   onOpenAuth: (mode: 'login' | 'register') => void;
   onNotificationsSynced: (unreadCount: number) => void;
+  onFeatureDisabled?: (info?: {
+    title?: string;
+    message?: string;
+    featureLabel?: string;
+  }) => void;
 }
 
 const CATEGORY_OPTIONS: {
@@ -263,12 +270,15 @@ export function ComplaintsSection({
   authToken,
   onOpenAuth,
   onNotificationsSynced,
+  onFeatureDisabled,
 }: ComplaintsSectionProps) {
   const { lang, dir } = useI18n();
   const c = COPY[lang] || COPY.ar;
+  const isAr = lang === 'ar';
   const [complaints, setComplaints] = useState<Complaint[]>([]);
   const [notifications, setNotifications] = useState<UserNotification[]>([]);
   const [loadingList, setLoadingList] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const [category, setCategory] =
     useState<ComplaintCategory>('account_checker');
@@ -280,54 +290,96 @@ export function ComplaintsSection({
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   const [replyTextMap, setReplyTextMap] = useState<Record<string, string>>({});
+  const [followUpErrorMap, setFollowUpErrorMap] = useState<Record<string, string>>({});
   const [sendingFollowUpId, setSendingFollowUpId] = useState<string | null>(
     null
   );
+  const loadAbortRef = useRef<AbortController | null>(null);
+  const currentUserId = currentUser?.id ?? null;
 
   const getHeaders = useCallback((): Record<string, string> => {
     return getAuthHeaders(authToken, { 'Content-Type': 'application/json' });
   }, [authToken]);
 
   const loadData = useCallback(async () => {
-    if (!currentUser) {
+    if (!currentUserId) {
+      loadAbortRef.current?.abort();
       setComplaints([]);
       setNotifications([]);
+      setLoadError(null);
       onNotificationsSynced(0);
       return;
     }
+    loadAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
+
     setLoadingList(true);
+    setLoadError(null);
     try {
+      const headers = getAuthHeaders(authToken);
       const [compRes, noteRes] = await Promise.all([
         fetch(apiUrl('/api/complaints/my'), {
           credentials: 'include',
-          headers: getHeaders(),
+          cache: 'no-store',
+          signal: controller.signal,
+          headers,
         }),
         fetch(apiUrl('/api/notifications/my'), {
           credentials: 'include',
-          headers: getHeaders(),
+          cache: 'no-store',
+          signal: controller.signal,
+          headers,
         }),
       ]);
-      const parsedComp = await readJsonSafe<{ complaints?: Complaint[] }>(compRes);
+      if (controller.signal.aborted) return;
+
+      const [parsedComp, parsedNote] = await Promise.all([
+        readJsonSafe<{ complaints?: Complaint[]; error?: string }>(compRes),
+        readJsonSafe<{
+          notifications?: UserNotification[];
+          unreadCount?: number;
+          error?: string;
+        }>(noteRes),
+      ]);
+      if (controller.signal.aborted) return;
+
       if (parsedComp.ok && parsedComp.data) {
         setComplaints(parsedComp.data.complaints || []);
       }
-      const parsedNote = await readJsonSafe<{
-        notifications?: UserNotification[];
-        unreadCount?: number;
-      }>(noteRes);
       if (parsedNote.ok && parsedNote.data) {
         setNotifications(parsedNote.data.notifications || []);
         onNotificationsSynced(parsedNote.data.unreadCount || 0);
       }
-    } catch {
-      // ignore transient error
+      if (!parsedComp.ok || !parsedNote.ok) {
+        setLoadError(
+          parsedComp.error ||
+            parsedNote.error ||
+            (isAr
+              ? 'تعذّر تحميل الشكاوى أو الإشعارات. اضغط لإعادة المحاولة.'
+              : 'Failed to load tickets or notifications. Click to retry.')
+        );
+      }
+    } catch (err) {
+      if ((err as { name?: string })?.name === 'AbortError') return;
+      setLoadError(
+        isAr
+          ? 'خطأ في الاتصال أثناء تحميل الشكاوى والإشعارات.'
+          : 'Network error while loading tickets and notifications.'
+      );
     } finally {
-      setLoadingList(false);
+      if (loadAbortRef.current === controller) {
+        loadAbortRef.current = null;
+        setLoadingList(false);
+      }
     }
-  }, [currentUser, getHeaders, onNotificationsSynced]);
+  }, [currentUserId, authToken, onNotificationsSynced, isAr]);
 
   useEffect(() => {
     void loadData();
+    return () => {
+      loadAbortRef.current?.abort();
+    };
   }, [loadData]);
 
   const handleSubmitComplaint = async (e: React.FormEvent) => {
@@ -350,7 +402,18 @@ export function ComplaintsSection({
       const parsed = await readJsonSafe<{
         complaint?: Complaint;
         error?: string;
+        featureDisabled?: boolean;
+        alertTitle?: string;
+        alertMessage?: string;
       }>(res);
+      if (parsed.data?.featureDisabled && onFeatureDisabled) {
+        onFeatureDisabled({
+          title: parsed.data.alertTitle,
+          message: parsed.data.alertMessage,
+          featureLabel: isAr ? 'قسم الشكاوى والدعم' : 'Support & Complaints',
+        });
+        return;
+      }
       if (!parsed.ok || !parsed.data?.complaint) {
         setError(parsed.error || parsed.data?.error || c.submitErr);
       } else {
@@ -371,21 +434,41 @@ export function ComplaintsSection({
     const body = (replyTextMap[complaintId] || '').trim();
     if (body.length < 2) return;
     setSendingFollowUpId(complaintId);
+    setFollowUpErrorMap((prev) => {
+      const next = { ...prev };
+      delete next[complaintId];
+      return next;
+    });
     try {
       const res = await fetch(
         apiUrl(`/api/complaints/${complaintId}/messages`),
         {
-        method: 'POST',
-        credentials: 'include',
-        headers: getHeaders(),
-        body: JSON.stringify({ body }),
-      });
-      if (res.ok) {
-        setReplyTextMap((prev) => ({ ...prev, [complaintId]: '' }));
-        await loadData();
+          method: 'POST',
+          credentials: 'include',
+          headers: getHeaders(),
+          body: JSON.stringify({ body }),
+        }
+      );
+      const parsed = await readJsonSafe<{ error?: string }>(res);
+      if (!parsed.ok) {
+        setFollowUpErrorMap((prev) => ({
+          ...prev,
+          [complaintId]:
+            parsed.error ||
+            parsed.data?.error ||
+            (isAr ? 'تعذّر إرسال المتابعة. حاول مرة أخرى.' : 'Failed to send follow-up.'),
+        }));
+        return;
       }
+      setReplyTextMap((prev) => ({ ...prev, [complaintId]: '' }));
+      await loadData();
     } catch {
-      // ignore
+      setFollowUpErrorMap((prev) => ({
+        ...prev,
+        [complaintId]: isAr
+          ? 'خطأ في الشبكة أثناء إرسال المتابعة.'
+          : 'Network error while sending follow-up.',
+      }));
     } finally {
       setSendingFollowUpId(null);
     }
@@ -393,15 +476,23 @@ export function ComplaintsSection({
 
   const handleMarkAllRead = async () => {
     try {
-      await fetch(apiUrl('/api/notifications/read'), {
+      const res = await fetch(apiUrl('/api/notifications/read'), {
         method: 'POST',
         credentials: 'include',
         headers: getHeaders(),
         body: JSON.stringify({}),
       });
+      if (!res.ok) {
+        setLoadError(
+          isAr ? 'تعذّر تحديث حالة الإشعارات.' : 'Failed to update notification status.'
+        );
+        return;
+      }
       await loadData();
     } catch {
-      // ignore
+      setLoadError(
+        isAr ? 'خطأ في الشبكة أثناء تحديث الإشعارات.' : 'Network error updating notifications.'
+      );
     }
   };
 
@@ -636,10 +727,32 @@ export function ComplaintsSection({
                 <h3 className="font-display text-lg font-bold text-[#F8FAFC]">
                   {c.myTicketsTitle(complaints.length)}
                 </h3>
-                {loadingList && (
-                  <Loader2 className="h-4 w-4 animate-spin text-[#00E5FF]" />
-                )}
+                <button
+                  type="button"
+                  onClick={() => void loadData()}
+                  disabled={loadingList}
+                  className="rounded-lg border border-white/10 p-1.5 text-[#94A3B8] hover:text-white disabled:opacity-50 cursor-pointer"
+                  aria-label="Refresh"
+                >
+                  <RefreshCw className={`h-4 w-4 ${loadingList ? 'animate-spin text-[#00E5FF]' : ''}`} />
+                </button>
               </div>
+
+              {loadError && (
+                <div className="rounded-xl border border-red-500/35 bg-red-500/10 px-4 py-3 flex items-center justify-between gap-3 text-xs text-red-200">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <AlertCircle className="h-4 w-4 shrink-0 text-red-300" />
+                    <span>{loadError}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void loadData()}
+                    className="shrink-0 rounded-lg border border-red-400/40 bg-red-500/20 px-3 py-1.5 font-semibold text-red-100 hover:bg-red-500/30 cursor-pointer"
+                  >
+                    {isAr ? 'إعادة المحاولة' : 'Retry'}
+                  </button>
+                </div>
+              )}
 
               {complaints.length === 0 ? (
                 <div className="rounded-2xl krypton-surface p-6 sm:p-8 text-center text-sm text-[#94A3B8]">
@@ -716,27 +829,38 @@ export function ComplaintsSection({
                         </div>
 
                         {comp.status !== 'closed' && (
-                          <div className="flex flex-col sm:flex-row gap-2 pt-2">
-                            <input
-                              type="text"
-                              value={replyTextMap[comp.id] || ''}
-                              onChange={(e) =>
-                                setReplyTextMap((prev) => ({
-                                  ...prev,
-                                  [comp.id]: e.target.value,
-                                }))
-                              }
-                              placeholder={c.followUpPlaceholder}
-                              className="flex-1 min-w-0 min-h-[44px] rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2 text-xs text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
-                            />
-                            <button
-                              type="button"
-                              disabled={sendingFollowUpId === comp.id}
-                              onClick={() => void handleSendFollowUp(comp.id)}
-                              className="min-h-[44px] rounded-xl bg-[#0E1326] border border-white/15 px-4 py-2 text-xs font-semibold text-[#F8FAFC] hover:border-[#00E5FF] cursor-pointer"
-                            >
-                              {c.sendBtn}
-                            </button>
+                          <div className="space-y-2 pt-2">
+                            <div className="flex flex-col sm:flex-row gap-2">
+                              <input
+                                type="text"
+                                value={replyTextMap[comp.id] || ''}
+                                onChange={(e) =>
+                                  setReplyTextMap((prev) => ({
+                                    ...prev,
+                                    [comp.id]: e.target.value,
+                                  }))
+                                }
+                                placeholder={c.followUpPlaceholder}
+                                className="flex-1 min-w-0 min-h-[44px] rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2 text-xs text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
+                              />
+                              <button
+                                type="button"
+                                disabled={sendingFollowUpId === comp.id}
+                                onClick={() => void handleSendFollowUp(comp.id)}
+                                className="min-h-[44px] rounded-xl bg-[#0E1326] border border-white/15 px-4 py-2 text-xs font-semibold text-[#F8FAFC] hover:border-[#00E5FF] disabled:opacity-50 cursor-pointer"
+                              >
+                                {sendingFollowUpId === comp.id ? (
+                                  <Loader2 className="h-4 w-4 animate-spin mx-auto" />
+                                ) : (
+                                  c.sendBtn
+                                )}
+                              </button>
+                            </div>
+                            {followUpErrorMap[comp.id] && (
+                              <p className="text-xs text-red-300">
+                                {followUpErrorMap[comp.id]}
+                              </p>
+                            )}
                           </div>
                         )}
                       </div>

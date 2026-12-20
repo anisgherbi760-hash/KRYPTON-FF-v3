@@ -69,6 +69,7 @@ interface AccountSettingsPageProps {
   onLogout: () => void;
   onUserUpdated: (updatedUser: AuthUser) => void;
   onQuickCheckUid?: (uid: string) => void;
+  onFeatureDisabled?: (info?: { title?: string; message?: string; featureLabel?: string }) => void;
 }
 
 type ProfileTab = 'overview' | 'library' | 'wallets' | 'favorites' | 'settings';
@@ -218,6 +219,7 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
   onLogout,
   onUserUpdated,
   onQuickCheckUid,
+  onFeatureDisabled,
 }) => {
   const { lang, setLang } = useI18n();
   const isAr = lang === 'ar';
@@ -275,13 +277,17 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
 
   // Wallets & DNA cards
   const [loadingEconomy, setLoadingEconomy] = useState(false);
+  const [economyError, setEconomyError] = useState<string | null>(null);
   const [transactions, setTransactions] = useState<PointTransaction[]>([]);
   const [dnaCards, setDnaCards] = useState<DnaCardRecord[]>([]);
   const [redeemCode, setRedeemCode] = useState('');
   const [redeemGame, setRedeemGame] = useState<GameType>('freefire');
   const [redeemingRef, setRedeemingRef] = useState(false);
+  const economyAbortRef = useRef<AbortController | null>(null);
+  const loadedEconomyForUserRef = useRef<string | null>(null);
+  const currentUserId = currentUser?.id ?? null;
 
-  // Keep form synced whenever user object refreshes
+  // Keep form synced whenever user profile identity/fields refresh (without wiping edits on wallet updates)
   useEffect(() => {
     if (!currentUser) return;
     setUsername(currentUser.username || '');
@@ -293,7 +299,18 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
     if (currentUser.privacy) setPrivacy(currentUser.privacy);
     if (Array.isArray(currentUser.favorites)) setFavorites(currentUser.favorites);
     setBannerError(false);
-  }, [currentUser]);
+  }, [
+    currentUser?.id,
+    currentUser?.username,
+    currentUser?.fullName,
+    currentUser?.bio,
+    currentUser?.favoriteUid,
+    currentUser?.profileTheme,
+    currentUser?.profileBackground,
+    currentUser?.bannerUrl,
+    currentUser?.privacy,
+    currentUser?.favorites,
+  ]);
 
   // Auto-dismiss toast
   useEffect(() => {
@@ -305,22 +322,44 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
   const showSuccess = useCallback((text: string) => setToast({ type: 'success', text }), []);
   const showError = useCallback((text: string) => setToast({ type: 'error', text }), []);
 
-  // Load economy data when opening wallets/overview
-  const loadEconomyData = useCallback(async () => {
-    if (!currentUser) return;
-    setLoadingEconomy(true);
-    try {
-      const res = await fetch(apiUrl('/api/user/referrals'), {
-        credentials: 'include',
-        headers: getAuthHeaders(authToken),
-      });
-      const parsed = await readJsonSafe<{
-        transactions?: PointTransaction[];
-        dnaCards?: DnaCardRecord[];
-        ffPoints?: number;
-        pubgPoints?: number;
-      }>(res);
-      if (parsed.ok && parsed.data) {
+  // Load economy data once per user when opening wallets/overview (with force option for refresh/redeem)
+  const loadEconomyData = useCallback(
+    async (options?: { force?: boolean }) => {
+      if (!currentUserId) return;
+      if (!options?.force && loadedEconomyForUserRef.current === currentUserId) {
+        return;
+      }
+      economyAbortRef.current?.abort();
+      const controller = new AbortController();
+      economyAbortRef.current = controller;
+
+      setLoadingEconomy(true);
+      setEconomyError(null);
+      try {
+        const res = await fetch(apiUrl('/api/wallets/me'), {
+          credentials: 'include',
+          cache: 'no-store',
+          signal: controller.signal,
+          headers: getAuthHeaders(authToken),
+        });
+        const parsed = await readJsonSafe<{
+          transactions?: PointTransaction[];
+          dnaCards?: DnaCardRecord[];
+          ffPoints?: number;
+          pubgPoints?: number;
+          error?: string;
+        }>(res);
+        if (controller.signal.aborted) return;
+
+        if (!parsed.ok || !parsed.data) {
+          setEconomyError(
+            parsed.error ||
+              parsed.data?.error ||
+              (isAr ? 'تعذّر تحميل بيانات المحفظة وسجل النقاط.' : 'Failed to load wallet history.')
+          );
+          return;
+        }
+        loadedEconomyForUserRef.current = currentUserId;
         if (Array.isArray(parsed.data.transactions)) setTransactions(parsed.data.transactions);
         if (Array.isArray(parsed.data.dnaCards)) setDnaCards(parsed.data.dnaCards);
         if (
@@ -330,19 +369,39 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
         ) {
           onUserWalletUpdated(parsed.data.ffPoints, parsed.data.pubgPoints);
         }
+      } catch (err) {
+        if ((err as { name?: string })?.name === 'AbortError') return;
+        setEconomyError(
+          isAr ? 'خطأ في الاتصال أثناء تحميل بيانات المحفظة.' : 'Network error loading wallet data.'
+        );
+      } finally {
+        if (economyAbortRef.current === controller) {
+          economyAbortRef.current = null;
+          setLoadingEconomy(false);
+        }
       }
-    } catch {
-      // ignore transient errors
-    } finally {
-      setLoadingEconomy(false);
-    }
-  }, [currentUser, authToken, onUserWalletUpdated]);
+    },
+    [currentUserId, authToken, onUserWalletUpdated, isAr]
+  );
 
   useEffect(() => {
-    if (currentUser && (activeTab === 'wallets' || activeTab === 'overview')) {
+    if (!currentUserId) {
+      loadedEconomyForUserRef.current = null;
+      setTransactions([]);
+      setDnaCards([]);
+      setEconomyError(null);
+      return;
+    }
+    if (activeTab === 'wallets' || activeTab === 'overview') {
       void loadEconomyData();
     }
-  }, [currentUser, activeTab, loadEconomyData]);
+  }, [currentUserId, activeTab, loadEconomyData]);
+
+  useEffect(() => {
+    return () => {
+      economyAbortRef.current?.abort();
+    };
+  }, []);
 
   // Normalized real library lists
   const normalizedAvatars = useMemo(() => {
@@ -631,19 +690,33 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
     if (!redeemCode.trim()) return;
     setRedeemingRef(true);
     try {
-      const res = await fetch(apiUrl('/api/user/referrals/redeem'), {
+      const res = await fetch(apiUrl('/api/referrals/redeem'), {
         method: 'POST',
         credentials: 'include',
         headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ code: redeemCode.trim(), game: redeemGame }),
+        body: JSON.stringify({
+          referralCode: redeemCode.trim().toUpperCase(),
+          gameContext: redeemGame,
+        }),
       });
       const parsed = await readJsonSafe<{
         ffPoints?: number;
         pubgPoints?: number;
         error?: string;
+        featureDisabled?: boolean;
+        alertTitle?: string;
+        alertMessage?: string;
       }>(res);
+      if (parsed.data?.featureDisabled && onFeatureDisabled) {
+        onFeatureDisabled({
+          title: parsed.data.alertTitle,
+          message: parsed.data.alertMessage,
+          featureLabel: isAr ? 'الإحالة والمحافظ' : 'Referrals & Wallets',
+        });
+        return;
+      }
       if (!parsed.ok) {
-        showError(parsed.error || (isAr ? 'رمز الدعوة غير صالح.' : 'Invalid referral code.'));
+        showError(parsed.error || parsed.data?.error || (isAr ? 'رمز الدعوة غير صالح.' : 'Invalid referral code.'));
         return;
       }
       setRedeemCode('');
@@ -655,7 +728,7 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
         onUserWalletUpdated(parsed.data.ffPoints, parsed.data.pubgPoints);
       }
       showSuccess(isAr ? 'تم تفعيل رمز الدعوة وإضافة النقاط!' : 'Referral code redeemed!');
-      void loadEconomyData();
+      void loadEconomyData({ force: true });
     } catch {
       showError(isAr ? 'تعذّر تفعيل الرمز.' : 'Network error.');
     } finally {
@@ -1439,6 +1512,22 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
             </button>
           </form>
 
+          {economyError && (
+            <div className="rounded-xl border border-red-500/35 bg-red-500/10 px-4 py-3 flex items-center justify-between gap-3 text-xs text-red-200">
+              <div className="flex items-center gap-2 min-w-0">
+                <AlertCircle className="h-4 w-4 shrink-0 text-red-300" />
+                <span className="truncate">{economyError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadEconomyData({ force: true })}
+                className="shrink-0 rounded-lg border border-red-400/40 bg-red-500/20 px-3 py-1.5 font-semibold text-red-100 hover:bg-red-500/30 cursor-pointer"
+              >
+                {isAr ? 'إعادة المحاولة' : 'Retry'}
+              </button>
+            </div>
+          )}
+
           {/* Economy & DNA History */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <div className="rounded-2xl border border-white/10 bg-[#0E1326]/90 p-5 space-y-3">
@@ -1448,7 +1537,7 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
                 </h3>
                 <button
                   type="button"
-                  onClick={() => void loadEconomyData()}
+                  onClick={() => void loadEconomyData({ force: true })}
                   className="rounded-lg border border-white/10 p-1.5 text-[#94A3B8] hover:text-white cursor-pointer"
                   aria-label="Refresh"
                 >

@@ -42,6 +42,102 @@ let adminClientSignature = '';
 let publicClient: SupabaseClient | null = null;
 let publicClientSignature = '';
 
+const APP_SETTING_TTL_MS = 60_000;
+const APP_SETTING_FAIL_BACKOFF_MS = 15_000;
+const APP_SETTING_TIMEOUT_MS = 4_500;
+
+interface CachedAppSetting {
+  hit: boolean;
+  value: unknown;
+  expiresAt: number;
+}
+
+const appSettingsCache = new Map<string, CachedAppSetting>();
+const appSettingsInFlight = new Map<string, Promise<CachedAppSetting>>();
+let supabaseSettingsUnreachableUntil = 0;
+
+export function invalidateAppSettingCache(key?: string): void {
+  if (key) {
+    appSettingsCache.delete(key);
+    appSettingsInFlight.delete(key);
+  } else {
+    appSettingsCache.clear();
+    appSettingsInFlight.clear();
+    supabaseSettingsUnreachableUntil = 0;
+  }
+}
+
+async function readAppSettingRawCached(key: string): Promise<CachedAppSetting> {
+  const client = getSupabaseAdmin();
+  if (!client) {
+    return { hit: false, value: null, expiresAt: 0 };
+  }
+  const now = Date.now();
+  const cached = appSettingsCache.get(key);
+  if (cached && cached.expiresAt > now) {
+    return cached;
+  }
+  if (supabaseSettingsUnreachableUntil > now) {
+    return { hit: false, value: null, expiresAt: supabaseSettingsUnreachableUntil };
+  }
+  const existingFlight = appSettingsInFlight.get(key);
+  if (existingFlight) {
+    return existingFlight;
+  }
+
+  const flight = (async (): Promise<CachedAppSetting> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), APP_SETTING_TIMEOUT_MS);
+    try {
+      const { data, error } = await client
+        .from('app_settings')
+        .select('value')
+        .eq('key', key)
+        .abortSignal(controller.signal)
+        .maybeSingle();
+
+      if (error) {
+        const msg = String(error.message || '');
+        if (/abort|timeout|fetch failed|network|enotfound|econn/i.test(msg)) {
+          supabaseSettingsUnreachableUntil = Date.now() + APP_SETTING_FAIL_BACKOFF_MS;
+        }
+        const entry: CachedAppSetting = {
+          hit: false,
+          value: null,
+          expiresAt: Date.now() + APP_SETTING_FAIL_BACKOFF_MS,
+        };
+        appSettingsCache.set(key, entry);
+        return entry;
+      }
+
+      supabaseSettingsUnreachableUntil = 0;
+      const hasVal = data?.value !== undefined && data?.value !== null;
+      const entry: CachedAppSetting = {
+        hit: hasVal,
+        value: hasVal ? data.value : null,
+        expiresAt: Date.now() + APP_SETTING_TTL_MS,
+      };
+      appSettingsCache.set(key, entry);
+      return entry;
+    } catch {
+      supabaseSettingsUnreachableUntil = Date.now() + APP_SETTING_FAIL_BACKOFF_MS;
+      const entry: CachedAppSetting = {
+        hit: false,
+        value: null,
+        expiresAt: Date.now() + APP_SETTING_FAIL_BACKOFF_MS,
+      };
+      appSettingsCache.set(key, entry);
+      return entry;
+    } finally {
+      clearTimeout(timer);
+      appSettingsInFlight.delete(key);
+    }
+  })();
+
+  appSettingsInFlight.set(key, flight);
+  return flight;
+}
+
 export function isSupabaseConfigured(): boolean {
   return Boolean(
     process.env.SUPABASE_URL?.trim() &&
@@ -1256,26 +1352,16 @@ export async function listDnaCardsInSupabase(params?: {
 }
 
 export async function getPubgProvidersRegistryFromSupabase(): Promise<StoredPubgProvidersRegistry> {
-  const client = getSupabaseAdmin();
-  if (!client) return createDefaultPubgProvidersRegistry();
+  if (!isSupabaseConfigured()) return createDefaultPubgProvidersRegistry();
 
-  try {
-    const { data, error } = await client
-      .from('app_settings')
-      .select('value')
-      .eq('key', 'pubg_api_providers_registry')
-      .maybeSingle();
-
-    if (error || !data?.value || typeof data.value !== 'object') {
-      return createDefaultPubgProvidersRegistry();
-    }
-
-    return normalizeStoredPubgProvidersRegistry(
-      data.value as Partial<StoredPubgProvidersRegistry>
-    );
-  } catch {
+  const cached = await readAppSettingRawCached('pubg_api_providers_registry');
+  if (!cached.hit || !cached.value || typeof cached.value !== 'object') {
     return createDefaultPubgProvidersRegistry();
   }
+
+  return normalizeStoredPubgProvidersRegistry(
+    cached.value as Partial<StoredPubgProvidersRegistry>
+  );
 }
 
 export async function savePubgProvidersRegistryToSupabase(
@@ -1672,6 +1758,13 @@ export async function persistAppSettingToSupabase(
     if (error) {
       return { ok: false, error: error.message };
     }
+    supabaseSettingsUnreachableUntil = 0;
+    appSettingsCache.set(key, {
+      hit: value !== undefined && value !== null,
+      value,
+      expiresAt: Date.now() + APP_SETTING_TTL_MS,
+    });
+    appSettingsInFlight.delete(key);
     return { ok: true };
   } catch (err) {
     const msg =
@@ -1681,78 +1774,60 @@ export async function persistAppSettingToSupabase(
 }
 
 export async function getAiSettingsFromSupabase(): Promise<AiSystemSettings> {
-  const client = getSupabaseAdmin();
-  if (!client) return { ...DEFAULT_AI_SETTINGS };
-  try {
-    const { data, error } = await client
-      .from('app_settings')
-      .select('value')
-      .eq('key', 'ai_settings')
-      .maybeSingle();
-    if (error || !data?.value) return { ...DEFAULT_AI_SETTINGS };
-    const val = data.value as Partial<AiSystemSettings>;
-    return {
-      aiEnabled:
-        typeof val.aiEnabled === 'boolean'
-          ? val.aiEnabled
-          : DEFAULT_AI_SETTINGS.aiEnabled,
-      autoReplyEnabled:
-        typeof val.autoReplyEnabled === 'boolean'
-          ? val.autoReplyEnabled
-          : DEFAULT_AI_SETTINGS.autoReplyEnabled,
-      autoReplyTemplate:
-        typeof val.autoReplyTemplate === 'string' && val.autoReplyTemplate.trim()
-          ? val.autoReplyTemplate
-          : DEFAULT_AI_SETTINGS.autoReplyTemplate,
-      rateLimitPerMinute:
-        typeof val.rateLimitPerMinute === 'number' && val.rateLimitPerMinute >= 1
-          ? Math.min(val.rateLimitPerMinute, 200)
-          : DEFAULT_AI_SETTINGS.rateLimitPerMinute,
-      knowledgeBase: Array.isArray(val.knowledgeBase)
-        ? val.knowledgeBase
-        : DEFAULT_AI_SETTINGS.knowledgeBase,
-      providerConfig:
-        val.providerConfig && typeof val.providerConfig === 'object'
-          ? val.providerConfig
-          : DEFAULT_AI_SETTINGS.providerConfig,
-    };
-  } catch {
+  if (!isSupabaseConfigured()) return { ...DEFAULT_AI_SETTINGS };
+  const cached = await readAppSettingRawCached('ai_settings');
+  if (!cached.hit || !cached.value || typeof cached.value !== 'object') {
     return { ...DEFAULT_AI_SETTINGS };
   }
+  const val = cached.value as Partial<AiSystemSettings>;
+  return {
+    aiEnabled:
+      typeof val.aiEnabled === 'boolean'
+        ? val.aiEnabled
+        : DEFAULT_AI_SETTINGS.aiEnabled,
+    autoReplyEnabled:
+      typeof val.autoReplyEnabled === 'boolean'
+        ? val.autoReplyEnabled
+        : DEFAULT_AI_SETTINGS.autoReplyEnabled,
+    autoReplyTemplate:
+      typeof val.autoReplyTemplate === 'string' && val.autoReplyTemplate.trim()
+        ? val.autoReplyTemplate
+        : DEFAULT_AI_SETTINGS.autoReplyTemplate,
+    rateLimitPerMinute:
+      typeof val.rateLimitPerMinute === 'number' && val.rateLimitPerMinute >= 1
+        ? Math.min(val.rateLimitPerMinute, 200)
+        : DEFAULT_AI_SETTINGS.rateLimitPerMinute,
+    knowledgeBase: Array.isArray(val.knowledgeBase)
+      ? val.knowledgeBase
+      : DEFAULT_AI_SETTINGS.knowledgeBase,
+    providerConfig:
+      val.providerConfig && typeof val.providerConfig === 'object'
+        ? val.providerConfig
+        : DEFAULT_AI_SETTINGS.providerConfig,
+  };
 }
 
 export async function getApiProvidersRegistryFromSupabase(): Promise<StoredApiProvidersRegistry> {
-  const client = getSupabaseAdmin();
-  if (!client) return createDefaultProvidersRegistry();
+  if (!isSupabaseConfigured()) return createDefaultProvidersRegistry();
 
-  try {
-    const { data, error } = await client
-      .from('app_settings')
-      .select('key, value')
-      .in('key', ['api_providers_registry', 'api_provider']);
+  const [regEntry, legacyEntry] = await Promise.all([
+    readAppSettingRawCached('api_providers_registry'),
+    readAppSettingRawCached('api_provider'),
+  ]);
 
-    if (error || !Array.isArray(data) || data.length === 0) {
-      return createDefaultProvidersRegistry();
-    }
+  const legacyCfg =
+    legacyEntry.hit && legacyEntry.value && typeof legacyEntry.value === 'object'
+      ? (legacyEntry.value as Partial<StoredApiProviderConfig>)
+      : undefined;
 
-    const regRow = data.find((r) => r.key === 'api_providers_registry');
-    const legacyRow = data.find((r) => r.key === 'api_provider');
-    const legacyCfg =
-      legacyRow?.value && typeof legacyRow.value === 'object'
-        ? (legacyRow.value as Partial<StoredApiProviderConfig>)
-        : undefined;
-
-    if (regRow?.value && typeof regRow.value === 'object') {
-      return normalizeStoredProvidersRegistry(
-        regRow.value as Partial<StoredApiProvidersRegistry>,
-        legacyCfg
-      );
-    }
-
-    return createDefaultProvidersRegistry(legacyCfg);
-  } catch {
-    return createDefaultProvidersRegistry();
+  if (regEntry.hit && regEntry.value && typeof regEntry.value === 'object') {
+    return normalizeStoredProvidersRegistry(
+      regEntry.value as Partial<StoredApiProvidersRegistry>,
+      legacyCfg
+    );
   }
+
+  return createDefaultProvidersRegistry(legacyCfg);
 }
 
 export async function saveApiProvidersRegistryToSupabase(
@@ -1813,6 +1888,8 @@ export async function resetProviderConfigInSupabase(): Promise<{
     .delete()
     .in('key', ['api_provider', 'api_providers_registry']);
   if (error) return { ok: false, error: error.message };
+  invalidateAppSettingCache('api_provider');
+  invalidateAppSettingCache('api_providers_registry');
   return { ok: true };
 }
 
@@ -2064,21 +2141,10 @@ export async function getAppSettingFromSupabase<T>(
   key: string,
   fallback: T
 ): Promise<T> {
-  const client = getSupabaseAdmin();
-  if (!client) return fallback;
-  try {
-    const { data, error } = await client
-      .from('app_settings')
-      .select('value')
-      .eq('key', key)
-      .maybeSingle();
-    if (error || data?.value === undefined || data.value === null) {
-      return fallback;
-    }
-    return data.value as T;
-  } catch {
-    return fallback;
-  }
+  if (!isSupabaseConfigured()) return fallback;
+  const cached = await readAppSettingRawCached(key);
+  if (!cached.hit) return fallback;
+  return cached.value as T;
 }
 
 // ==================================================

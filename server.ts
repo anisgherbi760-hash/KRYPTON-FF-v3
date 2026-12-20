@@ -1004,6 +1004,10 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
   // IP Blocklist Enforcement for API routes
   app.use('/api', async (req, res, next) => {
+    if (req.path === '/health') {
+      next();
+      return;
+    }
     try {
       const ip = normalizeIp(getClientIp(req));
       if (ip && ip !== 'unknown') {
@@ -1804,25 +1808,31 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       res.status(401).json({ error: 'يجب تسجيل الدخول أولاً.' });
       return;
     }
-    const [sys, refSummary, history] = await Promise.all([
-      getSystemSettings(),
-      getUserReferralSummary(req.userRecord.id, 10),
-      getUserTransactionsAndCards(req.userRecord.id),
-    ]);
-    res.json({
-      ffPoints: req.userRecord.ffPoints ?? 0,
-      pubgPoints: req.userRecord.pubgPoints ?? 0,
-      referralCode:
-        req.userRecord.referralCode ||
-        generateDeterministicReferralCode(req.userRecord.id),
-      referredByUserId: req.userRecord.referredByUserId ?? null,
-      referralContext: req.userRecord.referralContext ?? null,
-      invitedCount: refSummary.invitedCount,
-      dnaCardCost: sys.dnaCardCost,
-      referralBonusPoints: sys.referralBonusPoints,
-      transactions: history.transactions,
-      dnaCards: history.dnaCards,
-    });
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const [sys, refSummary, history] = await Promise.all([
+        getSystemSettings(),
+        getUserReferralSummary(req.userRecord.id, 10),
+        getUserTransactionsAndCards(req.userRecord.id),
+      ]);
+      res.json({
+        ffPoints: req.userRecord.ffPoints ?? 0,
+        pubgPoints: req.userRecord.pubgPoints ?? 0,
+        referralCode:
+          req.userRecord.referralCode ||
+          generateDeterministicReferralCode(req.userRecord.id),
+        referredByUserId: req.userRecord.referredByUserId ?? null,
+        referralContext: req.userRecord.referralContext ?? null,
+        invitedCount: refSummary.invitedCount,
+        dnaCardCost: sys.dnaCardCost,
+        referralBonusPoints: sys.referralBonusPoints,
+        transactions: history.transactions,
+        dnaCards: history.dnaCards,
+      });
+    } catch (err) {
+      console.error('GET /api/wallets/me failed:', err);
+      res.status(500).json({ error: 'تعذّر تحميل بيانات المحفظة حالياً.' });
+    }
   });
 
   app.get('/api/referrals/me', requireAuth, async (req, res) => {
@@ -4126,10 +4136,16 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       res.status(401).json({ error: 'يجب تسجيل الدخول أولاً.' });
       return;
     }
-    const complaints = isSupabaseConfigured()
-      ? await listComplaintsByUserInSupabase(req.userRecord.id)
-      : getDb().complaints.filter((c) => c.userId === req.userRecord!.id);
-    res.json({ complaints });
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const complaints = isSupabaseConfigured()
+        ? await listComplaintsByUserInSupabase(req.userRecord.id)
+        : getDb().complaints.filter((c) => c.userId === req.userRecord!.id);
+      res.json({ complaints });
+    } catch (err) {
+      console.error('GET /api/complaints/my failed:', err);
+      res.status(500).json({ error: 'تعذّر تحميل الشكاوى حالياً.' });
+    }
   });
 
   app.post('/api/complaints/:id/messages', requireAuth, async (req, res) => {
@@ -4195,11 +4211,17 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       res.status(401).json({ error: 'يجب تسجيل الدخول أولاً.' });
       return;
     }
-    const notifications = isSupabaseConfigured()
-      ? await listNotificationsByUserInSupabase(req.userRecord.id)
-      : getDb().notifications.filter((n) => n.userId === req.userRecord!.id);
-    const unreadCount = notifications.filter((n) => !n.read).length;
-    res.json({ notifications, unreadCount });
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const notifications = isSupabaseConfigured()
+        ? await listNotificationsByUserInSupabase(req.userRecord.id)
+        : getDb().notifications.filter((n) => n.userId === req.userRecord!.id);
+      const unreadCount = notifications.filter((n) => !n.read).length;
+      res.json({ notifications, unreadCount });
+    } catch (err) {
+      console.error('GET /api/notifications/my failed:', err);
+      res.status(500).json({ error: 'تعذّر تحميل الإشعارات حالياً.' });
+    }
   });
 
   app.post('/api/notifications/read', requireAuth, async (req, res) => {

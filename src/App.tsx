@@ -231,6 +231,27 @@ function KryptonApp() {
     }));
   }, [activeView, isAdminRoute]);
 
+  // Quietly preload Profile & Complaints lazy chunks after initial render to eliminate navigation delay
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const preload = () => {
+      void import('./components/AccountSettingsPage.tsx').catch(() => {});
+      void import('./components/ComplaintsSection.tsx').catch(() => {});
+    };
+    const w = window as unknown as {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof w.requestIdleCallback === 'function') {
+      const idleId = w.requestIdleCallback(preload, { timeout: 2500 });
+      return () => {
+        if (typeof w.cancelIdleCallback === 'function') w.cancelIdleCallback(idleId);
+      };
+    }
+    const timerId = window.setTimeout(preload, 1200);
+    return () => window.clearTimeout(timerId);
+  }, []);
+
   const handleDiagnosticChange = useCallback((ctx: Partial<AiClientContext>) => {
     setAiClientContext((prev) => ({
       ...prev,
@@ -627,15 +648,17 @@ function KryptonApp() {
   };
 
   const handleUserWalletUpdated = useCallback((ffPoints: number, pubgPoints: number) => {
-    setCurrentUser((prev) =>
-      prev
-        ? {
-            ...prev,
-            ffPoints,
-            pubgPoints,
-          }
-        : prev
-    );
+    setCurrentUser((prev) => {
+      if (!prev) return prev;
+      if (prev.ffPoints === ffPoints && prev.pubgPoints === pubgPoints) {
+        return prev;
+      }
+      return {
+        ...prev,
+        ffPoints,
+        pubgPoints,
+      };
+    });
   }, []);
 
   const handleLogout = async () => {
@@ -731,7 +754,7 @@ function KryptonApp() {
           </div>
         )}
 
-        <main className="flex-1 flex flex-col">
+        <main className="flex-1 flex flex-col w-full min-w-0">
           {activeView === 'home' && (
             <>
               <HeroSection
@@ -818,6 +841,7 @@ function KryptonApp() {
                     authToken={authToken}
                     onOpenAuth={(mode) => handleOpenAuth(mode)}
                     onNotificationsSynced={setUnreadNotifications}
+                    onFeatureDisabled={openFeatureDisabledModal}
                   />
                 </Suspense>
                 <FeaturesAndFaqSection
@@ -844,11 +868,15 @@ function KryptonApp() {
                 onLogout={() => void handleLogout()}
                 onUserUpdated={(updatedUser) => {
                   setCurrentUser(updatedUser);
-                  if (updatedUser.preferredLanguage) {
+                  if (
+                    updatedUser.preferredLanguage &&
+                    updatedUser.preferredLanguage !== lang
+                  ) {
                     setLang(updatedUser.preferredLanguage);
                   }
                 }}
                 onQuickCheckUid={handleQuickCheckUid}
+                onFeatureDisabled={openFeatureDisabledModal}
               />
             </Suspense>
           )}
