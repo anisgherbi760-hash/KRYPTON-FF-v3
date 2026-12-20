@@ -245,6 +245,27 @@ function KryptonApp() {
       setIsAdminRoute(adminPath);
       if (pubgPath) {
         setEnteredPlatform(true);
+        if (
+          publicConfig &&
+          currentUser?.role !== 'admin' &&
+          (publicConfig.featureFlags?.pubg_ui?.enabled === false ||
+            publicConfig.pubgEnabled === false)
+        ) {
+          const f = publicConfig.featureFlags?.pubg_ui;
+          setUnavailableModal({
+            open: true,
+            title: f?.alertTitle || 'غير متوفر حالياً',
+            message: f?.alertMessage || 'هذه الخدمة غير متوفرة حالياً، يرجى المحاولة لاحقاً.',
+            featureLabel: f?.label || 'واجهة PUBG',
+          });
+          setActiveView('home');
+          try {
+            window.history.replaceState(null, '', '/');
+          } catch {
+            // ignore
+          }
+          return;
+        }
         setActiveView('pubg');
       } else if (!adminPath) {
         setActiveView((prev) => (prev === 'pubg' ? 'home' : prev));
@@ -252,7 +273,7 @@ function KryptonApp() {
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, []);
+  }, [publicConfig, currentUser?.role]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -475,80 +496,85 @@ function KryptonApp() {
     []
   );
 
+  const isFeatureDisabled = useCallback(
+    (featureId: string): boolean => {
+      if (currentUser?.role === 'admin') return false;
+      const flag = publicConfig?.featureFlags?.[featureId];
+      if (flag && flag.enabled === false) return true;
+      if (featureId === 'freefire_ui' && publicConfig?.freeFireEnabled === false) return true;
+      if (featureId === 'pubg_ui' && publicConfig?.pubgEnabled === false) return true;
+      if (featureId === 'dna_card' && publicConfig?.dnaEnabled === false) return true;
+      if (featureId === 'complaints' && publicConfig?.complaintsEnabled === false) return true;
+      return false;
+    },
+    [currentUser?.role, publicConfig]
+  );
+
+  const getDisabledModalInfo = useCallback(
+    (featureId: string, fallbackLabel: string) => {
+      const flag = publicConfig?.featureFlags?.[featureId];
+      return {
+        title: flag?.alertTitle || 'غير متوفر حالياً',
+        message: flag?.alertMessage || 'هذه الخدمة غير متوفرة حالياً، يرجى المحاولة لاحقاً.',
+        featureLabel: flag?.label || fallbackLabel,
+      };
+    },
+    [publicConfig]
+  );
+
   const checkFeatureOrAlert = useCallback(
     (featureId: string): boolean => {
-      if (currentUser?.role === 'admin') return true;
-      const flag = publicConfig?.featureFlags?.[featureId];
-      if (flag && flag.enabled === false) {
-        openFeatureDisabledModal({
-          title: flag.alertTitle,
-          message: flag.alertMessage,
-          featureLabel: flag.label,
-        });
-        return false;
-      }
-      if (featureId === 'freefire_ui' && publicConfig?.freeFireEnabled === false) {
-        openFeatureDisabledModal({ featureLabel: 'واجهة Free Fire' });
-        return false;
-      }
-      if (featureId === 'pubg_ui' && publicConfig?.pubgEnabled === false) {
-        openFeatureDisabledModal({ featureLabel: 'واجهة PUBG' });
-        return false;
-      }
-      if (featureId === 'dna_card' && publicConfig?.dnaEnabled === false) {
-        openFeatureDisabledModal({ featureLabel: 'بطاقة DNA' });
-        return false;
-      }
-      if (featureId === 'complaints' && publicConfig?.complaintsEnabled === false) {
-        openFeatureDisabledModal({ featureLabel: 'قسم الشكاوى والدعم' });
-        return false;
-      }
-      return true;
+      if (!isFeatureDisabled(featureId)) return true;
+      const fallbackLabels: Record<string, string> = {
+        freefire_ui: 'واجهة Free Fire',
+        pubg_ui: 'واجهة PUBG',
+        dna_card: 'بطاقة DNA',
+        complaints: 'قسم الشكاوى والدعم',
+      };
+      openFeatureDisabledModal(
+        getDisabledModalInfo(featureId, fallbackLabels[featureId] || 'الخدمة')
+      );
+      return false;
     },
-    [currentUser?.role, publicConfig, openFeatureDisabledModal]
+    [isFeatureDisabled, getDisabledModalInfo, openFeatureDisabledModal]
   );
 
   useEffect(() => {
     if (!publicConfig || currentUser?.role === 'admin' || isAdminRoute) return;
-    if (activeView === 'checker' && publicConfig.featureFlags?.freefire_ui?.enabled === false) {
-      const f = publicConfig.featureFlags.freefire_ui;
-      openFeatureDisabledModal({
-        title: f.alertTitle,
-        message: f.alertMessage,
-        featureLabel: f.label,
-      });
+    if (activeView === 'checker' && isFeatureDisabled('freefire_ui')) {
+      openFeatureDisabledModal(getDisabledModalInfo('freefire_ui', 'واجهة Free Fire'));
       setActiveView('home');
       try {
         window.history.replaceState(null, '', '/');
       } catch {
         // ignore
       }
-    } else if (activeView === 'pubg' && publicConfig.featureFlags?.pubg_ui?.enabled === false) {
-      const f = publicConfig.featureFlags.pubg_ui;
-      openFeatureDisabledModal({
-        title: f.alertTitle,
-        message: f.alertMessage,
-        featureLabel: f.label,
-      });
+    } else if (activeView === 'pubg' && isFeatureDisabled('pubg_ui')) {
+      openFeatureDisabledModal(getDisabledModalInfo('pubg_ui', 'واجهة PUBG'));
       setActiveView('home');
       try {
         window.history.replaceState(null, '', '/');
       } catch {
         // ignore
       }
-    } else if (
-      activeView === 'complaints' &&
-      publicConfig.featureFlags?.complaints?.enabled === false
-    ) {
-      const f = publicConfig.featureFlags.complaints;
-      openFeatureDisabledModal({
-        title: f.alertTitle,
-        message: f.alertMessage,
-        featureLabel: f.label,
-      });
+    } else if (activeView === 'complaints' && isFeatureDisabled('complaints')) {
+      openFeatureDisabledModal(getDisabledModalInfo('complaints', 'قسم الشكاوى والدعم'));
       setActiveView('home');
+      try {
+        window.history.replaceState(null, '', '/');
+      } catch {
+        // ignore
+      }
     }
-  }, [activeView, currentUser?.role, isAdminRoute, openFeatureDisabledModal, publicConfig]);
+  }, [
+    activeView,
+    currentUser?.role,
+    getDisabledModalInfo,
+    isAdminRoute,
+    isFeatureDisabled,
+    openFeatureDisabledModal,
+    publicConfig,
+  ]);
 
   const navigateView = (view: ActiveAppView) => {
     if (view === 'checker' && !checkFeatureOrAlert('freefire_ui')) return;
@@ -558,9 +584,8 @@ function KryptonApp() {
     setEnteredPlatform(true);
     setActiveView(view);
     try {
-      const targetPath = view === 'pubg' ? '/pubg' : '/';
-      if (window.location.pathname !== targetPath) {
-        window.history.pushState(null, '', targetPath);
+      if (window.location.pathname !== '/') {
+        window.history.pushState(null, '', '/');
       }
     } catch {
       // ignore history error
@@ -731,68 +756,62 @@ function KryptonApp() {
           )}
 
           {activeView === 'checker' && (
-            <>
-              <AccountCheckerSection
-                initialUid={quickCheckUid}
-                apiConfigured={publicConfig ? Boolean(publicConfig.freeFireApiConfigured) : true}
-                publicConfig={publicConfig}
-                currentUser={currentUser}
-                dnaEnabled={dnaEnabled}
-                dnaCardCost={dnaCardCost}
-                onOpenDnaCard={(p) => openDnaCardModal('freefire', p)}
-                onFeatureDisabled={openFeatureDisabledModal}
-                onDiagnosticChange={handleDiagnosticChange}
-              />
-
-              <FeaturesAndFaqSection
-                showMainFeatures={false}
-                faqs={publicContent?.faqs}
-                onSelectView={navigateView}
-              />
-            </>
-          )}
-
-          {activeView === 'pubg' && (
-            <>
-              <Suspense fallback={<ViewLoadingFallback />}>
-                <PubgAccountCheckerPage
+            !publicConfig && currentUser?.role !== 'admin' ? (
+              <ViewLoadingFallback />
+            ) : isFeatureDisabled('freefire_ui') ? null : (
+              <>
+                <AccountCheckerSection
+                  initialUid={quickCheckUid}
+                  apiConfigured={publicConfig ? Boolean(publicConfig.freeFireApiConfigured) : true}
                   publicConfig={publicConfig}
                   currentUser={currentUser}
                   dnaEnabled={dnaEnabled}
                   dnaCardCost={dnaCardCost}
-                  onOpenDnaCard={(p) => openDnaCardModal('pubg', p)}
+                  onOpenDnaCard={(p) => openDnaCardModal('freefire', p)}
                   onFeatureDisabled={openFeatureDisabledModal}
-                  onBackToHome={() => navigateView('home')}
+                  onDiagnosticChange={handleDiagnosticChange}
                 />
-              </Suspense>
 
-              <FeaturesAndFaqSection
-                showMainFeatures={false}
-                faqs={publicContent?.faqs}
-                onSelectView={navigateView}
-              />
-            </>
+                <FeaturesAndFaqSection
+                  showMainFeatures={false}
+                  faqs={publicContent?.faqs}
+                  onSelectView={navigateView}
+                />
+              </>
+            )
+          )}
+
+          {activeView === 'pubg' && (
+            !publicConfig && currentUser?.role !== 'admin' ? (
+              <ViewLoadingFallback />
+            ) : isFeatureDisabled('pubg_ui') ? null : (
+              <>
+                <Suspense fallback={<ViewLoadingFallback />}>
+                  <PubgAccountCheckerPage
+                    publicConfig={publicConfig}
+                    currentUser={currentUser}
+                    dnaEnabled={dnaEnabled}
+                    dnaCardCost={dnaCardCost}
+                    onOpenDnaCard={(p) => openDnaCardModal('pubg', p)}
+                    onFeatureDisabled={openFeatureDisabledModal}
+                    onBackToHome={() => navigateView('home')}
+                  />
+                </Suspense>
+
+                <FeaturesAndFaqSection
+                  showMainFeatures={false}
+                  faqs={publicContent?.faqs}
+                  onSelectView={navigateView}
+                />
+              </>
+            )
           )}
 
           {activeView === 'complaints' && (
-            <>
-              {publicConfig?.complaintsEnabled === false ? (
-                <section className="relative z-10 py-14 px-4">
-                  <div className="mx-auto max-w-2xl rounded-2xl border border-amber-500/35 bg-amber-500/10 p-6 text-center space-y-2">
-                    <AlertTriangle className="h-7 w-7 text-amber-300 mx-auto" />
-                    <h2 className="font-display text-lg font-bold text-[#F8FAFC]">
-                      {lang === 'ar'
-                        ? 'قسم الشكاوى معطل مؤقتاً من قبل الإدارة'
-                        : 'Complaints Section Temporarily Disabled'}
-                    </h2>
-                    <p className="text-xs text-[#94A3B8]">
-                      {lang === 'ar'
-                        ? 'يرجى العودة لاحقاً أو التواصل مع الدعم عند تفعيل القسم.'
-                        : 'An administrator has temporarily paused new complaint submissions.'}
-                    </p>
-                  </div>
-                </section>
-              ) : (
+            !publicConfig && currentUser?.role !== 'admin' ? (
+              <ViewLoadingFallback />
+            ) : isFeatureDisabled('complaints') ? null : (
+              <>
                 <Suspense fallback={<ViewLoadingFallback />}>
                   <ComplaintsSection
                     currentUser={currentUser}
@@ -801,13 +820,13 @@ function KryptonApp() {
                     onNotificationsSynced={setUnreadNotifications}
                   />
                 </Suspense>
-              )}
-              <FeaturesAndFaqSection
-                showMainFeatures={false}
-                faqs={publicContent?.faqs}
-                onSelectView={navigateView}
-              />
-            </>
+                <FeaturesAndFaqSection
+                  showMainFeatures={false}
+                  faqs={publicContent?.faqs}
+                  onSelectView={navigateView}
+                />
+              </>
+            )
           )}
 
           {activeView === 'account' && (

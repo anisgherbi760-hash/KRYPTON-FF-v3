@@ -330,7 +330,7 @@ export function FeaturesAndFaqSection({
               onClick={() => onSelectView('pubg')}
               className="py-1.5 hover:text-[#00E5FF] cursor-pointer"
             >
-              {lang === 'ar' ? 'فاحص PUBG' : 'PUBG (/pubg)'}
+              {lang === 'ar' ? 'فاحص PUBG' : 'PUBG'}
             </button>
             <button
               type="button"

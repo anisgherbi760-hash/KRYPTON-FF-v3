@@ -7259,6 +7259,23 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     const incoming =
       req.body?.system && typeof req.body.system === 'object' ? req.body.system : {};
     const next = await saveSystemSettings({ ...current, ...incoming });
+    const flagPairs: Array<[keyof typeof next, string]> = [
+      ['freeFireEnabled', 'freefire_ui'],
+      ['pubgEnabled', 'pubg_ui'],
+      ['dnaEnabled', 'dna_card'],
+      ['referralsEnabled', 'referrals'],
+      ['aiEnabled', 'ai_assistant'],
+      ['complaintsEnabled', 'complaints'],
+    ];
+    for (const [sysKey, flagId] of flagPairs) {
+      if (Object.prototype.hasOwnProperty.call(incoming, sysKey) && typeof next[sysKey] === 'boolean') {
+        await updateSingleFeatureFlag(
+          flagId,
+          { enabled: Boolean(next[sysKey]) },
+          req.userRecord?.email ?? 'admin'
+        );
+      }
+    }
     clearSystemStatusCache();
     await recordAuditLog({
       actorUserId: req.userRecord?.id ?? null,

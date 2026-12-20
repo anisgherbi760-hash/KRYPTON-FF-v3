@@ -106,7 +106,7 @@ export const DICTIONARY: Record<SupportedLanguage, Translations> = {
       subtitle:
         'افحص إحصائيات Free Fire وPUBG Mobile عبر معرف اللاعب (UID)، أنشئ بطاقات KRYPTON DNA الاحترافية، واطلب زيادة الإعجابات مباشرة داخل صفحة الفحص بنتائج حقيقية.',
       startCheckBtn: 'فحص حساب Free Fire',
-      pubgBtn: 'فحص PUBG (/pubg)',
+      pubgBtn: 'فحص PUBG',
       galleryBtn: 'معرض الصور',
       packagesBadge: 'فحص فوري + بطاقات DNA + زيادة إعجابات',
       realResultsBadge: 'نتائج حقيقية من مزوّد API الرسمي دون محاكاة',
@@ -183,7 +183,7 @@ export const DICTIONARY: Record<SupportedLanguage, Translations> = {
       subtitle:
         'Discover every detail of your Free Fire account. Explore player statistics, account creation date, last login, equipped items, outfits, and more with KRYPTON FF.',
       startCheckBtn: 'CHECK ACCOUNT',
-      pubgBtn: 'Check PUBG (/pubg)',
+      pubgBtn: 'Check PUBG',
       galleryBtn: 'Media Gallery',
       packagesBadge: 'UID Checkers · KRYPTON DNA · Free Fire Likes',
       realResultsBadge: 'Real Server Responses — Zero Fake Data',
@@ -260,7 +260,7 @@ export const DICTIONARY: Record<SupportedLanguage, Translations> = {
       subtitle:
         'Inspectez les comptes Free Fire et PUBG Mobile via UID, créez des cartes KRYPTON DNA et envoyez des Likes Free Fire (25 / 50 / 100) directement depuis le vérificateur.',
       startCheckBtn: 'Vérifier Free Fire',
-      pubgBtn: 'Vérifier PUBG (/pubg)',
+      pubgBtn: 'Vérifier PUBG',
       galleryBtn: 'Galerie',
       packagesBadge: 'Vérificateurs UID · KRYPTON DNA · Likes FF',
       realResultsBadge: 'Réponses API réelles — Zéro simulation',

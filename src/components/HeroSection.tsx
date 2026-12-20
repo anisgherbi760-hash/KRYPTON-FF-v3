@@ -26,7 +26,6 @@ export function HeroSection({
     (lang === 'en'
       ? 'Discover every detail of your Free Fire account. Explore player statistics, account creation date, last login, equipped items, outfits, and more with KRYPTON FF.'
       : t.hero.subtitle);
-  const pubgEnabled = publicConfig?.pubgEnabled !== false;
 
   const isDefaultEnHeadline = lang === 'en' && !customPrefix && !customHighlight;
   const titlePrefix = customPrefix || t.hero.titlePrefix;
@@ -108,16 +107,14 @@ export function HeroSection({
                   <span>{lang === 'en' ? 'CHECK ACCOUNT' : t.hero.startCheckBtn}</span>
                 </button>
 
-                {pubgEnabled && (
-                  <button
-                    type="button"
-                    onClick={onGoToPubg}
-                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl border border-[#9333EA]/45 bg-[#0E1326]/90 px-5 py-3.5 text-sm font-semibold text-[#F8FAFC] hover:border-[#00E5FF] hover:bg-[#131A35] active:scale-[0.98] transition-all sm:whitespace-nowrap min-h-[50px] cursor-pointer"
-                  >
-                    <Crosshair className="h-4 w-4 shrink-0 text-[#00E5FF]" />
-                    <span>{t.hero.pubgBtn}</span>
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={onGoToPubg}
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl border border-[#9333EA]/45 bg-[#0E1326]/90 px-5 py-3.5 text-sm font-semibold text-[#F8FAFC] hover:border-[#00E5FF] hover:bg-[#131A35] active:scale-[0.98] transition-all sm:whitespace-nowrap min-h-[50px] cursor-pointer"
+                >
+                  <Crosshair className="h-4 w-4 shrink-0 text-[#00E5FF]" />
+                  <span>{t.hero.pubgBtn}</span>
+                </button>
               </div>
             </div>
 
@@ -173,7 +170,7 @@ export function HeroSection({
                 </div>
                 <div className="rounded-lg border border-[#9333EA]/40 bg-[#080B16]/85 backdrop-blur-md px-2.5 py-2 text-center">
                   <div className="text-xs font-extrabold text-[#C084FC]">PUBG</div>
-                  <div className="text-[10px] text-[#CBD5E1]">/pubg Check</div>
+                  <div className="text-[10px] text-[#CBD5E1]">PUBG Check</div>
                 </div>
                 <div className="rounded-lg border border-[#FF3D9A]/35 bg-[#080B16]/85 backdrop-blur-md px-2.5 py-2 text-center">
                   <div className="text-xs font-extrabold text-[#FF3D9A]">+Likes</div>

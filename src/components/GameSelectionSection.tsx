@@ -37,10 +37,10 @@ export function GameSelectionSection({
 
   const subheading =
     lang === 'ar'
-      ? 'نظامان منفصلان تماماً: فحص حسابات Free Fire من جهة، وفحص حسابات PUBG Mobile عبر /pubg من جهة أخرى، مع محفظة نقاط مستقلة لكل لعبة.'
+      ? 'نظامان منفصلان تماماً: فحص حسابات Free Fire من جهة، وفحص حسابات PUBG Mobile من جهة أخرى، مع محفظة نقاط مستقلة لكل لعبة.'
       : lang === 'fr'
-      ? 'Deux systèmes totalement séparés : vérificateur Free Fire d’un côté et PUBG Mobile sur /pubg de l’autre, chacun avec son propre portefeuille.'
-      : 'Two completely isolated checkers: Free Fire account lookup & PUBG Mobile lookup at /pubg, each with its own independent point wallet.';
+      ? 'Deux systèmes totalement séparés : vérificateur Free Fire d’un côté et PUBG Mobile de l’autre, chacun avec son propre portefeuille.'
+      : 'Two completely isolated checkers: Free Fire account lookup & PUBG Mobile lookup, each with its own independent point wallet.';
 
   return (
     <section className="relative z-10 py-6 sm:py-8">
@@ -149,16 +149,11 @@ export function GameSelectionSection({
 
                 <button
                   type="button"
-                  disabled={ffDisabled}
                   onClick={onSelectFreeFire}
-                  className="krypton-btn-neon inline-flex items-center justify-center gap-2 rounded-xl px-5 py-2.5 min-h-[44px] text-xs sm:text-sm font-bold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                  className="krypton-btn-neon inline-flex items-center justify-center gap-2 rounded-xl px-5 py-2.5 min-h-[44px] text-xs sm:text-sm font-bold cursor-pointer"
                 >
                   <span>
-                    {ffDisabled
-                      ? lang === 'ar'
-                        ? 'متوقف مؤقتاً'
-                        : 'Disabled'
-                      : lang === 'ar'
+                    {lang === 'ar'
                       ? 'فتح فاحص Free Fire'
                       : lang === 'fr'
                       ? 'Ouvrir Free Fire'
@@ -204,7 +199,9 @@ export function GameSelectionSection({
                     ? lang === 'ar'
                       ? 'متصل · API نشط'
                       : 'API ONLINE'
-                    : '/pubg'}
+                    : lang === 'ar'
+                    ? 'في وضع الاستعداد'
+                    : 'STANDBY'}
                 </span>
               </div>
 
@@ -216,8 +213,8 @@ export function GameSelectionSection({
                   {lang === 'ar'
                     ? 'صفحة مستقلة لفحص حسابات PUBG Mobile عبر Player ID وعرض الرتبة والكلان والإحصائيات الحقيقية من المزود.'
                     : lang === 'fr'
-                    ? 'Page dédiée /pubg pour inspecter les comptes PUBG Mobile par Player ID : rang, clan et statistiques officielles.'
-                    : 'Dedicated /pubg checker for PUBG Mobile Player IDs displaying live rank, clan info, and verified statistics.'}
+                    ? 'Page dédiée pour inspecter les comptes PUBG Mobile par Player ID : rang, clan et statistiques officielles.'
+                    : 'Dedicated checker for PUBG Mobile Player IDs displaying live rank, clan info, and verified statistics.'}
                 </p>
               </div>
 
@@ -230,25 +227,20 @@ export function GameSelectionSection({
                         ? 'متوقف مؤقتاً من الإدارة'
                         : 'Temporarily Disabled'
                       : lang === 'ar'
-                      ? 'نظام API مستقل عبر /pubg'
+                      ? 'نظام API مستقل لـ PUBG'
                       : lang === 'fr'
-                      ? 'API PUBG indépendante (/pubg)'
-                      : 'Independent /pubg API'}
+                      ? 'API PUBG indépendante'
+                      : 'Independent PUBG API'}
                   </span>
                 </div>
 
                 <button
                   type="button"
-                  disabled={pubgDisabled}
                   onClick={onSelectPubg}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#9333EA] to-[#FF3D9A] px-5 py-2.5 min-h-[44px] text-xs sm:text-sm font-bold text-[#F8FAFC] hover:brightness-110 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-[0_10px_24px_-8px_rgba(255,61,154,0.45)] cursor-pointer"
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#9333EA] to-[#FF3D9A] px-5 py-2.5 min-h-[44px] text-xs sm:text-sm font-bold text-[#F8FAFC] hover:brightness-110 transition-all shadow-[0_10px_24px_-8px_rgba(255,61,154,0.45)] cursor-pointer"
                 >
                   <span>
-                    {pubgDisabled
-                      ? lang === 'ar'
-                        ? 'متوقف مؤقتاً'
-                        : 'Disabled'
-                      : lang === 'ar'
+                    {lang === 'ar'
                       ? 'فحص حساب PUBG Mobile'
                       : lang === 'fr'
                       ? 'Ouvrir PUBG Mobile'

@@ -47,15 +47,9 @@ export function Navbar({
 
   const navItems: { id: ActiveAppView; label: string }[] = [
     { id: 'home', label: t.nav.home },
-    ...(publicConfig?.freeFireEnabled !== false
-      ? [{ id: 'checker' as const, label: t.nav.checker }]
-      : []),
-    ...(publicConfig?.pubgEnabled !== false
-      ? [{ id: 'pubg' as const, label: t.nav.pubg }]
-      : []),
-    ...(publicConfig?.complaintsEnabled !== false
-      ? [{ id: 'complaints' as const, label: t.nav.complaints }]
-      : []),
+    { id: 'checker', label: t.nav.checker },
+    { id: 'pubg', label: t.nav.pubg },
+    { id: 'complaints', label: t.nav.complaints },
   ];
 
   return (

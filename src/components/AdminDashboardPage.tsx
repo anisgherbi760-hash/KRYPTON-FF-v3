@@ -4623,7 +4623,7 @@ export function AdminDashboardPage({
                   {[
                     { key: 'registrationEnabled', ar: 'تسجيل مستخدمين جدد', en: 'Allow New User Registrations' },
                     { key: 'freeFireEnabled', ar: 'قسم فحص حسابات Free Fire', en: 'Show Free Fire UID Checker' },
-                    { key: 'pubgEnabled', ar: 'قسم فحص حسابات PUBG Mobile (/pubg)', en: 'Show PUBG Mobile Checker (/pubg)' },
+                    { key: 'pubgEnabled', ar: 'قسم فحص حسابات PUBG Mobile', en: 'Enable PUBG Mobile Checker' },
                     { key: 'dnaEnabled', ar: 'مولّد بطاقات KRYPTON DNA', en: 'Enable KRYPTON DNA Card Generator' },
                     { key: 'referralsEnabled', ar: 'نظام مكافآت الإحالة (الدعوات)', en: 'Enable Referral Code System' },
                     { key: 'aiEnabled', ar: 'مساعد الذكاء الاصطناعي (KRYPTON AI)', en: 'Show KRYPTON AI Assistant' },
