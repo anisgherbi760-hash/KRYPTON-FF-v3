@@ -350,7 +350,7 @@ export function AccountCheckerSection({
 
   const runCheck = async (targetUid: string, targetRegion: ApiRegionCode) => {
     if (loading) return;
-    if (!isAdmin) {
+    {
       const uiFlag = publicConfig?.featureFlags?.freefire_ui;
       const checkerFlag = publicConfig?.featureFlags?.freefire_checker;
       const blocked =
@@ -512,18 +512,29 @@ export function AccountCheckerSection({
     }
   }, [initialUid]);
 
+  const likesDisabledByFlag =
+    publicConfig?.featureFlags?.freefire_ui?.enabled === false ||
+    publicConfig?.featureFlags?.freefire_likes?.enabled === false ||
+    sectionDisabled;
+
+  useEffect(() => {
+    if (likesDisabledByFlag && likesDrawerOpen) {
+      setLikesDrawerOpen(false);
+    }
+  }, [likesDisabledByFlag, likesDrawerOpen]);
+
   const handleToggleLikesDrawer = () => {
-    if (!likesDrawerOpen && !isAdmin) {
+    if (!likesDrawerOpen) {
       const uiFlag = publicConfig?.featureFlags?.freefire_ui;
       const likesFlag = publicConfig?.featureFlags?.freefire_likes;
       const blocked =
         uiFlag?.enabled === false ? uiFlag : likesFlag?.enabled === false ? likesFlag : null;
-      if (blocked) {
+      if (blocked || sectionDisabled) {
         onFeatureDisabled?.({
-          title: blocked.alertTitle || 'غير متوفر حالياً',
+          title: blocked?.alertTitle || 'غير متوفر حالياً',
           message:
-            blocked.alertMessage || 'هذه الخدمة غير متوفرة حالياً، يرجى المحاولة لاحقاً.',
-          featureLabel: blocked.label || 'خدمة زيادة الإعجابات',
+            blocked?.alertMessage || 'هذه الخدمة غير متوفرة حالياً، يرجى المحاولة لاحقاً.',
+          featureLabel: blocked?.label || 'خدمة زيادة الإعجابات',
         });
         return;
       }
@@ -541,17 +552,18 @@ export function AccountCheckerSection({
     if (!profile) return;
     if (submittingLikesRef.current || likesLoading) return;
 
-    if (!isAdmin) {
+    {
       const uiFlag = publicConfig?.featureFlags?.freefire_ui;
       const likesFlag = publicConfig?.featureFlags?.freefire_likes;
       const blocked =
         uiFlag?.enabled === false ? uiFlag : likesFlag?.enabled === false ? likesFlag : null;
-      if (blocked) {
+      if (blocked || sectionDisabled) {
+        setLikesDrawerOpen(false);
         onFeatureDisabled?.({
-          title: blocked.alertTitle || 'غير متوفر حالياً',
+          title: blocked?.alertTitle || 'غير متوفر حالياً',
           message:
-            blocked.alertMessage || 'هذه الخدمة غير متوفرة حالياً، يرجى المحاولة لاحقاً.',
-          featureLabel: blocked.label || 'خدمة زيادة الإعجابات',
+            blocked?.alertMessage || 'هذه الخدمة غير متوفرة حالياً، يرجى المحاولة لاحقاً.',
+          featureLabel: blocked?.label || 'خدمة زيادة الإعجابات',
         });
         return;
       }
@@ -938,7 +950,7 @@ export function AccountCheckerSection({
                 <div className="sm:col-span-3 flex items-end">
                   <button
                     type="submit"
-                    disabled={loading || sectionDisabled}
+                    disabled={loading}
                     className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#00E5FF] px-4 py-3 text-sm font-bold text-[#080B16] hover:bg-[#38EEFF] active:scale-[0.98] disabled:opacity-60 transition-all min-h-[46px] cursor-pointer whitespace-nowrap shadow-md shadow-[#00E5FF]/15"
                   >
                     {loading ? (

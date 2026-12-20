@@ -131,17 +131,17 @@ export function FreeFireLikesSection({
     e.preventDefault();
     if (submittingRef.current || loading) return;
 
-    if (!isAdmin) {
+    {
       const uiFlag = publicConfig?.featureFlags?.freefire_ui;
       const likesFlag = publicConfig?.featureFlags?.freefire_likes;
       const blocked =
         uiFlag?.enabled === false ? uiFlag : likesFlag?.enabled === false ? likesFlag : null;
-      if (blocked) {
+      if (blocked || publicConfig?.freeFireEnabled === false) {
         onFeatureDisabled?.({
-          title: blocked.alertTitle || 'غير متوفر حالياً',
+          title: blocked?.alertTitle || 'غير متوفر حالياً',
           message:
-            blocked.alertMessage || 'هذه الخدمة غير متوفرة حالياً، يرجى المحاولة لاحقاً.',
-          featureLabel: blocked.label || 'خدمة زيادة الإعجابات',
+            blocked?.alertMessage || 'هذه الخدمة غير متوفرة حالياً، يرجى المحاولة لاحقاً.',
+          featureLabel: blocked?.label || 'خدمة زيادة الإعجابات',
         });
         return;
       }

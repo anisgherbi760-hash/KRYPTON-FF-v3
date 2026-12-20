@@ -93,7 +93,7 @@ export function PubgAccountCheckerPage({
   }, [supportedRegions, region]);
 
   const runPubgCheck = async (targetUid: string, targetRegion: PubgRegionCode) => {
-    if (!isAdmin) {
+    {
       const uiFlag = publicConfig?.featureFlags?.pubg_ui;
       const checkerFlag = publicConfig?.featureFlags?.pubg_checker;
       const blocked = uiFlag?.enabled === false ? uiFlag : checkerFlag?.enabled === false ? checkerFlag : null;
@@ -452,7 +452,7 @@ export function PubgAccountCheckerPage({
 
               <button
                 type="submit"
-                disabled={loading || sectionDisabled}
+                disabled={loading}
                 className="w-full min-h-[48px] rounded-xl bg-amber-400 px-6 py-3 text-sm font-extrabold text-[#080B16] hover:bg-amber-300 disabled:opacity-60 transition-colors flex items-center justify-center gap-2 cursor-pointer"
               >
                 {loading ? (

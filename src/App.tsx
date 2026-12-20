@@ -268,7 +268,6 @@ function KryptonApp() {
         setEnteredPlatform(true);
         if (
           publicConfig &&
-          currentUser?.role !== 'admin' &&
           (publicConfig.featureFlags?.pubg_ui?.enabled === false ||
             publicConfig.pubgEnabled === false)
         ) {
@@ -294,7 +293,7 @@ function KryptonApp() {
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, [publicConfig, currentUser?.role]);
+  }, [publicConfig]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -459,6 +458,28 @@ function KryptonApp() {
     };
   }, [loadConfigAndContent, hydrateSession]);
 
+  // Keep feature flags immediately synced when returning to this tab
+  useEffect(() => {
+    if (typeof window === 'undefined' || isAdminRoute) return;
+    let lastRefreshAt = 0;
+    const refreshFlags = () => {
+      const now = Date.now();
+      if (now - lastRefreshAt < 2500) return;
+      lastRefreshAt = now;
+      invalidateApiCache('/api/config/public');
+      void loadConfigAndContent({ force: true });
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') refreshFlags();
+    };
+    window.addEventListener('focus', refreshFlags);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('focus', refreshFlags);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [isAdminRoute, loadConfigAndContent]);
+
   useEffect(() => {
     if (!authChecked || !isAdminRoute) return;
     if (!currentUser || currentUser.role !== 'admin') {
@@ -519,7 +540,6 @@ function KryptonApp() {
 
   const isFeatureDisabled = useCallback(
     (featureId: string): boolean => {
-      if (currentUser?.role === 'admin') return false;
       const flag = publicConfig?.featureFlags?.[featureId];
       if (flag && flag.enabled === false) return true;
       if (featureId === 'freefire_ui' && publicConfig?.freeFireEnabled === false) return true;
@@ -528,7 +548,7 @@ function KryptonApp() {
       if (featureId === 'complaints' && publicConfig?.complaintsEnabled === false) return true;
       return false;
     },
-    [currentUser?.role, publicConfig]
+    [publicConfig]
   );
 
   const getDisabledModalInfo = useCallback(
@@ -561,7 +581,7 @@ function KryptonApp() {
   );
 
   useEffect(() => {
-    if (!publicConfig || currentUser?.role === 'admin' || isAdminRoute) return;
+    if (!publicConfig || isAdminRoute) return;
     if (activeView === 'checker' && isFeatureDisabled('freefire_ui')) {
       openFeatureDisabledModal(getDisabledModalInfo('freefire_ui', 'واجهة Free Fire'));
       setActiveView('home');
@@ -589,7 +609,6 @@ function KryptonApp() {
     }
   }, [
     activeView,
-    currentUser?.role,
     getDisabledModalInfo,
     isAdminRoute,
     isFeatureDisabled,
@@ -779,7 +798,7 @@ function KryptonApp() {
           )}
 
           {activeView === 'checker' && (
-            !publicConfig && currentUser?.role !== 'admin' ? (
+            !publicConfig ? (
               <ViewLoadingFallback />
             ) : isFeatureDisabled('freefire_ui') ? null : (
               <>
@@ -805,7 +824,7 @@ function KryptonApp() {
           )}
 
           {activeView === 'pubg' && (
-            !publicConfig && currentUser?.role !== 'admin' ? (
+            !publicConfig ? (
               <ViewLoadingFallback />
             ) : isFeatureDisabled('pubg_ui') ? null : (
               <>
@@ -831,7 +850,7 @@ function KryptonApp() {
           )}
 
           {activeView === 'complaints' && (
-            !publicConfig && currentUser?.role !== 'admin' ? (
+            !publicConfig ? (
               <ViewLoadingFallback />
             ) : isFeatureDisabled('complaints') ? null : (
               <>
