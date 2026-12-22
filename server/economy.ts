@@ -12,6 +12,7 @@ import {
   generateDeterministicReferralCode,
   getDb,
   saveDb,
+  type StoredUserRecord,
 } from './store.ts';
 import {
   applyPointTransactionInSupabase,
@@ -563,14 +564,16 @@ export async function claimDnaCard(params: {
 
 export async function getUserReferralSummary(
   userId: string,
-  referralBonusPoints: number
+  referralBonusPoints: number,
+  knownUser?: StoredUserRecord | null
 ): Promise<ReferralSummary> {
   if (isSupabaseConfigured()) {
-    const [lookup, refs] = await Promise.all([
-      lookupUserByIdInSupabase(userId),
+    const [u, refs] = await Promise.all([
+      knownUser !== undefined
+        ? Promise.resolve(knownUser)
+        : lookupUserByIdInSupabase(userId).then((r) => (r.ok ? r.user : null)),
       listReferralsInSupabase({ referrerUserId: userId, limit: 100 }),
     ]);
-    const u = lookup.ok ? lookup.user : null;
     return {
       referralCode:
         u?.referralCode || generateDeterministicReferralCode(userId),

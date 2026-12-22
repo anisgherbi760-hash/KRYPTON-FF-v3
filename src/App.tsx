@@ -22,14 +22,24 @@ import {
 } from './lib/api.ts';
 import { auth } from './lib/firebase.ts';
 import { I18nProvider, useI18n } from './lib/i18n.ts';
+import {
+  clearViewCache,
+  setComplaintsCache,
+  setNotificationsCache,
+  setWalletsCache,
+} from './lib/viewCache.ts';
 import type {
   AiClientContext,
   AuthUser,
+  Complaint,
+  DnaCardRecord,
   FreeFireAccountProfile,
   GameType,
+  PointTransaction,
   PubgAccountProfile,
   PublicAppConfig,
   PublicContentPayload,
+  UserNotification,
 } from './types/krypton.ts';
 
 function lazyWithRetry<
@@ -217,12 +227,17 @@ function KryptonApp() {
     page: checkIsAdminPath() ? 'admin' : checkIsPubgPath() ? 'pubg' : 'home',
   });
   const authTokenRef = useRef<string | null>(authToken);
+  const activeUserIdRef = useRef<string | null>(currentUser?.id ?? null);
   const bootstrapStartedRef = useRef(false);
   const configAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     authTokenRef.current = authToken;
   }, [authToken]);
+
+  useEffect(() => {
+    activeUserIdRef.current = currentUser?.id ?? null;
+  }, [currentUser?.id]);
 
   useEffect(() => {
     setAiClientContext((prev) => ({
@@ -426,14 +441,94 @@ function KryptonApp() {
 
           const noteRes = await fetch(apiUrl('/api/notifications/my'), {
             credentials: 'include',
+            cache: 'no-store',
             headers,
           });
-          const noteParsed = await readJsonSafe<{ unreadCount?: number }>(noteRes);
+          const noteParsed = await readJsonSafe<{
+            notifications?: UserNotification[];
+            unreadCount?: number;
+          }>(noteRes);
           if (noteParsed.ok && noteParsed.data) {
-            setUnreadNotifications(noteParsed.data.unreadCount || 0);
+            const unread = noteParsed.data.unreadCount || 0;
+            setUnreadNotifications(unread);
+            setNotificationsCache(
+              user.id,
+              noteParsed.data.notifications || [],
+              unread
+            );
+          }
+
+          // Quietly pre-warm Complaints and Profile wallet data once on idle so first click is instant
+          const warmUserId = user.id;
+          activeUserIdRef.current = warmUserId;
+          const warmTask = () => {
+            if (activeUserIdRef.current !== warmUserId) return;
+            void fetch(apiUrl('/api/complaints/my'), {
+              credentials: 'include',
+              cache: 'no-store',
+              headers,
+            })
+              .then((r) => readJsonSafe<{ complaints?: Complaint[] }>(r))
+              .then((p) => {
+                if (
+                  activeUserIdRef.current === warmUserId &&
+                  p.ok &&
+                  p.data &&
+                  Array.isArray(p.data.complaints)
+                ) {
+                  setComplaintsCache(warmUserId, p.data.complaints);
+                }
+              })
+              .catch(() => {});
+
+            void fetch(apiUrl('/api/wallets/me'), {
+              credentials: 'include',
+              cache: 'no-store',
+              headers,
+            })
+              .then((r) =>
+                readJsonSafe<{
+                  transactions?: PointTransaction[];
+                  dnaCards?: DnaCardRecord[];
+                  ffPoints?: number;
+                  pubgPoints?: number;
+                }>(r)
+              )
+              .then((p) => {
+                if (activeUserIdRef.current === warmUserId && p.ok && p.data) {
+                  setWalletsCache(warmUserId, {
+                    transactions: Array.isArray(p.data.transactions)
+                      ? p.data.transactions
+                      : [],
+                    dnaCards: Array.isArray(p.data.dnaCards)
+                      ? p.data.dnaCards
+                      : [],
+                    ffPoints:
+                      typeof p.data.ffPoints === 'number'
+                        ? p.data.ffPoints
+                        : user.ffPoints ?? 0,
+                    pubgPoints:
+                      typeof p.data.pubgPoints === 'number'
+                        ? p.data.pubgPoints
+                        : user.pubgPoints ?? 0,
+                  });
+                }
+              })
+              .catch(() => {});
+          };
+          if (typeof window !== 'undefined') {
+            const win = window as Window & {
+              requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+            };
+            if (typeof win.requestIdleCallback === 'function') {
+              win.requestIdleCallback(warmTask, { timeout: 1800 });
+            } else {
+              window.setTimeout(warmTask, 350);
+            }
           }
         } else if (meRes.status === 401 || meRes.status === 403) {
           clearStoredAuthToken();
+          clearViewCache();
           if (authTokenRef.current !== null) {
             setAuthToken(null);
           }
@@ -693,6 +788,7 @@ function KryptonApp() {
       // ignore
     }
     clearStoredAuthToken();
+    clearViewCache();
     setCurrentUser(null);
     setAuthToken(null);
     setUnreadNotifications(0);

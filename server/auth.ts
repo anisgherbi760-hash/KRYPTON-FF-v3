@@ -560,9 +560,13 @@ export async function resolveLiveAdminAccess(
 
 export async function buildPublicUserWithAccess(
   user: StoredUserRecord,
-  referredCount = 0
+  referredCount = 0,
+  knownAdminAccess?: ResolvedAdminAccess | null
 ): Promise<AuthUser> {
-  const adminAccess = await resolveLiveAdminAccess(user);
+  const adminAccess =
+    knownAdminAccess !== undefined
+      ? knownAdminAccess
+      : await resolveLiveAdminAccess(user);
   let meta: {
     avatarUrl?: string | null;
     previousAvatarUrl?: string | null;

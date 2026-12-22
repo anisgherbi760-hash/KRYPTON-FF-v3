@@ -43,8 +43,15 @@ let publicClient: SupabaseClient | null = null;
 let publicClientSignature = '';
 
 const APP_SETTING_TTL_MS = 60_000;
-const APP_SETTING_FAIL_BACKOFF_MS = 15_000;
+const APP_SETTING_FAIL_BACKOFF_MS = 45_000;
 const APP_SETTING_TIMEOUT_MS = 4_500;
+const ENTITY_CACHE_TIMEOUT_MS = 4_000;
+const USER_CACHE_TTL_MS = 20_000;
+const COMPLAINTS_CACHE_TTL_MS = 20_000;
+const NOTIFICATIONS_CACHE_TTL_MS = 20_000;
+const ALLOWLIST_CACHE_TTL_MS = 30_000;
+const OWNER_SEEDS_OK_TTL_MS = 10 * 60_000;
+const OWNER_SEEDS_FAIL_TTL_MS = 60_000;
 
 interface CachedAppSetting {
   hit: boolean;
@@ -52,9 +59,82 @@ interface CachedAppSetting {
   expiresAt: number;
 }
 
+interface TtlEntry<T> {
+  value: T;
+  expiresAt: number;
+}
+
 const appSettingsCache = new Map<string, CachedAppSetting>();
 const appSettingsInFlight = new Map<string, Promise<CachedAppSetting>>();
 let supabaseSettingsUnreachableUntil = 0;
+
+const userByIdCache = new Map<string, TtlEntry<StoredUserRecord | null>>();
+const userByIdInFlight = new Map<
+  string,
+  Promise<
+    | { ok: true; user: StoredUserRecord | null }
+    | { ok: false; code: SupabaseLookupErrorCode; error: string }
+  >
+>();
+
+const complaintsByUserCache = new Map<string, TtlEntry<Complaint[]>>();
+const complaintsByUserInFlight = new Map<string, Promise<Complaint[]>>();
+
+const notificationsByUserCache = new Map<string, TtlEntry<UserNotification[]>>();
+const notificationsByUserInFlight = new Map<string, Promise<UserNotification[]>>();
+
+const adminAllowlistByEmailCache = new Map<
+  string,
+  TtlEntry<StoredAdminAllowlistRecord | null>
+>();
+const adminAllowlistByEmailInFlight = new Map<
+  string,
+  Promise<StoredAdminAllowlistRecord | null>
+>();
+
+let ownerSeedsEnsuredUntil = 0;
+let ownerSeedsInFlight: Promise<void> | null = null;
+
+export function invalidateUserCache(id?: string): void {
+  if (id) {
+    userByIdCache.delete(id);
+    userByIdInFlight.delete(id);
+  } else {
+    userByIdCache.clear();
+    userByIdInFlight.clear();
+  }
+}
+
+export function invalidateComplaintsCache(userId?: string): void {
+  if (userId) {
+    complaintsByUserCache.delete(userId);
+    complaintsByUserInFlight.delete(userId);
+  } else {
+    complaintsByUserCache.clear();
+    complaintsByUserInFlight.clear();
+  }
+}
+
+export function invalidateNotificationsCache(userId?: string): void {
+  if (userId) {
+    notificationsByUserCache.delete(userId);
+    notificationsByUserInFlight.delete(userId);
+  } else {
+    notificationsByUserCache.clear();
+    notificationsByUserInFlight.clear();
+  }
+}
+
+export function invalidateAdminAllowlistCache(email?: string): void {
+  if (email) {
+    const norm = email.trim().toLowerCase();
+    adminAllowlistByEmailCache.delete(norm);
+    adminAllowlistByEmailInFlight.delete(norm);
+  } else {
+    adminAllowlistByEmailCache.clear();
+    adminAllowlistByEmailInFlight.clear();
+  }
+}
 
 export function invalidateAppSettingCache(key?: string): void {
   if (key) {
@@ -731,28 +811,52 @@ export async function lookupUserByIdInSupabase(
       error: 'Supabase not configured.',
     };
   }
-  try {
-    const { data, error } = await client
-      .from('users')
-      .select('*')
-      .eq('id', id)
-      .maybeSingle();
-    if (error) {
-      const classified = buildUsersTableError('lookupUserByIdInSupabase', error);
-      return { ok: false, ...classified };
-    }
-    return {
-      ok: true,
-      user: data ? mapUserRow(data as Record<string, unknown>) : null,
-    };
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Supabase query error.';
-    console.error(
-      `[Supabase] lookupUserByIdInSupabase exception (host=${getSupabaseHostSafe()}):`,
-      message
-    );
-    return { ok: false, code: 'DATABASE_UNAVAILABLE', error: message };
+  const now = Date.now();
+  const cached = userByIdCache.get(id);
+  if (cached && cached.expiresAt > now) {
+    return { ok: true, user: cached.value };
   }
+  const existing = userByIdInFlight.get(id);
+  if (existing) {
+    return existing;
+  }
+  const flight = (async (): Promise<
+    | { ok: true; user: StoredUserRecord | null }
+    | { ok: false; code: SupabaseLookupErrorCode; error: string }
+  > => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), ENTITY_CACHE_TIMEOUT_MS);
+    try {
+      const { data, error } = await client
+        .from('users')
+        .select('*')
+        .eq('id', id)
+        .abortSignal(controller.signal)
+        .maybeSingle();
+      if (error) {
+        const classified = buildUsersTableError('lookupUserByIdInSupabase', error);
+        return { ok: false, ...classified };
+      }
+      const user = data ? mapUserRow(data as Record<string, unknown>) : null;
+      userByIdCache.set(id, {
+        value: user,
+        expiresAt: Date.now() + USER_CACHE_TTL_MS,
+      });
+      return { ok: true, user };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Supabase query error.';
+      console.error(
+        `[Supabase] lookupUserByIdInSupabase exception (host=${getSupabaseHostSafe()}):`,
+        message
+      );
+      return { ok: false, code: 'DATABASE_UNAVAILABLE', error: message };
+    } finally {
+      clearTimeout(timer);
+      userByIdInFlight.delete(id);
+    }
+  })();
+  userByIdInFlight.set(id, flight);
+  return flight;
 }
 
 export async function findUserByEmailFromSupabase(
@@ -991,6 +1095,7 @@ export async function updateUserInSupabase(
       const classified = buildUsersTableError('updateUserInSupabase', error);
       return { ok: false, ...classified };
     }
+    invalidateUserCache(id);
     return { ok: true };
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Supabase update error.';
@@ -1150,6 +1255,7 @@ export async function applyPointTransactionInSupabase(params: {
       pubgPoints: typeof payload.pubg_points === 'number' ? payload.pubg_points : undefined,
     };
   }
+  invalidateUserCache(params.userId);
   return {
     ok: true,
     idempotentReplay: Boolean(payload.idempotent_replay),
@@ -1189,6 +1295,10 @@ export async function redeemReferralInSupabase(params: {
   const payload = (data || {}) as Record<string, unknown>;
   if (!payload.ok) {
     return { ok: false, error: String(payload.error || 'REFERRAL_FAILED') };
+  }
+  invalidateUserCache(params.referredUserId);
+  if (payload.referrer_user_id) {
+    invalidateUserCache(String(payload.referrer_user_id));
   }
   return {
     ok: true,
@@ -1545,6 +1655,8 @@ export async function persistComplaintToSupabase(
   );
   if (error) {
     console.error('[Supabase] persistComplaintToSupabase failed:', error.message);
+  } else {
+    invalidateComplaintsCache(complaint.userId);
   }
 }
 
@@ -1553,14 +1665,42 @@ export async function listComplaintsByUserInSupabase(
 ): Promise<Complaint[]> {
   const client = getSupabaseAdmin();
   if (!client) return [];
-  const { data, error } = await client
-    .from('complaints')
-    .select('*')
-    .eq('user_id', userId)
-    .order('updated_at', { ascending: false })
-    .limit(100);
-  if (error || !data) return [];
-  return data.map((r) => mapComplaintRow(r as Record<string, unknown>));
+  const now = Date.now();
+  const cached = complaintsByUserCache.get(userId);
+  if (cached && cached.expiresAt > now) {
+    return cached.value;
+  }
+  const existing = complaintsByUserInFlight.get(userId);
+  if (existing) {
+    return existing;
+  }
+  const flight = (async (): Promise<Complaint[]> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), ENTITY_CACHE_TIMEOUT_MS);
+    try {
+      const { data, error } = await client
+        .from('complaints')
+        .select('*')
+        .eq('user_id', userId)
+        .order('updated_at', { ascending: false })
+        .limit(100)
+        .abortSignal(controller.signal);
+      if (error || !data) return [];
+      const mapped = data.map((r) => mapComplaintRow(r as Record<string, unknown>));
+      complaintsByUserCache.set(userId, {
+        value: mapped,
+        expiresAt: Date.now() + COMPLAINTS_CACHE_TTL_MS,
+      });
+      return mapped;
+    } catch {
+      return [];
+    } finally {
+      clearTimeout(timer);
+      complaintsByUserInFlight.delete(userId);
+    }
+  })();
+  complaintsByUserInFlight.set(userId, flight);
+  return flight;
 }
 
 export async function listAllComplaintsInSupabase(): Promise<Complaint[]> {
@@ -1613,6 +1753,8 @@ export async function persistNotificationToSupabase(
       '[Supabase] persistNotificationToSupabase failed:',
       error.message
     );
+  } else {
+    invalidateNotificationsCache(notification.userId);
   }
 }
 
@@ -1621,14 +1763,42 @@ export async function listNotificationsByUserInSupabase(
 ): Promise<UserNotification[]> {
   const client = getSupabaseAdmin();
   if (!client) return [];
-  const { data, error } = await client
-    .from('user_notifications')
-    .select('*')
-    .eq('user_id', userId)
-    .order('created_at', { ascending: false })
-    .limit(100);
-  if (error || !data) return [];
-  return data.map((r) => mapNotificationRow(r as Record<string, unknown>));
+  const now = Date.now();
+  const cached = notificationsByUserCache.get(userId);
+  if (cached && cached.expiresAt > now) {
+    return cached.value;
+  }
+  const existing = notificationsByUserInFlight.get(userId);
+  if (existing) {
+    return existing;
+  }
+  const flight = (async (): Promise<UserNotification[]> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), ENTITY_CACHE_TIMEOUT_MS);
+    try {
+      const { data, error } = await client
+        .from('user_notifications')
+        .select('*')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false })
+        .limit(100)
+        .abortSignal(controller.signal);
+      if (error || !data) return [];
+      const mapped = data.map((r) => mapNotificationRow(r as Record<string, unknown>));
+      notificationsByUserCache.set(userId, {
+        value: mapped,
+        expiresAt: Date.now() + NOTIFICATIONS_CACHE_TTL_MS,
+      });
+      return mapped;
+    } catch {
+      return [];
+    } finally {
+      clearTimeout(timer);
+      notificationsByUserInFlight.delete(userId);
+    }
+  })();
+  notificationsByUserInFlight.set(userId, flight);
+  return flight;
 }
 
 export async function markNotificationsReadInSupabase(
@@ -1650,6 +1820,8 @@ export async function markNotificationsReadInSupabase(
     .update({ unread_by_user: false })
     .eq('user_id', userId)
     .eq('unread_by_user', true);
+  invalidateNotificationsCache(userId);
+  invalidateComplaintsCache(userId);
 }
 
 export async function persistAiConversationToSupabase(
@@ -2181,28 +2353,52 @@ function mapAllowlistRow(
 export async function ensureOwnerAdminsSeededInSupabase(): Promise<void> {
   const client = getSupabaseAdmin();
   if (!client) return;
+  const now = Date.now();
+  if (ownerSeedsEnsuredUntil > now) return;
+  if (ownerSeedsInFlight) return ownerSeedsInFlight;
   const seeds = createSeedAllowlistFromEnv();
-  if (seeds.length === 0) return;
-
-  try {
-    for (const seed of seeds) {
-      await client.from('admin_allowlist').upsert(
-        {
-          email: seed.email,
-          admin_role: seed.adminRole,
-          permissions: seed.permissions,
-          invite_status: seed.inviteStatus,
-          account_status: seed.accountStatus,
-          invited_by_email: seed.invitedByEmail,
-          added_at: seed.addedAt,
-          accepted_at: seed.acceptedAt,
-        },
-        { onConflict: 'email', ignoreDuplicates: true }
-      );
-    }
-  } catch {
-    // ignore unreachable supabase
+  if (seeds.length === 0) {
+    ownerSeedsEnsuredUntil = now + OWNER_SEEDS_OK_TTL_MS;
+    return;
   }
+
+  ownerSeedsInFlight = (async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), ENTITY_CACHE_TIMEOUT_MS);
+    try {
+      let allOk = true;
+      for (const seed of seeds) {
+        const { error } = await client
+          .from('admin_allowlist')
+          .upsert(
+            {
+              email: seed.email,
+              admin_role: seed.adminRole,
+              permissions: seed.permissions,
+              invite_status: seed.inviteStatus,
+              account_status: seed.accountStatus,
+              invited_by_email: seed.invitedByEmail,
+              added_at: seed.addedAt,
+              accepted_at: seed.acceptedAt,
+            },
+            { onConflict: 'email', ignoreDuplicates: true }
+          )
+          .abortSignal(controller.signal);
+        if (error) {
+          allOk = false;
+        }
+      }
+      ownerSeedsEnsuredUntil =
+        Date.now() + (allOk ? OWNER_SEEDS_OK_TTL_MS : OWNER_SEEDS_FAIL_TTL_MS);
+    } catch {
+      ownerSeedsEnsuredUntil = Date.now() + OWNER_SEEDS_FAIL_TTL_MS;
+    } finally {
+      clearTimeout(timer);
+      ownerSeedsInFlight = null;
+    }
+  })();
+
+  return ownerSeedsInFlight;
 }
 
 export async function listAdminAllowlistFromSupabase(): Promise<
@@ -2228,18 +2424,47 @@ export async function findAdminAllowlistByEmailFromSupabase(
 ): Promise<StoredAdminAllowlistRecord | null> {
   const client = getSupabaseAdmin();
   if (!client) return null;
-  try {
-    await ensureOwnerAdminsSeededInSupabase().catch(() => {});
-    const { data, error } = await client
-      .from('admin_allowlist')
-      .select('*')
-      .eq('email', email.trim().toLowerCase())
-      .maybeSingle();
-    if (error || !data) return null;
-    return mapAllowlistRow(data as Record<string, unknown>);
-  } catch {
-    return null;
+  const normalized = email.trim().toLowerCase();
+  const now = Date.now();
+  const cached = adminAllowlistByEmailCache.get(normalized);
+  if (cached && cached.expiresAt > now) {
+    return cached.value;
   }
+  const existing = adminAllowlistByEmailInFlight.get(normalized);
+  if (existing) {
+    return existing;
+  }
+
+  const flight = (async (): Promise<StoredAdminAllowlistRecord | null> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), ENTITY_CACHE_TIMEOUT_MS);
+    try {
+      await ensureOwnerAdminsSeededInSupabase().catch(() => {});
+      const { data, error } = await client
+        .from('admin_allowlist')
+        .select('*')
+        .eq('email', normalized)
+        .abortSignal(controller.signal)
+        .maybeSingle();
+      if (error) return null;
+      const mapped = data
+        ? mapAllowlistRow(data as Record<string, unknown>)
+        : null;
+      adminAllowlistByEmailCache.set(normalized, {
+        value: mapped,
+        expiresAt: Date.now() + ALLOWLIST_CACHE_TTL_MS,
+      });
+      return mapped;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+      adminAllowlistByEmailInFlight.delete(normalized);
+    }
+  })();
+
+  adminAllowlistByEmailInFlight.set(normalized, flight);
+  return flight;
 }
 
 export async function upsertAdminAllowlistInSupabase(
@@ -2270,6 +2495,7 @@ export async function upsertAdminAllowlistInSupabase(
       .select('*')
       .single();
     if (error) return { ok: false, error: error.message };
+    invalidateAdminAllowlistCache(entry.email);
     return { ok: true, record: mapAllowlistRow(data as Record<string, unknown>) };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : 'Supabase unavailable.' };
@@ -2284,6 +2510,7 @@ export async function deleteAdminAllowlistInSupabase(
   try {
     const { error } = await client.from('admin_allowlist').delete().eq('id', id);
     if (error) return { ok: false, error: error.message };
+    invalidateAdminAllowlistCache();
     return { ok: true };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : 'Supabase unavailable.' };

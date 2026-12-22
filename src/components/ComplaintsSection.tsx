@@ -13,6 +13,13 @@ import {
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
 import { useI18n, type SupportedLanguage } from '../lib/i18n.ts';
+import {
+  getComplaintsCache,
+  getNotificationsCache,
+  isCacheFresh,
+  setComplaintsCache,
+  setNotificationsCache,
+} from '../lib/viewCache.ts';
 import type {
   AuthUser,
   Complaint,
@@ -275,8 +282,13 @@ export function ComplaintsSection({
   const { lang, dir } = useI18n();
   const c = COPY[lang] || COPY.ar;
   const isAr = lang === 'ar';
-  const [complaints, setComplaints] = useState<Complaint[]>([]);
-  const [notifications, setNotifications] = useState<UserNotification[]>([]);
+  const currentUserIdInit = currentUser?.id ?? null;
+  const [complaints, setComplaints] = useState<Complaint[]>(
+    () => getComplaintsCache(currentUserIdInit)?.complaints ?? []
+  );
+  const [notifications, setNotifications] = useState<UserNotification[]>(
+    () => getNotificationsCache(currentUserIdInit)?.notifications ?? []
+  );
   const [loadingList, setLoadingList] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -301,7 +313,7 @@ export function ComplaintsSection({
     return getAuthHeaders(authToken, { 'Content-Type': 'application/json' });
   }, [authToken]);
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async (options?: { force?: boolean }) => {
     if (!currentUserId) {
       loadAbortRef.current?.abort();
       setComplaints([]);
@@ -310,6 +322,24 @@ export function ComplaintsSection({
       onNotificationsSynced(0);
       return;
     }
+
+    const cachedComp = getComplaintsCache(currentUserId);
+    const cachedNote = getNotificationsCache(currentUserId);
+    if (cachedComp) {
+      setComplaints(cachedComp.complaints);
+    }
+    if (cachedNote) {
+      setNotifications(cachedNote.notifications);
+      onNotificationsSynced(cachedNote.unreadCount);
+    }
+
+    const force = options?.force === true;
+    const bothFresh = isCacheFresh(cachedComp) && isCacheFresh(cachedNote);
+    if (!force && bothFresh) {
+      setLoadError(null);
+      return;
+    }
+
     loadAbortRef.current?.abort();
     const controller = new AbortController();
     loadAbortRef.current = controller;
@@ -345,11 +375,16 @@ export function ComplaintsSection({
       if (controller.signal.aborted) return;
 
       if (parsedComp.ok && parsedComp.data) {
-        setComplaints(parsedComp.data.complaints || []);
+        const list = parsedComp.data.complaints || [];
+        setComplaints(list);
+        setComplaintsCache(currentUserId, list);
       }
       if (parsedNote.ok && parsedNote.data) {
-        setNotifications(parsedNote.data.notifications || []);
-        onNotificationsSynced(parsedNote.data.unreadCount || 0);
+        const list = parsedNote.data.notifications || [];
+        const unread = parsedNote.data.unreadCount || 0;
+        setNotifications(list);
+        setNotificationsCache(currentUserId, list, unread);
+        onNotificationsSynced(unread);
       }
       if (!parsedComp.ok || !parsedNote.ok) {
         setLoadError(
@@ -421,7 +456,7 @@ export function ComplaintsSection({
         setTitle('');
         setOrderCode('');
         setDetails('');
-        await loadData();
+        await loadData({ force: true });
       }
     } catch {
       setError(c.submitNetErr);
@@ -461,7 +496,7 @@ export function ComplaintsSection({
         return;
       }
       setReplyTextMap((prev) => ({ ...prev, [complaintId]: '' }));
-      await loadData();
+      await loadData({ force: true });
     } catch {
       setFollowUpErrorMap((prev) => ({
         ...prev,
@@ -488,7 +523,7 @@ export function ComplaintsSection({
         );
         return;
       }
-      await loadData();
+      await loadData({ force: true });
     } catch {
       setLoadError(
         isAr ? 'خطأ في الشبكة أثناء تحديث الإشعارات.' : 'Network error updating notifications.'
@@ -729,7 +764,7 @@ export function ComplaintsSection({
                 </h3>
                 <button
                   type="button"
-                  onClick={() => void loadData()}
+                  onClick={() => void loadData({ force: true })}
                   disabled={loadingList}
                   className="rounded-lg border border-white/10 p-1.5 text-[#94A3B8] hover:text-white disabled:opacity-50 cursor-pointer"
                   aria-label="Refresh"
@@ -746,7 +781,7 @@ export function ComplaintsSection({
                   </div>
                   <button
                     type="button"
-                    onClick={() => void loadData()}
+                    onClick={() => void loadData({ force: true })}
                     className="shrink-0 rounded-lg border border-red-400/40 bg-red-500/20 px-3 py-1.5 font-semibold text-red-100 hover:bg-red-500/30 cursor-pointer"
                   >
                     {isAr ? 'إعادة المحاولة' : 'Retry'}

@@ -1812,7 +1812,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     try {
       const [sys, refSummary, history] = await Promise.all([
         getSystemSettings(),
-        getUserReferralSummary(req.userRecord.id, 10),
+        getUserReferralSummary(req.userRecord.id, 10, req.userRecord),
         getUserTransactionsAndCards(req.userRecord.id),
       ]);
       res.json({
@@ -1843,7 +1843,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     const sys = await getSystemSettings();
     const summary = await getUserReferralSummary(
       req.userRecord.id,
-      sys.referralBonusPoints
+      sys.referralBonusPoints,
+      req.userRecord
     );
     res.json(summary);
   });
@@ -2881,52 +2882,88 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     res.json({ ok: true });
   });
 
+  const ACTIVITY_STATS_TTL_MS = 45_000;
+  const activityStatsCache = new Map<
+    string,
+    { stats: ProfileActivityStats; expiresAt: number }
+  >();
+  const activityStatsInFlight = new Map<string, Promise<ProfileActivityStats>>();
+
   async function computeUserActivityStats(
     userId: string,
     referredCount: number
   ): Promise<ProfileActivityStats> {
-    try {
-      if (isSupabaseConfigured()) {
-        const [ffLogs, pubgLogs, dnaCards, complaints] = await Promise.all([
-          listRecentCheckLogsFromSupabase(200).catch(() => []),
-          listRecentPubgCheckLogsFromSupabase(200).catch(() => []),
-          listDnaCardsInSupabase({ userId, limit: 100 }).catch(() => []),
-          listComplaintsByUserInSupabase(userId).catch(() => []),
-        ]);
-        const ffChecksCount = ffLogs.filter((l) => l.userId === userId).length;
-        const pubgChecksCount = pubgLogs.filter((l) => l.userId === userId).length;
-        return {
+    const now = Date.now();
+    const cached = activityStatsCache.get(userId);
+    if (cached && cached.expiresAt > now) {
+      return { ...cached.stats, referralsCount: referredCount };
+    }
+    const existing = activityStatsInFlight.get(userId);
+    if (existing) {
+      const stats = await existing;
+      return { ...stats, referralsCount: referredCount };
+    }
+
+    const flight = (async (): Promise<ProfileActivityStats> => {
+      try {
+        if (isSupabaseConfigured()) {
+          const [ffLogs, pubgLogs, dnaCards, complaints] = await Promise.all([
+            listRecentCheckLogsFromSupabase(200).catch(() => []),
+            listRecentPubgCheckLogsFromSupabase(200).catch(() => []),
+            listDnaCardsInSupabase({ userId, limit: 100 }).catch(() => []),
+            listComplaintsByUserInSupabase(userId).catch(() => []),
+          ]);
+          const ffChecksCount = ffLogs.filter((l) => l.userId === userId).length;
+          const pubgChecksCount = pubgLogs.filter((l) => l.userId === userId).length;
+          const stats: ProfileActivityStats = {
+            ffChecksCount,
+            pubgChecksCount,
+            dnaCardsCount: dnaCards.length,
+            referralsCount: referredCount,
+            complaintsCount: complaints.length,
+            totalChecks: ffChecksCount + pubgChecksCount,
+          };
+          activityStatsCache.set(userId, {
+            stats,
+            expiresAt: Date.now() + ACTIVITY_STATS_TTL_MS,
+          });
+          return stats;
+        }
+        const db = getDb();
+        const ffChecksCount = db.checkLogs.filter((l) => l.userId === userId).length;
+        const pubgChecksCount = db.pubgCheckLogs.filter((l) => l.userId === userId).length;
+        const dnaCardsCount = db.dnaCards.filter((c) => c.userId === userId).length;
+        const complaintsCount = db.complaints.filter((c) => c.userId === userId).length;
+        const stats: ProfileActivityStats = {
           ffChecksCount,
           pubgChecksCount,
-          dnaCardsCount: dnaCards.length,
+          dnaCardsCount,
           referralsCount: referredCount,
-          complaintsCount: complaints.length,
+          complaintsCount,
           totalChecks: ffChecksCount + pubgChecksCount,
         };
+        activityStatsCache.set(userId, {
+          stats,
+          expiresAt: Date.now() + ACTIVITY_STATS_TTL_MS,
+        });
+        return stats;
+      } catch {
+        return {
+          ffChecksCount: 0,
+          pubgChecksCount: 0,
+          dnaCardsCount: 0,
+          referralsCount: referredCount,
+          complaintsCount: 0,
+          totalChecks: 0,
+        };
+      } finally {
+        activityStatsInFlight.delete(userId);
       }
-      const db = getDb();
-      const ffChecksCount = db.checkLogs.filter((l) => l.userId === userId).length;
-      const pubgChecksCount = db.pubgCheckLogs.filter((l) => l.userId === userId).length;
-      const dnaCardsCount = db.dnaCards.filter((c) => c.userId === userId).length;
-      const complaintsCount = db.complaints.filter((c) => c.userId === userId).length;
-      return {
-        ffChecksCount,
-        pubgChecksCount,
-        dnaCardsCount,
-        referralsCount: referredCount,
-        complaintsCount,
-        totalChecks: ffChecksCount + pubgChecksCount,
-      };
-    } catch {
-      return {
-        ffChecksCount: 0,
-        pubgChecksCount: 0,
-        dnaCardsCount: 0,
-        referralsCount: referredCount,
-        complaintsCount: 0,
-        totalChecks: 0,
-      };
-    }
+    })();
+
+    activityStatsInFlight.set(userId, flight);
+    const stats = await flight;
+    return { ...stats, referralsCount: referredCount };
   }
 
   app.get('/api/auth/me', requireAuth, async (req, res) => {
@@ -2934,12 +2971,19 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       res.status(401).json({ error: 'غير مصرح.' });
       return;
     }
-    const referredCount = await countUserReferrals(req.userRecord.id);
-    const [user, activityStats] = await Promise.all([
-      buildPublicUserWithAccess(req.userRecord, referredCount),
-      computeUserActivityStats(req.userRecord.id, referredCount),
+    const userId = req.userRecord.id;
+    const [referredCount, user, rawStats] = await Promise.all([
+      countUserReferrals(userId),
+      buildPublicUserWithAccess(req.userRecord, 0, req.adminAccess ?? null),
+      computeUserActivityStats(userId, 0),
     ]);
-    res.json({ user: { ...user, activityStats } });
+    res.json({
+      user: {
+        ...user,
+        referredCount,
+        activityStats: { ...rawStats, referralsCount: referredCount },
+      },
+    });
   });
 
   app.get('/api/user/profile', requireAuth, async (req, res) => {
@@ -2947,12 +2991,19 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       res.status(401).json({ error: 'غير مصرح.' });
       return;
     }
-    const referredCount = await countUserReferrals(req.userRecord.id);
-    const [user, activityStats] = await Promise.all([
-      buildPublicUserWithAccess(req.userRecord, referredCount),
-      computeUserActivityStats(req.userRecord.id, referredCount),
+    const userId = req.userRecord.id;
+    const [referredCount, user, rawStats] = await Promise.all([
+      countUserReferrals(userId),
+      buildPublicUserWithAccess(req.userRecord, 0, req.adminAccess ?? null),
+      computeUserActivityStats(userId, 0),
     ]);
-    res.json({ user: { ...user, activityStats } });
+    res.json({
+      user: {
+        ...user,
+        referredCount,
+        activityStats: { ...rawStats, referralsCount: referredCount },
+      },
+    });
   });
 
   const SafeMediaUrlSchema = z

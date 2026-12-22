@@ -39,6 +39,11 @@ import {
   useI18n,
   type SupportedLanguage,
 } from '../lib/i18n.ts';
+import {
+  getWalletsCache,
+  isCacheFresh,
+  setWalletsCache,
+} from '../lib/viewCache.ts';
 import type {
   AuthUser,
   AvatarPresetItem,
@@ -276,16 +281,22 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
   const [bannerError, setBannerError] = useState(false);
 
   // Wallets & DNA cards
+  const currentUserId = currentUser?.id ?? null;
   const [loadingEconomy, setLoadingEconomy] = useState(false);
   const [economyError, setEconomyError] = useState<string | null>(null);
-  const [transactions, setTransactions] = useState<PointTransaction[]>([]);
-  const [dnaCards, setDnaCards] = useState<DnaCardRecord[]>([]);
+  const [transactions, setTransactions] = useState<PointTransaction[]>(
+    () => getWalletsCache(currentUserId)?.transactions ?? []
+  );
+  const [dnaCards, setDnaCards] = useState<DnaCardRecord[]>(
+    () => getWalletsCache(currentUserId)?.dnaCards ?? []
+  );
   const [redeemCode, setRedeemCode] = useState('');
   const [redeemGame, setRedeemGame] = useState<GameType>('freefire');
   const [redeemingRef, setRedeemingRef] = useState(false);
   const economyAbortRef = useRef<AbortController | null>(null);
-  const loadedEconomyForUserRef = useRef<string | null>(null);
-  const currentUserId = currentUser?.id ?? null;
+  const loadedEconomyForUserRef = useRef<string | null>(
+    isCacheFresh(getWalletsCache(currentUserId)) ? currentUserId : null
+  );
 
   // Keep form synced whenever user profile identity/fields refresh (without wiping edits on wallet updates)
   useEffect(() => {
@@ -322,11 +333,20 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
   const showSuccess = useCallback((text: string) => setToast({ type: 'success', text }), []);
   const showError = useCallback((text: string) => setToast({ type: 'error', text }), []);
 
-  // Load economy data once per user when opening wallets/overview (with force option for refresh/redeem)
+  // Load economy data once per user when opening wallets/overview (with viewCache & force option)
   const loadEconomyData = useCallback(
     async (options?: { force?: boolean }) => {
       if (!currentUserId) return;
-      if (!options?.force && loadedEconomyForUserRef.current === currentUserId) {
+      const cached = getWalletsCache(currentUserId);
+      if (cached) {
+        setTransactions(cached.transactions);
+        setDnaCards(cached.dnaCards);
+      }
+      if (
+        !options?.force &&
+        (loadedEconomyForUserRef.current === currentUserId || isCacheFresh(cached))
+      ) {
+        loadedEconomyForUserRef.current = currentUserId;
         return;
       }
       economyAbortRef.current?.abort();
@@ -360,8 +380,24 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
           return;
         }
         loadedEconomyForUserRef.current = currentUserId;
-        if (Array.isArray(parsed.data.transactions)) setTransactions(parsed.data.transactions);
-        if (Array.isArray(parsed.data.dnaCards)) setDnaCards(parsed.data.dnaCards);
+        const nextTxs = Array.isArray(parsed.data.transactions)
+          ? parsed.data.transactions
+          : [];
+        const nextCards = Array.isArray(parsed.data.dnaCards)
+          ? parsed.data.dnaCards
+          : [];
+        setTransactions(nextTxs);
+        setDnaCards(nextCards);
+        const ff =
+          typeof parsed.data.ffPoints === 'number' ? parsed.data.ffPoints : 0;
+        const pubg =
+          typeof parsed.data.pubgPoints === 'number' ? parsed.data.pubgPoints : 0;
+        setWalletsCache(currentUserId, {
+          transactions: nextTxs,
+          dnaCards: nextCards,
+          ffPoints: ff,
+          pubgPoints: pubg,
+        });
         if (
           typeof parsed.data.ffPoints === 'number' &&
           typeof parsed.data.pubgPoints === 'number' &&
