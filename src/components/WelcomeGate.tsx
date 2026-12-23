@@ -138,7 +138,10 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
   // Strictly lock scrolling, touch drag, wheel, and keyboard navigation while intro plays
   useEffect(() => {
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      finishIntro();
+      if (!finishedRef.current) {
+        finishedRef.current = true;
+        onEnterPlatform();
+      }
       return;
     }
     const html = document.documentElement;

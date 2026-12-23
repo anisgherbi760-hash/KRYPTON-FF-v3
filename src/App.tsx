@@ -1,5 +1,4 @@
 import { AlertTriangle, Loader2 } from 'lucide-react';
-import { signOut } from 'firebase/auth';
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { AccountCheckerSection } from './components/AccountCheckerSection.tsx';
 import type { AuthDeepLinkPayload, PublicAuthTab } from './components/AuthModal.tsx';
@@ -22,7 +21,6 @@ import {
   readJsonSafe,
   setStoredAuthToken,
 } from './lib/api.ts';
-import { auth } from './lib/firebase.ts';
 import { I18nProvider, useI18n } from './lib/i18n.ts';
 import {
   clearViewCache,
@@ -148,6 +146,7 @@ function checkIsPubgPath(): boolean {
 
 function shouldBypassWelcomeGate(): boolean {
   if (typeof window === 'undefined') return true;
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return true;
   if (checkIsAdminPath() || checkIsPubgPath()) return true;
   const params = new URLSearchParams(window.location.search);
   if (
@@ -825,13 +824,21 @@ function KryptonApp() {
 
   const handleLogout = async () => {
     try {
-      await Promise.allSettled([
-        signOut(auth),
+      const tasks: Promise<unknown>[] = [
         fetch(apiUrl('/api/auth/logout'), {
           method: 'POST',
           credentials: 'include',
         }),
-      ]);
+      ];
+      if (typeof navigator === 'undefined' || navigator.onLine) {
+        tasks.push(
+          Promise.all([
+            import('firebase/auth'),
+            import('./lib/firebase.ts'),
+          ]).then(([{ signOut }, { auth }]) => signOut(auth))
+        );
+      }
+      await Promise.allSettled(tasks);
     } catch {
       // ignore
     }
@@ -891,9 +898,11 @@ function KryptonApp() {
   return (
     <div className="relative min-h-dvh w-full overflow-x-clip bg-[#080B16] text-[#F8FAFC]">
       {!enteredPlatform && <WelcomeGate onEnterPlatform={handleEnterPlatform} />}
-      <Suspense fallback={null}>
-        <DnaBackground3D />
-      </Suspense>
+      {enteredPlatform && (
+        <Suspense fallback={null}>
+          <DnaBackground3D />
+        </Suspense>
+      )}
 
       <div className="relative z-10 flex min-h-dvh w-full flex-col">
         <PwaInstallBanner />

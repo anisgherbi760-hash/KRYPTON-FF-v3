@@ -67,7 +67,7 @@ if (!self.define) {
     });
   };
 }
-define(['./workbox-25ee6505'], (function (workbox) { 'use strict';
+define(['./workbox-ad62a015'], (function (workbox) { 'use strict';
 
   self.skipWaiting();
   workbox.clientsClaim();
@@ -78,23 +78,35 @@ define(['./workbox-25ee6505'], (function (workbox) { 'use strict';
    */
   workbox.precacheAndRoute([{
     "url": "index.html",
-    "revision": "0.stt0p3c8scg"
+    "revision": "0.i62ht46q3l"
   }], {});
   workbox.cleanupOutdatedCaches();
   workbox.registerRoute(new workbox.NavigationRoute(workbox.createHandlerBoundToURL("index.html"), {
-    allowlist: [/^\/$/],
+    allowlist: [/^\/(?!api\/|admin)/],
     denylist: [/^\/api\//, /^\/admin/]
   }));
   workbox.registerRoute(/^\/api\/.*/i, new workbox.NetworkOnly(), 'GET');
   workbox.registerRoute(({
     url,
     sameOrigin
-  }) => sameOrigin && !url.pathname.startsWith("/api/") && !url.pathname.startsWith("/admin") && (url.pathname.startsWith("/src/") || url.pathname.startsWith("/@vite/") || url.pathname.startsWith("/@id/") || url.pathname.startsWith("/@fs/") || url.pathname.startsWith("/node_modules/.vite/") || url.pathname === "/@react-refresh" || /\.(?:js|mjs|ts|tsx|css|json|webmanifest)$/i.test(url.pathname)), new workbox.NetworkFirst({
-    "cacheName": "krypton-app-modules",
-    "networkTimeoutSeconds": 3,
+  }) => sameOrigin && !url.pathname.startsWith("/api/") && !url.pathname.startsWith("/admin") && (url.pathname.startsWith("/src/") || url.pathname.startsWith("/@vite/") || url.pathname.startsWith("/@id/") || url.pathname.startsWith("/@fs/") || url.pathname.startsWith("/node_modules/.vite/") || url.pathname === "/@react-refresh"), new workbox.NetworkFirst({
+    "cacheName": "krypton-dev-modules",
+    "networkTimeoutSeconds": 1.5,
     plugins: [new workbox.ExpirationPlugin({
       maxEntries: 250,
-      maxAgeSeconds: 1209600
+      maxAgeSeconds: 604800
+    }), new workbox.CacheableResponsePlugin({
+      statuses: [0, 200]
+    })]
+  }), 'GET');
+  workbox.registerRoute(({
+    url,
+    sameOrigin
+  }) => sameOrigin && !url.pathname.startsWith("/api/") && !url.pathname.startsWith("/admin") && /\.(?:js|mjs|css|json|webmanifest|woff2?)$/i.test(url.pathname), new workbox.StaleWhileRevalidate({
+    "cacheName": "krypton-static-bundles",
+    plugins: [new workbox.ExpirationPlugin({
+      maxEntries: 120,
+      maxAgeSeconds: 2592000
     }), new workbox.CacheableResponsePlugin({
       statuses: [0, 200]
     })]

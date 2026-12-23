@@ -9,7 +9,6 @@ import {
 import {
   doc,
   getDoc,
-  getDocFromServer,
   getFirestore,
   initializeFirestore,
   serverTimestamp,
@@ -130,34 +129,8 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
-async function testConnection(attempt = 1): Promise<void> {
-  if (typeof window === 'undefined') return;
-  if (!resolvedFirebaseConfig.apiKey || !resolvedFirebaseConfig.projectId) {
-    console.error('Please check your Firebase configuration.');
-    return;
-  }
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    return;
-  }
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (
-      error instanceof Error &&
-      error.message.includes('the client is offline')
-    ) {
-      if (attempt < 2) {
-        window.setTimeout(() => {
-          void testConnection(attempt + 1);
-        }, 1500);
-        return;
-      }
-      console.error('Please check your Firebase configuration.');
-    }
-  }
-}
-
-void testConnection();
+// Startup connectivity test removed so importing auth never triggers eager Firestore
+// long-polling or offline console errors on public page loads.
 
 export function buildVerificationContinueUrl(): string {
   if (typeof window === 'undefined') {

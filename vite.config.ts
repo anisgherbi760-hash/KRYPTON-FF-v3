@@ -75,6 +75,7 @@ export default defineConfig(async () => {
             maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
             globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,webmanifest}'],
             navigateFallback: 'index.html',
+            navigateFallbackAllowlist: [/^\/(?!api\/|admin)/],
             navigateFallbackDenylist: [/^\/api\//, /^\/admin/],
             runtimeCaching: [
               {
@@ -91,15 +92,32 @@ export default defineConfig(async () => {
                     url.pathname.startsWith('/@id/') ||
                     url.pathname.startsWith('/@fs/') ||
                     url.pathname.startsWith('/node_modules/.vite/') ||
-                    url.pathname === '/@react-refresh' ||
-                    /\.(?:js|mjs|ts|tsx|css|json|webmanifest)$/i.test(url.pathname)),
+                    url.pathname === '/@react-refresh'),
                 handler: 'NetworkFirst',
                 options: {
-                  cacheName: 'krypton-app-modules',
-                  networkTimeoutSeconds: 3,
+                  cacheName: 'krypton-dev-modules',
+                  networkTimeoutSeconds: 1.5,
                   expiration: {
                     maxEntries: 250,
-                    maxAgeSeconds: 60 * 60 * 24 * 14,
+                    maxAgeSeconds: 60 * 60 * 24 * 7,
+                  },
+                  cacheableResponse: {
+                    statuses: [0, 200],
+                  },
+                },
+              },
+              {
+                urlPattern: ({ url, sameOrigin }) =>
+                  sameOrigin &&
+                  !url.pathname.startsWith('/api/') &&
+                  !url.pathname.startsWith('/admin') &&
+                  /\.(?:js|mjs|css|json|webmanifest|woff2?)$/i.test(url.pathname),
+                handler: 'StaleWhileRevalidate',
+                options: {
+                  cacheName: 'krypton-static-bundles',
+                  expiration: {
+                    maxEntries: 120,
+                    maxAgeSeconds: 60 * 60 * 24 * 30,
                   },
                   cacheableResponse: {
                     statuses: [0, 200],
@@ -154,6 +172,7 @@ export default defineConfig(async () => {
             enabled: true,
             type: 'module',
             navigateFallback: 'index.html',
+            navigateFallbackAllowlist: [/^\/(?!api\/|admin)/],
           },
         }),
       ];
