@@ -7,6 +7,7 @@ import { FeatureUnavailableModal } from './components/FeatureUnavailableModal.ts
 import { FeaturesAndFaqSection } from './components/FeaturesAndFaqSection.tsx';
 import { GameSelectionSection } from './components/GameSelectionSection.tsx';
 import { HeroSection } from './components/HeroSection.tsx';
+import { KryptonAiChat } from './components/KryptonAiChat.tsx';
 import { Navbar, type ActiveAppView } from './components/Navbar.tsx';
 import { PwaInstallBanner } from './components/PwaInstallBanner.tsx';
 import { PwaManager } from './components/PwaManager.tsx';
@@ -100,11 +101,6 @@ const AuthModal = lazyWithRetry(
 const KryptonDnaCardModal = lazyWithRetry(
   () => import('./components/KryptonDnaCardModal.tsx'),
   'KryptonDnaCardModal'
-);
-const KryptonAiChat = lazyWithRetry(
-  () => import('./components/KryptonAiChat.tsx'),
-  'KryptonAiChat',
-  { optional: true }
 );
 const DnaBackground3D = lazyWithRetry(
   () => import('./components/DnaBackground3D.tsx'),
@@ -213,6 +209,9 @@ function KryptonApp() {
       return null;
     }
   });
+  const [configAttempted, setConfigAttempted] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? !navigator.onLine : false
+  );
   const [openOfflineAiSignal, setOpenOfflineAiSignal] = useState(0);
   const [quickCheckUid, setQuickCheckUid] = useState<string | undefined>(() => {
     if (typeof window === 'undefined') return undefined;
@@ -268,6 +267,8 @@ function KryptonApp() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const preload = () => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      void import('./components/PubgAccountCheckerPage.tsx').catch(() => {});
       void import('./components/AccountSettingsPage.tsx').catch(() => {});
       void import('./components/ComplaintsSection.tsx').catch(() => {});
     };
@@ -406,6 +407,7 @@ function KryptonApp() {
 
   const loadConfigAndContent = useCallback(async (opts?: { force?: boolean }) => {
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setConfigAttempted(true);
       return;
     }
     configAbortRef.current?.abort();
@@ -444,6 +446,9 @@ function KryptonApp() {
         }
       }),
     ]);
+    if (!controller.signal.aborted) {
+      setConfigAttempted(true);
+    }
   }, []);
 
   const hydrateSession = useCallback(
@@ -937,7 +942,7 @@ function KryptonApp() {
           )}
 
           {activeView === 'checker' && (
-            !publicConfig ? (
+            !publicConfig && !configAttempted ? (
               <ViewLoadingFallback />
             ) : isFeatureDisabled('freefire_ui') ? null : (
               <>
@@ -963,7 +968,7 @@ function KryptonApp() {
           )}
 
           {activeView === 'pubg' && (
-            !publicConfig ? (
+            !publicConfig && !configAttempted ? (
               <ViewLoadingFallback />
             ) : isFeatureDisabled('pubg_ui') ? null : (
               <>
@@ -989,7 +994,7 @@ function KryptonApp() {
           )}
 
           {activeView === 'complaints' && (
-            !publicConfig ? (
+            !publicConfig && !configAttempted ? (
               <ViewLoadingFallback />
             ) : isFeatureDisabled('complaints') ? null : (
               <>
@@ -1046,15 +1051,13 @@ function KryptonApp() {
       />
 
       {publicConfig?.aiEnabled !== false && (
-        <Suspense fallback={null}>
-          <KryptonAiChat
-            authToken={authToken}
-            aiConfigured={Boolean(publicConfig?.aiAssistantConfigured)}
-            clientContext={aiClientContext}
-            openSignal={openOfflineAiSignal}
-            onGoToComplaints={() => navigateView('complaints')}
-          />
-        </Suspense>
+        <KryptonAiChat
+          authToken={authToken}
+          aiConfigured={Boolean(publicConfig?.aiAssistantConfigured)}
+          clientContext={aiClientContext}
+          openSignal={openOfflineAiSignal}
+          onGoToComplaints={() => navigateView('complaints')}
+        />
       )}
 
       {dnaModalState.isOpen && (

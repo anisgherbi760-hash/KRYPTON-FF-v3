@@ -1,6 +1,6 @@
 const CACHE_PREFIX = 'krypton-ff-';
-const SHELL_CACHE = 'krypton-ff-shell-v5';
-const ASSET_CACHE = 'krypton-ff-assets-v5';
+const SHELL_CACHE = 'krypton-ff-shell-v6';
+const ASSET_CACHE = 'krypton-ff-assets-v6';
 
 const CORE_SHELL_ASSETS = [
   '/',
@@ -9,6 +9,8 @@ const CORE_SHELL_ASSETS = [
   '/pwa-192x192.png',
   '/pwa-512x512.png',
   '/apple-touch-icon.png',
+  '/assets/aistudio/1797592627903_d8ac7841.jpg',
+  '/assets/aistudio/726f6f6b-63d7-4b59-81b8-774853ccdad1_cc4d1e38.jpeg',
 ];
 
 self.addEventListener('install', (event) => {
@@ -107,9 +109,14 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Static app bundles & media: Stale-While-Revalidate / Cache fallback so UI + AI + games work offline
+  // Static app bundles, modules & media: cache fallback so UI + AI + games work offline
   const isCacheableStatic =
-    /\.(?:js|mjs|css|png|jpe?g|webp|gif|svg|ico|woff2?|ttf|json|webmanifest)$/i.test(
+    url.pathname.startsWith('/src/') ||
+    url.pathname.startsWith('/@vite/') ||
+    url.pathname.startsWith('/@id/') ||
+    url.pathname.startsWith('/node_modules/.vite/') ||
+    url.pathname === '/@react-refresh' ||
+    /\.(?:js|mjs|ts|tsx|css|png|jpe?g|webp|gif|svg|ico|woff2?|ttf|json|webmanifest)$/i.test(
       url.pathname
     );
 

@@ -17,6 +17,9 @@ function isDynamicChunkError(text: string): boolean {
 }
 
 function reloadOnceForStaleChunk(): void {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return;
+  }
   try {
     const now = Date.now();
     const last = Number(window.sessionStorage.getItem(CHUNK_RELOAD_KEY) || '0');

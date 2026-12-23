@@ -32,12 +32,14 @@ export default defineConfig(async () => {
     if (pwaModule && pwaModule.VitePWA) {
       pwaPlugin = [
         pwaModule.VitePWA({
-          registerType: 'prompt',
+          registerType: 'autoUpdate',
           includeAssets: [
             'apple-touch-icon.png',
             'pwa-192x192.png',
             'pwa-512x512.png',
             'assets/aistudio/image_d15e3a7d.png',
+            'assets/aistudio/1797592627903_d8ac7841.jpg',
+            'assets/aistudio/726f6f6b-63d7-4b59-81b8-774853ccdad1_cc4d1e38.jpeg',
           ],
           manifest: {
             id: '/',
@@ -67,15 +69,42 @@ export default defineConfig(async () => {
             ],
           },
           workbox: {
+            skipWaiting: true,
+            clientsClaim: true,
             cleanupOutdatedCaches: true,
             maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-            globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+            globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,webmanifest}'],
             navigateFallback: 'index.html',
             navigateFallbackDenylist: [/^\/api\//, /^\/admin/],
             runtimeCaching: [
               {
                 urlPattern: /^\/api\/.*/i,
                 handler: 'NetworkOnly',
+              },
+              {
+                urlPattern: ({ url, sameOrigin }) =>
+                  sameOrigin &&
+                  !url.pathname.startsWith('/api/') &&
+                  !url.pathname.startsWith('/admin') &&
+                  (url.pathname.startsWith('/src/') ||
+                    url.pathname.startsWith('/@vite/') ||
+                    url.pathname.startsWith('/@id/') ||
+                    url.pathname.startsWith('/@fs/') ||
+                    url.pathname.startsWith('/node_modules/.vite/') ||
+                    url.pathname === '/@react-refresh' ||
+                    /\.(?:js|mjs|ts|tsx|css|json|webmanifest)$/i.test(url.pathname)),
+                handler: 'NetworkFirst',
+                options: {
+                  cacheName: 'krypton-app-modules',
+                  networkTimeoutSeconds: 3,
+                  expiration: {
+                    maxEntries: 250,
+                    maxAgeSeconds: 60 * 60 * 24 * 14,
+                  },
+                  cacheableResponse: {
+                    statuses: [0, 200],
+                  },
+                },
               },
               {
                 urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
@@ -111,7 +140,7 @@ export default defineConfig(async () => {
                 options: {
                   cacheName: 'krypton-images-cache',
                   expiration: {
-                    maxEntries: 60,
+                    maxEntries: 80,
                     maxAgeSeconds: 60 * 60 * 24 * 30,
                   },
                   cacheableResponse: {
@@ -124,6 +153,7 @@ export default defineConfig(async () => {
           devOptions: {
             enabled: true,
             type: 'module',
+            navigateFallback: 'index.html',
           },
         }),
       ];
