@@ -34,10 +34,6 @@ export default defineConfig(async () => {
         pwaModule.VitePWA({
           registerType: 'autoUpdate',
           includeAssets: [
-            'apple-touch-icon.png',
-            'pwa-192x192.png',
-            'pwa-512x512.png',
-            'assets/aistudio/image_d15e3a7d.png',
             'assets/aistudio/1797592627903_d8ac7841.jpg',
             'assets/aistudio/726f6f6b-63d7-4b59-81b8-774853ccdad1_cc4d1e38.jpeg',
           ],
@@ -87,36 +83,12 @@ export default defineConfig(async () => {
                   sameOrigin &&
                   !url.pathname.startsWith('/api/') &&
                   !url.pathname.startsWith('/admin') &&
-                  (url.pathname.startsWith('/src/') ||
-                    url.pathname.startsWith('/@vite/') ||
-                    url.pathname.startsWith('/@id/') ||
-                    url.pathname.startsWith('/@fs/') ||
-                    url.pathname.startsWith('/node_modules/.vite/') ||
-                    url.pathname === '/@react-refresh'),
-                handler: 'NetworkFirst',
-                options: {
-                  cacheName: 'krypton-dev-modules',
-                  networkTimeoutSeconds: 1.5,
-                  expiration: {
-                    maxEntries: 250,
-                    maxAgeSeconds: 60 * 60 * 24 * 7,
-                  },
-                  cacheableResponse: {
-                    statuses: [0, 200],
-                  },
-                },
-              },
-              {
-                urlPattern: ({ url, sameOrigin }) =>
-                  sameOrigin &&
-                  !url.pathname.startsWith('/api/') &&
-                  !url.pathname.startsWith('/admin') &&
                   /\.(?:js|mjs|css|json|webmanifest|woff2?)$/i.test(url.pathname),
                 handler: 'StaleWhileRevalidate',
                 options: {
                   cacheName: 'krypton-static-bundles',
                   expiration: {
-                    maxEntries: 120,
+                    maxEntries: 150,
                     maxAgeSeconds: 60 * 60 * 24 * 30,
                   },
                   cacheableResponse: {
@@ -168,11 +140,10 @@ export default defineConfig(async () => {
               },
             ],
           },
+          // In dev mode, VitePWA generates a broken AMD+importScripts worker under type:'module'.
+          // Instead, PwaManager registers the classic /sw.js worker directly in dev mode.
           devOptions: {
-            enabled: true,
-            type: 'module',
-            navigateFallback: 'index.html',
-            navigateFallbackAllowlist: [/^\/(?!api\/|admin)/],
+            enabled: false,
           },
         }),
       ];

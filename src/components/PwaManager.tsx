@@ -165,10 +165,53 @@ export function PwaManager(_props: { onOpenOfflineAi?: () => void } = {}) {
         registrationRef.current = registration;
       }
     },
-    onRegisterError() {
-      // ignore SW registration failure in restricted environments
+    onRegisterError(err) {
+      if (import.meta.env.DEV) {
+        console.warn('SW register error:', err);
+      }
     },
   });
+
+  // In Vite dev mode, virtual:pwa-register/react is a no-op stub.
+  // Register our classic /sw.js directly (and clean up any stale broken /dev-sw.js worker).
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    if (typeof window === 'undefined' || !('serviceWorker' in navigator)) {
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const existing = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(
+          existing
+            .filter((r) => {
+              const url =
+                r.active?.scriptURL ||
+                r.installing?.scriptURL ||
+                r.waiting?.scriptURL ||
+                '';
+              return url.includes('dev-sw.js');
+            })
+            .map((r) => r.unregister())
+        );
+        if (cancelled) return;
+        const reg = await navigator.serviceWorker.register('/sw.js', {
+          scope: '/',
+        });
+        if (!cancelled) {
+          registrationRef.current = reg;
+        }
+      } catch (err) {
+        if (import.meta.env.DEV) {
+          console.warn('Dev SW registration skipped:', err);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     const checkForUpdate = () => {
