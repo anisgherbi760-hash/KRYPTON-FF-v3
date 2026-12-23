@@ -9,6 +9,7 @@ import { GameSelectionSection } from './components/GameSelectionSection.tsx';
 import { HeroSection } from './components/HeroSection.tsx';
 import { Navbar, type ActiveAppView } from './components/Navbar.tsx';
 import { PwaInstallBanner } from './components/PwaInstallBanner.tsx';
+import { PwaManager } from './components/PwaManager.tsx';
 import { WelcomeGate } from './components/WelcomeGate.tsx';
 import {
   apiJsonCached,
@@ -194,8 +195,25 @@ function KryptonApp() {
     }
   });
 
-  const [publicConfig, setPublicConfig] = useState<PublicAppConfig | null>(null);
-  const [publicContent, setPublicContent] = useState<PublicContentPayload | null>(null);
+  const [publicConfig, setPublicConfig] = useState<PublicAppConfig | null>(() => {
+    if (typeof window === 'undefined') return null;
+    try {
+      const raw = window.localStorage.getItem('krypton_offline_public_config_v1');
+      return raw ? (JSON.parse(raw) as PublicAppConfig) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [publicContent, setPublicContent] = useState<PublicContentPayload | null>(() => {
+    if (typeof window === 'undefined') return null;
+    try {
+      const raw = window.localStorage.getItem('krypton_offline_public_content_v1');
+      return raw ? (JSON.parse(raw) as PublicContentPayload) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [openOfflineAiSignal, setOpenOfflineAiSignal] = useState(0);
   const [quickCheckUid, setQuickCheckUid] = useState<string | undefined>(() => {
     if (typeof window === 'undefined') return undefined;
     const rawUid = new URLSearchParams(window.location.search).get('uid')?.trim() || '';
@@ -387,6 +405,9 @@ function KryptonApp() {
   }, []);
 
   const loadConfigAndContent = useCallback(async (opts?: { force?: boolean }) => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      return;
+    }
     configAbortRef.current?.abort();
     const controller = new AbortController();
     configAbortRef.current = controller;
@@ -401,6 +422,11 @@ function KryptonApp() {
       }).then((cfg) => {
         if (!controller.signal.aborted && cfg && typeof cfg === 'object') {
           setPublicConfig(cfg);
+          try {
+            window.localStorage.setItem('krypton_offline_public_config_v1', JSON.stringify(cfg));
+          } catch {
+            // ignore storage errors
+          }
         }
       }),
       apiJsonCached<PublicContentPayload>('/api/content/public', 25_000, {
@@ -410,6 +436,11 @@ function KryptonApp() {
       }).then((data) => {
         if (!controller.signal.aborted && data) {
           setPublicContent(data);
+          try {
+            window.localStorage.setItem('krypton_offline_public_content_v1', JSON.stringify(data));
+          } catch {
+            // ignore storage errors
+          }
         }
       }),
     ]);
@@ -417,6 +448,10 @@ function KryptonApp() {
 
   const hydrateSession = useCallback(
     async (explicitToken?: string | null) => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setAuthChecked(true);
+        return;
+      }
       try {
         const headers = getAuthHeaders(
           explicitToken !== undefined ? explicitToken : authTokenRef.current
@@ -553,11 +588,12 @@ function KryptonApp() {
     };
   }, [loadConfigAndContent, hydrateSession]);
 
-  // Keep feature flags immediately synced when returning to this tab
+  // Keep feature flags synced on focus and automatically resync session/data when reconnecting
   useEffect(() => {
     if (typeof window === 'undefined' || isAdminRoute) return;
     let lastRefreshAt = 0;
     const refreshFlags = () => {
+      if (!navigator.onLine) return;
       const now = Date.now();
       if (now - lastRefreshAt < 2500) return;
       lastRefreshAt = now;
@@ -567,13 +603,20 @@ function KryptonApp() {
     const onVisibility = () => {
       if (document.visibilityState === 'visible') refreshFlags();
     };
+    const onOnline = () => {
+      lastRefreshAt = 0;
+      refreshFlags();
+      void hydrateSession();
+    };
     window.addEventListener('focus', refreshFlags);
+    window.addEventListener('online', onOnline);
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
       window.removeEventListener('focus', refreshFlags);
+      window.removeEventListener('online', onOnline);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [isAdminRoute, loadConfigAndContent]);
+  }, [isAdminRoute, loadConfigAndContent, hydrateSession]);
 
   useEffect(() => {
     if (!authChecked || !isAdminRoute) return;
@@ -998,12 +1041,17 @@ function KryptonApp() {
         </main>
       </div>
 
+      <PwaManager
+        onOpenOfflineAi={() => setOpenOfflineAiSignal((n) => n + 1)}
+      />
+
       {publicConfig?.aiEnabled !== false && (
         <Suspense fallback={null}>
           <KryptonAiChat
             authToken={authToken}
             aiConfigured={Boolean(publicConfig?.aiAssistantConfigured)}
             clientContext={aiClientContext}
+            openSignal={openOfflineAiSignal}
             onGoToComplaints={() => navigateView('complaints')}
           />
         </Suspense>

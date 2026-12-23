@@ -70,16 +70,7 @@ window.addEventListener('unhandledrejection', (event) => {
   }
 });
 
-if (!import.meta.env.DEV && 'serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker
-      .register('/sw.js')
-      .then((reg) => {
-        reg.update().catch(() => {});
-      })
-      .catch(() => {});
-  });
-}
+// Service worker registration & updates are managed by <PwaManager /> via virtual:pwa-register/react
 
 document.addEventListener('contextmenu', (event) => {
   const target = event.target as HTMLElement | null;

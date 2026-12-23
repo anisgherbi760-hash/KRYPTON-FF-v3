@@ -365,6 +365,17 @@ export function AccountCheckerSection({
         return;
       }
     }
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setProgress({ stage: 'idle', percent: 0 });
+      setError(
+        lang === 'ar'
+          ? 'فحص حسابات Free Fire يتطلب اتصالاً بالإنترنت. يمكنك الآن الدردشة واللعب مع KRYPTON AI بدون نت!'
+          : lang === 'fr'
+          ? 'La vérification Free Fire nécessite internet. Vous pouvez discuter et jouer hors-ligne avec KRYPTON AI !'
+          : 'Free Fire account checking requires internet. You can chat and play offline with KRYPTON AI meanwhile!'
+      );
+      return;
+    }
     const cleanUid = targetUid.trim();
     if (!/^\d{6,12}$/.test(cleanUid)) {
       setProgress({ stage: 'idle', percent: 0 });
@@ -567,6 +578,17 @@ export function AccountCheckerSection({
         });
         return;
       }
+    }
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setLikesError(
+        lang === 'ar'
+          ? 'خدمة زيادة الإعجابات تتطلب اتصالاً بالإنترنت.'
+          : lang === 'fr'
+          ? 'Les Likes Free Fire nécessitent une connexion internet.'
+          : 'Free Fire Likes require an internet connection.'
+      );
+      return;
     }
 
     if (likesRetryAfterSec && likesRetryAfterSec > 0) {

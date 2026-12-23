@@ -107,6 +107,18 @@ export function PubgAccountCheckerPage({
       }
     }
 
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setProgress({ stage: 'idle', percent: 0 });
+      setError(
+        lang === 'ar'
+          ? 'فحص حسابات PUBG يتطلب اتصالاً بالإنترنت. يمكنك الآن الدردشة واللعب مع KRYPTON AI بدون نت!'
+          : lang === 'fr'
+          ? 'La vérification PUBG nécessite internet. Discutez et jouez hors-ligne avec KRYPTON AI !'
+          : 'PUBG account checking requires internet. You can chat and play offline with KRYPTON AI meanwhile!'
+      );
+      return;
+    }
+
     const cleanUid = targetUid.trim();
     if (!/^\d{5,15}$/.test(cleanUid)) {
       setProgress({ stage: 'idle', percent: 0 });

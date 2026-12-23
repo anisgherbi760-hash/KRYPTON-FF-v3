@@ -37,7 +37,6 @@ export default defineConfig(async () => {
             'apple-touch-icon.png',
             'pwa-192x192.png',
             'pwa-512x512.png',
-            'pwa-maskable-512x512.png',
             'assets/aistudio/image_d15e3a7d.png',
           ],
           manifest: {
@@ -45,9 +44,9 @@ export default defineConfig(async () => {
             name: 'KRYPTON FF — فحص حسابات Free Fire وPUBG Mobile',
             short_name: 'KRYPTON FF',
             description:
-              'KRYPTON FF — منصة احترافية لفحص حسابات Free Fire وPUBG Mobile عبر UID، بطاقات KRYPTON DNA، وزيادة إعجابات Free Fire.',
-            theme_color: '#171717',
-            background_color: '#171717',
+              'KRYPTON FF — منصة احترافية لفحص حسابات Free Fire وPUBG Mobile عبر UID، بطاقات KRYPTON DNA، ومساعد وألعاب ذكاء اصطناعي أوفلاين.',
+            theme_color: '#080B16',
+            background_color: '#080B16',
             display: 'standalone',
             orientation: 'portrait-primary',
             start_url: '/',
@@ -65,12 +64,6 @@ export default defineConfig(async () => {
                 type: 'image/png',
                 purpose: 'any',
               },
-              {
-                src: '/pwa-maskable-512x512.png',
-                sizes: '512x512',
-                type: 'image/png',
-                purpose: 'maskable',
-              },
             ],
           },
           workbox: {
@@ -78,7 +71,7 @@ export default defineConfig(async () => {
             maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
             globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
             navigateFallback: 'index.html',
-            navigateFallbackDenylist: [/^\/api\//],
+            navigateFallbackDenylist: [/^\/api\//, /^\/admin/],
             runtimeCaching: [
               {
                 urlPattern: /^\/api\/.*/i,

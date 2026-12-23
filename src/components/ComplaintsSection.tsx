@@ -419,6 +419,14 @@ export function ComplaintsSection({
 
   const handleSubmitComplaint = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setError(
+        isAr
+          ? 'إرسال الشكاوى يتطلب اتصالاً بالإنترنت. يمكنك التصفح والدردشة واللعب أوفلاين حالياً.'
+          : 'Submitting tickets requires an internet connection. Offline chat and games remain available.'
+      );
+      return;
+    }
     setError(null);
     setSuccessMsg(null);
     setSubmitting(true);
@@ -468,6 +476,15 @@ export function ComplaintsSection({
   const handleSendFollowUp = async (complaintId: string) => {
     const body = (replyTextMap[complaintId] || '').trim();
     if (body.length < 2) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setFollowUpErrorMap((prev) => ({
+        ...prev,
+        [complaintId]: isAr
+          ? 'إرسال المتابعة يتطلب اتصالاً بالإنترنت.'
+          : 'Sending a follow-up requires an internet connection.',
+      }));
+      return;
+    }
     setSendingFollowUpId(complaintId);
     setFollowUpErrorMap((prev) => {
       const next = { ...prev };

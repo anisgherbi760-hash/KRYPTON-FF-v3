@@ -147,6 +147,18 @@ export function FreeFireLikesSection({
       }
     }
 
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setErrorMsg(
+        lang === 'ar'
+          ? 'إرسال إعجابات Free Fire يتطلب اتصالاً بالإنترنت.'
+          : lang === 'fr'
+          ? 'L’envoi de Likes Free Fire nécessite une connexion internet.'
+          : 'Sending Free Fire likes requires an internet connection.'
+      );
+      setOrderResult(null);
+      return;
+    }
+
     if (!isUidValid) {
       setErrorMsg(
         lang === 'ar'
