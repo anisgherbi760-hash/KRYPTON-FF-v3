@@ -1,12 +1,19 @@
 import { Play } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-const PRIMARY_INTRO_VIDEO_SRC = '/assets/aistudio/krypton-intro.mp4';
+const MOBILE_INTRO_VIDEO_SRC = '/assets/aistudio/krypton-intro.mp4';
+const DESKTOP_INTRO_VIDEO_SRC = '/assets/aistudio/krypton-intro-desktop.mp4';
 const FALLBACK_INTRO_VIDEO_SRC = '/assets/aistudio/Krypton_logo_reveal_animation_1d7df2b2_813b6628.mp4';
 const FADE_DURATION_MS = 600;
 const INITIAL_LOAD_TIMEOUT_MS = 9000;
 const MAX_INTRO_DURATION_MS = 16000;
 const BLOCKED_AUTOPLAY_GRACE_MS = 4500;
+const DESKTOP_MEDIA_QUERY = '(min-width: 640px) and (orientation: landscape)';
+
+function getInitialIsDesktop(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.matchMedia(DESKTOP_MEDIA_QUERY).matches;
+}
 
 interface WelcomeGateProps {
   onEnterPlatform: () => void;
@@ -16,13 +23,16 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const finishedRef = useRef(false);
   const hasPlayedFrameRef = useRef(false);
-  const usedFallbackRef = useRef(false);
+  const fallbackStepRef = useRef(0);
   const blockedTimerRef = useRef<number | null>(null);
   const stallTimerRef = useRef<number | null>(null);
   const lastProgressAtRef = useRef<number>(Date.now());
   const lastTimeRef = useRef<number>(0);
 
-  const [videoSrc, setVideoSrc] = useState(PRIMARY_INTRO_VIDEO_SRC);
+  const [isDesktop, setIsDesktop] = useState<boolean>(getInitialIsDesktop);
+  const [videoSrc, setVideoSrc] = useState<string>(() =>
+    getInitialIsDesktop() ? DESKTOP_INTRO_VIDEO_SRC : MOBILE_INTRO_VIDEO_SRC
+  );
   const [fadingOut, setFadingOut] = useState(false);
   const [hasFrame, setHasFrame] = useState(false);
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
@@ -106,9 +116,86 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
     [enforceSilentInlineAttrs, finishIntro]
   );
 
+  // Switch between desktop 16:9 and phone 9:16 video only when crossing the orientation threshold
   useEffect(() => {
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia(DESKTOP_MEDIA_QUERY);
+    const handleChange = (e: MediaQueryListEvent) => {
+      if (finishedRef.current) return;
+      setIsDesktop(e.matches);
+      if (fallbackStepRef.current === 0) {
+        setVideoSrc(e.matches ? DESKTOP_INTRO_VIDEO_SRC : MOBILE_INTRO_VIDEO_SRC);
+      }
+    };
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', handleChange);
+      return () => mq.removeEventListener('change', handleChange);
+    }
+    mq.addListener(handleChange);
+    return () => mq.removeListener(handleChange);
+  }, []);
+
+  // Strictly lock scrolling, touch drag, wheel, and keyboard navigation while intro plays
+  useEffect(() => {
+    const html = document.documentElement;
+    const body = document.body;
+    const savedScrollY = window.scrollY;
+
+    const prevHtmlStyles = {
+      overflow: html.style.overflow,
+      overscrollBehavior: html.style.overscrollBehavior,
+      touchAction: html.style.touchAction,
+    };
+    const prevBodyStyles = {
+      overflow: body.style.overflow,
+      overscrollBehavior: body.style.overscrollBehavior,
+      touchAction: body.style.touchAction,
+      position: body.style.position,
+      top: body.style.top,
+      left: body.style.left,
+      right: body.style.right,
+      width: body.style.width,
+      height: body.style.height,
+    };
+
+    html.style.overflow = 'hidden';
+    html.style.overscrollBehavior = 'none';
+    html.style.touchAction = 'none';
+
+    body.style.overflow = 'hidden';
+    body.style.overscrollBehavior = 'none';
+    body.style.touchAction = 'none';
+    body.style.position = 'fixed';
+    body.style.top = `-${savedScrollY}px`;
+    body.style.left = '0';
+    body.style.right = '0';
+    body.style.width = '100%';
+    body.style.height = '100%';
+
+    const preventMove = (e: Event) => {
+      e.preventDefault();
+    };
+    const blockedKeys = new Set([
+      'ArrowUp',
+      'ArrowDown',
+      'ArrowLeft',
+      'ArrowRight',
+      ' ',
+      'Spacebar',
+      'PageUp',
+      'PageDown',
+      'Home',
+      'End',
+    ]);
+    const preventScrollKey = (e: KeyboardEvent) => {
+      if (blockedKeys.has(e.key)) {
+        e.preventDefault();
+      }
+    };
+
+    window.addEventListener('touchmove', preventMove, { passive: false });
+    window.addEventListener('wheel', preventMove, { passive: false });
+    window.addEventListener('keydown', preventScrollKey, { passive: false });
 
     const video = videoRef.current;
     if (video) {
@@ -157,13 +244,33 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
       window.clearTimeout(maxTimer);
       window.clearInterval(watchdog);
       document.removeEventListener('visibilitychange', handleVisibility);
-      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('touchmove', preventMove);
+      window.removeEventListener('wheel', preventMove);
+      window.removeEventListener('keydown', preventScrollKey);
+
+      html.style.overflow = prevHtmlStyles.overflow;
+      html.style.overscrollBehavior = prevHtmlStyles.overscrollBehavior;
+      html.style.touchAction = prevHtmlStyles.touchAction;
+
+      body.style.overflow = prevBodyStyles.overflow;
+      body.style.overscrollBehavior = prevBodyStyles.overscrollBehavior;
+      body.style.touchAction = prevBodyStyles.touchAction;
+      body.style.position = prevBodyStyles.position;
+      body.style.top = prevBodyStyles.top;
+      body.style.left = prevBodyStyles.left;
+      body.style.right = prevBodyStyles.right;
+      body.style.width = prevBodyStyles.width;
+      body.style.height = prevBodyStyles.height;
+
+      window.scrollTo(0, savedScrollY);
     };
   }, [attemptPlay, clearTimers, enforceSilentInlineAttrs, finishIntro]);
 
-  // Reload and play automatically if switching to fallback MP4 source
+  // Reload and play automatically whenever the video source changes
+  const initialSrcRef = useRef(videoSrc);
   useEffect(() => {
-    if (videoSrc === PRIMARY_INTRO_VIDEO_SRC) return;
+    if (videoSrc === initialSrcRef.current) return;
+    initialSrcRef.current = videoSrc;
     const video = videoRef.current;
     if (!video) return;
     enforceSilentInlineAttrs(video);
@@ -183,8 +290,13 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
   }, []);
 
   const handleVideoError = () => {
-    if (!usedFallbackRef.current && videoSrc === PRIMARY_INTRO_VIDEO_SRC) {
-      usedFallbackRef.current = true;
+    if (fallbackStepRef.current === 0 && videoSrc === DESKTOP_INTRO_VIDEO_SRC) {
+      fallbackStepRef.current = 1;
+      setVideoSrc(MOBILE_INTRO_VIDEO_SRC);
+      return;
+    }
+    if (fallbackStepRef.current <= 1 && videoSrc !== FALLBACK_INTRO_VIDEO_SRC) {
+      fallbackStepRef.current = 2;
       setVideoSrc(FALLBACK_INTRO_VIDEO_SRC);
       return;
     }
@@ -211,10 +323,14 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
     attemptPlay(videoRef.current, true);
   };
 
+  // Match object-fit to the active video orientation so phones and computers both fill cleanly
+  const isPortraitFallbackOnDesktop = isDesktop && videoSrc !== DESKTOP_INTRO_VIDEO_SRC;
+  const videoFitClass = isPortraitFallbackOnDesktop ? 'object-contain' : 'object-cover';
+
   return (
     <div
       aria-label="KRYPTON FF Intro"
-      className={`fixed inset-0 z-[100] h-[100dvh] w-full overflow-hidden bg-[#05080E] transition-opacity ease-out ${
+      className={`fixed inset-0 z-[100] h-[100dvh] w-screen overflow-hidden overscroll-none touch-none select-none bg-[#05080E] transition-opacity ease-out ${
         fadingOut ? 'opacity-0 pointer-events-none' : 'opacity-100'
       }`}
       style={{ transitionDuration: `${FADE_DURATION_MS}ms` }}
@@ -229,7 +345,7 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
         </div>
       )}
 
-      {/* Single silent H.264 MP4 video surface: zero dual-decoder contention on mobile */}
+      {/* Single silent H.264 MP4 video surface matched to device orientation */}
       <video
         ref={videoRef}
         src={videoSrc}
@@ -238,6 +354,7 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
         playsInline
         preload="auto"
         controls={false}
+        draggable={false}
         disablePictureInPicture
         disableRemotePlayback
         onLoadedMetadata={() => attemptPlay(videoRef.current)}
@@ -258,7 +375,7 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
         onTimeUpdate={handleTimeUpdate}
         onEnded={finishIntro}
         onError={handleVideoError}
-        className="relative z-10 block h-full w-full bg-[#05080E] object-cover sm:object-contain object-center"
+        className={`pointer-events-none relative z-10 block h-full w-full select-none bg-[#05080E] object-center ${videoFitClass}`}
       />
 
       {/* Minimal tap-to-play overlay shown only if device policy strictly blocks muted autoplay */}
@@ -267,7 +384,7 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
           type="button"
           onClick={handleManualStart}
           aria-label="Play intro video"
-          className="absolute inset-0 z-30 flex items-center justify-center bg-black/35 cursor-pointer"
+          className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-black/35 cursor-pointer"
         >
           <span className="flex h-16 w-16 items-center justify-center rounded-full border border-[#00E5FF]/60 bg-[#05080E]/80 text-[#00FF87] shadow-[0_0_28px_rgba(0,229,255,0.45)]">
             <Play className="h-7 w-7 translate-x-0.5 fill-current" />
