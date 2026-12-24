@@ -15,6 +15,12 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
+import {
+  getServiceUnavailableMessage,
+  markServerOnline,
+  probeServerReachability,
+  useServerConnectivity,
+} from '../lib/connectivity.ts';
 import { useI18n, type SupportedLanguage } from '../lib/i18n.ts';
 import {
   generateOfflineAiReply,
@@ -213,9 +219,8 @@ export function KryptonAiChat({
 }: KryptonAiChatProps) {
   const { lang, dir } = useI18n();
   const [open, setOpen] = useState(false);
-  const [networkOnline, setNetworkOnline] = useState(() =>
-    typeof navigator !== 'undefined' ? navigator.onLine : true
-  );
+  const { isOnline: networkOnline, checkNow: checkConnectivityNow } =
+    useServerConnectivity();
   // Hidden by default when online; user activates it via the toggle button beside X.
   const [manualOffline, setManualOffline] = useState(false);
   const [activeTab, setActiveTab] = useState<'chat' | 'games'>('chat');
@@ -272,22 +277,10 @@ export function KryptonAiChat({
   }, [cancelActiveRequest]);
 
   useEffect(() => {
-    const onOnline = () => {
-      setNetworkOnline(true);
-      if (!manualOffline) {
-        setActiveTab('chat');
-      }
-    };
-    const onOffline = () => {
-      setNetworkOnline(false);
-    };
-    window.addEventListener('online', onOnline);
-    window.addEventListener('offline', onOffline);
-    return () => {
-      window.removeEventListener('online', onOnline);
-      window.removeEventListener('offline', onOffline);
-    };
-  }, [manualOffline]);
+    if (networkOnline && !manualOffline) {
+      setActiveTab('chat');
+    }
+  }, [networkOnline, manualOffline]);
 
   useEffect(() => {
     if (!isOfflineMode) {
@@ -299,11 +292,9 @@ export function KryptonAiChat({
     if (openSignal && openSignal > 0) {
       setOpen(true);
       setActiveTab('chat');
-      if (!navigator.onLine) {
-        setNetworkOnline(false);
-      }
+      void checkConnectivityNow();
     }
-  }, [openSignal]);
+  }, [openSignal, checkConnectivityNow]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -522,17 +513,21 @@ export function KryptonAiChat({
         }>(res);
 
         if (controller.signal.aborted) return;
+        markServerOnline();
 
         if (!parsed.ok || !parsed.data?.reply) {
+          // Server is reachable: AI service itself had an issue — keep site/chat Online
           const local = generateOfflineAiReply(trimmed, lang, false);
+          const aiNote = getServiceUnavailableMessage('ai', lang);
           setOnlineMessages((prev) => [
             ...prev,
             {
               role: 'assistant',
-              text: local.text,
+              text: `${aiNote}\n\n${local.text}`,
               dataSource: 'local_fallback',
               verifiedFacts: local.verifiedFacts,
               suggestions: local.suggestions,
+              usedFallback: true,
             },
           ]);
         } else {
@@ -562,21 +557,21 @@ export function KryptonAiChat({
         ) {
           return;
         }
-        // Seamless automatic drop into local reply on network loss
-        const stillOnline =
-          typeof navigator !== 'undefined' ? navigator.onLine : true;
-        if (!stillOnline) {
-          setNetworkOnline(false);
-        }
-        const local = generateOfflineAiReply(trimmed, lang, !stillOnline);
+        // Distinguish real internet outage vs single AI service failure via /api/health
+        const serverReachable = await probeServerReachability({ force: true });
+        const local = generateOfflineAiReply(trimmed, lang, !serverReachable);
+        const prefix = serverReachable
+          ? `${getServiceUnavailableMessage('ai', lang)}\n\n`
+          : '';
         setOnlineMessages((prev) => [
           ...prev,
           {
             role: 'assistant',
-            text: local.text,
+            text: `${prefix}${local.text}`,
             dataSource: 'local_fallback',
             verifiedFacts: local.verifiedFacts,
             suggestions: local.suggestions,
+            usedFallback: serverReachable,
           },
         ]);
       } finally {

@@ -19,6 +19,12 @@ import {
   streamFreeFireLikesOrder,
   type CheckProgressState,
 } from '../lib/checkStream.ts';
+import {
+  getNetworkOfflineMessage,
+  getServiceUnavailableMessage,
+  markServerOnline,
+  probeServerReachability,
+} from '../lib/connectivity.ts';
 import { useI18n } from '../lib/i18n.ts';
 import {
   NFTOKEN_SUPPORTED_REGIONS,
@@ -365,17 +371,6 @@ export function AccountCheckerSection({
         return;
       }
     }
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      setProgress({ stage: 'idle', percent: 0 });
-      setError(
-        lang === 'ar'
-          ? 'فحص حسابات Free Fire يتطلب اتصالاً بالإنترنت. يمكنك الآن الدردشة واللعب مع KRYPTON AI بدون نت!'
-          : lang === 'fr'
-          ? 'La vérification Free Fire nécessite internet. Vous pouvez discuter et jouer hors-ligne avec KRYPTON AI !'
-          : 'Free Fire account checking requires internet. You can chat and play offline with KRYPTON AI meanwhile!'
-      );
-      return;
-    }
     const cleanUid = targetUid.trim();
     if (!/^\d{6,12}$/.test(cleanUid)) {
       setProgress({ stage: 'idle', percent: 0 });
@@ -446,9 +441,16 @@ export function AccountCheckerSection({
           errorMessage = 'تم رفض الوصول من خادم الفحص (403 Forbidden).';
         } else if (result.status === 429) {
           errorMessage = 'تم تجاوز حد الطلبات المسموح به، يرجى الانتظار قليلاً (429).';
+        } else if (result.status === 0) {
+          const reachable = await probeServerReachability({ force: true });
+          errorMessage = reachable
+            ? getServiceUnavailableMessage('freefire', lang)
+            : getNetworkOfflineMessage('freefire', lang);
         } else if (result.errorCode === 'PROVIDER_UNAVAILABLE' || result.status >= 500) {
+          markServerOnline();
           errorMessage = `المزوّدات متعطلة مؤقتاً (${result.status || 503}) · هذا خلل مؤقت في الخدمة وليس دليلاً على عدم وجود الحساب.`;
         } else {
+          markServerOnline();
           errorMessage = isAdmin && activeProviderLabel
             ? `تعذّر جلب بيانات الحساب من مزود ${activeProviderLabel}.`
             : 'تعذّر جلب بيانات الحساب حالياً.';
@@ -462,6 +464,7 @@ export function AccountCheckerSection({
           lastFailedMessage: errorMessage.slice(0, 200),
         });
       } else {
+        markServerOnline();
         const fetchedProfile = result.profile;
         setProfile(fetchedProfile);
         onDiagnosticChange?.({
@@ -499,14 +502,16 @@ export function AccountCheckerSection({
     } catch {
       if (controller.signal.aborted) return;
       setProgress({ stage: 'error', percent: 0 });
-      const msg =
-        'خطأ في الشبكة أثناء الاتصال بخادم فحص UID · Network error contacting UID checker.';
+      const reachable = await probeServerReachability({ force: true });
+      const msg = reachable
+        ? getServiceUnavailableMessage('freefire', lang)
+        : getNetworkOfflineMessage('freefire', lang);
       setError(msg);
       onDiagnosticChange?.({
         page: 'checker',
         lastCheckedUid: cleanUid,
         lastRegion: targetRegion,
-        lastFailedCode: 'NETWORK_ERROR',
+        lastFailedCode: reachable ? 'SERVICE_UNAVAILABLE' : 'NETWORK_ERROR',
         lastFailedMessage: msg,
       });
     } finally {
@@ -580,17 +585,6 @@ export function AccountCheckerSection({
       }
     }
 
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      setLikesError(
-        lang === 'ar'
-          ? 'خدمة زيادة الإعجابات تتطلب اتصالاً بالإنترنت.'
-          : lang === 'fr'
-          ? 'Les Likes Free Fire nécessitent une connexion internet.'
-          : 'Free Fire Likes require an internet connection.'
-      );
-      return;
-    }
-
     if (likesRetryAfterSec && likesRetryAfterSec > 0) {
       setLikesError(
         lang === 'ar'
@@ -648,21 +642,32 @@ export function AccountCheckerSection({
         if (typeof outcome.retryAfterSec === 'number' && outcome.retryAfterSec > 0) {
           setLikesRetryAfterSec(outcome.retryAfterSec);
         }
-        setLikesError(
-          outcome.error ||
-            (outcome.status === 503
-              ? lang === 'ar'
-                ? 'خدمة زيادة الإعجابات غير مضبوطة حالياً من الإدارة. يجب تفعيل مزوّد Likes حقيقي من لوحة الإدارة أولاً.'
-                : 'Free Fire Likes provider is not configured by the administrator yet.'
-              : outcome.status === 429
-              ? lang === 'ar'
-                ? 'تم تجاوز حد الطلبات المسموح به مؤقتاً (429). يرجى الانتظار لحظات.'
-                : 'Rate limit exceeded (429). Please wait a moment.'
-              : lang === 'ar'
-              ? `تعذّر تنفيذ طلب زيادة الإعجابات (${outcome.status || 'Network'}).`
-              : `Failed to execute Free Fire Likes request (${outcome.status || 'Network'}).`)
-        );
+        if (outcome.status === 0) {
+          const reachable = await probeServerReachability({ force: true });
+          setLikesError(
+            reachable
+              ? getServiceUnavailableMessage('likes', lang)
+              : getNetworkOfflineMessage('likes', lang)
+          );
+        } else {
+          markServerOnline();
+          setLikesError(
+            outcome.error ||
+              (outcome.status === 503
+                ? lang === 'ar'
+                  ? 'خدمة زيادة الإعجابات غير مضبوطة حالياً من الإدارة. يجب تفعيل مزوّد Likes حقيقي من لوحة الإدارة أولاً.'
+                  : 'Free Fire Likes provider is not configured by the administrator yet.'
+                : outcome.status === 429
+                ? lang === 'ar'
+                  ? 'تم تجاوز حد الطلبات المسموح به مؤقتاً (429). يرجى الانتظار لحظات.'
+                  : 'Rate limit exceeded (429). Please wait a moment.'
+                : lang === 'ar'
+                ? `تعذّر تنفيذ طلب زيادة الإعجابات (${outcome.status}).`
+                : `Failed to execute Free Fire Likes request (${outcome.status}).`)
+          );
+        }
       } else {
+        markServerOnline();
         setLikesResult(outcome.result);
         const verifiedAfter = outcome.result.likesAfter;
         if (typeof verifiedAfter === 'number' && Number.isFinite(verifiedAfter)) {
@@ -672,10 +677,11 @@ export function AccountCheckerSection({
     } catch {
       if (likesAbortRef.current?.signal.aborted) return;
       setLikesProgress({ stage: 'error', percent: 0 });
+      const reachable = await probeServerReachability({ force: true });
       setLikesError(
-        lang === 'ar'
-          ? 'تعذّر الاتصال بخادم زيادة الإعجابات. يرجى المحاولة لاحقاً.'
-          : 'Network error contacting Free Fire Likes server.'
+        reachable
+          ? getServiceUnavailableMessage('likes', lang)
+          : getNetworkOfflineMessage('likes', lang)
       );
     } finally {
       likesAbortRef.current = null;

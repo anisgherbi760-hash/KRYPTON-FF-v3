@@ -18,6 +18,12 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { streamAccountCheck, type CheckProgressState } from '../lib/checkStream.ts';
+import {
+  getNetworkOfflineMessage,
+  getServiceUnavailableMessage,
+  markServerOnline,
+  probeServerReachability,
+} from '../lib/connectivity.ts';
 import { useI18n } from '../lib/i18n.ts';
 import {
   PUBG_SUPPORTED_REGIONS,
@@ -107,18 +113,6 @@ export function PubgAccountCheckerPage({
       }
     }
 
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      setProgress({ stage: 'idle', percent: 0 });
-      setError(
-        lang === 'ar'
-          ? 'فحص حسابات PUBG يتطلب اتصالاً بالإنترنت. يمكنك الآن الدردشة واللعب مع KRYPTON AI بدون نت!'
-          : lang === 'fr'
-          ? 'La vérification PUBG nécessite internet. Discutez et jouez hors-ligne avec KRYPTON AI !'
-          : 'PUBG account checking requires internet. You can chat and play offline with KRYPTON AI meanwhile!'
-      );
-      return;
-    }
-
     const cleanUid = targetUid.trim();
     if (!/^\d{5,15}$/.test(cleanUid)) {
       setProgress({ stage: 'idle', percent: 0 });
@@ -177,7 +171,15 @@ export function PubgAccountCheckerPage({
               ? 'Aucun compte PUBG Mobile trouvé avec ce Player ID.'
               : 'PUBG Mobile player not found for this Player ID.'
           );
+        } else if (result.status === 0) {
+          const reachable = await probeServerReachability({ force: true });
+          setError(
+            reachable
+              ? getServiceUnavailableMessage('pubg', lang)
+              : getNetworkOfflineMessage('pubg', lang)
+          );
         } else {
+          markServerOnline();
           setError(
             lang === 'ar'
               ? 'تعذّر فحص حساب PUBG Mobile من الخادم.'
@@ -189,6 +191,7 @@ export function PubgAccountCheckerPage({
         return;
       }
 
+      markServerOnline();
       const found = result.profile;
       setProfile(found);
       setRecentLookups((prev) =>
@@ -209,12 +212,11 @@ export function PubgAccountCheckerPage({
       );
     } catch {
       setProgress({ stage: 'error', percent: 0 });
+      const reachable = await probeServerReachability({ force: true });
       setError(
-        lang === 'ar'
-          ? 'حدث خطأ في الشبكة أثناء الاتصال بخادم PUBG Mobile.'
-          : lang === 'fr'
-          ? 'Erreur réseau lors de la connexion au service PUBG Mobile.'
-          : 'Network error while contacting the PUBG Mobile checker.'
+        reachable
+          ? getServiceUnavailableMessage('pubg', lang)
+          : getNetworkOfflineMessage('pubg', lang)
       );
     } finally {
       setLoading(false);

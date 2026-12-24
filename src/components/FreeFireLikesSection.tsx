@@ -18,6 +18,12 @@ import {
   streamFreeFireLikesOrder,
   type CheckProgressState,
 } from '../lib/checkStream.ts';
+import {
+  getNetworkOfflineMessage,
+  getServiceUnavailableMessage,
+  markServerOnline,
+  probeServerReachability,
+} from '../lib/connectivity.ts';
 import { useI18n } from '../lib/i18n.ts';
 import type {
   ApiRegionCode,
@@ -147,18 +153,6 @@ export function FreeFireLikesSection({
       }
     }
 
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      setErrorMsg(
-        lang === 'ar'
-          ? 'إرسال إعجابات Free Fire يتطلب اتصالاً بالإنترنت.'
-          : lang === 'fr'
-          ? 'L’envoi de Likes Free Fire nécessite une connexion internet.'
-          : 'Sending Free Fire likes requires an internet connection.'
-      );
-      setOrderResult(null);
-      return;
-    }
-
     if (!isUidValid) {
       setErrorMsg(
         lang === 'ar'
@@ -224,14 +218,21 @@ export function FreeFireLikesSection({
           setErrorMsg(null);
           return;
         }
-        const fallbackErr =
-          outcome.status === 0
-            ? lang === 'ar'
-              ? 'تعذّر الاتصال بالخادم. تحقق من اتصال الإنترنت وحاول مجدداً.'
-              : 'Network connection error. Please check your connection and try again.'
-            : lang === 'ar'
-            ? 'تعذّر تنفيذ طلب زيادة الإعجابات حالياً.'
-            : 'Unable to complete the Free Fire Likes order.';
+        let fallbackErr: string;
+        if (outcome.status === 0) {
+          const reachable = await probeServerReachability({ force: true });
+          fallbackErr = reachable
+            ? getServiceUnavailableMessage('likes', lang)
+            : getNetworkOfflineMessage('likes', lang);
+        } else {
+          markServerOnline();
+          fallbackErr =
+            lang === 'ar'
+              ? 'تعذّر تنفيذ طلب زيادة الإعجابات حالياً.'
+              : lang === 'fr'
+              ? 'Impossible de traiter la demande de Likes Free Fire pour le moment.'
+              : 'Unable to complete the Free Fire Likes order.';
+        }
 
         const finalErr = outcome.error || fallbackErr;
         setErrorMsg(finalErr);

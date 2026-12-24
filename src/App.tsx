@@ -21,6 +21,7 @@ import {
   readJsonSafe,
   setStoredAuthToken,
 } from './lib/api.ts';
+import { markServerOnline, useServerConnectivity } from './lib/connectivity.ts';
 import { I18nProvider, useI18n } from './lib/i18n.ts';
 import {
   clearViewCache,
@@ -146,7 +147,6 @@ function checkIsPubgPath(): boolean {
 
 function shouldBypassWelcomeGate(): boolean {
   if (typeof window === 'undefined') return true;
-  if (typeof navigator !== 'undefined' && !navigator.onLine) return true;
   if (checkIsAdminPath() || checkIsPubgPath()) return true;
   const params = new URLSearchParams(window.location.search);
   if (
@@ -208,9 +208,9 @@ function KryptonApp() {
       return null;
     }
   });
-  const [configAttempted, setConfigAttempted] = useState<boolean>(() =>
-    typeof navigator !== 'undefined' ? !navigator.onLine : false
-  );
+  const [configAttempted, setConfigAttempted] = useState<boolean>(false);
+  const { isOnline: serverOnline } = useServerConnectivity();
+  const prevServerOnlineRef = useRef<boolean>(serverOnline);
   const [openOfflineAiSignal, setOpenOfflineAiSignal] = useState(0);
   const [quickCheckUid, setQuickCheckUid] = useState<string | undefined>(() => {
     if (typeof window === 'undefined') return undefined;
@@ -266,7 +266,6 @@ function KryptonApp() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const preload = () => {
-      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
       void import('./components/PubgAccountCheckerPage.tsx').catch(() => {});
       void import('./components/AccountSettingsPage.tsx').catch(() => {});
       void import('./components/ComplaintsSection.tsx').catch(() => {});
@@ -405,10 +404,6 @@ function KryptonApp() {
   }, []);
 
   const loadConfigAndContent = useCallback(async (opts?: { force?: boolean }) => {
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      setConfigAttempted(true);
-      return;
-    }
     configAbortRef.current?.abort();
     const controller = new AbortController();
     configAbortRef.current = controller;
@@ -422,6 +417,7 @@ function KryptonApp() {
         headers: getAuthHeaders(authTokenRef.current),
       }).then((cfg) => {
         if (!controller.signal.aborted && cfg && typeof cfg === 'object') {
+          markServerOnline();
           setPublicConfig(cfg);
           try {
             window.localStorage.setItem('krypton_offline_public_config_v1', JSON.stringify(cfg));
@@ -452,10 +448,6 @@ function KryptonApp() {
 
   const hydrateSession = useCallback(
     async (explicitToken?: string | null) => {
-      if (typeof navigator !== 'undefined' && !navigator.onLine) {
-        setAuthChecked(true);
-        return;
-      }
       try {
         const headers = getAuthHeaders(
           explicitToken !== undefined ? explicitToken : authTokenRef.current
@@ -464,6 +456,7 @@ function KryptonApp() {
           credentials: 'include',
           headers,
         });
+        markServerOnline();
         const meParsed = await readJsonSafe<{ user?: AuthUser }>(meRes);
         if (meParsed.ok && meParsed.data?.user) {
           const user = meParsed.data.user;
@@ -592,12 +585,11 @@ function KryptonApp() {
     };
   }, [loadConfigAndContent, hydrateSession]);
 
-  // Keep feature flags synced on focus and automatically resync session/data when reconnecting
+  // Keep feature flags synced on focus and automatically resync session/data when real connectivity returns
   useEffect(() => {
     if (typeof window === 'undefined' || isAdminRoute) return;
     let lastRefreshAt = 0;
     const refreshFlags = () => {
-      if (!navigator.onLine) return;
       const now = Date.now();
       if (now - lastRefreshAt < 2500) return;
       lastRefreshAt = now;
@@ -621,6 +613,15 @@ function KryptonApp() {
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [isAdminRoute, loadConfigAndContent, hydrateSession]);
+
+  useEffect(() => {
+    if (!prevServerOnlineRef.current && serverOnline && !isAdminRoute) {
+      invalidateApiCache('/api/config/public');
+      void loadConfigAndContent({ force: true });
+      void hydrateSession();
+    }
+    prevServerOnlineRef.current = serverOnline;
+  }, [serverOnline, isAdminRoute, loadConfigAndContent, hydrateSession]);
 
   useEffect(() => {
     if (!authChecked || !isAdminRoute) return;
@@ -829,15 +830,11 @@ function KryptonApp() {
           method: 'POST',
           credentials: 'include',
         }),
+        Promise.all([
+          import('firebase/auth'),
+          import('./lib/firebase.ts'),
+        ]).then(([{ signOut }, { auth }]) => signOut(auth)),
       ];
-      if (typeof navigator === 'undefined' || navigator.onLine) {
-        tasks.push(
-          Promise.all([
-            import('firebase/auth'),
-            import('./lib/firebase.ts'),
-          ]).then(([{ signOut }, { auth }]) => signOut(auth))
-        );
-      }
       await Promise.allSettled(tasks);
     } catch {
       // ignore

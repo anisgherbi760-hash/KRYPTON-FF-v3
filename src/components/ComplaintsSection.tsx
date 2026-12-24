@@ -12,6 +12,12 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
+import {
+  getNetworkOfflineMessage,
+  getServiceUnavailableMessage,
+  markServerOnline,
+  probeServerReachability,
+} from '../lib/connectivity.ts';
 import { useI18n, type SupportedLanguage } from '../lib/i18n.ts';
 import {
   getComplaintsCache,
@@ -375,11 +381,13 @@ export function ComplaintsSection({
       if (controller.signal.aborted) return;
 
       if (parsedComp.ok && parsedComp.data) {
+        markServerOnline();
         const list = parsedComp.data.complaints || [];
         setComplaints(list);
         setComplaintsCache(currentUserId, list);
       }
       if (parsedNote.ok && parsedNote.data) {
+        markServerOnline();
         const list = parsedNote.data.notifications || [];
         const unread = parsedNote.data.unreadCount || 0;
         setNotifications(list);
@@ -392,15 +400,18 @@ export function ComplaintsSection({
             parsedNote.error ||
             (isAr
               ? 'تعذّر تحميل الشكاوى أو الإشعارات. اضغط لإعادة المحاولة.'
+              : lang === 'fr'
+              ? 'Impossible de charger les tickets ou notifications. Cliquez pour réessayer.'
               : 'Failed to load tickets or notifications. Click to retry.')
         );
       }
     } catch (err) {
       if ((err as { name?: string })?.name === 'AbortError') return;
+      const reachable = await probeServerReachability({ force: true });
       setLoadError(
-        isAr
-          ? 'خطأ في الاتصال أثناء تحميل الشكاوى والإشعارات.'
-          : 'Network error while loading tickets and notifications.'
+        reachable
+          ? getServiceUnavailableMessage('complaints', lang)
+          : getNetworkOfflineMessage('complaints', lang)
       );
     } finally {
       if (loadAbortRef.current === controller) {
@@ -408,7 +419,7 @@ export function ComplaintsSection({
         setLoadingList(false);
       }
     }
-  }, [currentUserId, authToken, onNotificationsSynced, isAr]);
+  }, [currentUserId, authToken, onNotificationsSynced, isAr, lang]);
 
   useEffect(() => {
     void loadData();
@@ -419,14 +430,6 @@ export function ComplaintsSection({
 
   const handleSubmitComplaint = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      setError(
-        isAr
-          ? 'إرسال الشكاوى يتطلب اتصالاً بالإنترنت. يمكنك التصفح والدردشة واللعب أوفلاين حالياً.'
-          : 'Submitting tickets requires an internet connection. Offline chat and games remain available.'
-      );
-      return;
-    }
     setError(null);
     setSuccessMsg(null);
     setSubmitting(true);
@@ -458,8 +461,10 @@ export function ComplaintsSection({
         return;
       }
       if (!parsed.ok || !parsed.data?.complaint) {
+        markServerOnline();
         setError(parsed.error || parsed.data?.error || c.submitErr);
       } else {
+        markServerOnline();
         setSuccessMsg(c.submitOk(parsed.data.complaint.complaintCode));
         setTitle('');
         setOrderCode('');
@@ -467,7 +472,12 @@ export function ComplaintsSection({
         await loadData({ force: true });
       }
     } catch {
-      setError(c.submitNetErr);
+      const reachable = await probeServerReachability({ force: true });
+      setError(
+        reachable
+          ? getServiceUnavailableMessage('complaints', lang)
+          : getNetworkOfflineMessage('complaints', lang)
+      );
     } finally {
       setSubmitting(false);
     }
@@ -476,15 +486,6 @@ export function ComplaintsSection({
   const handleSendFollowUp = async (complaintId: string) => {
     const body = (replyTextMap[complaintId] || '').trim();
     if (body.length < 2) return;
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      setFollowUpErrorMap((prev) => ({
-        ...prev,
-        [complaintId]: isAr
-          ? 'إرسال المتابعة يتطلب اتصالاً بالإنترنت.'
-          : 'Sending a follow-up requires an internet connection.',
-      }));
-      return;
-    }
     setSendingFollowUpId(complaintId);
     setFollowUpErrorMap((prev) => {
       const next = { ...prev };
@@ -503,6 +504,7 @@ export function ComplaintsSection({
       );
       const parsed = await readJsonSafe<{ error?: string }>(res);
       if (!parsed.ok) {
+        markServerOnline();
         setFollowUpErrorMap((prev) => ({
           ...prev,
           [complaintId]:
@@ -512,14 +514,16 @@ export function ComplaintsSection({
         }));
         return;
       }
+      markServerOnline();
       setReplyTextMap((prev) => ({ ...prev, [complaintId]: '' }));
       await loadData({ force: true });
     } catch {
+      const reachable = await probeServerReachability({ force: true });
       setFollowUpErrorMap((prev) => ({
         ...prev,
-        [complaintId]: isAr
-          ? 'خطأ في الشبكة أثناء إرسال المتابعة.'
-          : 'Network error while sending follow-up.',
+        [complaintId]: reachable
+          ? getServiceUnavailableMessage('complaints', lang)
+          : getNetworkOfflineMessage('complaints', lang),
       }));
     } finally {
       setSendingFollowUpId(null);

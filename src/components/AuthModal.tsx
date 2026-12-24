@@ -13,6 +13,7 @@ import {
 import {
   Check,
   CheckCircle2,
+  Circle,
   Coins,
   Copy,
   Dna,
@@ -276,6 +277,122 @@ const COPY: Record<
     close: 'Fermer',
   },
 };
+
+const PASSWORD_REQUIREMENT_COPY: Record<
+  'ar' | 'en' | 'fr',
+  {
+    title: string;
+    minLength: string;
+    maxLength: string;
+    match: string;
+    resetCode: string;
+    newPasswordLabel: string;
+    confirmResetBtn: string;
+    backToLogin: string;
+  }
+> = {
+  ar: {
+    title: 'شروط كلمة المرور:',
+    minLength: '8 أحرف على الأقل',
+    maxLength: '128 حرفاً كحد أقصى',
+    match: 'تطابق كلمتي المرور',
+    resetCode: 'رمز الاستعادة',
+    newPasswordLabel: 'كلمة المرور الجديدة (8+ أحرف)',
+    confirmResetBtn: 'تأكيد كلمة المرور الجديدة',
+    backToLogin: 'العودة إلى تسجيل الدخول',
+  },
+  en: {
+    title: 'Password requirements:',
+    minLength: 'At least 8 characters',
+    maxLength: 'Maximum 128 characters',
+    match: 'Passwords match',
+    resetCode: 'Reset code',
+    newPasswordLabel: 'New password (8+ characters)',
+    confirmResetBtn: 'Confirm new password',
+    backToLogin: 'Back to sign in',
+  },
+  fr: {
+    title: 'Exigences du mot de passe :',
+    minLength: 'Au moins 8 caractères',
+    maxLength: '128 caractères maximum',
+    match: 'Les mots de passe correspondent',
+    resetCode: 'Code de réinitialisation',
+    newPasswordLabel: 'Nouveau mot de passe (8+ caractères)',
+    confirmResetBtn: 'Confirmer le nouveau mot de passe',
+    backToLogin: 'Retour à la connexion',
+  },
+};
+
+function PasswordRequirements({
+  password,
+  confirmPassword,
+  lang,
+}: {
+  password: string;
+  confirmPassword: string;
+  lang: 'ar' | 'en' | 'fr';
+}) {
+  const copy = PASSWORD_REQUIREMENT_COPY[lang] || PASSWORD_REQUIREMENT_COPY.ar;
+  const hasStartedPassword = password.length > 0;
+  const hasStartedConfirm = confirmPassword.length > 0;
+
+  const rules = [
+    {
+      key: 'min',
+      label: copy.minLength,
+      met: password.length >= 8,
+      active: hasStartedPassword,
+    },
+    {
+      key: 'max',
+      label: copy.maxLength,
+      met: hasStartedPassword && password.length <= 128,
+      active: hasStartedPassword,
+    },
+    {
+      key: 'match',
+      label: copy.match,
+      met: hasStartedConfirm && password === confirmPassword,
+      active: hasStartedConfirm,
+    },
+  ];
+
+  return (
+    <div
+      className="rounded-xl border border-white/10 bg-[#080B16]/70 px-3 py-2.5 space-y-1.5"
+      aria-live="polite"
+    >
+      <p className="text-[11px] font-semibold text-[#94A3B8]">{copy.title}</p>
+      <ul className="space-y-1">
+        {rules.map((rule) => {
+          const colorClass = rule.met
+            ? 'text-emerald-400'
+            : rule.active
+            ? 'text-red-400'
+            : 'text-[#94A3B8]';
+          return (
+            <li
+              key={rule.key}
+              className={`flex items-center gap-2 text-xs leading-snug transition-colors ${colorClass}`}
+            >
+              {rule.met ? (
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" aria-hidden="true" />
+              ) : (
+                <Circle
+                  className={`h-3.5 w-3.5 shrink-0 ${
+                    rule.active ? 'text-red-400' : 'text-[#64748B]'
+                  }`}
+                  aria-hidden="true"
+                />
+              )}
+              <span>{rule.label}</span>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
 
 export function AuthModal({
   open,
@@ -1572,6 +1689,12 @@ export function AuthModal({
                   </div>
                 </div>
 
+                <PasswordRequirements
+                  password={regPassword}
+                  confirmPassword={regConfirmPassword}
+                  lang={lang}
+                />
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs text-[#94A3B8] mb-1">
@@ -1879,7 +2002,7 @@ export function AuthModal({
                   {!firebaseResetOobCode && (
                     <div>
                       <label className="block text-xs text-[#94A3B8] mb-1">
-                        رمز الاستعادة
+                        {PASSWORD_REQUIREMENT_COPY[lang].resetCode}
                       </label>
                       <input
                         type="text"
@@ -1892,7 +2015,7 @@ export function AuthModal({
                   )}
                   <div>
                     <label className="block text-xs text-[#94A3B8] mb-1">
-                      كلمة المرور الجديدة (8+ أحرف)
+                      {PASSWORD_REQUIREMENT_COPY[lang].newPasswordLabel}
                     </label>
                     <div className="relative">
                       <input
@@ -1944,13 +2067,18 @@ export function AuthModal({
                       </button>
                     </div>
                   </div>
+                  <PasswordRequirements
+                    password={resetNewPass}
+                    confirmPassword={resetConfirmPass}
+                    lang={lang}
+                  />
                   <button
                     type="submit"
                     disabled={loading}
                     className="w-full rounded-xl bg-[#00E5FF] py-2.5 text-sm font-bold text-[#080B16] disabled:opacity-60 flex items-center justify-center gap-2 cursor-pointer"
                   >
                     {loading && <Loader2 className="h-4 w-4 animate-spin" />}
-                    <span>تأكيد كلمة المرور الجديدة</span>
+                    <span>{PASSWORD_REQUIREMENT_COPY[lang].confirmResetBtn}</span>
                   </button>
                 </form>
               )}
@@ -1959,7 +2087,7 @@ export function AuthModal({
                 onClick={() => setTab('login')}
                 className="w-full text-xs text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
               >
-                العودة إلى تسجيل الدخول
+                {PASSWORD_REQUIREMENT_COPY[lang].backToLogin}
               </button>
             </div>
           )}
