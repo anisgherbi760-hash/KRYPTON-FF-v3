@@ -250,9 +250,14 @@ export function mapFirebaseAuthError(
       fr: "Format d'adresse e-mail invalide.",
     },
     'auth/weak-password': {
-      ar: 'كلمة المرور ضعيفة. استخدم 8 أحرف على الأقل تتضمن أرقاماً وحروفاً.',
-      en: 'Password is too weak. Use at least 8 characters.',
-      fr: 'Mot de passe trop faible. Utilisez au moins 8 caractères.',
+      ar: 'كلمة المرور ضعيفة ولا تستوفي الحد الأدنى للأمان.',
+      en: 'Password is too weak.',
+      fr: 'Mot de passe trop faible.',
+    },
+    'auth/password-does-not-meet-requirements': {
+      ar: 'كلمة المرور لا تستوفي جميع شروط Firebase المطلوبة أعلاه.',
+      en: 'Password does not meet all required Firebase policy rules.',
+      fr: 'Le mot de passe ne respecte pas toutes les exigences Firebase requises.',
     },
     'auth/wrong-password': {
       ar: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.',

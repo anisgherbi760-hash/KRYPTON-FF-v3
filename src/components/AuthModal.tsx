@@ -7,7 +7,9 @@ import {
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   updateProfile,
+  validatePassword,
   verifyPasswordResetCode,
+  type PasswordPolicy,
   type User,
 } from 'firebase/auth';
 import {
@@ -278,46 +280,95 @@ const COPY: Record<
   },
 };
 
+const FALLBACK_FIREBASE_ALLOWED_SPECIAL =
+  '^$*.[]{}()?"!@#%&/\\,><\':;|_~`-';
+
+const FALLBACK_FIREBASE_POLICY: PasswordPolicy = {
+  customStrengthOptions: {
+    minPasswordLength: 8,
+    maxPasswordLength: 72,
+    containsLowercaseLetter: true,
+    containsUppercaseLetter: true,
+    containsNumericCharacter: true,
+    containsNonAlphanumericCharacter: true,
+  },
+  allowedNonAlphanumericCharacters: FALLBACK_FIREBASE_ALLOWED_SPECIAL,
+  enforcementState: 'ENFORCE',
+  forceUpgradeOnSignin: false,
+};
+
+let cachedFirebasePasswordPolicy: PasswordPolicy | null = null;
+
+async function fetchFirebasePasswordPolicy(): Promise<PasswordPolicy> {
+  if (cachedFirebasePasswordPolicy) return cachedFirebasePasswordPolicy;
+  try {
+    const status = await validatePassword(auth, '');
+    if (status?.passwordPolicy?.customStrengthOptions) {
+      cachedFirebasePasswordPolicy = status.passwordPolicy;
+      return status.passwordPolicy;
+    }
+  } catch {
+    // Offline or unreachable — fall back to the exact policy enforced in this Firebase project
+  }
+  return FALLBACK_FIREBASE_POLICY;
+}
+
 const PASSWORD_REQUIREMENT_COPY: Record<
   'ar' | 'en' | 'fr',
   {
     title: string;
-    minLength: string;
-    maxLength: string;
+    minLength: (n: number) => string;
+    maxLength: (n: number) => string;
+    lowercase: string;
+    uppercase: string;
+    number: string;
+    special: string;
     match: string;
     resetCode: string;
-    newPasswordLabel: string;
+    newPasswordLabel: (n: number) => string;
     confirmResetBtn: string;
     backToLogin: string;
   }
 > = {
   ar: {
-    title: 'شروط كلمة المرور:',
-    minLength: '8 أحرف على الأقل',
-    maxLength: '128 حرفاً كحد أقصى',
+    title: 'شروط كلمة المرور (حسب Firebase):',
+    minLength: (n) => `${n} أحرف على الأقل`,
+    maxLength: (n) => `${n} حرفاً كحد أقصى`,
+    lowercase: 'حرف إنجليزي صغير واحد على الأقل (a-z)',
+    uppercase: 'حرف إنجليزي كبير واحد على الأقل (A-Z)',
+    number: 'رقم واحد على الأقل (0-9)',
+    special: 'رمز خاص واحد على الأقل (مثل ! @ # $ % _ -)',
     match: 'تطابق كلمتي المرور',
     resetCode: 'رمز الاستعادة',
-    newPasswordLabel: 'كلمة المرور الجديدة (8+ أحرف)',
+    newPasswordLabel: (n) => `كلمة المرور الجديدة (${n}+ أحرف)`,
     confirmResetBtn: 'تأكيد كلمة المرور الجديدة',
     backToLogin: 'العودة إلى تسجيل الدخول',
   },
   en: {
-    title: 'Password requirements:',
-    minLength: 'At least 8 characters',
-    maxLength: 'Maximum 128 characters',
+    title: 'Password requirements (Firebase policy):',
+    minLength: (n) => `At least ${n} characters`,
+    maxLength: (n) => `Maximum ${n} characters`,
+    lowercase: 'At least one lowercase letter (a-z)',
+    uppercase: 'At least one uppercase letter (A-Z)',
+    number: 'At least one number (0-9)',
+    special: 'At least one special character (e.g. ! @ # $ % _ -)',
     match: 'Passwords match',
     resetCode: 'Reset code',
-    newPasswordLabel: 'New password (8+ characters)',
+    newPasswordLabel: (n) => `New password (${n}+ characters)`,
     confirmResetBtn: 'Confirm new password',
     backToLogin: 'Back to sign in',
   },
   fr: {
-    title: 'Exigences du mot de passe :',
-    minLength: 'Au moins 8 caractères',
-    maxLength: '128 caractères maximum',
+    title: 'Exigences du mot de passe (politique Firebase) :',
+    minLength: (n) => `Au moins ${n} caractères`,
+    maxLength: (n) => `${n} caractères maximum`,
+    lowercase: 'Au moins une lettre minuscule (a-z)',
+    uppercase: 'Au moins une lettre majuscule (A-Z)',
+    number: 'Au moins un chiffre (0-9)',
+    special: 'Au moins un caractère spécial (ex. ! @ # $ % _ -)',
     match: 'Les mots de passe correspondent',
     resetCode: 'Code de réinitialisation',
-    newPasswordLabel: 'Nouveau mot de passe (8+ caractères)',
+    newPasswordLabel: (n) => `Nouveau mot de passe (${n}+ caractères)`,
     confirmResetBtn: 'Confirmer le nouveau mot de passe',
     backToLogin: 'Retour à la connexion',
   },
@@ -332,30 +383,92 @@ function PasswordRequirements({
   confirmPassword: string;
   lang: 'ar' | 'en' | 'fr';
 }) {
+  const [policy, setPolicy] = useState<PasswordPolicy>(
+    () => cachedFirebasePasswordPolicy || FALLBACK_FIREBASE_POLICY
+  );
+
+  useEffect(() => {
+    let active = true;
+    void fetchFirebasePasswordPolicy().then((livePolicy) => {
+      if (active) setPolicy(livePolicy);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const copy = PASSWORD_REQUIREMENT_COPY[lang] || PASSWORD_REQUIREMENT_COPY.ar;
+  const opts = policy.customStrengthOptions || {};
+  const allowedSpecial =
+    policy.allowedNonAlphanumericCharacters || FALLBACK_FIREBASE_ALLOWED_SPECIAL;
   const hasStartedPassword = password.length > 0;
   const hasStartedConfirm = confirmPassword.length > 0;
 
-  const rules = [
-    {
+  const rules: Array<{ key: string; label: string; met: boolean; active: boolean }> = [];
+
+  if (typeof opts.minPasswordLength === 'number' && opts.minPasswordLength > 0) {
+    rules.push({
       key: 'min',
-      label: copy.minLength,
-      met: password.length >= 8,
+      label: copy.minLength(opts.minPasswordLength),
+      met: password.length >= opts.minPasswordLength,
       active: hasStartedPassword,
-    },
-    {
+    });
+  }
+
+  if (typeof opts.maxPasswordLength === 'number' && opts.maxPasswordLength > 0) {
+    rules.push({
       key: 'max',
-      label: copy.maxLength,
-      met: hasStartedPassword && password.length <= 128,
+      label: copy.maxLength(opts.maxPasswordLength),
+      met: hasStartedPassword && password.length <= opts.maxPasswordLength,
       active: hasStartedPassword,
-    },
-    {
-      key: 'match',
-      label: copy.match,
-      met: hasStartedConfirm && password === confirmPassword,
-      active: hasStartedConfirm,
-    },
-  ];
+    });
+  }
+
+  if (opts.containsLowercaseLetter) {
+    rules.push({
+      key: 'lower',
+      label: copy.lowercase,
+      met: /[a-z]/.test(password),
+      active: hasStartedPassword,
+    });
+  }
+
+  if (opts.containsUppercaseLetter) {
+    rules.push({
+      key: 'upper',
+      label: copy.uppercase,
+      met: /[A-Z]/.test(password),
+      active: hasStartedPassword,
+    });
+  }
+
+  if (opts.containsNumericCharacter) {
+    rules.push({
+      key: 'num',
+      label: copy.number,
+      met: /[0-9]/.test(password),
+      active: hasStartedPassword,
+    });
+  }
+
+  if (opts.containsNonAlphanumericCharacter) {
+    const hasAllowedSpecial = Array.from(password).some((ch) =>
+      allowedSpecial.includes(ch)
+    );
+    rules.push({
+      key: 'special',
+      label: copy.special,
+      met: hasAllowedSpecial,
+      active: hasStartedPassword,
+    });
+  }
+
+  rules.push({
+    key: 'match',
+    label: copy.match,
+    met: hasStartedConfirm && password === confirmPassword,
+    active: hasStartedConfirm,
+  });
 
   return (
     <div
@@ -373,13 +486,16 @@ function PasswordRequirements({
           return (
             <li
               key={rule.key}
-              className={`flex items-center gap-2 text-xs leading-snug transition-colors ${colorClass}`}
+              className={`flex items-start gap-2 text-xs leading-snug transition-colors ${colorClass}`}
             >
               {rule.met ? (
-                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" aria-hidden="true" />
+                <CheckCircle2
+                  className="h-3.5 w-3.5 mt-0.5 shrink-0 text-emerald-400"
+                  aria-hidden="true"
+                />
               ) : (
                 <Circle
-                  className={`h-3.5 w-3.5 shrink-0 ${
+                  className={`h-3.5 w-3.5 mt-0.5 shrink-0 ${
                     rule.active ? 'text-red-400' : 'text-[#64748B]'
                   }`}
                   aria-hidden="true"
@@ -2015,7 +2131,10 @@ export function AuthModal({
                   )}
                   <div>
                     <label className="block text-xs text-[#94A3B8] mb-1">
-                      {PASSWORD_REQUIREMENT_COPY[lang].newPasswordLabel}
+                      {PASSWORD_REQUIREMENT_COPY[lang].newPasswordLabel(
+                        cachedFirebasePasswordPolicy?.customStrengthOptions
+                          ?.minPasswordLength ?? 8
+                      )}
                     </label>
                     <div className="relative">
                       <input
