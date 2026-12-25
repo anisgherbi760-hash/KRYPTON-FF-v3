@@ -35,14 +35,12 @@ import type {
   LoginAttemptRecord,
   MobileVersoSupplementaryConfig,
   NexffSupplementaryConfig,
-  PointTransaction,
   PubgApiProviderPublicConfig,
   PubgCheckLog,
   PubgProviderChangeLogEntry,
   PubgRegionCode,
   PubgRequestParamsConfig,
   PubgResponseMapping,
-  ReferralRecord,
   SecurityAlertRecord,
   SecurityEventRecord,
   SecuritySelfScanResult,
@@ -116,12 +114,6 @@ export interface StoredUserRecord {
   lastLoginAt?: string | null;
   tokenVersion?: number;
   passwordChangedAt?: string | null;
-  ffPoints: number;
-  pubgPoints: number;
-  referralCode: string;
-  referredByUserId?: string | null;
-  referralContext?: GameType | null;
-  referralRedeemedAt?: string | null;
   createdAt: string;
 }
 
@@ -161,8 +153,6 @@ export interface KryptonDatabase {
   adminAuditLogs: AdminAuditLog[];
   checkLogs: AccountCheckLog[];
   pubgCheckLogs: PubgCheckLog[];
-  pointTransactions: PointTransaction[];
-  referrals: ReferralRecord[];
   dnaCards: DnaCardRecord[];
   complaints: Complaint[];
   notifications: UserNotification[];
@@ -199,8 +189,6 @@ export const ALL_ADMIN_PERMISSIONS: AdminPermission[] = [
   'admins',
   'uid_checker',
   'complaints',
-  'points',
-  'referrals',
   'dna',
   'ai',
   'providers',
@@ -225,8 +213,6 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<AdminRole, AdminPermission[]> = {
     'users',
     'uid_checker',
     'complaints',
-    'points',
-    'referrals',
     'dna',
     'ai',
     'providers',
@@ -248,8 +234,6 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<AdminRole, AdminPermission[]> = {
     'users',
     'uid_checker',
     'complaints',
-    'points',
-    'referrals',
     'dna',
     'notifications',
   ],
@@ -265,7 +249,7 @@ export function normalizeAdminPermissions(raw: unknown): AdminPermission[] {
       normalized.add('complaints');
       continue;
     }
-    if (val === 'payments') {
+    if (val === 'payments' || val === 'points' || val === 'referrals') {
       continue;
     }
     if (validSet.has(val as AdminPermission)) {
@@ -273,17 +257,6 @@ export function normalizeAdminPermissions(raw: unknown): AdminPermission[] {
     }
   }
   return Array.from(normalized);
-}
-
-export function generateDeterministicReferralCode(seedId: string): string {
-  const clean = String(seedId || '')
-    .replace(/[^a-zA-Z0-9]/g, '')
-    .toUpperCase();
-  if (clean.length >= 6) {
-    return `KRP-${clean.slice(0, 6)}`;
-  }
-  const suffix = Math.random().toString(36).slice(2, 8).toUpperCase();
-  return `KRP-${(clean + suffix).slice(0, 6)}`;
 }
 
 function isProductionRuntime(): boolean {
@@ -341,22 +314,12 @@ export const DEFAULT_AI_SETTINGS: AiSystemSettings = {
       active: true,
     },
     {
-      id: 'kb-points-referrals',
-      question: 'كيف أربح النقاط وهل محفظة Free Fire منفصلة عن PUBG؟ / How do dual wallets & referrals work?',
-      answer:
-        'يمتلك كل مستخدم محفظتين مستقلتين تماماً: محفظة Free Fire ومحفظة PUBG ولا يمكن تحويل النقاط بينهما. تحصل على +10 نقاط ترحيبية عند التسجيل أو تفعيل رمز دعوة صالح لمرة واحدة من صديق عبر رابط الإحالة الخاص به (?ref=CODE).',
-      category: 'points',
-      keywords: ['نقاط', 'محفظة', 'دعوة', 'إحالة', 'احالة', 'points', 'wallet', 'referral', 'invite'],
-      source: 'system',
-      active: true,
-    },
-    {
       id: 'kb-dna-cards',
       question: 'ما هي بطاقة KRYPTON DNA وكيف أنشئها؟ / What is a KRYPTON DNA Card?',
       answer:
-        'بطاقة KRYPTON DNA هي بطاقة هوية رقمية عالية الدقة (PNG) يتم توليدها بعد فحص أي حساب حقيقي في Free Fire أو PUBG. تكلف 5 نقاط فقط من محفظة اللعبة نفسها، وتُخصم تلقائياً بعد نجاح توليد الصورة مع منع الخصم المكرر.',
+        'بطاقة KRYPTON DNA هي بطاقة هوية رقمية عالية الدقة (PNG) يتم توليدها مجاناً بالكامل بعد فحص أي حساب حقيقي في Free Fire أو PUBG، بدون أي نقاط أو رسوم.',
       category: 'dna',
-      keywords: ['dna', 'بطاقة', 'بطاقة هوية', 'صورة', 'توليد', 'كارد', '5 نقاط', 'card'],
+      keywords: ['dna', 'بطاقة', 'بطاقة هوية', 'صورة', 'توليد', 'كارد', 'مجانية', 'card'],
       source: 'system',
       active: true,
     },
@@ -664,23 +627,23 @@ export const DEFAULT_FAQS: CmsFaqItem[] = [
       fr: 'Comment fonctionnent les vérificateurs Free Fire, PUBG (/pubg), les Likes et KRYPTON DNA ?',
     },
     a: {
-      en: 'Each game has its own dedicated checker, API provider, and isolated point wallet. After checking a Free Fire UID, you can mint a KRYPTON DNA card or click Increase Likes (25 / 50 / 100) right inside the checker.',
-      ar: 'لكل لعبة نظام فحص ومزوّد API ومحفظة نقاط مستقلة تماماً. وبعد فحص حساب Free Fire يمكنك إنشاء بطاقة KRYPTON DNA أو الضغط على زر زيادة الإعجابات (25 / 50 / 100) مباشرة داخل صفحة الفحص.',
-      fr: 'Chaque jeu possède son propre vérificateur, fournisseur API et portefeuille de points. Après vérification Free Fire, vous pouvez créer une carte DNA ou envoyer 25, 50 ou 100 Likes.',
+      en: 'Each game has its own dedicated checker and API provider. After checking a Free Fire UID or PUBG Player ID, you can generate a KRYPTON DNA Card for free or send Free Fire Likes (25 / 50 / 100) right inside the checker.',
+      ar: 'لكل لعبة نظام فحص ومزوّد API مستقل تماماً. وبعد فحص حساب Free Fire أو PUBG يمكنك إنشاء بطاقة KRYPTON DNA مجاناً بالكامل أو استخدام زر زيادة الإعجابات (25 / 50 / 100) مباشرة داخل صفحة فحص Free Fire.',
+      fr: 'Chaque jeu possède son propre vérificateur et fournisseur API. Après vérification, vous pouvez générer gratuitement une carte KRYPTON DNA ou envoyer des Likes Free Fire (25 / 50 / 100).',
     },
   },
   {
-    id: 'faq-referrals',
+    id: 'faq-dna-free',
     active: true,
     q: {
-      en: 'How do referral rewards (+10 pts) work?',
-      ar: 'كيف أربح نقاط الدعوة (+10 نقاط لكل صديق)؟',
-      fr: 'Comment fonctionne le parrainage (+10 pts) ?',
+      en: 'Is KRYPTON DNA Card generation completely free?',
+      ar: 'هل إنشاء بطاقة KRYPTON DNA مجاني بالكامل؟',
+      fr: 'La création de la carte KRYPTON DNA est-elle gratuite ?',
     },
     a: {
-      en: 'Share your KRP-XXXXXX referral code. Each verified friend you invite credits +10 points to your selected game wallet so you can mint more KRYPTON DNA cards.',
-      ar: 'شارك رابط أو رمز الإحالة الخاص بك (KRP-XXXXXX). عند تسجيل صديقك تحصل على +10 نقاط تضاف مباشرة إلى محفظتك لإنشاء المزيد من بطاقات KRYPTON DNA.',
-      fr: 'Partagez votre code KRP-XXXXXX pour gagner +10 points dans le portefeuille choisi afin de générer des cartes KRYPTON DNA.',
+      en: 'Yes. KRYPTON DNA Cards are 100% free with no points or referrals required—just look up any player profile and generate or export your high-resolution PNG card.',
+      ar: 'نعم، إنشاء بطاقات KRYPTON DNA مجاني 100% ولا يتطلب أي نقاط أو إحالات. افحص أي حساب وأنشئ بطاقتك عالية الدقة وحمّلها بصيغة PNG مباشرة.',
+      fr: 'Oui. Les cartes KRYPTON DNA sont 100 % gratuites sans points ni parrainage : vérifiez un profil et exportez votre carte en PNG haute résolution.',
     },
   },
   {
@@ -746,14 +709,9 @@ export const DEFAULT_SYSTEM_SETTINGS: SystemSettings = {
   pubgEnabled: true,
   checkerEnabled: true,
   dnaEnabled: true,
-  referralsEnabled: true,
   aiEnabled: true,
   complaintsEnabled: true,
   musicEnabled: false,
-  dnaCardCost: 5,
-  referralBonusPoints: 10,
-  startingPointsFf: 0,
-  startingPointsPubg: 0,
   defaultMusicTrack: 'cyber_pulse',
   defaultMusicVolume: 0.25,
 };
@@ -826,16 +784,6 @@ export const DEFAULT_FEATURE_FLAGS: FeatureFlagsMap = {
     id: 'gallery',
     label: 'مكتبة الصور والخلفيات',
     description: 'عرض مكتبة الصور والأعمال الفنية والخلفيات في الموقع.',
-    category: 'community',
-    enabled: true,
-    alertTitle: DEFAULT_ALERT_TITLE,
-    alertMessage: DEFAULT_ALERT_MESSAGE,
-    updatedAt: new Date(0).toISOString(),
-  },
-  referrals: {
-    id: 'referrals',
-    label: 'نظام الإحالة والنقاط',
-    description: 'مشاركة روابط الدعوة وكسب نقاط المكافأة داخل المحفظة.',
     category: 'community',
     enabled: true,
     alertTitle: DEFAULT_ALERT_TITLE,
@@ -1785,8 +1733,6 @@ function createInitialDb(): KryptonDatabase {
     adminAuditLogs: [],
     checkLogs: [],
     pubgCheckLogs: [],
-    pointTransactions: [],
-    referrals: [],
     dnaCards: [],
     complaints: [],
     notifications: [],
@@ -1870,15 +1816,6 @@ export function getDb(): KryptonDatabase {
             tokenVersion: Number(u.tokenVersion ?? 1) || 1,
             passwordChangedAt: u.passwordChangedAt ?? null,
             authProvider: u.authProvider ?? 'local',
-            ffPoints: Math.max(0, Math.round(Number(u.ffPoints ?? 0) || 0)),
-            pubgPoints: Math.max(0, Math.round(Number(u.pubgPoints ?? 0) || 0)),
-            referralCode:
-              typeof u.referralCode === 'string' && u.referralCode.trim()
-                ? u.referralCode.trim().toUpperCase()
-                : generateDeterministicReferralCode(u.id),
-            referredByUserId: u.referredByUserId ?? null,
-            referralContext: u.referralContext ?? null,
-            referralRedeemedAt: u.referralRedeemedAt ?? null,
           }))
         : [];
 
@@ -1978,10 +1915,6 @@ export function getDb(): KryptonDatabase {
               success: c.success !== false,
             }))
           : [],
-        pointTransactions: Array.isArray(parsed.pointTransactions)
-          ? parsed.pointTransactions
-          : [],
-        referrals: Array.isArray(parsed.referrals) ? parsed.referrals : [],
         dnaCards: Array.isArray(parsed.dnaCards) ? parsed.dnaCards : [],
         complaints: Array.isArray(parsed.complaints) ? parsed.complaints : [],
         notifications: Array.isArray(parsed.notifications)

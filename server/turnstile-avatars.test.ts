@@ -57,9 +57,6 @@ function seedData() {
       tokenVersion: 1,
       avatarUrl: null,
       previousAvatarUrl: null,
-      ffPoints: 0,
-      pubgPoints: 0,
-      referralCode: 'KRP-AV01',
       createdAt: now,
     },
     {
@@ -82,9 +79,6 @@ function seedData() {
       tokenVersion: 1,
       avatarUrl: null,
       previousAvatarUrl: null,
-      ffPoints: 0,
-      pubgPoints: 0,
-      referralCode: 'KRP-AV02',
       createdAt: now,
     },
   ];
@@ -99,8 +93,6 @@ function seedData() {
         'admins',
         'uid_checker',
         'complaints',
-        'points',
-        'referrals',
         'dna',
         'ai',
         'providers',
@@ -568,7 +560,6 @@ test('5. Extended gaming profile: bio/theme/privacy/favorites, banner upload & r
         showUid: true,
         showActivity: true,
         showFavorites: false,
-        showWallets: true,
       },
       favorites: [
         {

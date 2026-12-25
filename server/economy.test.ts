@@ -5,12 +5,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 
-const tempDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'krypton-economy-test-'));
+const tempDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'krypton-dna-test-'));
 process.env.DATA_DIR = tempDataDir;
 process.env.SUPABASE_URL = '';
 process.env.SUPABASE_SERVICE_ROLE_KEY = '';
 process.env.SUPABASE_ANON_KEY = '';
-process.env.SESSION_SECRET = 'test_session_secret_with_more_than_32_characters_for_economy_123';
+process.env.SESSION_SECRET = 'test_session_secret_with_more_than_32_characters_for_dna_tests_123';
 process.env.ADMIN_EMAIL = 'owner@krypton-ff.test';
 
 const { createApp } = await import('../server.ts');
@@ -24,7 +24,7 @@ const user1Id = '11111111-1111-4111-8111-111111111111';
 const user2Id = '22222222-2222-4222-8222-222222222222';
 const adminUserId = '33333333-3333-4333-8333-333333333333';
 
-function seedEconomyData() {
+function seedDnaTestData() {
   const db = getDb();
   const now = new Date().toISOString();
   db.users = [
@@ -46,12 +46,6 @@ function seedEconomyData() {
       termsAcceptedAt: now,
       lastLoginAt: now,
       tokenVersion: 1,
-      ffPoints: 10,
-      pubgPoints: 0,
-      referralCode: 'KRP-REF001',
-      referredByUserId: null,
-      referralContext: null,
-      referralRedeemedAt: null,
       createdAt: now,
     },
     {
@@ -72,12 +66,6 @@ function seedEconomyData() {
       termsAcceptedAt: now,
       lastLoginAt: now,
       tokenVersion: 1,
-      ffPoints: 0,
-      pubgPoints: 0,
-      referralCode: 'KRP-REF002',
-      referredByUserId: null,
-      referralContext: null,
-      referralRedeemedAt: null,
       createdAt: now,
     },
     {
@@ -98,18 +86,12 @@ function seedEconomyData() {
       termsAcceptedAt: now,
       lastLoginAt: now,
       tokenVersion: 1,
-      ffPoints: 0,
-      pubgPoints: 0,
-      referralCode: 'KRP-ADMIN1',
-      referredByUserId: null,
-      referralContext: null,
-      referralRedeemedAt: null,
       createdAt: now,
     },
   ];
   db.adminAllowlist = [
     {
-      id: 'allow-owner-econ-1',
+      id: 'allow-owner-dna-1',
       email: 'owner@krypton-ff.test',
       adminRole: 'super_admin',
       permissions: [
@@ -118,12 +100,11 @@ function seedEconomyData() {
         'admins',
         'uid_checker',
         'complaints',
-        'points',
-        'referrals',
         'dna',
         'ai',
         'providers',
         'pubg_providers',
+        'likes_provider',
         'verification',
         'gallery',
         'faqs',
@@ -132,6 +113,7 @@ function seedEconomyData() {
         'analytics',
         'logs',
         'security',
+        'features',
         'settings',
       ],
       inviteStatus: 'active',
@@ -144,24 +126,19 @@ function seedEconomyData() {
       inviteExpiresAt: null,
     },
   ];
-  db.pointTransactions = [];
-  db.referrals = [];
   db.dnaCards = [];
   db.systemSettings = {
     ...db.systemSettings,
     maintenanceMode: false,
     freeFireEnabled: true,
     pubgEnabled: true,
-    referralsEnabled: true,
     dnaEnabled: true,
-    dnaCardCost: 5,
-    referralBonusPoints: 10,
   };
   saveDb();
 }
 
 before(async () => {
-  seedEconomyData();
+  seedDnaTestData();
   const app = await createApp({ enableFrontend: false });
   await new Promise<void>((resolve) => {
     server = app.listen(0, '127.0.0.1', () => {
@@ -191,24 +168,114 @@ function makeToken(userId: string, role: 'user' | 'admin' = 'user') {
   return signAuthToken({ sub: userId, role, email, tokenVersion: 1 }, 3600);
 }
 
-test('1. Dual wallets are strictly isolated and prevent cross-game DNA claims or negative balances', async () => {
+test('1. Removed points & referral routes return 404 and authentication is required for DNA card claim', async () => {
   const user1Token = makeToken(user1Id, 'user');
+  const adminToken = makeToken(adminUserId, 'admin');
 
   const walletsRes = await fetch(`${baseUrl}/api/wallets/me`, {
     headers: { Authorization: `Bearer ${user1Token}` },
   });
-  assert.equal(walletsRes.status, 200);
-  const walletsBody = (await walletsRes.json()) as {
-    ffPoints: number;
-    pubgPoints: number;
-    referralCode: string;
-  };
-  assert.equal(walletsBody.ffPoints, 10);
-  assert.equal(walletsBody.pubgPoints, 0);
-  assert.equal(walletsBody.referralCode, 'KRP-REF001');
+  assert.equal(walletsRes.status, 404);
 
-  // User 1 has 10 FF points and 0 PUBG points -> PUBG DNA claim must fail
-  const pubgClaimAttempt = await fetch(`${baseUrl}/api/dna/claim`, {
+  const referralsMeRes = await fetch(`${baseUrl}/api/referrals/me`, {
+    headers: { Authorization: `Bearer ${user1Token}` },
+  });
+  assert.equal(referralsMeRes.status, 404);
+
+  const referralsRedeemRes = await fetch(`${baseUrl}/api/referrals/redeem`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${user1Token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ referralCode: 'KRP-TEST', gameContext: 'freefire' }),
+  });
+  assert.equal(referralsRedeemRes.status, 404);
+
+  const adminAdjustRes = await fetch(`${baseUrl}/api/admin/points/adjust`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${adminToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ userId: user2Id, game: 'freefire', amount: 10, reason: 'legacy' }),
+  });
+  assert.equal(adminAdjustRes.status, 404);
+
+  const adminReferralsRes = await fetch(`${baseUrl}/api/admin/referrals`, {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(adminReferralsRes.status, 404);
+
+  const unauthClaim = await fetch(`${baseUrl}/api/dna/claim`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Origin: baseUrl,
+    },
+    body: JSON.stringify({
+      game: 'freefire',
+      uid: '123456789',
+      nickname: 'GuestBlocked',
+      region: 'ME',
+      idempotencyKey: 'unauth-claim-1',
+    }),
+  });
+  assert.equal(unauthClaim.status, 401);
+});
+
+test('2. DNA card claim is completely free for both Free Fire and PUBG and idempotent on replay', async () => {
+  const user1Token = makeToken(user1Id, 'user');
+  const ffPayload = {
+    game: 'freefire',
+    uid: '123456789',
+    nickname: 'KryptonFFHero',
+    region: 'ME',
+    level: 72,
+    rank: 'Heroic',
+    idempotencyKey: 'dna-ff-free-key-1',
+  };
+
+  const firstRes = await fetch(`${baseUrl}/api/dna/claim`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${user1Token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(ffPayload),
+  });
+  assert.equal(firstRes.status, 201);
+  const firstBody = (await firstRes.json()) as {
+    ok: boolean;
+    idempotentReplay: boolean;
+    card: { id: string; game: string; certificateCode: string; userId: string };
+  };
+  assert.equal(firstBody.ok, true);
+  assert.equal(firstBody.idempotentReplay, false);
+  assert.equal(firstBody.card.game, 'freefire');
+  assert.match(firstBody.card.certificateCode, /^DNA-[A-F0-9]{8}$/);
+
+  // Replay with the same idempotencyKey returns the exact existing card
+  const replayRes = await fetch(`${baseUrl}/api/dna/claim`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${user1Token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(ffPayload),
+  });
+  assert.equal(replayRes.status, 200);
+  const replayBody = (await replayRes.json()) as {
+    ok: boolean;
+    idempotentReplay: boolean;
+    card: { id: string };
+  };
+  assert.equal(replayBody.ok, true);
+  assert.equal(replayBody.idempotentReplay, true);
+  assert.equal(replayBody.card.id, firstBody.card.id);
+
+  // PUBG DNA card also succeeds freely without any wallet balance
+  const pubgRes = await fetch(`${baseUrl}/api/dna/claim`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${user1Token}`,
@@ -219,188 +286,35 @@ test('1. Dual wallets are strictly isolated and prevent cross-game DNA claims or
       uid: '5123456789',
       nickname: 'KryptonPUBG',
       region: 'ME',
-      idempotencyKey: 'dna-pubg-insufficient-1',
+      level: 65,
+      rank: 'Ace Dominator',
+      guildOrClan: 'KRP Clan',
+      idempotencyKey: 'dna-pubg-free-key-1',
     }),
   });
-  assert.equal(pubgClaimAttempt.status, 400);
-  const pubgClaimErr = (await pubgClaimAttempt.json()) as {
-    ffPoints?: number;
-    pubgPoints?: number;
+  assert.equal(pubgRes.status, 201);
+  const pubgBody = (await pubgRes.json()) as {
+    ok: boolean;
+    card: { id: string; game: string; guildOrClan?: string | null };
   };
-  assert.equal(pubgClaimErr.ffPoints, 10);
-  assert.equal(pubgClaimErr.pubgPoints, 0);
+  assert.equal(pubgBody.ok, true);
+  assert.equal(pubgBody.card.game, 'pubg');
+  assert.equal(pubgBody.card.guildOrClan, 'KRP Clan');
+
+  // User's /api/dna/cards endpoint returns only their minted cards
+  const listRes = await fetch(`${baseUrl}/api/dna/cards`, {
+    headers: { Authorization: `Bearer ${user1Token}` },
+  });
+  assert.equal(listRes.status, 200);
+  const listBody = (await listRes.json()) as {
+    cards: Array<{ id: string; game: string }>;
+  };
+  assert.equal(listBody.cards.length, 2);
 });
 
-test('2. DNA card claim deducts atomically from the matching wallet and is idempotent on replay', async () => {
-  const user1Token = makeToken(user1Id, 'user');
-  const payload = {
-    game: 'freefire',
-    uid: '123456789',
-    nickname: 'KryptonFFHero',
-    region: 'ME',
-    level: 72,
-    rank: 'Heroic',
-    idempotencyKey: 'dna-ff-idemp-key-1',
-  };
-
-  const firstRes = await fetch(`${baseUrl}/api/dna/claim`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${user1Token}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(payload),
-  });
-  assert.equal(firstRes.status, 201);
-  const firstBody = (await firstRes.json()) as {
-    ok: boolean;
-    idempotentReplay: boolean;
-    ffPoints: number;
-    pubgPoints: number;
-    card: { id: string; game: string };
-  };
-  assert.equal(firstBody.ok, true);
-  assert.equal(firstBody.idempotentReplay, false);
-  assert.equal(firstBody.ffPoints, 5);
-  assert.equal(firstBody.pubgPoints, 0);
-  assert.equal(firstBody.card.game, 'freefire');
-
-  // Replay with the same idempotencyKey must not double charge
-  const replayRes = await fetch(`${baseUrl}/api/dna/claim`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${user1Token}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(payload),
-  });
-  assert.equal(replayRes.status, 200);
-  const replayBody = (await replayRes.json()) as {
-    ok: boolean;
-    idempotentReplay: boolean;
-    ffPoints: number;
-    card: { id: string };
-  };
-  assert.equal(replayBody.ok, true);
-  assert.equal(replayBody.idempotentReplay, true);
-  assert.equal(replayBody.ffPoints, 5);
-  assert.equal(replayBody.card.id, firstBody.card.id);
-});
-
-test('3. Referral redemption blocks self-referral, credits selected game wallet, and allows once per user', async () => {
-  const user2Token = makeToken(user2Id, 'user');
-
-  // Self-referral must fail
-  const selfRes = await fetch(`${baseUrl}/api/referrals/redeem`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${user2Token}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      referralCode: 'KRP-REF002',
-      gameContext: 'pubg',
-    }),
-  });
-  assert.equal(selfRes.status, 400);
-
-  // Valid referral targeting PUBG wallet
-  const validRes = await fetch(`${baseUrl}/api/referrals/redeem`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${user2Token}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      referralCode: 'KRP-REF001',
-      gameContext: 'pubg',
-    }),
-  });
-  assert.equal(validRes.status, 200);
-  const validBody = (await validRes.json()) as {
-    ok: boolean;
-    game: string;
-    bonusPoints: number;
-    ffPoints: number;
-    pubgPoints: number;
-  };
-  assert.equal(validBody.ok, true);
-  assert.equal(validBody.game, 'pubg');
-  assert.equal(validBody.bonusPoints, 10);
-  assert.equal(validBody.pubgPoints, 10);
-  assert.equal(validBody.ffPoints, 0);
-
-  // Referrer (user1) sees invitedCount incremented while wallet balances stay strictly untouched/isolated
-  const user1WalletAfter = await fetch(`${baseUrl}/api/wallets/me`, {
-    headers: { Authorization: `Bearer ${makeToken(user1Id, 'user')}` },
-  });
-  const user1Balances = (await user1WalletAfter.json()) as {
-    ffPoints: number;
-    pubgPoints: number;
-    invitedCount: number;
-  };
-  assert.equal(user1Balances.ffPoints, 5);
-  assert.equal(user1Balances.pubgPoints, 0);
-  assert.equal(user1Balances.invitedCount, 1);
-
-  // Second redemption by user2 must fail with 409 (one-time limit)
-  const secondRes = await fetch(`${baseUrl}/api/referrals/redeem`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${user2Token}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      referralCode: 'KRP-ADMIN1',
-      gameContext: 'freefire',
-    }),
-  });
-  assert.equal(secondRes.status, 409);
-});
-
-test('4. Admin manual point adjustment and section visibility toggles enforce atomic balances and 503', async () => {
+test('3. Section visibility toggles enforce 503 on PUBG and free DNA Card endpoints and restore cleanly', async () => {
   const adminToken = makeToken(adminUserId, 'admin');
   const user2Token = makeToken(user2Id, 'user');
-
-  // Debit beyond balance must fail without going negative
-  const overdraftRes = await fetch(`${baseUrl}/api/admin/points/adjust`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${adminToken}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      userId: user2Id,
-      game: 'pubg',
-      amount: -50,
-      reason: 'Should fail overdraft',
-    }),
-  });
-  assert.equal(overdraftRes.status, 400);
-
-  // Valid credit +15 to user2 FF wallet
-  const creditRes = await fetch(`${baseUrl}/api/admin/points/adjust`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${adminToken}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      userId: user2Id,
-      game: 'freefire',
-      amount: 15,
-      reason: 'Community event reward',
-    }),
-  });
-  assert.equal(creditRes.status, 200);
-  const creditBody = (await creditRes.json()) as {
-    ok: boolean;
-    ffPoints: number;
-    pubgPoints: number;
-  };
-  assert.equal(creditBody.ok, true);
-  assert.equal(creditBody.ffPoints, 15);
-  assert.equal(creditBody.pubgPoints, 10);
 
   // Disable PUBG and DNA sections in Admin Settings
   const disableRes = await fetch(`${baseUrl}/api/admin/settings/system`, {
@@ -459,4 +373,21 @@ test('4. Admin manual point adjustment and section visibility toggles enforce at
     }),
   });
   assert.equal(restoreRes.status, 200);
+
+  // Now user2 can mint a free DNA card immediately
+  const unblockedRes = await fetch(`${baseUrl}/api/dna/claim`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${user2Token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      game: 'freefire',
+      uid: '987654321',
+      nickname: 'RestoredPlayer',
+      region: 'EU',
+      idempotencyKey: 'dna-restored-201',
+    }),
+  });
+  assert.equal(unblockedRes.status, 201);
 });

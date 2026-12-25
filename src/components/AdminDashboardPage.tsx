@@ -6,14 +6,12 @@ import {
   Bell,
   Bot,
   CheckCircle2,
-  Coins,
   Crosshair,
   Database,
   Dna,
   Download,
   Eye,
   FileText,
-  Gift,
   Globe,
   Heart,
   HelpCircle,
@@ -57,9 +55,7 @@ import type {
   HumanVerificationSettings,
   KnowledgeBaseItem,
   OpenAiCompatibleProviderConfig,
-  PointTransaction,
   PublicAppConfig,
-  ReferralRecord,
   SecurityCenterOverview,
   SecuritySelfScanResult,
   SecuritySettings,
@@ -106,7 +102,7 @@ const ADMIN_CATEGORIES: AdminCategory[] = [
   {
     id: 'operations',
     label: { ar: 'اللاعبون والعمليات', en: 'Players & Operations', fr: 'Joueurs & Opérations' },
-    sections: ['users', 'admins', 'complaints', 'points', 'referrals', 'dna'],
+    sections: ['users', 'admins', 'complaints', 'dna'],
   },
   {
     id: 'gaming_apis',
@@ -135,8 +131,6 @@ const SIDEBAR_ITEMS: {
   { id: 'admins', label: { ar: 'المشرفون', en: 'Administrators', fr: 'Administrateurs' }, icon: ShieldCheck },
   { id: 'uid_checker', label: { ar: 'فحص UID Free Fire', en: 'Free Fire UID Checker', fr: 'Vérif. UID FF' }, icon: Search },
   { id: 'complaints', label: { ar: 'الشكاوى والدعم', en: 'Complaints & Support', fr: 'Support & Plaintes' }, icon: MessageSquare },
-  { id: 'points', label: { ar: 'محافظ النقاط', en: 'Points & Wallets', fr: 'Points & Portefeuilles' }, icon: Coins },
-  { id: 'referrals', label: { ar: 'نظام الدعوات', en: 'Referrals', fr: 'Parrainages' }, icon: Gift },
   { id: 'dna', label: { ar: 'بطاقات DNA', en: 'DNA Cards', fr: 'Cartes DNA' }, icon: Dna },
   { id: 'ai', label: { ar: 'الذكاء الاصطناعي', en: 'AI Management', fr: 'Gestion IA' }, icon: Bot },
   { id: 'providers', label: { ar: 'مزودو فحص Free Fire', en: 'FF API Manager', fr: 'Gestionnaire API FF' }, icon: Server },
@@ -211,15 +205,8 @@ export function AdminDashboardPage({
   const [uidCheckProfile, setUidCheckProfile] = useState<FreeFireAccountProfile | null>(null);
   const [uidLogFilter, setUidLogFilter] = useState<'all' | 'success' | 'failed'>('all');
 
-  // Complaints, Dual Wallets, Referrals & DNA state
+  // Complaints & DNA state
   const [complaintReplyMap, setComplaintReplyMap] = useState<Record<string, string>>({});
-  const [pointTransactions, setPointTransactions] = useState<PointTransaction[]>([]);
-  const [pointsGameFilter, setPointsGameFilter] = useState<'all' | GameType>('all');
-  const [adjustUserId, setAdjustUserId] = useState('');
-  const [adjustGame, setAdjustGame] = useState<GameType>('freefire');
-  const [adjustAmount, setAdjustAmount] = useState('10');
-  const [adjustReason, setAdjustReason] = useState('Admin manual wallet adjustment');
-  const [referralsList, setReferralsList] = useState<ReferralRecord[]>([]);
   const [dnaCardsList, setDnaCardsList] = useState<DnaCardRecord[]>([]);
   const [dnaGameFilter, setDnaGameFilter] = useState<'all' | GameType>('all');
 
@@ -322,8 +309,6 @@ export function AdminDashboardPage({
       if (parsed.data.systemSettings) {
         setSystemSettings(parsed.data.systemSettings);
       }
-      setPointTransactions(parsed.data.pointTransactions || []);
-      setReferralsList(parsed.data.referrals || []);
       setDnaCardsList(parsed.data.dnaCards || []);
       setAiEnabled(parsed.data.aiSettings.aiEnabled !== false);
       setAutoReplyEnabled(parsed.data.aiSettings.autoReplyEnabled);
@@ -405,28 +390,6 @@ export function AdminDashboardPage({
           }
         })
         .finally(() => setLoadingUsers(false));
-    } else if (activeSection === 'points' && hasPerm('points')) {
-      fetch(apiUrl('/api/admin/points/transactions'), { cache: 'no-store', credentials: 'include', headers: hdrs })
-        .then((r) => readJsonSafe<{ transactions?: PointTransaction[] }>(r))
-        .then((p) => {
-          if (p.ok && p.data?.transactions) setPointTransactions(p.data.transactions);
-        });
-      if (!usersLoadedRef.current) {
-        fetch(apiUrl('/api/admin/users'), { cache: 'no-store', credentials: 'include', headers: hdrs })
-          .then((r) => readJsonSafe<{ users?: AdminUserSummary[] }>(r))
-          .then((p) => {
-            if (p.ok && p.data?.users) {
-              setUsersList(p.data.users);
-              usersLoadedRef.current = true;
-            }
-          });
-      }
-    } else if (activeSection === 'referrals' && hasPerm('referrals')) {
-      fetch(apiUrl('/api/admin/referrals'), { cache: 'no-store', credentials: 'include', headers: hdrs })
-        .then((r) => readJsonSafe<{ referrals?: ReferralRecord[] }>(r))
-        .then((p) => {
-          if (p.ok && p.data?.referrals) setReferralsList(p.data.referrals);
-        });
     } else if (activeSection === 'dna' && hasPerm('dna')) {
       fetch(apiUrl('/api/admin/dna'), { cache: 'no-store', credentials: 'include', headers: hdrs })
         .then((r) => readJsonSafe<{ dnaCards?: DnaCardRecord[] }>(r))
@@ -605,69 +568,6 @@ export function AdminDashboardPage({
       await loadOverview();
     } finally {
       setUidCheckLoading(false);
-    }
-  };
-
-  const handleAdjustPoints = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanUserId = adjustUserId.trim();
-    const numericAmount = Number(adjustAmount);
-    const cleanReason = adjustReason.trim();
-    if (!cleanUserId || !Number.isFinite(numericAmount) || numericAmount === 0 || !cleanReason) {
-      setError('أدخل معرف المستخدم والمبلغ الصحيح والسبب.');
-      return;
-    }
-    setSavingFlag(true);
-    setError(null);
-    try {
-      const res = await fetch(apiUrl('/api/admin/points/adjust'), {
-        method: 'POST',
-        cache: 'no-store',
-        headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
-        credentials: 'include',
-        body: JSON.stringify({
-          userId: cleanUserId,
-          game: adjustGame,
-          amount: Math.trunc(numericAmount),
-          reason: cleanReason,
-        }),
-      });
-      const parsed = await readJsonSafe<{
-        ok?: boolean;
-        ffPoints?: number;
-        pubgPoints?: number;
-        transaction?: PointTransaction;
-        error?: string;
-      }>(res);
-      if (!parsed.ok || !parsed.data?.ok) {
-        setError(parsed.error || 'تعذّر تعديل النقاط.');
-        return;
-      }
-      if (parsed.data.transaction) {
-        setPointTransactions((prev) => [parsed.data!.transaction!, ...prev]);
-      }
-      setUsersList((prev) =>
-        prev.map((u) =>
-          u.id === cleanUserId
-            ? {
-                ...u,
-                ffPoints: parsed.data?.ffPoints ?? u.ffPoints,
-                pubgPoints: parsed.data?.pubgPoints ?? u.pubgPoints,
-              }
-            : u
-        )
-      );
-      if (userDetail && userDetail.user.id === cleanUserId) {
-        void handleOpenUserDetail(cleanUserId);
-      }
-      showNotice(
-        `Adjusted ${numericAmount > 0 ? `+${numericAmount}` : numericAmount} ${
-          adjustGame === 'pubg' ? 'PUBG' : 'Free Fire'
-        } pts for user ${cleanUserId}.`
-      );
-      await loadOverview();
-    } finally {
-      setSavingFlag(false);
     }
   };
 
@@ -1356,13 +1256,10 @@ export function AdminDashboardPage({
                   { label: lang === 'ar' ? 'إجمالي المستخدمين' : lang === 'fr' ? 'Utilisateurs totaux' : 'Total Users', value: stats.totalUsers, tone: 'text-[#F8FAFC]', accent: 'border-t-[#2563EB]/75' },
                   { label: lang === 'ar' ? 'المستخدمون النشطون' : lang === 'fr' ? 'Utilisateurs actifs' : 'Active Users', value: stats.activeUsers, tone: 'text-[#00E5FF]', accent: 'border-t-[#00E5FF]/75' },
                   { label: lang === 'ar' ? 'جدد (24 ساعة)' : lang === 'fr' ? 'Nouveaux (24h)' : 'New Users (24h)', value: stats.newRegistrations24h, tone: 'text-[#C084FC]', accent: 'border-t-[#9333EA]/80' },
-                  { label: lang === 'ar' ? 'نقاط Free Fire المتداولة' : lang === 'fr' ? 'Points FF' : 'FF Points Circulating', value: `${stats.totalFfPointsCirculating.toLocaleString()} pts`, tone: 'text-[#00E5FF]', accent: 'border-t-[#00E5FF]/70' },
-                  { label: lang === 'ar' ? 'نقاط PUBG المتداولة' : lang === 'fr' ? 'Points PUBG' : 'PUBG Points Circulating', value: `${stats.totalPubgPointsCirculating.toLocaleString()} pts`, tone: 'text-[#C084FC]', accent: 'border-t-[#9333EA]/75' },
                   { label: lang === 'ar' ? 'إجمالي فحوصات FF' : lang === 'fr' ? 'Vérif. FF totales' : 'FF Checks Total', value: stats.totalAccountChecks, tone: 'text-[#60A5FA]', accent: 'border-t-[#2563EB]/75' },
                   { label: lang === 'ar' ? 'فحوصات FF الناجحة' : lang === 'fr' ? 'Vérif. FF OK' : 'FF Checks OK', value: stats.successfulAccountChecks, tone: 'text-[#00E5FF]', accent: 'border-t-[#00E5FF]/75' },
                   { label: lang === 'ar' ? 'إجمالي فحوصات PUBG' : lang === 'fr' ? 'Vérif. PUBG totales' : 'PUBG Checks Total', value: stats.totalPubgChecks, tone: 'text-[#E2E8F0]', accent: 'border-t-[#2563EB]/60' },
                   { label: lang === 'ar' ? 'فحوصات PUBG الناجحة' : lang === 'fr' ? 'Vérif. PUBG OK' : 'PUBG Checks OK', value: stats.successfulPubgChecks, tone: 'text-[#C084FC]', accent: 'border-t-[#9333EA]/70' },
-                  { label: lang === 'ar' ? 'الدعوات المعتمدة' : lang === 'fr' ? 'Parrainages validés' : 'Referrals Credited', value: stats.totalReferrals, tone: 'text-[#60A5FA]', accent: 'border-t-[#2563EB]/75' },
                   { label: lang === 'ar' ? 'بطاقات DNA المنشأة' : lang === 'fr' ? 'Cartes DNA' : 'DNA Cards Minted', value: stats.totalDnaCards, tone: 'text-[#00E5FF]', accent: 'border-t-[#00E5FF]/75' },
                   { label: lang === 'ar' ? 'طلبات الذكاء الاصطناعي' : lang === 'fr' ? 'Requêtes IA' : 'AI Requests', value: stats.aiRequestsTotal, tone: 'text-[#C084FC]', accent: 'border-t-[#9333EA]/75' },
                   { label: lang === 'ar' ? 'الشكاوى المفتوحة' : lang === 'fr' ? 'Plaintes ouvertes' : 'Open Complaints', value: stats.openComplaints, tone: stats.openComplaints > 0 ? 'text-[#FF3D9A]' : 'text-[#E2E8F0]', accent: 'border-t-[#FF3D9A]/75' },
@@ -1478,8 +1375,8 @@ export function AdminDashboardPage({
                               UID {card.uid} · {card.certificateCode}
                             </div>
                           </div>
-                          <span className="font-mono-tabular text-[11px] text-[#E2E8F0] shrink-0">
-                            -{card.pointsCost} pts
+                          <span className="font-mono-tabular text-[11px] text-[#00E5FF] shrink-0">
+                            FREE
                           </span>
                         </div>
                       ))
@@ -1578,7 +1475,7 @@ export function AdminDashboardPage({
                         <tr>
                           <th className="px-4 py-3">User</th>
                           <th className="px-4 py-3">Verified / Role</th>
-                          <th className="px-4 py-3">Wallets & Referrals</th>
+                          <th className="px-4 py-3">DNA Cards</th>
                           <th className="px-4 py-3">Status</th>
                           <th className="px-4 py-3 text-right">Action</th>
                         </tr>
@@ -1598,8 +1495,7 @@ export function AdminDashboardPage({
                               u.email.toLowerCase().includes(q) ||
                               (u.fullName || u.username).toLowerCase().includes(q) ||
                               u.phone.includes(q) ||
-                              (u.favoriteUid || '').includes(q) ||
-                              (u.referralCode || '').toLowerCase().includes(q)
+                              (u.favoriteUid || '').includes(q)
                             );
                           })
                           .map((u) => (
@@ -1635,13 +1531,6 @@ export function AdminDashboardPage({
                               </td>
                               <td className="px-4 py-3 font-mono-tabular text-[11px]">
                                 <div className="text-[#00E5FF]">
-                                  FF: {u.ffPoints} pts ·{' '}
-                                  <span className="text-amber-300">
-                                    PUBG: {u.pubgPoints} pts
-                                  </span>
-                                </div>
-                                <div className="text-[#94A3B8]">
-                                  Ref: {u.referralCode} ({u.referredCount} invites) ·{' '}
                                   {u.dnaCardsCount} DNA
                                 </div>
                               </td>
@@ -1771,21 +1660,14 @@ export function AdminDashboardPage({
                             </div>
                           </div>
                           <div>
-                            <div className="text-[#94A3B8]">Wallets (Isolated)</div>
-                            <div className="font-bold">
-                              <span className="text-[#00E5FF]">
-                                FF: {userDetail.user.ffPoints} pts
-                              </span>{' '}
-                              ·{' '}
-                              <span className="text-amber-300">
-                                PUBG: {userDetail.user.pubgPoints} pts
-                              </span>
+                            <div className="text-[#94A3B8]">Member Since</div>
+                            <div className="text-[#E2E8F0]">
+                              {userDetail.user.createdAt.slice(0, 10)}
                             </div>
                           </div>
                           <div>
-                            <div className="text-[#94A3B8]">Referral / Last Login</div>
+                            <div className="text-[#94A3B8]">Last Login</div>
                             <div>
-                              {userDetail.user.referralCode} ({userDetail.user.referredCount}) ·{' '}
                               {userDetail.user.lastLoginAt
                                 ? userDetail.user.lastLoginAt
                                     .slice(0, 16)
@@ -1793,51 +1675,6 @@ export function AdminDashboardPage({
                                 : 'Never'}
                             </div>
                           </div>
-                        </div>
-
-                        <div className="space-y-2">
-                          <div className="flex items-center justify-between">
-                            <h5 className="font-bold text-[#F8FAFC]">
-                              Point Transactions ({userDetail.pointTransactions.length})
-                            </h5>
-                            {hasPerm('points') && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setAdjustUserId(userDetail.user.id);
-                                  setUserDetail(null);
-                                  setActiveSection('points');
-                                }}
-                                className="rounded-lg border border-[#00E5FF]/40 px-2.5 py-1 text-[11px] text-[#00E5FF] cursor-pointer"
-                              >
-                                Adjust Wallet Points
-                              </button>
-                            )}
-                          </div>
-                          {userDetail.pointTransactions.length === 0 ? (
-                            <p className="text-[#94A3B8]">No point transactions recorded.</p>
-                          ) : (
-                            <div className="space-y-1.5 max-h-36 overflow-y-auto">
-                              {userDetail.pointTransactions.map((tx) => (
-                                <div
-                                  key={tx.id}
-                                  className="flex justify-between rounded-lg border border-white/10 bg-[#0E1326] px-3 py-2 font-mono-tabular"
-                                >
-                                  <span>
-                                    [{tx.game === 'pubg' ? 'PUBG' : 'FF'}] {tx.type} ·{' '}
-                                    {tx.description}
-                                  </span>
-                                  <span
-                                    className={
-                                      tx.amount >= 0 ? 'text-[#00E5FF]' : 'text-amber-300'
-                                    }
-                                  >
-                                    {tx.amount >= 0 ? `+${tx.amount}` : tx.amount} pts
-                                  </span>
-                                </div>
-                              ))}
-                            </div>
-                          )}
                         </div>
 
                         <div className="space-y-2">
@@ -1857,8 +1694,8 @@ export function AdminDashboardPage({
                                     {card.certificateCode} · {card.nickname} (
                                     {card.game.toUpperCase()})
                                   </span>
-                                  <span className="text-[#E2E8F0]">
-                                    -{card.pointsCost} pts
+                                  <span className="text-[#00E5FF]">
+                                    FREE
                                   </span>
                                 </div>
                               ))}
@@ -2239,215 +2076,7 @@ export function AdminDashboardPage({
             </div>
           )}
 
-          {/* 6. POINTS & WALLETS LEDGER */}
-          {activeSection === 'points' && (
-            <div className="space-y-6 text-xs">
-              <form
-                onSubmit={handleAdjustPoints}
-                className="rounded-xl border border-white/10 bg-[#0E1326] p-5 space-y-4"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="font-display text-sm font-bold text-[#F8FAFC] flex items-center gap-2">
-                      <Coins className="h-4 w-4 text-amber-300" />
-                      <span>Manual Wallet Points Adjustment (Atomic & Audited)</span>
-                    </h3>
-                    <p className="text-[#94A3B8] mt-0.5">
-                      Credit or debit a player&apos;s isolated Free Fire or PUBG wallet. Negative balances are strictly rejected by the server.
-                    </p>
-                  </div>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                  <div>
-                    <label className="block text-[#94A3B8] mb-1">Target User</label>
-                    <select
-                      value={adjustUserId}
-                      onChange={(e) => setAdjustUserId(e.target.value)}
-                      required
-                      className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 text-xs text-[#F8FAFC]"
-                    >
-                      <option value="">Select user...</option>
-                      {(usersList.length > 0 ? usersList : overview?.recentUsers || []).map(
-                        (u) => (
-                          <option key={u.id} value={u.id}>
-                            {u.email} (FF:{u.ffPoints} / PUBG:{u.pubgPoints})
-                          </option>
-                        )
-                      )}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-[#94A3B8] mb-1">Game Wallet</label>
-                    <select
-                      value={adjustGame}
-                      onChange={(e) => setAdjustGame(e.target.value as GameType)}
-                      className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 text-xs text-[#F8FAFC]"
-                    >
-                      <option value="freefire">Free Fire Wallet</option>
-                      <option value="pubg">PUBG Mobile Wallet</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-[#94A3B8] mb-1">
-                      Amount (+ credit / - debit)
-                    </label>
-                    <input
-                      type="number"
-                      required
-                      value={adjustAmount}
-                      onChange={(e) => setAdjustAmount(e.target.value)}
-                      className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 font-mono-tabular text-[#F8FAFC]"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[#94A3B8] mb-1">Reason / Audit Note</label>
-                    <input
-                      type="text"
-                      required
-                      value={adjustReason}
-                      onChange={(e) => setAdjustReason(e.target.value)}
-                      className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 text-[#F8FAFC]"
-                    />
-                  </div>
-                </div>
-                <button
-                  type="submit"
-                  disabled={savingFlag}
-                  className="rounded-xl bg-[#00E5FF] px-5 py-2.5 font-bold text-[#080B16] hover:bg-[#38EEFF] cursor-pointer disabled:opacity-50"
-                >
-                  Apply Atomic Point Adjustment
-                </button>
-              </form>
-
-              <div className="rounded-xl border border-white/10 bg-[#0E1326] overflow-hidden">
-                <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-white/10">
-                  <h4 className="font-display font-bold text-[#F8FAFC]">
-                    Point Ledger ({pointTransactions.length})
-                  </h4>
-                  <select
-                    value={pointsGameFilter}
-                    onChange={(e) =>
-                      setPointsGameFilter(e.target.value as 'all' | GameType)
-                    }
-                    className="rounded-lg border border-white/15 bg-[#080B16] px-3 py-1.5 text-xs"
-                  >
-                    <option value="all">All Wallets</option>
-                    <option value="freefire">Free Fire Only</option>
-                    <option value="pubg">PUBG Mobile Only</option>
-                  </select>
-                </div>
-                <div className="overflow-x-auto max-h-96 overflow-y-auto">
-                  <table className="w-full text-left">
-                    <thead className="bg-[#080B16] text-[#94A3B8] border-b border-white/10">
-                      <tr>
-                        <th className="px-4 py-2.5">Date</th>
-                        <th className="px-4 py-2.5">User</th>
-                        <th className="px-4 py-2.5">Wallet</th>
-                        <th className="px-4 py-2.5">Type / Description</th>
-                        <th className="px-4 py-2.5">Delta</th>
-                        <th className="px-4 py-2.5">Balance After</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-white/5 font-mono-tabular">
-                      {pointTransactions
-                        .filter(
-                          (tx) =>
-                            pointsGameFilter === 'all' || tx.game === pointsGameFilter
-                        )
-                        .map((tx) => (
-                          <tr key={tx.id}>
-                            <td className="px-4 py-2.5 text-[#94A3B8]">
-                              {tx.createdAt.slice(0, 16).replace('T', ' ')}
-                            </td>
-                            <td className="px-4 py-2.5 text-[#F8FAFC]">
-                              {tx.userEmail || tx.userId}
-                            </td>
-                            <td className="px-4 py-2.5 uppercase">
-                              <span
-                                className={
-                                  tx.game === 'pubg'
-                                    ? 'text-amber-300'
-                                    : 'text-[#00E5FF]'
-                                }
-                              >
-                                {tx.game}
-                              </span>
-                            </td>
-                            <td className="px-4 py-2.5 text-[#94A3B8]">
-                              {tx.type} · {tx.description}
-                            </td>
-                            <td
-                              className={`px-4 py-2.5 font-bold ${
-                                tx.amount >= 0 ? 'text-[#00E5FF]' : 'text-red-300'
-                              }`}
-                            >
-                              {tx.amount >= 0 ? `+${tx.amount}` : tx.amount}
-                            </td>
-                            <td className="px-4 py-2.5 text-[#E2E8F0]">
-                              {tx.balanceAfter} pts
-                            </td>
-                          </tr>
-                        ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* 7. REFERRALS */}
-          {activeSection === 'referrals' && (
-            <div className="space-y-4 text-xs">
-              <div className="rounded-xl border border-white/10 bg-[#0E1326] overflow-hidden">
-                <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between">
-                  <h3 className="font-display text-sm font-bold text-[#F8FAFC] flex items-center gap-2">
-                    <Gift className="h-4 w-4 text-[#E2E8F0]" />
-                    <span>Referral Rewards Ledger ({referralsList.length})</span>
-                  </h3>
-                </div>
-                <div className="overflow-x-auto max-h-96 overflow-y-auto">
-                  <table className="w-full text-left">
-                    <thead className="bg-[#080B16] text-[#94A3B8] border-b border-white/10">
-                      <tr>
-                        <th className="px-4 py-2.5">Date</th>
-                        <th className="px-4 py-2.5">Code</th>
-                        <th className="px-4 py-2.5">Referrer</th>
-                        <th className="px-4 py-2.5">Referred User</th>
-                        <th className="px-4 py-2.5">Wallet</th>
-                        <th className="px-4 py-2.5">Bonus</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-white/5 font-mono-tabular">
-                      {referralsList.map((ref) => (
-                        <tr key={ref.id}>
-                          <td className="px-4 py-2.5 text-[#94A3B8]">
-                            {ref.createdAt.slice(0, 16).replace('T', ' ')}
-                          </td>
-                          <td className="px-4 py-2.5 text-[#E2E8F0]">
-                            {ref.referralCode}
-                          </td>
-                          <td className="px-4 py-2.5 text-[#F8FAFC]">
-                            {ref.referrerEmail || ref.referrerUserId}
-                          </td>
-                          <td className="px-4 py-2.5 text-[#F8FAFC]">
-                            {ref.referredEmail || ref.referredUserId}
-                          </td>
-                          <td className="px-4 py-2.5 uppercase text-amber-300">
-                            {ref.gameContext}
-                          </td>
-                          <td className="px-4 py-2.5 text-[#00E5FF] font-bold">
-                            +{ref.bonusPoints} pts
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* 8. DNA CARDS */}
+          {/* 6. DNA CARDS */}
           {activeSection === 'dna' && (
             <div className="space-y-4 text-xs">
               <div className="rounded-xl border border-white/10 bg-[#0E1326] overflow-hidden">
@@ -2476,7 +2105,7 @@ export function AdminDashboardPage({
                         <th className="px-4 py-2.5">Game</th>
                         <th className="px-4 py-2.5">Player / UID</th>
                         <th className="px-4 py-2.5">Owner</th>
-                        <th className="px-4 py-2.5">Cost</th>
+                        <th className="px-4 py-2.5">Access</th>
                         <th className="px-4 py-2.5">Created</th>
                       </tr>
                     </thead>
@@ -2507,8 +2136,8 @@ export function AdminDashboardPage({
                             <td className="px-4 py-2.5 text-[#94A3B8]">
                               {card.userEmail || card.userId}
                             </td>
-                            <td className="px-4 py-2.5 text-amber-300">
-                              -{card.pointsCost} pts
+                            <td className="px-4 py-2.5 text-[#00E5FF]">
+                              FREE
                             </td>
                             <td className="px-4 py-2.5 text-[#94A3B8]">
                               {card.createdAt.slice(0, 16).replace('T', ' ')}
@@ -2785,7 +2414,6 @@ export function AdminDashboardPage({
                         <option value="platform">platform (KRYPTON)</option>
                         <option value="checker">checker (Free Fire UID)</option>
                         <option value="pubg">pubg (PUBG Mobile Checker)</option>
-                        <option value="points">points (Dual Wallets & Referrals)</option>
                         <option value="dna">dna (KRYPTON DNA Cards)</option>
                         <option value="support">support (Complaints & Tracking)</option>
                         <option value="freefire">freefire (Game Info)</option>
@@ -2800,7 +2428,7 @@ export function AdminDashboardPage({
                         type="text"
                         value={newKbKeywords}
                         onChange={(e) => setNewKbKeywords(e.target.value)}
-                        placeholder="dna, pubg, referral, نقاط"
+                        placeholder="dna, pubg, freefire, دعم"
                         className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 text-xs"
                       />
                     </div>
@@ -3824,9 +3452,9 @@ export function AdminDashboardPage({
                   </div>
                 </div>
                 <div className="rounded-xl border border-white/10 bg-[#0E1326] p-4">
-                  <div className="text-[#94A3B8]">DNA Cards / Referrals</div>
+                  <div className="text-[#94A3B8]">Free DNA Cards Minted</div>
                   <div className="mt-1 text-lg font-bold text-[#F8FAFC]">
-                    {stats.totalDnaCards} / {stats.totalReferrals}
+                    {stats.totalDnaCards}
                   </div>
                 </div>
               </div>
@@ -4624,8 +4252,7 @@ export function AdminDashboardPage({
                     { key: 'registrationEnabled', ar: 'تسجيل مستخدمين جدد', en: 'Allow New User Registrations' },
                     { key: 'freeFireEnabled', ar: 'قسم فحص حسابات Free Fire', en: 'Show Free Fire UID Checker' },
                     { key: 'pubgEnabled', ar: 'قسم فحص حسابات PUBG Mobile', en: 'Enable PUBG Mobile Checker' },
-                    { key: 'dnaEnabled', ar: 'مولّد بطاقات KRYPTON DNA', en: 'Enable KRYPTON DNA Card Generator' },
-                    { key: 'referralsEnabled', ar: 'نظام مكافآت الإحالة (الدعوات)', en: 'Enable Referral Code System' },
+                    { key: 'dnaEnabled', ar: 'مولّد بطاقات KRYPTON DNA المجانية', en: 'Enable Free KRYPTON DNA Card Generator' },
                     { key: 'aiEnabled', ar: 'مساعد الذكاء الاصطناعي (KRYPTON AI)', en: 'Show KRYPTON AI Assistant' },
                     { key: 'complaintsEnabled', ar: 'قسم الشكاوى والدعم الفني', en: 'Show Player Complaints Section' },
                   ].map((feat) => (
@@ -4654,88 +4281,6 @@ export function AdminDashboardPage({
                       </div>
                     </label>
                   ))}
-                </div>
-
-                {/* Economy & Starting Points */}
-                <div className="pt-4 border-t border-white/10 space-y-3">
-                  <h4 className="font-display font-bold text-[#F8FAFC] flex items-center gap-2">
-                    <Coins className="h-4 w-4 text-amber-300" />
-                    <span>{lang === 'ar' ? 'اقتصاد المحافظ وتكلفة بطاقات DNA ونقاط البداية' : 'Dual Wallets, DNA Cost & Referral Economy'}</span>
-                  </h4>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                    <div>
-                      <label className="block text-[#94A3B8] mb-1">
-                        {lang === 'ar' ? 'تكلفة بطاقة DNA (نقاط)' : 'DNA Card Cost (pts)'}
-                      </label>
-                      <input
-                        type="number"
-                        min={1}
-                        max={1000}
-                        value={systemSettings.dnaCardCost}
-                        onChange={(e) =>
-                          setSystemSettings({
-                            ...systemSettings,
-                            dnaCardCost: Number(e.target.value) || 5,
-                          })
-                        }
-                        className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 font-mono-tabular"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[#94A3B8] mb-1">
-                        {lang === 'ar' ? 'مكافأة الإحالة (نقاط)' : 'Referral Bonus (pts)'}
-                      </label>
-                      <input
-                        type="number"
-                        min={1}
-                        max={1000}
-                        value={systemSettings.referralBonusPoints}
-                        onChange={(e) =>
-                          setSystemSettings({
-                            ...systemSettings,
-                            referralBonusPoints: Number(e.target.value) || 10,
-                          })
-                        }
-                        className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 font-mono-tabular"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[#94A3B8] mb-1">
-                        {lang === 'ar' ? 'نقاط ترحيب FF' : 'Signup Bonus FF'}
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        max={500}
-                        value={systemSettings.startingPointsFf}
-                        onChange={(e) =>
-                          setSystemSettings({
-                            ...systemSettings,
-                            startingPointsFf: Number(e.target.value) || 0,
-                          })
-                        }
-                        className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 font-mono-tabular"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[#94A3B8] mb-1">
-                        {lang === 'ar' ? 'نقاط ترحيب PUBG' : 'Signup Bonus PUBG'}
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        max={500}
-                        value={systemSettings.startingPointsPubg}
-                        onChange={(e) =>
-                          setSystemSettings({
-                            ...systemSettings,
-                            startingPointsPubg: Number(e.target.value) || 0,
-                          })
-                        }
-                        className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 font-mono-tabular"
-                      />
-                    </div>
-                  </div>
                 </div>
 
                 <div className="pt-2">

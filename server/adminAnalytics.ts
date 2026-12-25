@@ -21,7 +21,6 @@ import type {
   MusicTrackId,
   ProfileSystemSettings,
   PubgCheckLog,
-  ReferralRecord,
   SecuritySettings,
   SystemSettings,
   UserProfileMeta,
@@ -40,7 +39,6 @@ import {
   DEFAULT_SYSTEM_SETTINGS,
   DEFAULT_VERIFICATION_SETTINGS,
   DEFAULT_WEBSITE_CONTENT,
-  generateDeterministicReferralCode,
   getDb,
   normalizeAdminPermissions,
   saveDb,
@@ -606,10 +604,6 @@ export function normalizeSystemSettings(
       raw.dnaEnabled,
       DEFAULT_SYSTEM_SETTINGS.dnaEnabled
     ),
-    referralsEnabled: parseBooleanSetting(
-      raw.referralsEnabled,
-      DEFAULT_SYSTEM_SETTINGS.referralsEnabled
-    ),
     aiEnabled: parseBooleanSetting(
       raw.aiEnabled,
       DEFAULT_SYSTEM_SETTINGS.aiEnabled
@@ -621,22 +615,6 @@ export function normalizeSystemSettings(
     musicEnabled: parseBooleanSetting(
       raw.musicEnabled,
       DEFAULT_SYSTEM_SETTINGS.musicEnabled
-    ),
-    dnaCardCost: Math.min(
-      500,
-      Math.max(0, Math.round(Number(raw.dnaCardCost ?? DEFAULT_SYSTEM_SETTINGS.dnaCardCost)))
-    ),
-    referralBonusPoints: Math.min(
-      500,
-      Math.max(1, Math.round(Number(raw.referralBonusPoints ?? DEFAULT_SYSTEM_SETTINGS.referralBonusPoints)))
-    ),
-    startingPointsFf: Math.min(
-      500,
-      Math.max(0, Math.round(Number(raw.startingPointsFf ?? DEFAULT_SYSTEM_SETTINGS.startingPointsFf)))
-    ),
-    startingPointsPubg: Math.min(
-      500,
-      Math.max(0, Math.round(Number(raw.startingPointsPubg ?? DEFAULT_SYSTEM_SETTINGS.startingPointsPubg)))
     ),
     defaultMusicTrack: track,
     defaultMusicVolume: Math.min(
@@ -872,7 +850,6 @@ function buildTimeframeBuckets(params: {
   checkLogs: AccountCheckLog[];
   pubgCheckLogs: PubgCheckLog[];
   dnaCards: DnaCardRecord[];
-  referrals: ReferralRecord[];
 }): AnalyticsSeriesPoint[] {
   const now = new Date();
   const buckets: {
@@ -969,7 +946,6 @@ function buildTimeframeBuckets(params: {
         ff.filter((c) => c.success === false).length +
         pubg.filter((c) => c.success === false).length,
       dnaCards: params.dnaCards.filter((d) => inRange(d.createdAt)).length,
-      referrals: params.referrals.filter((r) => inRange(r.createdAt)).length,
     };
   });
 }
@@ -978,7 +954,6 @@ export function buildAdminUserSummaries(params: {
   users: StoredUserRecord[];
   complaints: Complaint[];
   allowlist: StoredAdminAllowlistRecord[];
-  referrals?: ReferralRecord[];
   dnaCards?: DnaCardRecord[];
   profilesMeta?: Record<string, UserProfileMeta>;
 }): AdminUserSummary[] {
@@ -987,14 +962,6 @@ export function buildAdminUserSummaries(params: {
       .filter((a) => a.inviteStatus === 'active' && a.accountStatus === 'active')
       .map((a) => [a.email.toLowerCase(), a.adminRole])
   );
-
-  const referralsByReferrer = new Map<string, number>();
-  for (const r of params.referrals || []) {
-    referralsByReferrer.set(
-      r.referrerUserId,
-      (referralsByReferrer.get(r.referrerUserId) || 0) + 1
-    );
-  }
 
   const dnaByUser = new Map<string, number>();
   for (const c of params.dnaCards || []) {
@@ -1019,13 +986,6 @@ export function buildAdminUserSummaries(params: {
       avatarUrl: resolvedAvatarUrl,
       preferredLanguage: u.preferredLanguage ?? undefined,
       preferredTheme: u.preferredTheme ?? undefined,
-      ffPoints: Math.max(0, Math.round(Number(u.ffPoints ?? 0) || 0)),
-      pubgPoints: Math.max(0, Math.round(Number(u.pubgPoints ?? 0) || 0)),
-      referralCode:
-        typeof u.referralCode === 'string' && u.referralCode.trim()
-          ? u.referralCode.trim().toUpperCase()
-          : generateDeterministicReferralCode(u.id),
-      referredCount: referralsByReferrer.get(u.id) || 0,
       dnaCardsCount: dnaByUser.get(u.id) || 0,
       emailVerified: u.emailVerified,
       status: u.status || 'active',
@@ -1043,7 +1003,6 @@ export function buildChartsPayload(params: {
   checkLogs: AccountCheckLog[];
   pubgCheckLogs: PubgCheckLog[];
   dnaCards: DnaCardRecord[];
-  referrals: ReferralRecord[];
 }): Record<AnalyticsTimeframe, AnalyticsSeriesPoint[]> {
   return {
     daily: buildTimeframeBuckets({ timeframe: 'daily', ...params }),
@@ -1057,7 +1016,6 @@ export function computeOverviewStats(params: {
   users: StoredUserRecord[];
   checkLogs: AccountCheckLog[];
   pubgCheckLogs: PubgCheckLog[];
-  referralsCount: number;
   dnaCardsCount: number;
   complaints: Complaint[];
   aiConversationsCount: number;
@@ -1081,15 +1039,6 @@ export function computeOverviewStats(params: {
     totalPubgChecks: params.pubgCheckLogs.length,
     successfulPubgChecks: successfulPubgChecks.length,
     failedPubgChecks: failedPubgChecks.length,
-    totalFfPointsCirculating: params.users.reduce(
-      (sum, u) => sum + Math.max(0, Math.round(Number(u.ffPoints ?? 0) || 0)),
-      0
-    ),
-    totalPubgPointsCirculating: params.users.reduce(
-      (sum, u) => sum + Math.max(0, Math.round(Number(u.pubgPoints ?? 0) || 0)),
-      0
-    ),
-    totalReferrals: params.referralsCount,
     totalDnaCards: params.dnaCardsCount,
     openComplaints: params.complaints.filter((c) => c.status !== 'closed').length,
     totalUsers: params.users.length,

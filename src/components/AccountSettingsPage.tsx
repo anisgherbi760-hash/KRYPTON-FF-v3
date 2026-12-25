@@ -7,13 +7,10 @@ import {
   Camera,
   Check,
   CheckCircle2,
-  Coins,
   Copy,
   Dna,
   Eye,
   EyeOff,
-  Flame,
-  Gift,
   Globe,
   Heart,
   Image as ImageIcon,
@@ -28,7 +25,6 @@ import {
   Shield,
   Sparkles,
   Trash2,
-  Trophy,
   Upload,
   User as UserIcon,
   X,
@@ -46,17 +42,15 @@ import {
   type SupportedLanguage,
 } from '../lib/i18n.ts';
 import {
-  getWalletsCache,
+  getDnaCardsCache,
   isCacheFresh,
-  setWalletsCache,
+  setDnaCardsCache,
 } from '../lib/viewCache.ts';
 import type {
   AuthUser,
   AvatarPresetItem,
   BannerPresetItem,
   DnaCardRecord,
-  GameType,
-  PointTransaction,
   ProfileBackgroundId,
   ProfileFavoriteItem,
   ProfilePrivacySettings,
@@ -74,16 +68,14 @@ interface AccountSettingsPageProps {
   bannerPresets?: BannerPresetItem[];
   profileSettings?: ProfileSystemSettings;
   publicConfig?: PublicAppConfig | null;
-  onUserWalletUpdated?: (ffPoints: number, pubgPoints: number) => void;
   onBackToHome: () => void;
   onOpenAuth: (mode: 'login' | 'register') => void;
   onLogout: () => void;
   onUserUpdated: (updatedUser: AuthUser) => void;
   onQuickCheckUid?: (uid: string) => void;
-  onFeatureDisabled?: (info?: { title?: string; message?: string; featureLabel?: string }) => void;
 }
 
-type ProfileTab = 'overview' | 'library' | 'wallets' | 'favorites' | 'settings';
+type ProfileTab = 'overview' | 'library' | 'dna_cards' | 'favorites' | 'settings';
 type LibraryFilter = 'all' | 'freefire' | 'pubg' | 'anime' | 'gaming';
 type LibraryMediaType = 'avatars' | 'banners';
 
@@ -214,7 +206,6 @@ const DEFAULT_PRIVACY: ProfilePrivacySettings = {
   showUid: true,
   showActivity: true,
   showFavorites: true,
-  showWallets: true,
 };
 
 export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
@@ -223,14 +214,11 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
   avatarPresets,
   bannerPresets,
   profileSettings,
-  publicConfig,
-  onUserWalletUpdated,
   onBackToHome,
   onOpenAuth,
   onLogout,
   onUserUpdated,
   onQuickCheckUid,
-  onFeatureDisabled,
 }) => {
   const { lang, setLang } = useI18n();
   const isAr = lang === 'ar';
@@ -283,28 +271,22 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
   const [revertingAvatar, setRevertingAvatar] = useState(false);
   const [revertingBanner, setRevertingBanner] = useState(false);
   const [resettingProfile, setResettingProfile] = useState(false);
-  const [copiedId, setCopiedId] = useState<'uid' | 'ref' | 'userid' | null>(null);
+  const [copiedId, setCopiedId] = useState<'uid' | 'userid' | null>(null);
   const [bannerError, setBannerError] = useState(false);
 
-  // Wallets & DNA cards
+  // Free DNA cards
   const currentUserId = currentUser?.id ?? null;
-  const [loadingEconomy, setLoadingEconomy] = useState(false);
-  const [economyError, setEconomyError] = useState<string | null>(null);
-  const [transactions, setTransactions] = useState<PointTransaction[]>(
-    () => getWalletsCache(currentUserId)?.transactions ?? []
-  );
+  const [loadingDnaCards, setLoadingDnaCards] = useState(false);
+  const [dnaCardsError, setDnaCardsError] = useState<string | null>(null);
   const [dnaCards, setDnaCards] = useState<DnaCardRecord[]>(
-    () => getWalletsCache(currentUserId)?.dnaCards ?? []
+    () => getDnaCardsCache(currentUserId)?.dnaCards ?? []
   );
-  const [redeemCode, setRedeemCode] = useState('');
-  const [redeemGame, setRedeemGame] = useState<GameType>('freefire');
-  const [redeemingRef, setRedeemingRef] = useState(false);
-  const economyAbortRef = useRef<AbortController | null>(null);
-  const loadedEconomyForUserRef = useRef<string | null>(
-    isCacheFresh(getWalletsCache(currentUserId)) ? currentUserId : null
+  const dnaAbortRef = useRef<AbortController | null>(null);
+  const loadedDnaForUserRef = useRef<string | null>(
+    isCacheFresh(getDnaCardsCache(currentUserId)) ? currentUserId : null
   );
 
-  // Keep form synced whenever user profile identity/fields refresh (without wiping edits on wallet updates)
+  // Keep form synced whenever user profile identity/fields refresh
   useEffect(() => {
     if (!currentUser) return;
     setUsername(currentUser.username || '');
@@ -339,113 +321,86 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
   const showSuccess = useCallback((text: string) => setToast({ type: 'success', text }), []);
   const showError = useCallback((text: string) => setToast({ type: 'error', text }), []);
 
-  // Load economy data once per user when opening wallets/overview (with viewCache & force option)
-  const loadEconomyData = useCallback(
+  // Load user's free DNA cards once per user when opening DNA Cards or Overview tab
+  const loadDnaCardsData = useCallback(
     async (options?: { force?: boolean }) => {
       if (!currentUserId) return;
-      const cached = getWalletsCache(currentUserId);
+      const cached = getDnaCardsCache(currentUserId);
       if (cached) {
-        setTransactions(cached.transactions);
         setDnaCards(cached.dnaCards);
       }
       if (
         !options?.force &&
-        (loadedEconomyForUserRef.current === currentUserId || isCacheFresh(cached))
+        (loadedDnaForUserRef.current === currentUserId || isCacheFresh(cached))
       ) {
-        loadedEconomyForUserRef.current = currentUserId;
+        loadedDnaForUserRef.current = currentUserId;
         return;
       }
-      economyAbortRef.current?.abort();
+      dnaAbortRef.current?.abort();
       const controller = new AbortController();
-      economyAbortRef.current = controller;
+      dnaAbortRef.current = controller;
 
-      setLoadingEconomy(true);
-      setEconomyError(null);
+      setLoadingDnaCards(true);
+      setDnaCardsError(null);
       try {
-        const res = await fetch(apiUrl('/api/wallets/me'), {
+        const res = await fetch(apiUrl('/api/dna/cards'), {
           credentials: 'include',
           cache: 'no-store',
           signal: controller.signal,
           headers: getAuthHeaders(authToken),
         });
         const parsed = await readJsonSafe<{
-          transactions?: PointTransaction[];
-          dnaCards?: DnaCardRecord[];
-          ffPoints?: number;
-          pubgPoints?: number;
+          cards?: DnaCardRecord[];
           error?: string;
         }>(res);
         if (controller.signal.aborted) return;
 
         if (!parsed.ok || !parsed.data) {
-          setEconomyError(
+          setDnaCardsError(
             parsed.error ||
               parsed.data?.error ||
-              (isAr ? 'تعذّر تحميل بيانات المحفظة وسجل النقاط.' : 'Failed to load wallet history.')
+              (isAr ? 'تعذّر تحميل بطاقات DNA.' : isFr ? 'Échec du chargement des cartes DNA.' : 'Failed to load DNA cards.')
           );
           return;
         }
-        loadedEconomyForUserRef.current = currentUserId;
+        loadedDnaForUserRef.current = currentUserId;
         markServerOnline();
-        const nextTxs = Array.isArray(parsed.data.transactions)
-          ? parsed.data.transactions
-          : [];
-        const nextCards = Array.isArray(parsed.data.dnaCards)
-          ? parsed.data.dnaCards
-          : [];
-        setTransactions(nextTxs);
+        const nextCards = Array.isArray(parsed.data.cards) ? parsed.data.cards : [];
         setDnaCards(nextCards);
-        const ff =
-          typeof parsed.data.ffPoints === 'number' ? parsed.data.ffPoints : 0;
-        const pubg =
-          typeof parsed.data.pubgPoints === 'number' ? parsed.data.pubgPoints : 0;
-        setWalletsCache(currentUserId, {
-          transactions: nextTxs,
-          dnaCards: nextCards,
-          ffPoints: ff,
-          pubgPoints: pubg,
-        });
-        if (
-          typeof parsed.data.ffPoints === 'number' &&
-          typeof parsed.data.pubgPoints === 'number' &&
-          onUserWalletUpdated
-        ) {
-          onUserWalletUpdated(parsed.data.ffPoints, parsed.data.pubgPoints);
-        }
+        setDnaCardsCache(currentUserId, nextCards);
       } catch (err) {
         if ((err as { name?: string })?.name === 'AbortError') return;
         const reachable = await probeServerReachability({ force: true });
-        setEconomyError(
+        setDnaCardsError(
           reachable
-            ? getServiceUnavailableMessage('wallets', lang)
-            : getNetworkOfflineMessage('wallets', lang)
+            ? getServiceUnavailableMessage('dna', lang)
+            : getNetworkOfflineMessage('dna', lang)
         );
       } finally {
-        if (economyAbortRef.current === controller) {
-          economyAbortRef.current = null;
-          setLoadingEconomy(false);
+        if (dnaAbortRef.current === controller) {
+          dnaAbortRef.current = null;
+          setLoadingDnaCards(false);
         }
       }
     },
-    [currentUserId, authToken, onUserWalletUpdated, isAr, lang]
+    [currentUserId, authToken, isAr, isFr, lang]
   );
 
   useEffect(() => {
     if (!currentUserId) {
-      loadedEconomyForUserRef.current = null;
-      setTransactions([]);
+      loadedDnaForUserRef.current = null;
       setDnaCards([]);
-      setEconomyError(null);
+      setDnaCardsError(null);
       return;
     }
-    if (activeTab === 'wallets' || activeTab === 'overview') {
-      void loadEconomyData();
+    if (activeTab === 'dna_cards' || activeTab === 'overview') {
+      void loadDnaCardsData();
     }
-  }, [currentUserId, activeTab, loadEconomyData]);
+  }, [currentUserId, activeTab, loadDnaCardsData]);
 
   useEffect(() => {
     return () => {
-      economyAbortRef.current?.abort();
+      dnaAbortRef.current?.abort();
     };
   }, []);
 
@@ -494,7 +449,7 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
   const activeAccent = THEME_ACCENTS[profileTheme] || THEME_ACCENTS.cyber_cyan;
   const activeBg = PROFILE_BACKGROUNDS[profileBackground] || PROFILE_BACKGROUNDS.obsidian_grid;
 
-  const copyText = (value: string, key: 'uid' | 'ref' | 'userid') => {
+  const copyText = (value: string, key: 'uid' | 'userid') => {
     navigator.clipboard?.writeText(value).catch(() => {});
     setCopiedId(key);
     window.setTimeout(() => setCopiedId(null), 1800);
@@ -731,57 +686,6 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
     }
   };
 
-  const handleRedeemReferral = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!redeemCode.trim()) return;
-    setRedeemingRef(true);
-    try {
-      const res = await fetch(apiUrl('/api/referrals/redeem'), {
-        method: 'POST',
-        credentials: 'include',
-        headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
-        body: JSON.stringify({
-          referralCode: redeemCode.trim().toUpperCase(),
-          gameContext: redeemGame,
-        }),
-      });
-      const parsed = await readJsonSafe<{
-        ffPoints?: number;
-        pubgPoints?: number;
-        error?: string;
-        featureDisabled?: boolean;
-        alertTitle?: string;
-        alertMessage?: string;
-      }>(res);
-      if (parsed.data?.featureDisabled && onFeatureDisabled) {
-        onFeatureDisabled({
-          title: parsed.data.alertTitle,
-          message: parsed.data.alertMessage,
-          featureLabel: isAr ? 'الإحالة والمحافظ' : 'Referrals & Wallets',
-        });
-        return;
-      }
-      if (!parsed.ok) {
-        showError(parsed.error || parsed.data?.error || (isAr ? 'رمز الدعوة غير صالح.' : 'Invalid referral code.'));
-        return;
-      }
-      setRedeemCode('');
-      if (
-        typeof parsed.data?.ffPoints === 'number' &&
-        typeof parsed.data?.pubgPoints === 'number' &&
-        onUserWalletUpdated
-      ) {
-        onUserWalletUpdated(parsed.data.ffPoints, parsed.data.pubgPoints);
-      }
-      showSuccess(isAr ? 'تم تفعيل رمز الدعوة وإضافة النقاط!' : 'Referral code redeemed!');
-      void loadEconomyData({ force: true });
-    } catch {
-      showError(isAr ? 'تعذّر تفعيل الرمز.' : 'Network error.');
-    } finally {
-      setRedeemingRef(false);
-    }
-  };
-
   // Unauthenticated view
   if (!currentUser) {
     return (
@@ -795,8 +699,10 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
           </h2>
           <p className="text-sm text-[#94A3B8] max-w-md mx-auto leading-relaxed">
             {isAr
-              ? 'سجّل الدخول لتخصيص صورتك الشخصية، الغلاف، مكتبة صور Free Fire وPUBG والأنمي، وإدارة محافظ النقاط وبطاقات DNA.'
-              : 'Sign in to customize your avatar, banner, Free Fire / PUBG / Anime image library, wallets, and DNA cards.'}
+              ? 'سجّل الدخول لتخصيص صورتك الشخصية، الغلاف، مكتبة صور Free Fire وPUBG والأنمي، وإدارة بطاقات DNA المجانية.'
+              : isFr
+              ? 'Connectez-vous pour personnaliser votre avatar, bannière, galerie et vos cartes DNA gratuites.'
+              : 'Sign in to customize your avatar, banner, Free Fire / PUBG / Anime image library, and free DNA cards.'}
           </p>
           <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
             <button
@@ -832,16 +738,11 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
       )
     : '—';
 
-  const referralUrl =
-    typeof window !== 'undefined'
-      ? `${window.location.origin}/?ref=${encodeURIComponent(currentUser.referralCode)}`
-      : `/?ref=${currentUser.referralCode}`;
-
   const tabs: Array<{ id: ProfileTab; icon: React.ReactNode; label: string }> = [
     { id: 'overview', icon: <UserIcon className="h-4 w-4" />, label: isAr ? 'نظرة عامة' : isFr ? 'Aperçu' : 'Overview' },
     { id: 'library', icon: <ImageIcon className="h-4 w-4" />, label: isAr ? 'مكتبة الصور' : isFr ? 'Bibliothèque' : 'Media Library' },
-    { id: 'wallets', icon: <Coins className="h-4 w-4" />, label: isAr ? 'المحافظ وDNA' : isFr ? 'Portefeuilles' : 'Wallets & DNA' },
-    { id: 'favorites', icon: <Heart className="h-4 w-4" />, label: isAr ? `المفضلة (${favorites.length})` : `Favorites (${favorites.length})` },
+    { id: 'dna_cards', icon: <Dna className="h-4 w-4" />, label: isAr ? 'بطاقات DNA' : isFr ? 'Cartes DNA' : 'DNA Cards' },
+    { id: 'favorites', icon: <Heart className="h-4 w-4" />, label: isAr ? `المفضلة (${favorites.length})` : isFr ? `Favoris (${favorites.length})` : `Favorites (${favorites.length})` },
     { id: 'settings', icon: <Settings className="h-4 w-4" />, label: isAr ? 'الإعدادات' : isFr ? 'Paramètres' : 'Settings' },
   ];
 
@@ -1051,29 +952,11 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
 
           {/* Activity KPI Strip */}
           {privacy.showActivity && (
-            <div className="mt-6 grid grid-cols-2 sm:grid-cols-4 gap-3 pt-5 border-t border-white/10">
+            <div className="mt-6 grid grid-cols-1 sm:grid-cols-3 gap-3 pt-5 border-t border-white/10">
               <div className="min-w-0 rounded-2xl border border-white/10 bg-[#080B16]/55 p-3 sm:p-3.5">
                 <div className="flex items-center justify-between gap-1 text-[11px] text-[#94A3B8]">
-                  <span className="truncate">{isAr ? 'نقاط Free Fire' : 'Free Fire Pts'}</span>
-                  <Flame className="h-3.5 w-3.5 text-[#00E5FF] shrink-0" />
-                </div>
-                <div className="mt-1 font-mono-tabular text-lg sm:text-xl font-bold text-[#F8FAFC] truncate">
-                  {privacy.showWallets ? currentUser.ffPoints : '•••'}
-                </div>
-              </div>
-              <div className="min-w-0 rounded-2xl border border-white/10 bg-[#080B16]/55 p-3 sm:p-3.5">
-                <div className="flex items-center justify-between gap-1 text-[11px] text-[#94A3B8]">
-                  <span className="truncate">{isAr ? 'نقاط PUBG' : 'PUBG Pts'}</span>
-                  <Trophy className="h-3.5 w-3.5 text-[#FBBF24] shrink-0" />
-                </div>
-                <div className="mt-1 font-mono-tabular text-lg sm:text-xl font-bold text-[#F8FAFC] truncate">
-                  {privacy.showWallets ? currentUser.pubgPoints : '•••'}
-                </div>
-              </div>
-              <div className="min-w-0 rounded-2xl border border-white/10 bg-[#080B16]/55 p-3 sm:p-3.5">
-                <div className="flex items-center justify-between gap-1 text-[11px] text-[#94A3B8]">
-                  <span className="truncate">{isAr ? 'عمليات الفحص' : 'Total Checks'}</span>
-                  <Layers className="h-3.5 w-3.5 text-[#A855F7] shrink-0" />
+                  <span className="truncate">{isAr ? 'عمليات الفحص' : isFr ? 'Vérifications' : 'Total Checks'}</span>
+                  <Layers className="h-3.5 w-3.5 text-[#00E5FF] shrink-0" />
                 </div>
                 <div className="mt-1 font-mono-tabular text-lg sm:text-xl font-bold text-[#F8FAFC] truncate">
                   {stats?.totalChecks ?? 0}
@@ -1081,11 +964,20 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
               </div>
               <div className="min-w-0 rounded-2xl border border-white/10 bg-[#080B16]/55 p-3 sm:p-3.5">
                 <div className="flex items-center justify-between gap-1 text-[11px] text-[#94A3B8]">
-                  <span className="truncate">{isAr ? 'بطاقات DNA' : 'DNA Cards'}</span>
+                  <span className="truncate">{isAr ? 'بطاقات DNA' : isFr ? 'Cartes DNA' : 'DNA Cards'}</span>
                   <Dna className="h-3.5 w-3.5 text-[#00FF87] shrink-0" />
                 </div>
                 <div className="mt-1 font-mono-tabular text-lg sm:text-xl font-bold text-[#F8FAFC] truncate">
                   {stats?.dnaCardsCount ?? dnaCards.length}
+                </div>
+              </div>
+              <div className="min-w-0 rounded-2xl border border-white/10 bg-[#080B16]/55 p-3 sm:p-3.5">
+                <div className="flex items-center justify-between gap-1 text-[11px] text-[#94A3B8]">
+                  <span className="truncate">{isAr ? 'الصور المفضلة' : isFr ? 'Favoris' : 'Saved Favorites'}</span>
+                  <Heart className="h-3.5 w-3.5 text-[#A855F7] shrink-0" />
+                </div>
+                <div className="mt-1 font-mono-tabular text-lg sm:text-xl font-bold text-[#F8FAFC] truncate">
+                  {favorites.length}
                 </div>
               </div>
             </div>
@@ -1129,29 +1021,15 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
               </h2>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                 <div className="min-w-0 rounded-xl border border-white/10 bg-[#080B16]/60 p-3.5">
-                  <div className="text-[#94A3B8]">{isAr ? 'البريد الإلكتروني' : 'Email'}</div>
+                  <div className="text-[#94A3B8]">{isAr ? 'البريد الإلكتروني' : isFr ? 'E-mail' : 'Email'}</div>
                   <div className="mt-1 font-mono-tabular text-[#F8FAFC] truncate">{currentUser.email}</div>
-                </div>
-                <div className="min-w-0 rounded-xl border border-white/10 bg-[#080B16]/60 p-3.5">
-                  <div className="text-[#94A3B8]">{isAr ? 'رمز الإحالة الخاص بك' : 'Referral Code'}</div>
-                  <div className="mt-1 flex items-center justify-between gap-2 min-w-0">
-                    <span className="font-mono-tabular font-bold text-[#00E5FF] truncate">{currentUser.referralCode}</span>
-                    <button
-                      type="button"
-                      onClick={() => copyText(referralUrl, 'ref')}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-white/10 px-2 py-1 text-[11px] text-[#CBD5E1] hover:text-white cursor-pointer"
-                    >
-                      {copiedId === 'ref' ? <Check className="h-3 w-3 text-[#00FF87]" /> : <Copy className="h-3 w-3" />}
-                      <span>{isAr ? 'نسخ الرابط' : 'Copy'}</span>
-                    </button>
-                  </div>
                 </div>
                 {privacy.showUid && (
                   <div className="min-w-0 rounded-xl border border-white/10 bg-[#080B16]/60 p-3.5">
-                    <div className="text-[#94A3B8]">{isAr ? 'UID المفضّل (Free Fire)' : 'Favorite Free Fire UID'}</div>
+                    <div className="text-[#94A3B8]">{isAr ? 'UID المفضّل (Free Fire)' : isFr ? 'UID Free Fire favori' : 'Favorite Free Fire UID'}</div>
                     <div className="mt-1 flex items-center justify-between gap-2 min-w-0">
                       <span className="font-mono-tabular text-[#F8FAFC] truncate">
-                        {currentUser.favoriteUid || (isAr ? 'غير محدد' : 'Not set')}
+                        {currentUser.favoriteUid || (isAr ? 'غير محدد' : isFr ? 'Non défini' : 'Not set')}
                       </span>
                       {currentUser.favoriteUid && onQuickCheckUid && (
                         <button
@@ -1159,18 +1037,12 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
                           onClick={() => onQuickCheckUid(currentUser.favoriteUid!)}
                           className="shrink-0 rounded-lg bg-[#00E5FF]/15 border border-[#00E5FF]/35 px-2.5 py-1 text-[11px] font-bold text-[#00E5FF] cursor-pointer"
                         >
-                          {isAr ? 'فحص سريع' : 'Quick Check'}
+                          {isAr ? 'فحص سريع' : isFr ? 'Vérifier' : 'Quick Check'}
                         </button>
                       )}
                     </div>
                   </div>
                 )}
-                <div className="min-w-0 rounded-xl border border-white/10 bg-[#080B16]/60 p-3.5">
-                  <div className="text-[#94A3B8]">{isAr ? 'الدعوات الناجحة' : 'Referrals'}</div>
-                  <div className="mt-1 font-mono-tabular font-bold text-[#00FF87]">
-                    {stats?.referralsCount ?? currentUser.referredCount ?? 0}
-                  </div>
-                </div>
               </div>
             </div>
 
@@ -1500,157 +1372,97 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
         </div>
       )}
 
-      {/* TAB: WALLETS & DNA */}
-      {activeTab === 'wallets' && (
+      {/* TAB: FREE DNA CARDS */}
+      {activeTab === 'dna_cards' && (
         <div className="space-y-5">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="min-w-0 rounded-2xl border border-[#00E5FF]/25 bg-[#0E1326]/90 p-5 flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <div className="text-xs text-[#94A3B8] truncate">{isAr ? 'محفظة Free Fire' : 'Free Fire Wallet'}</div>
-                <div className="font-mono-tabular text-2xl sm:text-3xl font-extrabold text-[#00E5FF] mt-1 truncate">
-                  {currentUser.ffPoints}
-                </div>
-              </div>
-              <Flame className="h-9 w-9 sm:h-10 sm:w-10 text-[#00E5FF]/70 shrink-0" />
-            </div>
-            <div className="min-w-0 rounded-2xl border border-[#FBBF24]/25 bg-[#0E1326]/90 p-5 flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <div className="text-xs text-[#94A3B8] truncate">{isAr ? 'محفظة PUBG Mobile' : 'PUBG Mobile Wallet'}</div>
-                <div className="font-mono-tabular text-2xl sm:text-3xl font-extrabold text-[#FBBF24] mt-1 truncate">
-                  {currentUser.pubgPoints}
-                </div>
-              </div>
-              <Trophy className="h-9 w-9 sm:h-10 sm:w-10 text-[#FBBF24]/70 shrink-0" />
-            </div>
-          </div>
-
-          {/* Redeem Referral */}
-          <form
-            onSubmit={(e) => void handleRedeemReferral(e)}
-            className="rounded-2xl border border-white/10 bg-[#0E1326]/90 p-5 flex flex-col sm:flex-row items-stretch sm:items-end gap-3"
-          >
-            <div className="flex-1 space-y-1.5">
-              <label className="text-xs font-semibold text-[#CBD5E1] flex items-center gap-1.5">
-                <Gift className="h-4 w-4 text-[#00FF87]" />
-                <span>{isAr ? 'تفعيل رمز دعوة صديق' : 'Redeem Referral Code'}</span>
-              </label>
-              <input
-                value={redeemCode}
-                onChange={(e) => setRedeemCode(e.target.value)}
-                placeholder="KRP-XXXXXX"
-                className="w-full min-h-[42px] rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2 text-xs font-mono-tabular text-white"
-              />
-            </div>
-            <select
-              value={redeemGame}
-              onChange={(e) => setRedeemGame(e.target.value as GameType)}
-              className="min-h-[42px] rounded-xl border border-white/15 bg-[#080B16] px-3 py-2 text-xs text-white"
-            >
-              <option value="freefire">Free Fire</option>
-              <option value="pubg">PUBG Mobile</option>
-            </select>
-            <button
-              type="submit"
-              disabled={redeemingRef || !redeemCode.trim()}
-              className="min-h-[42px] rounded-xl bg-[#00FF87] px-5 py-2 text-xs font-bold text-[#080B16] disabled:opacity-50 cursor-pointer"
-            >
-              {redeemingRef ? <Loader2 className="h-4 w-4 animate-spin mx-auto" /> : isAr ? 'تفعيل' : 'Redeem'}
-            </button>
-          </form>
-
-          {economyError && (
+          {dnaCardsError && (
             <div className="rounded-xl border border-red-500/35 bg-red-500/10 px-4 py-3 flex items-center justify-between gap-3 text-xs text-red-200">
               <div className="flex items-center gap-2 min-w-0">
                 <AlertCircle className="h-4 w-4 shrink-0 text-red-300" />
-                <span className="truncate">{economyError}</span>
+                <span className="truncate">{dnaCardsError}</span>
               </div>
               <button
                 type="button"
-                onClick={() => void loadEconomyData({ force: true })}
+                onClick={() => void loadDnaCardsData({ force: true })}
                 className="shrink-0 rounded-lg border border-red-400/40 bg-red-500/20 px-3 py-1.5 font-semibold text-red-100 hover:bg-red-500/30 cursor-pointer"
               >
-                {isAr ? 'إعادة المحاولة' : 'Retry'}
+                {isAr ? 'إعادة المحاولة' : isFr ? 'Réessayer' : 'Retry'}
               </button>
             </div>
           )}
 
-          {/* Economy & DNA History */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <div className="rounded-2xl border border-white/10 bg-[#0E1326]/90 p-5 space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="font-display text-sm font-bold text-[#F8FAFC]">
-                  {isAr ? `سجل النقاط (${transactions.length})` : `Point History (${transactions.length})`}
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => void loadEconomyData({ force: true })}
-                  className="rounded-lg border border-white/10 p-1.5 text-[#94A3B8] hover:text-white cursor-pointer"
-                  aria-label="Refresh"
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 ${loadingEconomy ? 'animate-spin' : ''}`} />
-                </button>
+          <div className="rounded-2xl border border-white/10 bg-[#0E1326]/90 p-5 sm:p-6 space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#00E5FF]/30 bg-[#00E5FF]/12 text-[#00E5FF]">
+                  <Dna className="h-4 w-4" />
+                </div>
+                <div>
+                  <h3 className="font-display text-sm sm:text-base font-bold text-[#F8FAFC]">
+                    {isAr
+                      ? `بطاقات DNA الخاصة بك (${dnaCards.length})`
+                      : isFr
+                      ? `Vos cartes DNA (${dnaCards.length})`
+                      : `Your DNA Cards (${dnaCards.length})`}
+                  </h3>
+                  <p className="text-[11px] text-[#94A3B8]">
+                    {isAr
+                      ? 'بطاقات KRYPTON DNA متاحة مجاناً بالكامل لجميع حسابات Free Fire وPUBG.'
+                      : isFr
+                      ? 'Les cartes KRYPTON DNA sont 100% gratuites pour Free Fire et PUBG.'
+                      : 'KRYPTON DNA cards are completely free for all Free Fire and PUBG lookups.'}
+                  </p>
+                </div>
               </div>
-              {loadingEconomy ? (
-                <div className="space-y-2 animate-pulse">
-                  <div className="h-12 rounded-xl bg-white/5" />
-                  <div className="h-12 rounded-xl bg-white/5" />
-                </div>
-              ) : transactions.length === 0 ? (
-                <p className="text-xs text-[#94A3B8] py-4">{isAr ? 'لا توجد حركات نقاط بعد.' : 'No transactions yet.'}</p>
-              ) : (
-                <div className="space-y-2 max-h-72 overflow-y-auto">
-                  {transactions.slice(0, 12).map((tx) => (
-                    <div key={tx.id} className="rounded-xl border border-white/10 bg-[#080B16]/60 px-3.5 py-2.5 flex items-center justify-between text-xs">
-                      <div className="min-w-0">
-                        <div className="font-semibold text-[#F8FAFC] truncate">{tx.description}</div>
-                        <div className="text-[10px] text-[#94A3B8]">{tx.game.toUpperCase()}</div>
-                      </div>
-                      <span className={`font-mono-tabular font-bold ${tx.amount >= 0 ? 'text-[#00FF87]' : 'text-red-300'}`}>
-                        {tx.amount >= 0 ? `+${tx.amount}` : tx.amount}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
+              <button
+                type="button"
+                onClick={() => void loadDnaCardsData({ force: true })}
+                className="rounded-lg border border-white/10 p-2 text-[#94A3B8] hover:text-white cursor-pointer"
+                aria-label="Refresh DNA cards"
+              >
+                <RefreshCw className={`h-4 w-4 ${loadingDnaCards ? 'animate-spin' : ''}`} />
+              </button>
             </div>
 
-            <div className="rounded-2xl border border-white/10 bg-[#0E1326]/90 p-5 space-y-3">
-              <h3 className="font-display text-sm font-bold text-[#F8FAFC]">
-                {isAr ? `بطاقات DNA (${dnaCards.length})` : `DNA Cards (${dnaCards.length})`}
-              </h3>
-              {loadingEconomy ? (
-                <div className="space-y-2 animate-pulse">
-                  <div className="h-12 rounded-xl bg-white/5" />
-                  <div className="h-12 rounded-xl bg-white/5" />
-                </div>
-              ) : dnaCards.length === 0 ? (
-                <p className="text-xs text-[#94A3B8] py-4">{isAr ? 'لم تنشئ أي بطاقة DNA بعد.' : 'No DNA cards generated yet.'}</p>
-              ) : (
-                <div className="space-y-2 max-h-72 overflow-y-auto">
-                  {dnaCards.slice(0, 12).map((card) => (
-                    <div key={card.id} className="rounded-xl border border-white/10 bg-[#080B16]/60 px-3.5 py-2.5 flex items-center justify-between text-xs">
-                      <div className="min-w-0">
-                        <div className="font-semibold text-[#F8FAFC] truncate">{card.nickname}</div>
-                        <div className="text-[10px] text-[#94A3B8] font-mono-tabular">
-                          {card.game.toUpperCase()} · UID {card.uid}
-                        </div>
+            {loadingDnaCards ? (
+              <div className="space-y-2 animate-pulse">
+                <div className="h-14 rounded-xl bg-white/5" />
+                <div className="h-14 rounded-xl bg-white/5" />
+              </div>
+            ) : dnaCards.length === 0 ? (
+              <div className="py-10 text-center space-y-2 text-xs text-[#94A3B8]">
+                <Dna className="h-8 w-8 mx-auto text-[#475569]" />
+                <p>
+                  {isAr
+                    ? 'لم تنشئ أي بطاقة DNA بعد. افحص أي حساب Free Fire أو PUBG واضغط إنشاء بطاقة DNA مجاناً.'
+                    : isFr
+                    ? 'Aucune carte DNA générée pour le moment. Vérifiez un compte puis générez votre carte gratuitement.'
+                    : 'No DNA cards generated yet. Check any Free Fire or PUBG account and generate a free DNA card.'}
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-[420px] overflow-y-auto">
+                {dnaCards.map((card) => (
+                  <div
+                    key={card.id}
+                    className="rounded-xl border border-white/10 bg-[#080B16]/70 px-4 py-3 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-semibold text-xs sm:text-sm text-[#F8FAFC] truncate">
+                        {card.nickname}
                       </div>
-                      <span className="rounded-lg border border-[#00FF87]/30 bg-[#00FF87]/10 px-2 py-0.5 text-[10px] font-bold text-[#00FF87]">
-                        DNA
-                      </span>
+                      <div className="text-[11px] text-[#94A3B8] font-mono-tabular truncate">
+                        {card.game.toUpperCase()} · UID {card.uid} · {card.certificateCode}
+                      </div>
                     </div>
-                  ))}
-                </div>
-              )}
-            </div>
+                    <span className="shrink-0 rounded-lg border border-[#00E5FF]/35 bg-[#00E5FF]/12 px-2.5 py-1 text-[10px] font-bold text-[#00E5FF]">
+                      FREE DNA
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
-          {publicConfig?.dnaCardCost != null && (
-            <p className="text-[11px] text-[#94A3B8] text-center">
-              {isAr
-                ? `تكلفة توليد بطاقة DNA: ${publicConfig.dnaCardCost} نقاط من محفظة اللعبة.`
-                : `DNA card generation cost: ${publicConfig.dnaCardCost} points per card.`}
-            </p>
-          )}
         </div>
       )}
 
@@ -1833,7 +1645,6 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
                     { key: 'showUid', labelAr: 'إظهار UID المفضل', labelEn: 'Show Favorite UID' },
                     { key: 'showActivity', labelAr: 'إظهار إحصائيات النشاط', labelEn: 'Show Activity Stats' },
                     { key: 'showFavorites', labelAr: 'إظهار قسم المفضلة', labelEn: 'Show Favorites' },
-                    { key: 'showWallets', labelAr: 'إظهار رصيد النقاط', labelEn: 'Show Point Balances' },
                   ] as const
                 ).map((item) => {
                   const on = privacy[item.key];

@@ -20,10 +20,10 @@ const TIMEFRAME_LABELS: Record<
 };
 
 const METRIC_LABELS = {
-  dnaReferrals: {
-    ar: 'بطاقات DNA والإحالات',
-    en: 'DNA Cards & Referrals',
-    fr: 'Cartes DNA & Parrainages',
+  dnaCards: {
+    ar: 'بطاقات DNA المجانية',
+    en: 'Generated DNA Cards',
+    fr: 'Cartes DNA Générées',
   },
   users: {
     ar: 'نمو المستخدمين الجدد',
@@ -42,10 +42,7 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
   const series = charts[timeframe] || [];
-  const maxDnaRef = Math.max(
-    1,
-    ...series.map((p) => (p.dnaCards || 0) + (p.referrals || 0))
-  );
+  const maxDnaCards = Math.max(1, ...series.map((p) => p.dnaCards || 0));
   const maxUsers = Math.max(1, ...series.map((p) => p.users));
   const maxChecks = Math.max(
     1,
@@ -108,8 +105,8 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
           {hoveredPoint ? (
             <p className="text-xs text-[#00E5FF] font-mono-tabular mt-0.5">
               {hoveredPoint.label} · FF {hoveredPoint.ffChecks} · PUBG{' '}
-              {hoveredPoint.pubgChecks} · DNA {hoveredPoint.dnaCards} · Ref{' '}
-              {hoveredPoint.referrals} · Users {hoveredPoint.users}
+              {hoveredPoint.pubgChecks} · DNA {hoveredPoint.dnaCards} · Users{' '}
+              {hoveredPoint.users}
             </p>
           ) : (
             <p className="text-xs text-[#94A3B8] mt-0.5">
@@ -150,22 +147,21 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
-        {/* DNA Cards & Referrals Area Chart (Neon Cyan -> Electric Purple) */}
+        {/* Free DNA Cards Area Chart (Neon Cyan -> Electric Purple) */}
         <div className="rounded-xl border border-[#00E5FF]/25 bg-[#0E1326] p-4 space-y-3 shadow-[0_10px_28px_-16px_rgba(0,229,255,0.28)]">
           <div className="flex items-center justify-between text-xs">
             <span className="font-semibold text-[#F8FAFC]">
-              {METRIC_LABELS.dnaReferrals[lang]}
+              {METRIC_LABELS.dnaCards[lang]}
             </span>
             <span className="font-mono-tabular text-[#00E5FF] font-bold">
-              {series.reduce((acc, item) => acc + (item.dnaCards || 0), 0)} DNA ·{' '}
-              {series.reduce((acc, item) => acc + (item.referrals || 0), 0)} Ref
+              {series.reduce((acc, item) => acc + (item.dnaCards || 0), 0)} DNA
             </span>
           </div>
           <svg
             viewBox={`0 0 ${chartWidth} ${chartHeight}`}
             className="w-full h-44 overflow-hidden"
             role="img"
-            aria-label={METRIC_LABELS.dnaReferrals[lang]}
+            aria-label={METRIC_LABELS.dnaCards[lang]}
           >
             <defs>
               <linearGradient id="dnaRefGrad" x1="0" y1="0" x2="0" y2="1">
@@ -194,8 +190,8 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
             })}
             <path
               d={buildAreaPath(
-                series.map((s) => (s.dnaCards || 0) + (s.referrals || 0)),
-                maxDnaRef
+                series.map((s) => s.dnaCards || 0),
+                maxDnaCards
               )}
               fill="url(#dnaRefGrad)"
             />
@@ -206,17 +202,17 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
               strokeLinejoin="round"
               strokeLinecap="round"
               points={buildPolyline(
-                series.map((s) => (s.dnaCards || 0) + (s.referrals || 0)),
-                maxDnaRef
+                series.map((s) => s.dnaCards || 0),
+                maxDnaCards
               )}
             />
             {series.map((pt, idx) => {
-              const total = (pt.dnaCards || 0) + (pt.referrals || 0);
+              const total = pt.dnaCards || 0;
               const x =
                 series.length === 1
                   ? padX + plotW / 2
                   : padX + (idx / (series.length - 1)) * plotW;
-              const y = padY + plotH - (total / maxDnaRef) * plotH;
+              const y = padY + plotH - (total / maxDnaCards) * plotH;
               const isHov = hoveredIdx === idx;
               return (
                 <g

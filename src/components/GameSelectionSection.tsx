@@ -37,10 +37,10 @@ export function GameSelectionSection({
 
   const subheading =
     lang === 'ar'
-      ? 'نظامان منفصلان تماماً: فحص حسابات Free Fire من جهة، وفحص حسابات PUBG Mobile من جهة أخرى، مع محفظة نقاط مستقلة لكل لعبة.'
+      ? 'نظامان منفصلان تماماً: فحص حسابات Free Fire من جهة، وفحص حسابات PUBG Mobile من جهة أخرى بدقة عالية.'
       : lang === 'fr'
-      ? 'Deux systèmes totalement séparés : vérificateur Free Fire d’un côté et PUBG Mobile de l’autre, chacun avec son propre portefeuille.'
-      : 'Two completely isolated checkers: Free Fire account lookup & PUBG Mobile lookup, each with its own independent point wallet.';
+      ? 'Deux systèmes totalement séparés : vérificateur Free Fire d’un côté et PUBG Mobile de l’autre avec des résultats authentiques.'
+      : 'Two completely isolated checkers: Free Fire account lookup & PUBG Mobile lookup with verified real-time results.';
 
   return (
     <section className="relative z-10 py-6 sm:py-8">

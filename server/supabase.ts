@@ -9,9 +9,7 @@ import type {
   DnaCardRecord,
   GameType,
   KryptonChallengeType,
-  PointTransaction,
   PubgCheckLog,
-  ReferralRecord,
   ServerRegion,
   SupabaseDiagnosticStatus,
   UserNotification,
@@ -21,7 +19,6 @@ import {
   createDefaultPubgProvidersRegistry,
   createSeedAllowlistFromEnv,
   DEFAULT_AI_SETTINGS,
-  generateDeterministicReferralCode,
   getEnvProviderConfig,
   normalizeAdminPermissions,
   normalizeStoredProviderConfig,
@@ -271,8 +268,6 @@ const REQUIRED_CORE_TABLES = [
   'users',
   'account_check_logs',
   'pubg_check_logs',
-  'point_transactions',
-  'referrals',
   'dna_cards',
   'complaints',
   'user_notifications',
@@ -311,12 +306,6 @@ const OPTIONAL_USERS_COLUMNS = new Set([
   'last_login_at',
   'token_version',
   'password_changed_at',
-  'ff_points',
-  'pubg_points',
-  'referral_code',
-  'referred_by_user_id',
-  'referral_context',
-  'referral_redeemed_at',
 ]);
 
 function extractMissingUsersColumn(
@@ -515,7 +504,7 @@ export async function getSupabaseDiagnostics(): Promise<SupabaseDiagnosticStatus
     if (missingTables.length > 0) {
       const isOnlyUsers = missingTables.length === 1 && missingTables[0] === 'users';
       const hasV4Tables = missingTables.some((name) =>
-        ['pubg_check_logs', 'point_transactions', 'referrals', 'dna_cards'].includes(name)
+        ['pubg_check_logs', 'dna_cards'].includes(name)
       );
       const migrationHint = isOnlyUsers
         ? 'supabase/migrations/20261211_create_public_users.sql'
@@ -666,18 +655,6 @@ function mapUserRow(row: Record<string, unknown>): StoredUserRecord {
     passwordChangedAt: row.password_changed_at
       ? String(row.password_changed_at)
       : null,
-    ffPoints: Math.max(0, Math.round(Number(row.ff_points ?? 0) || 0)),
-    pubgPoints: Math.max(0, Math.round(Number(row.pubg_points ?? 0) || 0)),
-    referralCode:
-      typeof row.referral_code === 'string' && row.referral_code.trim()
-        ? row.referral_code.trim().toUpperCase()
-        : generateDeterministicReferralCode(id),
-    referredByUserId: row.referred_by_user_id ? String(row.referred_by_user_id) : null,
-    referralContext:
-      row.referral_context === 'pubg' || row.referral_context === 'freefire'
-        ? (row.referral_context as GameType)
-        : null,
-    referralRedeemedAt: row.referral_redeemed_at ? String(row.referral_redeemed_at) : null,
     createdAt: String(row.created_at),
   };
 }
@@ -708,10 +685,7 @@ function mapComplaintRow(row: Record<string, unknown>): Complaint {
 function mapNotificationRow(row: Record<string, unknown>): UserNotification {
   const rawType = String(row.type || 'system_notice');
   const type: UserNotification['type'] =
-    rawType === 'complaint_reply' ||
-    rawType === 'points_update' ||
-    rawType === 'referral_bonus' ||
-    rawType === 'system_notice'
+    rawType === 'complaint_reply' || rawType === 'system_notice'
       ? rawType
       : 'system_notice';
   return {
@@ -917,14 +891,6 @@ export async function createUserInSupabase(
     previous_avatar_url: user.previousAvatarUrl ?? null,
     token_version: user.tokenVersion ?? 1,
     password_changed_at: user.passwordChangedAt ?? null,
-    ff_points: Math.max(0, Math.round(Number(user.ffPoints ?? 0) || 0)),
-    pubg_points: Math.max(0, Math.round(Number(user.pubgPoints ?? 0) || 0)),
-    referral_code:
-      user.referralCode?.trim().toUpperCase() ||
-      generateDeterministicReferralCode(user.id),
-    referred_by_user_id: user.referredByUserId ?? null,
-    referral_context: user.referralContext ?? null,
-    referral_redeemed_at: user.referralRedeemedAt ?? null,
   };
   try {
     let data: unknown = null;
@@ -1152,12 +1118,6 @@ export async function upsertOAuthUserInSupabase(params: {
     authProvider: 'local',
     avatarUrl: null,
     previousAvatarUrl: null,
-    ffPoints: 0,
-    pubgPoints: 0,
-    referralCode: generateDeterministicReferralCode(params.id),
-    referredByUserId: null,
-    referralContext: null,
-    referralRedeemedAt: null,
     createdAt: now,
   };
   const created = await createUserInSupabase(newUser);
@@ -1193,179 +1153,8 @@ export async function listAllUsersFromSupabase(
 }
 
 // ==================================================
-// DUAL WALLETS, POINTS, REFERRALS & DNA CARDS (SUPABASE)
+// KRYPTON DNA CARDS (SUPABASE)
 // ==================================================
-
-export async function findUserByReferralCodeInSupabase(
-  code: string
-): Promise<StoredUserRecord | null> {
-  const client = getSupabaseAdmin();
-  if (!client) return null;
-  const clean = code.trim().toUpperCase();
-  if (!clean) return null;
-  const { data, error } = await client
-    .from('users')
-    .select('*')
-    .ilike('referral_code', clean)
-    .limit(1)
-    .maybeSingle();
-  if (error || !data) return null;
-  return mapUserRow(data as Record<string, unknown>);
-}
-
-export async function applyPointTransactionInSupabase(params: {
-  userId: string;
-  game: GameType;
-  amount: number;
-  type: PointTransaction['type'];
-  description: string;
-  referenceId?: string | null;
-  idempotencyKey: string;
-  createdBy?: string | null;
-}): Promise<{
-  ok: boolean;
-  error?: string;
-  idempotentReplay?: boolean;
-  transactionId?: string;
-  balanceAfter?: number;
-  ffPoints?: number;
-  pubgPoints?: number;
-}> {
-  const client = getSupabaseAdmin();
-  if (!client) return { ok: false, error: 'Supabase not configured.' };
-  const { data, error } = await client.rpc('krypton_apply_point_tx', {
-    p_user_id: params.userId,
-    p_game: params.game,
-    p_amount: Math.round(params.amount),
-    p_tx_type: params.type,
-    p_description: params.description,
-    p_reference_id: params.referenceId ?? null,
-    p_idempotency_key: params.idempotencyKey,
-    p_created_by: params.createdBy ?? null,
-  });
-  if (error) {
-    return { ok: false, error: error.message };
-  }
-  const payload = (data || {}) as Record<string, unknown>;
-  if (!payload.ok) {
-    return {
-      ok: false,
-      error: String(payload.error || 'TRANSACTION_FAILED'),
-      ffPoints: typeof payload.ff_points === 'number' ? payload.ff_points : undefined,
-      pubgPoints: typeof payload.pubg_points === 'number' ? payload.pubg_points : undefined,
-    };
-  }
-  invalidateUserCache(params.userId);
-  return {
-    ok: true,
-    idempotentReplay: Boolean(payload.idempotent_replay),
-    transactionId: payload.transaction_id ? String(payload.transaction_id) : undefined,
-    balanceAfter: typeof payload.balance_after === 'number' ? payload.balance_after : undefined,
-    ffPoints: typeof payload.ff_points === 'number' ? payload.ff_points : 0,
-    pubgPoints: typeof payload.pubg_points === 'number' ? payload.pubg_points : 0,
-  };
-}
-
-export async function redeemReferralInSupabase(params: {
-  referredUserId: string;
-  referralCode: string;
-  gameContext: GameType;
-  bonusPoints: number;
-}): Promise<{
-  ok: boolean;
-  error?: string;
-  referralId?: string;
-  referrerUserId?: string;
-  game?: GameType;
-  bonusPoints?: number;
-  ffPoints?: number;
-  pubgPoints?: number;
-}> {
-  const client = getSupabaseAdmin();
-  if (!client) return { ok: false, error: 'Supabase not configured.' };
-  const { data, error } = await client.rpc('krypton_redeem_referral', {
-    p_referred_user_id: params.referredUserId,
-    p_referral_code: params.referralCode.trim().toUpperCase(),
-    p_game_context: params.gameContext,
-    p_bonus_points: Math.max(1, Math.round(params.bonusPoints)),
-  });
-  if (error) {
-    return { ok: false, error: error.message };
-  }
-  const payload = (data || {}) as Record<string, unknown>;
-  if (!payload.ok) {
-    return { ok: false, error: String(payload.error || 'REFERRAL_FAILED') };
-  }
-  invalidateUserCache(params.referredUserId);
-  if (payload.referrer_user_id) {
-    invalidateUserCache(String(payload.referrer_user_id));
-  }
-  return {
-    ok: true,
-    referralId: payload.referral_id ? String(payload.referral_id) : undefined,
-    referrerUserId: payload.referrer_user_id ? String(payload.referrer_user_id) : undefined,
-    game: payload.game === 'pubg' ? 'pubg' : 'freefire',
-    bonusPoints: typeof payload.bonus_points === 'number' ? payload.bonus_points : params.bonusPoints,
-    ffPoints: typeof payload.ff_points === 'number' ? payload.ff_points : 0,
-    pubgPoints: typeof payload.pubg_points === 'number' ? payload.pubg_points : 0,
-  };
-}
-
-export async function listPointTransactionsInSupabase(params?: {
-  userId?: string;
-  game?: GameType;
-  limit?: number;
-}): Promise<PointTransaction[]> {
-  const client = getSupabaseAdmin();
-  if (!client) return [];
-  let q = client
-    .from('point_transactions')
-    .select('*')
-    .order('created_at', { ascending: false })
-    .limit(params?.limit ?? 200);
-  if (params?.userId) q = q.eq('user_id', params.userId);
-  if (params?.game) q = q.eq('game', params.game);
-  const { data, error } = await q;
-  if (error || !data) return [];
-  return data.map((row) => ({
-    id: String(row.id),
-    userId: String(row.user_id),
-    game: row.game === 'pubg' ? 'pubg' : 'freefire',
-    amount: Number(row.amount),
-    balanceAfter: Number(row.balance_after),
-    type: row.tx_type as PointTransaction['type'],
-    description: String(row.description),
-    referenceId: row.reference_id ? String(row.reference_id) : null,
-    idempotencyKey: String(row.idempotency_key),
-    createdBy: row.created_by ? String(row.created_by) : null,
-    createdAt: String(row.created_at),
-  }));
-}
-
-export async function listReferralsInSupabase(params?: {
-  referrerUserId?: string;
-  limit?: number;
-}): Promise<ReferralRecord[]> {
-  const client = getSupabaseAdmin();
-  if (!client) return [];
-  let q = client
-    .from('referrals')
-    .select('*')
-    .order('created_at', { ascending: false })
-    .limit(params?.limit ?? 200);
-  if (params?.referrerUserId) q = q.eq('referrer_user_id', params.referrerUserId);
-  const { data, error } = await q;
-  if (error || !data) return [];
-  return data.map((row) => ({
-    id: String(row.id),
-    referrerUserId: String(row.referrer_user_id),
-    referredUserId: String(row.referred_user_id),
-    referralCode: String(row.referral_code),
-    gameContext: row.game_context === 'pubg' ? 'pubg' : 'freefire',
-    bonusPoints: Number(row.bonus_points ?? 10),
-    createdAt: String(row.created_at),
-  }));
-}
 
 export async function findDnaCardByIdempotencyInSupabase(
   idempotencyKey: string
@@ -1389,7 +1178,6 @@ export async function findDnaCardByIdempotencyInSupabase(
     level: data.level !== null && data.level !== undefined ? Number(data.level) : null,
     rank: data.rank ? String(data.rank) : null,
     guildOrClan: data.guild_or_clan ? String(data.guild_or_clan) : null,
-    pointsCost: Number(data.points_cost ?? 5),
     idempotencyKey: String(data.idempotency_key),
     profileSnapshot:
       data.profile_snapshot && typeof data.profile_snapshot === 'object'
@@ -1415,7 +1203,7 @@ export async function createDnaCardInSupabase(
     level: card.level ?? null,
     rank: card.rank ?? null,
     guild_or_clan: card.guildOrClan ?? null,
-    points_cost: card.pointsCost,
+    points_cost: 0,
     idempotency_key: card.idempotencyKey,
     profile_snapshot: card.profileSnapshot ?? {},
     created_at: card.createdAt,
@@ -1451,7 +1239,6 @@ export async function listDnaCardsInSupabase(params?: {
     level: row.level !== null && row.level !== undefined ? Number(row.level) : null,
     rank: row.rank ? String(row.rank) : null,
     guildOrClan: row.guild_or_clan ? String(row.guild_or_clan) : null,
-    pointsCost: Number(row.points_cost ?? 5),
     idempotencyKey: String(row.idempotency_key),
     profileSnapshot:
       row.profile_snapshot && typeof row.profile_snapshot === 'object'

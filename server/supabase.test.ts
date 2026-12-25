@@ -22,10 +22,8 @@ const {
   uploadAvatarToSupabaseStorage,
 } = await import('./supabase.ts');
 
-const MISSING_FOUR_TABLES = new Set([
+const MISSING_CORE_TABLES = new Set([
   'pubg_check_logs',
-  'point_transactions',
-  'referrals',
   'dna_cards',
 ]);
 
@@ -211,7 +209,7 @@ test('getSupabaseDiagnostics surfaces missing 4 tables + bucket failure when unp
   process.env.SUPABASE_ANON_KEY = 'test-anon-key';
 
   // Case 1: Reproduce exact live schema_error + missing/inaccessible bucket
-  mockMissingTables = new Set(MISSING_FOUR_TABLES);
+  mockMissingTables = new Set(MISSING_CORE_TABLES);
   mockAllowBucketCreate = false;
 
   const brokenDiag = await getSupabaseDiagnostics();
@@ -220,8 +218,6 @@ test('getSupabaseDiagnostics surfaces missing 4 tables + bucket failure when unp
   assert.equal(brokenDiag.status, 'schema_error');
   assert.deepEqual(brokenDiag.missingTables, [
     'pubg_check_logs',
-    'point_transactions',
-    'referrals',
     'dna_cards',
   ]);
   assert.equal(brokenDiag.storageBucketOk, false);

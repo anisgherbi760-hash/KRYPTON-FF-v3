@@ -81,7 +81,6 @@ export interface Translations {
     cancel: string;
     confirm: string;
     close: string;
-    points: string;
   };
 }
 
@@ -114,7 +113,7 @@ export const DICTIONARY: Record<SupportedLanguage, Translations> = {
     },
     settings: {
       pageTitle: 'حسابي والإعدادات',
-      pageSubtitle: 'إدارة ملفك الشخصي، معرّف UID المفضل، المحافظ، الدعوات، اللغة والمظهر',
+      pageSubtitle: 'إدارة ملفك الشخصي، معرّف UID المفضل، بطاقات DNA، اللغة والمظهر',
       backToHome: 'العودة إلى الصفحة الرئيسية',
       profileTab: 'الملف الشخصي',
       profileDesc: 'صورتك واسمك الظاهر في منصة KRYPTON FF',
@@ -160,7 +159,6 @@ export const DICTIONARY: Record<SupportedLanguage, Translations> = {
       cancel: 'إلغاء',
       confirm: 'تأكيد',
       close: 'إلغاء وإغلاق',
-      points: 'نقطة',
     },
   },
   en: {
@@ -191,7 +189,7 @@ export const DICTIONARY: Record<SupportedLanguage, Translations> = {
     },
     settings: {
       pageTitle: 'My Account & Settings',
-      pageSubtitle: 'Manage your profile, favorite UID, dual wallets, referrals, language, and theme',
+      pageSubtitle: 'Manage your profile, favorite UID, DNA cards, language, and theme',
       backToHome: 'Back to Home',
       profileTab: 'Personal Profile',
       profileDesc: 'Your avatar and display name on KRYPTON FF',
@@ -237,7 +235,6 @@ export const DICTIONARY: Record<SupportedLanguage, Translations> = {
       cancel: 'Cancel',
       confirm: 'Confirm',
       close: 'Close',
-      points: 'pts',
     },
   },
   fr: {
@@ -268,7 +265,7 @@ export const DICTIONARY: Record<SupportedLanguage, Translations> = {
     },
     settings: {
       pageTitle: 'Mon Compte & Paramètres',
-      pageSubtitle: 'Gérez votre profil, UID favori, portefeuilles, parrainage, langue et thème',
+      pageSubtitle: 'Gérez votre profil, UID favori, cartes DNA, langue et thème',
       backToHome: 'Retour à l’accueil',
       profileTab: 'Profil Personnel',
       profileDesc: 'Votre avatar et nom d’affichage sur KRYPTON FF',
@@ -314,7 +311,6 @@ export const DICTIONARY: Record<SupportedLanguage, Translations> = {
       cancel: 'Annuler',
       confirm: 'Confirmer',
       close: 'Fermer',
-      points: 'pts',
     },
   },
 };

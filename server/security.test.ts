@@ -54,9 +54,6 @@ function seedUsers() {
       termsAcceptedAt: now,
       lastLoginAt: now,
       tokenVersion: 1,
-      ffPoints: 0,
-      pubgPoints: 0,
-      referralCode: 'KRP-SEC01',
       createdAt: now,
     },
     {
@@ -77,9 +74,6 @@ function seedUsers() {
       termsAcceptedAt: now,
       lastLoginAt: now,
       tokenVersion: 1,
-      ffPoints: 0,
-      pubgPoints: 0,
-      referralCode: 'KRP-SEC02',
       createdAt: now,
     },
     {
@@ -100,9 +94,6 @@ function seedUsers() {
       termsAcceptedAt: now,
       lastLoginAt: now,
       tokenVersion: 1,
-      ffPoints: 0,
-      pubgPoints: 0,
-      referralCode: 'KRP-SEC03',
       createdAt: now,
     },
   ];
@@ -117,8 +108,6 @@ function seedUsers() {
         'admins',
         'uid_checker',
         'complaints',
-        'points',
-        'referrals',
         'dna',
         'ai',
         'providers',
@@ -493,7 +482,7 @@ test('7. CSRF cross-origin cookie mutation blocked and logged-out/revoked tokens
   });
   assert.equal(revokeRes.status, 200);
 
-  const replayAfterVersionBump = await fetch(`${baseUrl}/api/wallets/me`, {
+  const replayAfterVersionBump = await fetch(`${baseUrl}/api/dna/cards`, {
     headers: { Authorization: `Bearer ${user2Token}` },
   });
   assert.equal(replayAfterVersionBump.status, 401);
@@ -674,7 +663,7 @@ test('10. Maintenance mode normalizes string values safely, keeps public access 
 test('11. Admin mutations include no-store headers and reflect immediately on admin & public endpoints', async () => {
   const adminToken = makeUserToken(adminUserId, 'admin');
 
-  // 1) Update system settings (dnaCardCost, pubgEnabled)
+  // 1) Update system settings (dnaEnabled, pubgEnabled)
   const sysPut = await fetch(`${baseUrl}/api/admin/settings/system`, {
     method: 'PUT',
     headers: {
@@ -683,7 +672,7 @@ test('11. Admin mutations include no-store headers and reflect immediately on ad
     },
     body: JSON.stringify({
       system: {
-        dnaCardCost: 12,
+        dnaEnabled: false,
         pubgEnabled: false,
       },
     }),
@@ -696,15 +685,15 @@ test('11. Admin mutations include no-store headers and reflect immediately on ad
   });
   assert.equal(sysGet.status, 200);
   assert.match(sysGet.headers.get('cache-control') || '', /no-store/i);
-  const sysJson = (await sysGet.json()) as { system: { dnaCardCost: number; pubgEnabled: boolean } };
-  assert.equal(sysJson.system.dnaCardCost, 12);
+  const sysJson = (await sysGet.json()) as { system: { dnaEnabled: boolean; pubgEnabled: boolean } };
+  assert.equal(sysJson.system.dnaEnabled, false);
   assert.equal(sysJson.system.pubgEnabled, false);
 
   const pubCfgRes = await fetch(`${baseUrl}/api/config/public`);
   assert.equal(pubCfgRes.status, 200);
   assert.match(pubCfgRes.headers.get('cache-control') || '', /no-store/i);
-  const pubCfg = (await pubCfgRes.json()) as { dnaCardCost: number; pubgEnabled: boolean };
-  assert.equal(pubCfg.dnaCardCost, 12);
+  const pubCfg = (await pubCfgRes.json()) as { dnaEnabled: boolean; pubgEnabled: boolean };
+  assert.equal(pubCfg.dnaEnabled, false);
   assert.equal(pubCfg.pubgEnabled, false);
 
   // Restore defaults
@@ -715,7 +704,7 @@ test('11. Admin mutations include no-store headers and reflect immediately on ad
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
-      system: { dnaCardCost: 5, pubgEnabled: true },
+      system: { dnaEnabled: true, pubgEnabled: true },
     }),
   });
 

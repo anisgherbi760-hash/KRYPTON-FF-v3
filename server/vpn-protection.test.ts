@@ -83,9 +83,6 @@ before(async () => {
       termsAcceptedAt: now,
       lastLoginAt: now,
       tokenVersion: 1,
-      ffPoints: 0,
-      pubgPoints: 0,
-      referralCode: 'KRP-VPNA',
       createdAt: now,
     },
     {
@@ -106,9 +103,6 @@ before(async () => {
       termsAcceptedAt: now,
       lastLoginAt: now,
       tokenVersion: 1,
-      ffPoints: 0,
-      pubgPoints: 0,
-      referralCode: 'KRP-VPNU',
       createdAt: now,
     },
   ];

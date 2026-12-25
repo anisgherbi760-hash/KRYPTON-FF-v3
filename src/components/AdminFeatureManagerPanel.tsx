@@ -41,7 +41,6 @@ const ORDERED_IDS = [
   'freefire_likes',
   'dna_card',
   'gallery',
-  'referrals',
   'ai_assistant',
   'complaints',
 ];

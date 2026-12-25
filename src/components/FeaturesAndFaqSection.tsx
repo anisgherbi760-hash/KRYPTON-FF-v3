@@ -80,14 +80,14 @@ const FAQS: LocalizedFaqItem[] = [
   },
   {
     q: {
-      en: 'How do KRYPTON DNA cards and referral rewards (+10 pts) work?',
-      ar: 'كيف تعمل بطاقات KRYPTON DNA ونقاط الإحالة (+10 نقاط)؟',
-      fr: 'Comment fonctionnent les cartes KRYPTON DNA et le parrainage ?',
+      en: 'How do free KRYPTON DNA Cards work?',
+      ar: 'كيف تعمل بطاقات KRYPTON DNA المجانية؟',
+      fr: 'Comment fonctionnent les cartes KRYPTON DNA gratuites ?',
     },
     a: {
-      en: 'Each game keeps its own isolated wallet. Share your KRP-XXXXXX referral code to earn +10 points and mint high-resolution KRYPTON DNA cards from verified results.',
-      ar: 'لكل لعبة محفظة نقاط مستقلة. شارك رمز الإحالة KRP-XXXXXX لكسب +10 نقاط وإنشاء بطاقات KRYPTON DNA عالية الدقة من النتائج الحقيقية.',
-      fr: 'Chaque jeu possède son propre portefeuille. Partagez votre code KRP-XXXXXX pour gagner +10 points et créer des cartes KRYPTON DNA.',
+      en: 'Generate high-resolution KRYPTON DNA player cards completely free from any verified Free Fire or PUBG lookup result—no points or referrals required.',
+      ar: 'يمكنك إنشاء بطاقات KRYPTON DNA عالية الدقة مجاناً 100% انطلاقاً من أي نتيجة فحص لـ Free Fire أو PUBG دون الحاجة لأي نقاط أو إحالات.',
+      fr: 'Créez gratuitement des cartes KRYPTON DNA haute résolution à partir de toute vérification Free Fire ou PUBG—aucun point requis.',
     },
   },
   {
@@ -168,8 +168,8 @@ export function FeaturesAndFaqSection({
                     </div>
                     <p className="text-xs leading-relaxed text-[#94A3B8]">
                       {lang === 'ar'
-                        ? 'صمّم بطاقة هوية رقمية عالية الدقة مع محافظ نقاط مستقلة ونظام إحالة (+10 نقاط).'
-                        : 'Mint HD player DNA certificates with isolated game wallets & +10 pt referrals.'}
+                        ? 'صمّم بطاقة هوية رقمية أسطورية عالية الدقة مجاناً بالكامل من أي فحص موثّق.'
+                        : 'Generate HD legendary player DNA cards 100% free from any verified lookup.'}
                     </p>
                   </div>
                   <div className="space-y-1.5">

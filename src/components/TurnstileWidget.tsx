@@ -54,8 +54,13 @@ const PLACEHOLDER_KEYS = new Set([
 
 const COPY = {
   ar: {
-    title: 'CLOUDFLARE TURNSTILE',
-    subtitle: 'التحقق البشري الآمن',
+    title: 'التحقق البشري',
+    subtitle: 'حماية Cloudflare Turnstile',
+    statusLoading: 'جاري التحميل',
+    statusReady: 'مطلوب',
+    statusSuccess: 'تم التحقق',
+    statusExpired: 'منتهي الصلاحية',
+    statusError: 'يتطلب إجراء',
     loading: 'جاري تجهيز التحقق الأمني...',
     readyHint: 'أكمل التحقق أعلاه للمتابعة',
     success: 'تم التحقق بنجاح',
@@ -74,10 +79,15 @@ const COPY = {
     retry: 'إعادة المحاولة',
   },
   en: {
-    title: 'CLOUDFLARE TURNSTILE',
-    subtitle: 'Secure Human Verification',
-    loading: 'Preparing security check...',
-    readyHint: 'Complete the check above to continue',
+    title: 'Human Verification',
+    subtitle: 'Protected by Cloudflare Turnstile',
+    statusLoading: 'Loading',
+    statusReady: 'Required',
+    statusSuccess: 'Verified',
+    statusExpired: 'Expired',
+    statusError: 'Action needed',
+    loading: 'Preparing security challenge...',
+    readyHint: 'Complete the security check above to continue',
     success: 'Verification Successful',
     error: 'Security verification failed. Please try again.',
     offlineError: 'Human verification requires an internet connection. Reconnect and retry.',
@@ -95,8 +105,13 @@ const COPY = {
     retry: 'Retry',
   },
   fr: {
-    title: 'CLOUDFLARE TURNSTILE',
-    subtitle: 'Vérification humaine sécurisée',
+    title: 'Vérification humaine',
+    subtitle: 'Protégé par Cloudflare Turnstile',
+    statusLoading: 'Chargement',
+    statusReady: 'Requis',
+    statusSuccess: 'Vérifié',
+    statusExpired: 'Expiré',
+    statusError: 'Action requise',
     loading: 'Préparation du contrôle de sécurité...',
     readyHint: 'Complétez la vérification ci-dessus pour continuer',
     success: 'Vérification réussie',
@@ -377,63 +392,103 @@ export function TurnstileWidget({
     renderWidget();
   };
 
+  const cardSurfaceClass =
+    status === 'success'
+      ? 'border-emerald-400/40 bg-gradient-to-b from-emerald-950/30 via-[#0B1224]/95 to-[#070B16]/95 shadow-[0_12px_32px_-16px_rgba(16,185,129,0.38)]'
+      : status === 'expired'
+      ? 'border-amber-400/40 bg-gradient-to-b from-amber-950/25 via-[#0B1224]/95 to-[#070B16]/95 shadow-[0_12px_32px_-16px_rgba(245,158,11,0.3)]'
+      : !serverOnline || status === 'error'
+      ? 'border-red-400/40 bg-gradient-to-b from-red-950/25 via-[#0B1224]/95 to-[#070B16]/95 shadow-[0_12px_32px_-16px_rgba(239,68,68,0.28)]'
+      : 'border-white/12 bg-gradient-to-b from-[#0E1529]/95 to-[#080D1B]/95 shadow-[0_14px_34px_-16px_rgba(0,229,255,0.22)]';
+
+  const statusText =
+    status === 'success'
+      ? c.statusSuccess
+      : status === 'expired'
+      ? c.statusExpired
+      : !serverOnline || status === 'error'
+      ? c.statusError
+      : status === 'loading'
+      ? c.statusLoading
+      : c.statusReady;
+
+  const statusBadgeClass =
+    status === 'success'
+      ? 'border-emerald-400/35 bg-emerald-500/15 text-emerald-300'
+      : status === 'expired'
+      ? 'border-amber-400/35 bg-amber-500/15 text-amber-200'
+      : !serverOnline || status === 'error'
+      ? 'border-red-400/35 bg-red-500/15 text-red-200'
+      : 'border-[#00E5FF]/25 bg-[#00E5FF]/10 text-[#00E5FF]';
+
   return (
     <div
       dir={lang === 'ar' ? 'rtl' : 'ltr'}
-      className="w-full max-w-full rounded-2xl border border-white/10 bg-[#171717] p-3 sm:p-4 space-y-2.5 shadow-inner transition-colors overflow-hidden"
+      className={`w-full max-w-full rounded-2xl border p-3.5 sm:p-4 space-y-3 transition-all duration-200 overflow-hidden backdrop-blur-md ${cardSurfaceClass}`}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
-        <div className="flex items-center gap-2 min-w-0">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2.5 min-w-0">
           <div
-            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition-colors ${
+            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border transition-colors ${
               status === 'success'
-                ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-300'
+                ? 'bg-emerald-500/15 border-emerald-400/45 text-emerald-300'
                 : !serverOnline || status === 'error'
                 ? 'bg-red-500/15 border-red-400/40 text-red-300'
                 : status === 'expired'
                 ? 'bg-amber-500/15 border-amber-400/40 text-amber-300'
-                : 'bg-[#1F1F1F] border-white/10 text-[#F5F1E6]'
+                : 'bg-[#00E5FF]/10 border-[#00E5FF]/30 text-[#00E5FF]'
             }`}
           >
             {status === 'success' ? (
-              <CheckCircle2 className="h-4 w-4" />
+              <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
             ) : !serverOnline ? (
-              <WifiOff className="h-4 w-4" />
+              <WifiOff className="h-4 w-4" aria-hidden="true" />
             ) : status === 'error' || status === 'expired' ? (
-              <ShieldAlert className="h-4 w-4" />
+              <ShieldAlert className="h-4 w-4" aria-hidden="true" />
             ) : (
-              <ShieldCheck className="h-4 w-4" />
+              <ShieldCheck className="h-4 w-4" aria-hidden="true" />
             )}
           </div>
           <div className="min-w-0">
-            <div className="font-display text-xs font-bold text-[#F8FAFC] tracking-wide flex flex-wrap items-center gap-1.5">
-              <span>{c.title}</span>
-              {status === 'success' && (
-                <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/20 border border-emerald-400/35 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
-                  <span>{c.success}</span>
-                </span>
-              )}
+            <div className="flex items-center gap-2">
+              <span className="font-display text-xs sm:text-[13px] font-bold text-[#F8FAFC] tracking-wide truncate">
+                {c.title}
+              </span>
             </div>
-            <p className="text-[10px] text-[#94A3B8] truncate">{c.subtitle}</p>
+            <p className="text-[11px] text-[#94A3B8] truncate">{c.subtitle}</p>
           </div>
         </div>
 
-        {(status === 'error' || status === 'expired' || !serverOnline) && !testKeyDetected && (
-          <button
-            type="button"
-            onClick={() => void handleRetryClick()}
-            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-white/15 bg-[#1F1F1F] px-2.5 py-1 min-h-[32px] text-[11px] font-semibold text-[#F8FAFC] hover:border-[#00E5FF] hover:text-[#00E5FF] transition-colors cursor-pointer"
+        <div className="flex items-center gap-1.5 shrink-0">
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[10px] font-semibold tracking-wide ${statusBadgeClass}`}
           >
-            <RefreshCw className="h-3 w-3" />
-            <span>{c.retry}</span>
-          </button>
-        )}
+            {status === 'loading' && (
+              <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+            )}
+            {status === 'success' && (
+              <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+            )}
+            <span>{statusText}</span>
+          </span>
+
+          {(status === 'error' || status === 'expired' || !serverOnline) && !testKeyDetected && (
+            <button
+              type="button"
+              onClick={() => void handleRetryClick()}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-white/15 bg-[#121A30] px-2.5 py-1 min-h-[34px] text-[11px] font-semibold text-[#F8FAFC] hover:border-[#00E5FF] hover:text-[#00E5FF] transition-colors cursor-pointer"
+            >
+              <RefreshCw className="h-3 w-3" aria-hidden="true" />
+              <span>{c.retry}</span>
+            </button>
+          )}
+        </div>
       </div>
 
-      <div className="relative min-h-[72px] w-full flex flex-col items-center justify-center py-1 max-w-full overflow-hidden">
+      <div className="relative min-h-[72px] w-full rounded-xl border border-white/[0.07] bg-[#060913]/85 px-2 py-2.5 flex flex-col items-center justify-center max-w-full overflow-hidden">
         {serverOnline && (!scriptLoaded || !widgetMounted) && !errorMsg && (
-          <div className="flex items-center justify-center gap-2 py-3 text-xs text-[#94A3B8]">
-            <Loader2 className="h-4 w-4 animate-spin text-[#00E5FF] shrink-0" />
+          <div className="flex items-center justify-center gap-2 py-2 text-xs text-[#94A3B8]">
+            <Loader2 className="h-4 w-4 animate-spin text-[#00E5FF] shrink-0" aria-hidden="true" />
             <span>{c.loading}</span>
           </div>
         )}
@@ -445,16 +500,24 @@ export function TurnstileWidget({
         />
       </div>
 
+      {status === 'success' && !errorMsg && (
+        <div className="flex items-center gap-2 text-[11px] font-medium text-emerald-300 px-0.5">
+          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>{c.success}</span>
+        </div>
+      )}
+
       {errorMsg && (
         <div
           role="alert"
-          className={`rounded-xl border px-3 py-2 text-[11px] leading-relaxed ${
+          className={`rounded-xl border px-3 py-2 text-[11px] leading-relaxed flex items-start gap-2 ${
             status === 'expired'
               ? 'border-amber-400/35 bg-amber-500/10 text-amber-200'
               : 'border-red-400/35 bg-red-500/10 text-red-200'
           }`}
         >
-          {errorMsg}
+          <ShieldAlert className="h-3.5 w-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+          <span>{errorMsg}</span>
         </div>
       )}
     </div>

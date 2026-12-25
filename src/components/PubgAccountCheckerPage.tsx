@@ -4,7 +4,6 @@ import {
   ArrowRight,
   Award,
   CheckCircle2,
-  Coins,
   Crosshair,
   Dna,
   Globe,
@@ -39,7 +38,6 @@ interface PubgAccountCheckerPageProps {
   publicConfig?: PublicAppConfig | null;
   currentUser?: AuthUser | null;
   dnaEnabled?: boolean;
-  dnaCardCost?: number;
   onOpenDnaCard?: (profile: PubgAccountProfile) => void;
   onFeatureDisabled?: (info: { title?: string; message?: string; featureLabel?: string }) => void;
   onBackToHome: () => void;
@@ -62,7 +60,6 @@ export function PubgAccountCheckerPage({
   publicConfig,
   currentUser,
   dnaEnabled = true,
-  dnaCardCost = 5,
   onOpenDnaCard,
   onFeatureDisabled,
   onBackToHome,
@@ -318,22 +315,6 @@ export function PubgAccountCheckerPage({
             </button>
 
             <div className="flex flex-wrap items-center gap-2 min-w-0">
-              <div className="inline-flex items-center gap-2 rounded-lg border border-amber-400/35 bg-amber-500/10 px-3 py-1.5 text-xs font-mono-tabular text-amber-200 max-w-full">
-                <Coins className="h-3.5 w-3.5 text-amber-300 shrink-0" />
-                <span className="truncate">
-                  {lang === 'ar' ? 'محفظة PUBG:' : lang === 'fr' ? 'Portefeuille PUBG :' : 'PUBG Wallet:'}{' '}
-                  <strong>
-                    {currentUser
-                      ? `${currentUser.pubgPoints ?? 0} ${lang === 'ar' ? 'نقطة' : 'pts'}`
-                      : lang === 'ar'
-                      ? 'سجّل الدخول'
-                      : lang === 'fr'
-                      ? 'Connexion'
-                      : 'Sign in'}
-                  </strong>
-                </span>
-              </div>
-
               <div className="inline-flex items-center gap-2 rounded-lg border border-amber-400/35 bg-amber-500/10 px-3 py-1.5 text-xs font-mono-tabular text-amber-200 max-w-full">
                 <Crosshair className="h-3.5 w-3.5 text-amber-300 shrink-0" />
                 <span className="truncate">
@@ -756,10 +737,10 @@ export function PubgAccountCheckerPage({
                     <Dna className="h-4 w-4 shrink-0" />
                     <span>
                       {lang === 'ar'
-                        ? `إنشاء بطاقة KRYPTON DNA (${dnaCardCost} نقاط)`
+                        ? 'إنشاء بطاقة DNA'
                         : lang === 'fr'
-                        ? `Créer carte KRYPTON DNA (${dnaCardCost} pts)`
-                        : `Create KRYPTON DNA Card (${dnaCardCost} pts)`}
+                        ? 'Générer carte DNA'
+                        : 'Generate DNA Card'}
                     </span>
                   </button>
                 )}

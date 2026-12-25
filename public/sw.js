@@ -1,6 +1,6 @@
 const CACHE_PREFIX = 'krypton-ff-';
-const SHELL_CACHE = 'krypton-ff-shell-v8';
-const ASSET_CACHE = 'krypton-ff-assets-v8';
+const SHELL_CACHE = 'krypton-ff-shell-v9';
+const ASSET_CACHE = 'krypton-ff-assets-v9';
 
 const CORE_SHELL_ASSETS = [
   '/',
@@ -182,14 +182,14 @@ self.addEventListener('fetch', (event) => {
   const isStatic = isStaticAssetPath(url.pathname);
   if (!isDevMod && !isStatic) return;
 
-  // Dev source modules & Vite deps: Network-first (2s timeout) so edits stay fresh,
-  // with full cache fallback (+ ignoreSearch fallback) when offline.
+  // Dev source modules & Vite deps: Network-first (12s timeout) so large modules never abort prematurely,
+  // with cache fallback when genuinely offline.
   if (isDevMod) {
     event.respondWith(
       (async () => {
         const cache = await caches.open(ASSET_CACHE);
         try {
-          const response = await fetchWithTimeout(request, 2000);
+          const response = await fetchWithTimeout(request, 12000);
           await cacheValidResponse(cache, request, response, true);
           return response;
         } catch {

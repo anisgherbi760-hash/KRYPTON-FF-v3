@@ -268,7 +268,7 @@ export function generateOfflineAiReply(
     };
   }
 
-  // Platform help: offline capabilities, errors, points, DNA, likes
+  // Platform help: offline capabilities, errors, DNA, likes
   if (/(503|504|403|429|vpn|خطا|error|erreur|مشكله)/.test(m)) {
     return {
       text: (isAr
@@ -280,13 +280,13 @@ export function generateOfflineAiReply(
     };
   }
 
-  if (/(نقاط|احاله|referral|points|parrain|dna|بطاقه|لايك|اعجاب|like)/.test(m)) {
+  if (/(dna|بطاقه|لايك|اعجاب|like)/.test(m)) {
     return {
       text: (isAr
-        ? '💎 ملخص نظام KRYPTON FF:\n• كل إحالة ناجحة تمنح نقاطاً في المحفظة (+10 نقاط حسب إعدادات المنصة).\n• بطاقة KRYPTON DNA تُنشأ من نتيجة فحص حساب Free Fire أو PUBG عبر النقاط.\n• خدمة زيادة إعجابات Free Fire متاحة داخل واجهة الفاحص عند عودة الاتصال بالإنترنت.'
+        ? '💎 ملخص نظام KRYPTON FF:\n• بطاقة KRYPTON DNA الأسطورية مجانية 100% — يمكنك إنشاؤها مباشرة من أي نتيجة فحص لـ Free Fire أو PUBG دون أي نقاط أو شروط.\n• خدمة زيادة إعجابات Free Fire متاحة داخل واجهة الفاحص عند عودة الاتصال بالإنترنت.'
         : isFr
-        ? '💎 Résumé KRYPTON FF :\n• Le parrainage ajoute des points bonus dans votre portefeuille.\n• Les cartes KRYPTON DNA se créent après une vérification Free Fire ou PUBG.\n• Les Likes Free Fire et les vérifications nécessitent une connexion internet.'
-        : '💎 KRYPTON FF quick summary:\n• Successful referrals credit bonus points to your wallet.\n• KRYPTON DNA cards are minted from verified Free Fire or PUBG lookup results.\n• Free Fire Likes and live checks require an active internet connection.') + offlineNote,
+        ? '💎 Résumé KRYPTON FF :\n• La carte légendaire KRYPTON DNA est 100% gratuite — générez-la directement depuis n’importe quel profil Free Fire ou PUBG vérifié.\n• Les Likes Free Fire et les vérifications nécessitent une connexion internet.'
+        : '💎 KRYPTON FF quick summary:\n• The Legendary KRYPTON DNA Card is 100% free — generate it directly from any verified Free Fire or PUBG lookup with no points required.\n• Free Fire Likes and live checks require an active internet connection.') + offlineNote,
       suggestions: defaultSuggestions,
     };
   }

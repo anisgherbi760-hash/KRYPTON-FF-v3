@@ -134,12 +134,8 @@ import {
   updatePubgProviderById,
 } from './server/pubg.ts';
 import {
-  applyPointTransaction,
   claimDnaCard,
-  getUserReferralSummary,
-  getUserTransactionsAndCards,
-  redeemReferralCode,
-  validateReferralCodeExists,
+  getUserDnaCards,
 } from './server/economy.ts';
 import {
   hashToken,
@@ -182,7 +178,6 @@ import {
   ALL_PROVIDER_REGIONS,
   ALL_PUBG_REGIONS,
   DEFAULT_ROLE_PERMISSIONS,
-  generateDeterministicReferralCode,
   getAvatarsDir,
   getDb,
   getOwnerAdminEmailsFromEnv,
@@ -213,10 +208,8 @@ import {
   listComplaintsByUserInSupabase,
   listDnaCardsInSupabase,
   listNotificationsByUserInSupabase,
-  listPointTransactionsInSupabase,
   listRecentCheckLogsFromSupabase,
   listRecentPubgCheckLogsFromSupabase,
-  listReferralsInSupabase,
   lookupUserByEmailInSupabase,
   lookupUserByIdInSupabase,
   markNotificationsReadInSupabase,
@@ -252,14 +245,12 @@ import type {
   DnaCardRecord,
   GameType,
   LookupProviderDiagnostics,
-  PointTransaction,
   ProfileActivityStats,
   ProfileBackgroundId,
   ProfileSystemSettings,
   ProfileThemeId,
   PubgCheckLog,
   PubgRegionCode,
-  ReferralRecord,
   UserNotification,
 } from './src/types/krypton.ts';
 
@@ -557,8 +548,6 @@ const FirebaseSessionSchema = z.object({
   fullName: z.string().trim().min(2).max(80).optional(),
   phone: z.string().trim().max(25).optional(),
   favoriteUid: z.string().trim().regex(/^\d{6,12}$/).optional(),
-  referralCode: z.string().trim().max(32).optional(),
-  referralContext: z.enum(['freefire', 'pubg']).optional(),
   rememberMe: z.boolean().optional(),
   acceptTerms: z.boolean().optional(),
 });
@@ -592,7 +581,6 @@ const CreateComplaintSchema = z.object({
     'account_checker',
     'pubg_checker',
     'dna_card',
-    'points_referral',
     'account_access',
     'other',
   ]),
@@ -619,11 +607,6 @@ const AiChatSchema = z.object({
     .optional(),
 });
 
-const RedeemReferralSchema = z.object({
-  referralCode: z.string().trim().min(4).max(32),
-  gameContext: z.enum(['freefire', 'pubg']).default('freefire'),
-});
-
 const ClaimDnaCardSchema = z.object({
   game: z.enum(['freefire', 'pubg']),
   uid: z.string().trim().min(4).max(24),
@@ -634,15 +617,6 @@ const ClaimDnaCardSchema = z.object({
   guildOrClan: z.string().trim().max(120).nullable().optional(),
   idempotencyKey: z.string().trim().min(8).max(128),
   profileSnapshot: z.record(z.string(), z.unknown()).optional(),
-});
-
-const AdminAdjustPointsSchema = z.object({
-  userId: z.string().trim().min(4).max(80),
-  game: z.enum(['freefire', 'pubg']),
-  amount: z.number().int().refine((n) => n !== 0 && Math.abs(n) <= 100_000, {
-    message: 'قيمة النقاط يجب أن تكون عدداً صحيحاً غير صفري (حتى 100,000).',
-  }),
-  reason: z.string().trim().min(2).max(200),
 });
 
 // ==================================================
@@ -756,14 +730,6 @@ function renderOAuthPopupResultHtml(params: {
 function maskReference(ref: string): string {
   const s = String(ref ?? '');
   return s.length > 4 ? `${'*'.repeat(Math.min(s.length - 4, 8))}${s.slice(-4)}` : '****';
-}
-
-async function countUserReferrals(userId: string): Promise<number> {
-  if (isSupabaseConfigured()) {
-    const refs = await listReferralsInSupabase({ referrerUserId: userId, limit: 500 });
-    return refs.length;
-  }
-  return getDb().referrals.filter((r) => r.referrerUserId === userId).length;
 }
 
 function generateCode(prefix: string): string {
@@ -1081,7 +1047,6 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     const ffUiEnabled = sys.freeFireEnabled && (featureFlags.freefire_ui?.enabled ?? true);
     const pubgUiEnabled = sys.pubgEnabled && (featureFlags.pubg_ui?.enabled ?? true);
     const dnaEnabled = sys.dnaEnabled && (featureFlags.dna_card?.enabled ?? true);
-    const referralsEnabled = sys.referralsEnabled && (featureFlags.referrals?.enabled ?? true);
     const aiEnabled = sys.aiEnabled && (featureFlags.ai_assistant?.enabled ?? true);
     const complaintsEnabled = sys.complaintsEnabled && (featureFlags.complaints?.enabled ?? true);
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
@@ -1119,12 +1084,9 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       freeFireEnabled: ffUiEnabled,
       pubgEnabled: pubgUiEnabled,
       dnaEnabled,
-      referralsEnabled,
       aiEnabled,
       complaintsEnabled,
       musicEnabled: false,
-      dnaCardCost: sys.dnaCardCost,
-      referralBonusPoints: sys.referralBonusPoints,
       defaultMusicTrack: sys.defaultMusicTrack,
       defaultMusicVolume: sys.defaultMusicVolume,
       featureFlags,
@@ -1223,7 +1185,6 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         freeFireEnabled: system.freeFireEnabled && (featureFlags.freefire_ui?.enabled ?? true),
         pubgEnabled: system.pubgEnabled && (featureFlags.pubg_ui?.enabled ?? true),
         dnaEnabled: system.dnaEnabled && (featureFlags.dna_card?.enabled ?? true),
-        referralsEnabled: system.referralsEnabled && (featureFlags.referrals?.enabled ?? true),
         aiEnabled: system.aiEnabled && (featureFlags.ai_assistant?.enabled ?? true),
         complaintsEnabled: system.complaintsEnabled && (featureFlags.complaints?.enabled ?? true),
         maintenanceMode: isMaintenanceActive,
@@ -1800,143 +1761,16 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   });
 
   // --------------------------------------------------
-  // DUAL POINT WALLETS, REFERRALS & KRYPTON DNA CARDS
+  // KRYPTON DNA CARDS (FREE)
   // --------------------------------------------------
-
-  app.get('/api/wallets/me', requireAuth, async (req, res) => {
-    if (!req.userRecord) {
-      res.status(401).json({ error: 'يجب تسجيل الدخول أولاً.' });
-      return;
-    }
-    res.setHeader('Cache-Control', 'no-store');
-    try {
-      const [sys, refSummary, history] = await Promise.all([
-        getSystemSettings(),
-        getUserReferralSummary(req.userRecord.id, 10, req.userRecord),
-        getUserTransactionsAndCards(req.userRecord.id),
-      ]);
-      res.json({
-        ffPoints: req.userRecord.ffPoints ?? 0,
-        pubgPoints: req.userRecord.pubgPoints ?? 0,
-        referralCode:
-          req.userRecord.referralCode ||
-          generateDeterministicReferralCode(req.userRecord.id),
-        referredByUserId: req.userRecord.referredByUserId ?? null,
-        referralContext: req.userRecord.referralContext ?? null,
-        invitedCount: refSummary.invitedCount,
-        dnaCardCost: sys.dnaCardCost,
-        referralBonusPoints: sys.referralBonusPoints,
-        transactions: history.transactions,
-        dnaCards: history.dnaCards,
-      });
-    } catch (err) {
-      console.error('GET /api/wallets/me failed:', err);
-      res.status(500).json({ error: 'تعذّر تحميل بيانات المحفظة حالياً.' });
-    }
-  });
-
-  app.get('/api/referrals/me', requireAuth, async (req, res) => {
-    if (!req.userRecord) {
-      res.status(401).json({ error: 'يجب تسجيل الدخول أولاً.' });
-      return;
-    }
-    const sys = await getSystemSettings();
-    const summary = await getUserReferralSummary(
-      req.userRecord.id,
-      sys.referralBonusPoints,
-      req.userRecord
-    );
-    res.json(summary);
-  });
-
-  app.get('/api/referrals/validate/:code', economyLimiter, async (req, res) => {
-    const code = String(req.params.code || '').trim().toUpperCase();
-    const valid = await validateReferralCodeExists(code);
-    res.json({ valid, code });
-  });
-
-  app.post('/api/referrals/redeem', requireAuth, economyLimiter, async (req, res) => {
-    if (!req.userRecord) {
-      res.status(401).json({ error: 'يجب تسجيل الدخول أولاً.' });
-      return;
-    }
-    if (rejectClientRoleOverride(req, res)) return;
-
-    const isAdminReq = Boolean(req.adminAccess);
-    const sys = await getSystemSettings();
-    if (sys.maintenanceMode && !isAdminReq) {
-      res.status(503).json({
-        error: sys.maintenanceMessage || 'المنصة في وضع الصيانة المجدولة حالياً.',
-        maintenanceMode: true,
-      });
-      return;
-    }
-    const gate = await checkFeatureGate(['referrals'], isAdminReq);
-    if (!gate.allowed) {
-      res.status(gate.status).json({
-        error: gate.error,
-        featureDisabled: true,
-        featureId: gate.featureId,
-        alertTitle: gate.alertTitle,
-        alertMessage: gate.alertMessage,
-      });
-      return;
-    }
-    if (!sys.referralsEnabled && !isAdminReq) {
-      res.status(503).json({
-        error: 'نظام الدعوات والنقاط معطّل مؤقتاً من قبل الإدارة.',
-        featureDisabled: true,
-        featureId: 'referrals',
-        alertTitle: 'غير متوفر حالياً',
-        alertMessage: 'هذه الخدمة غير متوفرة حالياً، يرجى المحاولة لاحقاً.',
-      });
-      return;
-    }
-    const sec = await getSecuritySettings();
-    if (sec.requireVerifiedEmailForActions && !req.userRecord.emailVerified) {
-      res.status(403).json({
-        error: 'يتطلب تفعيل مكافأة الإحالة حساباً مؤكداً بالبريد الإلكتروني.',
-      });
-      return;
-    }
-
-    const parsed = RedeemReferralSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: 'أدخل رمز إحالة صالحاً وحدد محفظة اللعبة.' });
-      return;
-    }
-
-    const result = await redeemReferralCode({
-      userId: req.userRecord.id,
-      referralCode: parsed.data.referralCode,
-      gameContext: parsed.data.gameContext,
-      bonusPoints: sys.referralBonusPoints,
-    });
-    if (!result.ok) {
-      res.status(result.status ?? 400).json({
-        error: result.error,
-        ffPoints: result.ffPoints,
-        pubgPoints: result.pubgPoints,
-      });
-      return;
-    }
-
-    res.json({
-      ok: true,
-      game: result.game,
-      bonusPoints: result.bonusPoints,
-      ffPoints: result.ffPoints,
-      pubgPoints: result.pubgPoints,
-    });
-  });
 
   app.get('/api/dna/cards', requireAuth, async (req, res) => {
     if (!req.userRecord) {
       res.status(401).json({ error: 'يجب تسجيل الدخول أولاً.' });
       return;
     }
-    const { dnaCards } = await getUserTransactionsAndCards(req.userRecord.id);
-    res.json({ cards: dnaCards });
+    const cards = await getUserDnaCards(req.userRecord.id);
+    res.json({ cards });
   });
 
   app.post('/api/dna/claim', requireAuth, economyLimiter, async (req, res) => {
@@ -2010,7 +1844,6 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       level: parsed.data.level ?? null,
       rank: parsed.data.rank ?? null,
       guildOrClan: parsed.data.guildOrClan ?? null,
-      pointsCost: sys.dnaCardCost,
       idempotencyKey: parsed.data.idempotencyKey,
       profileSnapshot: parsed.data.profileSnapshot,
     });
@@ -2018,8 +1851,6 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     if (!result.ok) {
       res.status(result.status ?? 400).json({
         error: result.error,
-        ffPoints: result.ffPoints,
-        pubgPoints: result.pubgPoints,
       });
       return;
     }
@@ -2028,8 +1859,6 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       ok: true,
       idempotentReplay: Boolean(result.idempotentReplay),
       card: result.card,
-      ffPoints: result.ffPoints,
-      pubgPoints: result.pubgPoints,
     });
   });
 
@@ -2351,12 +2180,6 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
           lastLoginAt: nowIso,
           tokenVersion: 1,
           passwordChangedAt: null,
-          ffPoints: 0,
-          pubgPoints: 0,
-          referralCode: generateDeterministicReferralCode(newUserId),
-          referredByUserId: null,
-          referralContext: null,
-          referralRedeemedAt: null,
           createdAt: nowIso,
         };
 
@@ -2384,43 +2207,6 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
         await activatePendingAdminInviteForVerifiedUser(userRecord, true);
 
-        if (sys.startingPointsFf > 0) {
-          const bonusRes = await applyPointTransaction({
-            userId: userRecord.id,
-            game: 'freefire',
-            amount: sys.startingPointsFf,
-            type: 'signup_bonus',
-            description: 'رصيد ترحيبي لحساب Free Fire',
-            idempotencyKey: `welcome:ff:${userRecord.id}`,
-            createdBy: 'system',
-          });
-          if (bonusRes.ok) userRecord.ffPoints = bonusRes.ffPoints;
-        }
-        if (sys.startingPointsPubg > 0) {
-          const bonusRes = await applyPointTransaction({
-            userId: userRecord.id,
-            game: 'pubg',
-            amount: sys.startingPointsPubg,
-            type: 'signup_bonus',
-            description: 'رصيد ترحيبي لحساب PUBG Mobile',
-            idempotencyKey: `welcome:pubg:${userRecord.id}`,
-            createdBy: 'system',
-          });
-          if (bonusRes.ok) userRecord.pubgPoints = bonusRes.pubgPoints;
-        }
-        if (parsed.data.referralCode?.trim() && sys.referralsEnabled) {
-          const refRes = await redeemReferralCode({
-            userId: userRecord.id,
-            referralCode: parsed.data.referralCode.trim(),
-            gameContext: parsed.data.referralContext || 'freefire',
-            bonusPoints: sys.referralBonusPoints,
-          });
-          if (refRes.ok) {
-            userRecord.ffPoints = refRes.ffPoints;
-            userRecord.pubgPoints = refRes.pubgPoints;
-          }
-        }
-
         await recordAuditLog({
           actorUserId: userRecord.id,
           actorEmail: userRecord.email,
@@ -2434,8 +2220,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         }).catch(() => {});
       }
 
-      const referredCount = await countUserReferrals(userRecord.id);
-      const publicUser = await buildPublicUserWithAccess(userRecord, referredCount);
+      const publicUser = await buildPublicUserWithAccess(userRecord);
       const sec = await getSecuritySettings();
       const maxAgeSec = parsed.data.rememberMe
         ? (sec.rememberMeDays || 30) * 86_400
@@ -2889,19 +2674,15 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   >();
   const activityStatsInFlight = new Map<string, Promise<ProfileActivityStats>>();
 
-  async function computeUserActivityStats(
-    userId: string,
-    referredCount: number
-  ): Promise<ProfileActivityStats> {
+  async function computeUserActivityStats(userId: string): Promise<ProfileActivityStats> {
     const now = Date.now();
     const cached = activityStatsCache.get(userId);
     if (cached && cached.expiresAt > now) {
-      return { ...cached.stats, referralsCount: referredCount };
+      return cached.stats;
     }
     const existing = activityStatsInFlight.get(userId);
     if (existing) {
-      const stats = await existing;
-      return { ...stats, referralsCount: referredCount };
+      return existing;
     }
 
     const flight = (async (): Promise<ProfileActivityStats> => {
@@ -2919,7 +2700,6 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
             ffChecksCount,
             pubgChecksCount,
             dnaCardsCount: dnaCards.length,
-            referralsCount: referredCount,
             complaintsCount: complaints.length,
             totalChecks: ffChecksCount + pubgChecksCount,
           };
@@ -2938,7 +2718,6 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
           ffChecksCount,
           pubgChecksCount,
           dnaCardsCount,
-          referralsCount: referredCount,
           complaintsCount,
           totalChecks: ffChecksCount + pubgChecksCount,
         };
@@ -2952,7 +2731,6 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
           ffChecksCount: 0,
           pubgChecksCount: 0,
           dnaCardsCount: 0,
-          referralsCount: referredCount,
           complaintsCount: 0,
           totalChecks: 0,
         };
@@ -2962,8 +2740,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     })();
 
     activityStatsInFlight.set(userId, flight);
-    const stats = await flight;
-    return { ...stats, referralsCount: referredCount };
+    return flight;
   }
 
   app.get('/api/auth/me', requireAuth, async (req, res) => {
@@ -2972,16 +2749,14 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       return;
     }
     const userId = req.userRecord.id;
-    const [referredCount, user, rawStats] = await Promise.all([
-      countUserReferrals(userId),
-      buildPublicUserWithAccess(req.userRecord, 0, req.adminAccess ?? null),
-      computeUserActivityStats(userId, 0),
+    const [user, rawStats] = await Promise.all([
+      buildPublicUserWithAccess(req.userRecord, req.adminAccess ?? null),
+      computeUserActivityStats(userId),
     ]);
     res.json({
       user: {
         ...user,
-        referredCount,
-        activityStats: { ...rawStats, referralsCount: referredCount },
+        activityStats: rawStats,
       },
     });
   });
@@ -2992,16 +2767,14 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       return;
     }
     const userId = req.userRecord.id;
-    const [referredCount, user, rawStats] = await Promise.all([
-      countUserReferrals(userId),
-      buildPublicUserWithAccess(req.userRecord, 0, req.adminAccess ?? null),
-      computeUserActivityStats(userId, 0),
+    const [user, rawStats] = await Promise.all([
+      buildPublicUserWithAccess(req.userRecord, req.adminAccess ?? null),
+      computeUserActivityStats(userId),
     ]);
     res.json({
       user: {
         ...user,
-        referredCount,
-        activityStats: { ...rawStats, referralsCount: referredCount },
+        activityStats: rawStats,
       },
     });
   });
@@ -3054,7 +2827,6 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         showUid: z.boolean(),
         showActivity: z.boolean(),
         showFavorites: z.boolean(),
-        showWallets: z.boolean(),
       })
       .optional(),
     favorites: z
@@ -3206,10 +2978,9 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       });
     }
 
-    const referredCount = await countUserReferrals(req.userRecord.id);
     const [publicUser, activityStats] = await Promise.all([
-      buildPublicUserWithAccess(req.userRecord, referredCount),
-      computeUserActivityStats(req.userRecord.id, referredCount),
+      buildPublicUserWithAccess(req.userRecord),
+      computeUserActivityStats(req.userRecord.id),
     ]);
     res.json({ ok: true, user: { ...publicUser, activityStats } });
   });
@@ -3248,15 +3019,13 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         showUid: true,
         showActivity: true,
         showFavorites: true,
-        showWallets: true,
       },
       favorites: currentMeta.favorites || [],
     });
 
-    const referredCount = await countUserReferrals(req.userRecord.id);
     const [publicUser, activityStats] = await Promise.all([
-      buildPublicUserWithAccess(req.userRecord, referredCount),
-      computeUserActivityStats(req.userRecord.id, referredCount),
+      buildPublicUserWithAccess(req.userRecord),
+      computeUserActivityStats(req.userRecord.id),
     ]);
     res.json({ ok: true, user: { ...publicUser, activityStats } });
   });
@@ -4008,12 +3777,6 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
             termsAcceptedAt: nowIso,
             lastLoginAt: nowIso,
             tokenVersion: 1,
-            ffPoints: 0,
-            pubgPoints: 0,
-            referralCode: generateDeterministicReferralCode(oauthUserId),
-            referredByUserId: null,
-            referralContext: null,
-            referralRedeemedAt: null,
             createdAt: nowIso,
           };
           db.users.push(existing);
@@ -4044,8 +3807,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
           saveDb();
         }
       }
-      const referredCount = await countUserReferrals(userRecord.id);
-      const publicUser = await buildPublicUserWithAccess(userRecord, referredCount);
+      const publicUser = await buildPublicUserWithAccess(userRecord);
 
       // FIX: use the same configurable session lifetime as the other login routes
       const sec = await getSecuritySettings();
@@ -4379,9 +4141,6 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       userContext: {
         signedIn: Boolean(req.userRecord),
         username: req.userRecord?.fullName || req.userRecord?.username,
-        ffPoints: req.userRecord?.ffPoints ?? 0,
-        pubgPoints: req.userRecord?.pubgPoints ?? 0,
-        referralCode: req.userRecord?.referralCode,
         complaints: userComplaints,
       },
       knowledgeBase: aiSettings.knowledgeBase,
@@ -4453,8 +4212,6 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       users,
       recentChecks,
       pubgChecks,
-      pointTransactions,
-      referrals,
       dnaCards,
       complaints,
       aiConversations,
@@ -4475,12 +4232,6 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       isSupabaseConfigured()
         ? listRecentPubgCheckLogsFromSupabase(250)
         : Promise.resolve(db.pubgCheckLogs),
-      isSupabaseConfigured()
-        ? listPointTransactionsInSupabase({ limit: 300 })
-        : Promise.resolve(db.pointTransactions.slice(0, 300)),
-      isSupabaseConfigured()
-        ? listReferralsInSupabase({ limit: 300 })
-        : Promise.resolve(db.referrals.slice(0, 300)),
       isSupabaseConfigured()
         ? listDnaCardsInSupabase({ limit: 300 })
         : Promise.resolve(db.dnaCards.slice(0, 300)),
@@ -4547,7 +4298,6 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       users,
       checkLogs: recentChecks,
       pubgCheckLogs: pubgChecks,
-      referralsCount: referrals.length,
       dnaCardsCount: dnaCards.length,
       complaints,
       aiConversationsCount: aiConversations.length,
@@ -4561,14 +4311,12 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       checkLogs: recentChecks,
       pubgCheckLogs: pubgChecks,
       dnaCards,
-      referrals,
     });
 
     const recentUsers = buildAdminUserSummaries({
       users: users.slice(0, 50),
       complaints,
       allowlist,
-      referrals,
       dnaCards,
       profilesMeta,
     });
@@ -4578,8 +4326,6 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       charts,
       recentChecks,
       pubgChecks,
-      pointTransactions,
-      referrals,
       dnaCards,
       complaints,
       aiConversations,
@@ -4697,15 +4443,12 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   // Admin: Users
   app.get('/api/admin/users', requirePermission('users'), async (_req, res) => {
     const db = getDb();
-    const [users, complaints, allowlist, referrals, dnaCards] = await Promise.all([
+    const [users, complaints, allowlist, dnaCards] = await Promise.all([
       isSupabaseConfigured() ? listAllUsersFromSupabase(500) : Promise.resolve(db.users),
       isSupabaseConfigured() ? listAllComplaintsInSupabase() : Promise.resolve(db.complaints),
       isSupabaseConfigured()
         ? listAdminAllowlistFromSupabase()
         : Promise.resolve(db.adminAllowlist),
-      isSupabaseConfigured()
-        ? listReferralsInSupabase({ limit: 500 })
-        : Promise.resolve(db.referrals),
       isSupabaseConfigured()
         ? listDnaCardsInSupabase({ limit: 500 })
         : Promise.resolve(db.dnaCards),
@@ -4714,7 +4457,6 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       users,
       complaints,
       allowlist,
-      referrals,
       dnaCards,
       profilesMeta: await getAllUserProfilesMeta({ bypassCache: true }),
     });
@@ -4745,7 +4487,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       return;
     }
 
-    const [complaints, checkLogs, pubgCheckLogs, transactions, dnaCards, referrals, allowlist] =
+    const [complaints, checkLogs, pubgCheckLogs, dnaCards, allowlist] =
       await Promise.all([
         isSupabaseConfigured()
           ? listComplaintsByUserInSupabase(userId)
@@ -4761,14 +4503,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
             )
           : Promise.resolve(db.pubgCheckLogs.filter((l) => l.userId === userId)),
         isSupabaseConfigured()
-          ? listPointTransactionsInSupabase({ userId, limit: 100 })
-          : Promise.resolve(db.pointTransactions.filter((t) => t.userId === userId)),
-        isSupabaseConfigured()
           ? listDnaCardsInSupabase({ userId, limit: 100 })
           : Promise.resolve(db.dnaCards.filter((d) => d.userId === userId)),
-        isSupabaseConfigured()
-          ? listReferralsInSupabase({ referrerUserId: userId, limit: 100 })
-          : Promise.resolve(db.referrals.filter((r) => r.referrerUserId === userId)),
         isSupabaseConfigured()
           ? listAdminAllowlistFromSupabase()
           : Promise.resolve(db.adminAllowlist),
@@ -4778,7 +4514,6 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       users: [user],
       complaints,
       allowlist,
-      referrals,
       dnaCards,
       profilesMeta: await getAllUserProfilesMeta({ bypassCache: true }),
     });
@@ -4788,9 +4523,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       checkLogs,
       pubgCheckLogs,
       complaints,
-      transactions,
       dnaCards,
-      referrals,
     });
   });
 
@@ -5173,96 +4906,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     res.json({ ok: true });
   });
 
-  // Admin: Dual Wallets, Referrals & DNA Cards
-  app.post('/api/admin/points/adjust', requirePermission('points'), async (req, res) => {
-    const parsed = AdminAdjustPointsSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({
-        error: parsed.error.issues[0]?.message || 'بيانات تعديل النقاط غير صالحة.',
-      });
-      return;
-    }
-
-    const result = await applyPointTransaction({
-      userId: parsed.data.userId,
-      game: parsed.data.game,
-      amount: parsed.data.amount,
-      type: parsed.data.amount > 0 ? 'admin_credit' : 'admin_debit',
-      description: parsed.data.reason,
-      createdBy: req.userRecord?.email ?? 'admin',
-    });
-
-    if (!result.ok) {
-      res.status(result.status ?? 400).json({
-        error: result.error,
-        ffPoints: result.ffPoints,
-        pubgPoints: result.pubgPoints,
-      });
-      return;
-    }
-
-    const db = getDb();
-    const note: UserNotification = {
-      id: crypto.randomUUID(),
-      userId: parsed.data.userId,
-      type: 'points_update',
-      title: `تحديث رصيد نقاط ${parsed.data.game === 'pubg' ? 'PUBG' : 'Free Fire'}`,
-      body: `${parsed.data.amount > 0 ? '+' : ''}${parsed.data.amount} نقطة — ${parsed.data.reason}`,
-      game: parsed.data.game,
-      read: false,
-      createdAt: new Date().toISOString(),
-    };
-    if (isSupabaseConfigured()) {
-      await persistNotificationToSupabase(note).catch(() => {});
-    } else {
-      db.notifications.unshift(note);
-      saveDb();
-    }
-
-    await recordAuditLog({
-      actorUserId: req.userRecord?.id ?? null,
-      actorEmail: req.userRecord?.email ?? 'admin',
-      actorRole: req.adminAccess?.adminRole ?? 'admin',
-      action: 'POINTS_ADJUSTED',
-      targetType: 'wallet',
-      targetId: parsed.data.userId,
-      details: {
-        game: parsed.data.game,
-        amount: parsed.data.amount,
-        reason: parsed.data.reason,
-        ffPoints: result.ffPoints,
-        pubgPoints: result.pubgPoints,
-      },
-      ipAddress: getClientIp(req),
-    });
-
-    res.json({
-      ok: true,
-      ffPoints: result.ffPoints,
-      pubgPoints: result.pubgPoints,
-      transaction: result.transaction,
-    });
-  });
-
-  app.get('/api/admin/points/transactions', requirePermission('points'), async (req, res) => {
-    const gameParam = req.query.game === 'freefire' || req.query.game === 'pubg' ? req.query.game : undefined;
-    const db = getDb();
-    const transactions: PointTransaction[] = isSupabaseConfigured()
-      ? await listPointTransactionsInSupabase({ game: gameParam, limit: 300 })
-      : db.pointTransactions
-          .filter((t) => (!gameParam ? true : t.game === gameParam))
-          .slice(0, 300);
-    res.json({ transactions });
-  });
-
-  app.get('/api/admin/referrals', requirePermission('referrals'), async (_req, res) => {
-    const db = getDb();
-    const referrals: ReferralRecord[] = isSupabaseConfigured()
-      ? await listReferralsInSupabase({ limit: 300 })
-      : db.referrals.slice(0, 300);
-    res.json({ referrals });
-  });
-
+  // Admin: KRYPTON DNA Cards
   app.get('/api/admin/dna', requirePermission('dna'), async (req, res) => {
     const gameParam = req.query.game === 'freefire' || req.query.game === 'pubg' ? req.query.game : undefined;
     const db = getDb();
@@ -7336,7 +6980,6 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       ['freeFireEnabled', 'freefire_ui'],
       ['pubgEnabled', 'pubg_ui'],
       ['dnaEnabled', 'dna_card'],
-      ['referralsEnabled', 'referrals'],
       ['aiEnabled', 'ai_assistant'],
       ['complaintsEnabled', 'complaints'],
     ];
@@ -7383,7 +7026,6 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     if (flags.freefire_ui) patch.freeFireEnabled = flags.freefire_ui.enabled;
     if (flags.pubg_ui) patch.pubgEnabled = flags.pubg_ui.enabled;
     if (flags.dna_card) patch.dnaEnabled = flags.dna_card.enabled;
-    if (flags.referrals) patch.referralsEnabled = flags.referrals.enabled;
     if (flags.ai_assistant) patch.aiEnabled = flags.ai_assistant.enabled;
     if (flags.complaints) patch.complaintsEnabled = flags.complaints.enabled;
     if (Object.keys(patch).length > 0) {
@@ -7829,15 +7471,12 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   app.get('/api/admin/export/users', requirePermission('users'), async (req, res) => {
     const format = String(req.query.format || 'json').toLowerCase();
     const db = getDb();
-    const [users, complaints, allowlist, referrals, dnaCards] = await Promise.all([
+    const [users, complaints, allowlist, dnaCards] = await Promise.all([
       isSupabaseConfigured() ? listAllUsersFromSupabase(500) : Promise.resolve(db.users),
       isSupabaseConfigured() ? listAllComplaintsInSupabase() : Promise.resolve(db.complaints),
       isSupabaseConfigured()
         ? listAdminAllowlistFromSupabase()
         : Promise.resolve(db.adminAllowlist),
-      isSupabaseConfigured()
-        ? listReferralsInSupabase({ limit: 500 })
-        : Promise.resolve(db.referrals),
       isSupabaseConfigured()
         ? listDnaCardsInSupabase({ limit: 500 })
         : Promise.resolve(db.dnaCards),
@@ -7846,7 +7485,6 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       users,
       complaints,
       allowlist,
-      referrals,
       dnaCards,
       profilesMeta: await getAllUserProfilesMeta({ bypassCache: true }),
     });
@@ -7860,10 +7498,6 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         'favoriteUid',
         'status',
         'emailVerified',
-        'ffPoints',
-        'pubgPoints',
-        'referralCode',
-        'referredCount',
         'dnaCardsCount',
         'createdAt',
       ];
@@ -7876,10 +7510,6 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
           u.favoriteUid || '',
           u.status,
           u.emailVerified,
-          u.ffPoints,
-          u.pubgPoints,
-          u.referralCode,
-          u.referredCount,
           u.dnaCardsCount,
           u.createdAt,
         ]

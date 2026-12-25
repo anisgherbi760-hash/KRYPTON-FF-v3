@@ -53,9 +53,6 @@ before(async () => {
       resetExpiresAt: null,
       authProvider: 'local',
       tokenVersion: 1,
-      ffPoints: 0,
-      pubgPoints: 0,
-      referralCode: 'KRP-LK01',
       createdAt: now,
     },
     {
@@ -74,9 +71,6 @@ before(async () => {
       resetExpiresAt: null,
       authProvider: 'local',
       tokenVersion: 1,
-      ffPoints: 0,
-      pubgPoints: 0,
-      referralCode: 'KRP-LK02',
       createdAt: now,
     },
   ];

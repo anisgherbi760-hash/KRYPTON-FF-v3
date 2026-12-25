@@ -3,9 +3,11 @@ import {
   confirmPasswordReset,
   createUserWithEmailAndPassword,
   getIdToken,
+  GoogleAuthProvider,
   reload,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
+  signInWithPopup,
   updateProfile,
   validatePassword,
   verifyPasswordResetCode,
@@ -13,23 +15,24 @@ import {
   type User,
 } from 'firebase/auth';
 import {
-  Check,
   CheckCircle2,
   Circle,
-  Coins,
-  Copy,
   Dna,
   Eye,
   EyeOff,
-  Gift,
+  Gamepad2,
   KeyRound,
   LayoutDashboard,
   Loader2,
+  Lock,
   LogOut,
+  Mail,
   MailCheck,
   MessageSquare,
+  Phone,
   RefreshCw,
   ShieldAlert,
+  User as UserIcon,
   UserCheck,
   WifiOff,
   X,
@@ -47,9 +50,7 @@ import {
 import type {
   AuthUser,
   DnaCardRecord,
-  GameType,
   HumanVerificationSettings,
-  PointTransaction,
   PublicAppConfig,
 } from '../types/krypton.ts';
 import { BrandLogo } from './BrandLogo.tsx';
@@ -78,8 +79,6 @@ interface PendingProfileMeta {
   fullName?: string;
   phone?: string;
   favoriteUid?: string;
-  referralCode?: string;
-  referralContext?: GameType;
 }
 
 function readPendingProfileMeta(email: string): PendingProfileMeta | null {
@@ -152,7 +151,6 @@ function persistResendCooldown(email: string, seconds = RESEND_COOLDOWN_SECONDS)
 interface AuthModalProps {
   open: boolean;
   initialTab: PublicAuthTab;
-  initialReferralCode?: string;
   deepLink?: AuthDeepLinkPayload | null;
   onDeepLinkConsumed?: () => void;
   publicConfig: PublicAppConfig | null;
@@ -161,7 +159,6 @@ interface AuthModalProps {
   authToken: string | null;
   onClose: () => void;
   onAuthSuccess: (user: AuthUser, token: string | null) => void;
-  onReferralConsumed?: () => void;
   onLogout: () => void;
   onQuickCheckUid: (uid: string) => void;
   onOpenComplaints?: () => void;
@@ -177,6 +174,10 @@ const COPY: Record<
     myAccount: string;
     verifyEmail: string;
     resetPassword: string;
+    loginTitle: string;
+    loginSubtitle: string;
+    registerTitle: string;
+    registerSubtitle: string;
     fullName: string;
     email: string;
     phoneOptional: string;
@@ -188,9 +189,10 @@ const COPY: Record<
     forgotPasswordLink: string;
     haveAccount: string;
     noAccount: string;
-    orSocial: string;
+    orContinueEmail: string;
     continueGoogle: string;
-    continueTikTok: string;
+    googleSigningIn: string;
+    googleSuccess: string;
     signingIn: string;
     creatingAccount: string;
     passwordMismatch: string;
@@ -205,6 +207,10 @@ const COPY: Record<
     myAccount: 'حسابي',
     verifyEmail: 'تأكيد البريد الإلكتروني',
     resetPassword: 'استعادة كلمة المرور',
+    loginTitle: 'مرحباً بعودتك',
+    loginSubtitle: 'سجّل الدخول للوصول إلى حسابك وفحوصات KRYPTON FF',
+    registerTitle: 'أنشئ حسابك الجديد',
+    registerSubtitle: 'انضم إلى منصة KRYPTON FF بخطوات سريعة وآمنة',
     fullName: 'الاسم الكامل',
     email: 'البريد الإلكتروني',
     phoneOptional: 'رقم الهاتف (اختياري - الجزائر)',
@@ -216,9 +222,10 @@ const COPY: Record<
     forgotPasswordLink: 'نسيت كلمة المرور؟',
     haveAccount: 'لديك حساب بالفعل؟ تسجيل الدخول',
     noAccount: 'ليس لديك حساب؟ إنشاء حساب جديد',
-    orSocial: 'أو المتابعة عبر',
+    orContinueEmail: 'أو المتابعة بالبريد الإلكتروني',
     continueGoogle: 'المتابعة عبر Google',
-    continueTikTok: 'المتابعة عبر TikTok',
+    googleSigningIn: 'جاري المتابعة عبر Google...',
+    googleSuccess: 'تم تسجيل الدخول عبر Google بنجاح.',
     signingIn: 'جاري تسجيل الدخول...',
     creatingAccount: 'جاري إنشاء الحساب...',
     passwordMismatch: 'كلمتا المرور غير متطابقتين.',
@@ -232,6 +239,10 @@ const COPY: Record<
     myAccount: 'My Account',
     verifyEmail: 'Verify Email',
     resetPassword: 'Reset Password',
+    loginTitle: 'Welcome back',
+    loginSubtitle: 'Sign in to access your KRYPTON FF account and player tools',
+    registerTitle: 'Create your account',
+    registerSubtitle: 'Join KRYPTON FF with fast, verified protection',
     fullName: 'Full Name',
     email: 'Email Address',
     phoneOptional: 'Algerian Phone (Optional)',
@@ -243,9 +254,10 @@ const COPY: Record<
     forgotPasswordLink: 'Forgot password?',
     haveAccount: 'Already have an account? Sign In',
     noAccount: "Don't have an account? Create Account",
-    orSocial: 'Or continue with',
+    orContinueEmail: 'or continue with email',
     continueGoogle: 'Continue with Google',
-    continueTikTok: 'Continue with TikTok',
+    googleSigningIn: 'Continuing with Google...',
+    googleSuccess: 'Signed in with Google successfully.',
     signingIn: 'Signing in...',
     creatingAccount: 'Creating account...',
     passwordMismatch: 'Passwords do not match.',
@@ -259,6 +271,10 @@ const COPY: Record<
     myAccount: 'Mon compte',
     verifyEmail: 'Vérifier e-mail',
     resetPassword: 'Mot de passe oublié',
+    loginTitle: 'Bon retour',
+    loginSubtitle: 'Connectez-vous pour accéder à votre compte et aux outils KRYPTON FF',
+    registerTitle: 'Créer votre compte',
+    registerSubtitle: 'Rejoignez KRYPTON FF rapidement et en toute sécurité',
     fullName: 'Nom complet',
     email: 'Adresse e-mail',
     phoneOptional: 'Téléphone Algérie (Optionnel)',
@@ -270,9 +286,10 @@ const COPY: Record<
     forgotPasswordLink: 'Mot de passe oublié ?',
     haveAccount: 'Déjà un compte ? Connexion',
     noAccount: 'Pas encore de compte ? Créer un compte',
-    orSocial: 'Ou continuer avec',
+    orContinueEmail: "ou continuer avec l'e-mail",
     continueGoogle: 'Continuer avec Google',
-    continueTikTok: 'Continuer avec TikTok',
+    googleSigningIn: 'Connexion avec Google...',
+    googleSuccess: 'Connexion avec Google réussie.',
     signingIn: 'Connexion en cours...',
     creatingAccount: 'Création du compte...',
     passwordMismatch: 'Les mots de passe ne correspondent pas.',
@@ -281,6 +298,33 @@ const COPY: Record<
     close: 'Fermer',
   },
 };
+
+function GoogleLogoIcon() {
+  return (
+    <svg
+      className="h-4.5 w-4.5 shrink-0"
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+    >
+      <path
+        fill="#4285F4"
+        d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z"
+      />
+    </svg>
+  );
+}
 
 const FALLBACK_FIREBASE_ALLOWED_SPECIAL =
   '^$*.[]{}()?"!@#%&/\\,><\':;|_~`-';
@@ -515,7 +559,6 @@ function PasswordRequirements({
 export function AuthModal({
   open,
   initialTab,
-  initialReferralCode,
   deepLink,
   onDeepLinkConsumed,
   publicConfig,
@@ -524,7 +567,6 @@ export function AuthModal({
   authToken,
   onClose,
   onAuthSuccess,
-  onReferralConsumed,
   onLogout,
   onQuickCheckUid,
   onOpenComplaints,
@@ -545,7 +587,7 @@ export function AuthModal({
   }, [globalLang]);
   const [tab, setTab] = useState<PublicAuthTab>(initialTab);
   const [loading, setLoading] = useState(false);
-  const [oauthLoading, setOauthLoading] = useState<'google' | 'tiktok' | null>(null);
+  const [oauthLoading, setOauthLoading] = useState<'google' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [captcha, setCaptcha] = useState<CaptchaPayload>({});
@@ -562,8 +604,6 @@ export function AuthModal({
   const [regEmail, setRegEmail] = useState('');
   const [regPhone, setRegPhone] = useState('');
   const [regUid, setRegUid] = useState('');
-  const [regReferralCode, setRegReferralCode] = useState(initialReferralCode || '');
-  const [regReferralContext, setRegReferralContext] = useState<GameType>('freefire');
   const [regPassword, setRegPassword] = useState('');
   const [regConfirmPassword, setRegConfirmPassword] = useState('');
   const [showRegPass, setShowRegPass] = useState(false);
@@ -589,15 +629,15 @@ export function AuthModal({
   const [showResetConfirmPass, setShowResetConfirmPass] = useState(false);
   const [resetStage, setResetStage] = useState<'request' | 'confirm'>('request');
 
-  // My Account Wallets, Referrals & DNA Cards
-  const [walletLoading, setWalletLoading] = useState(false);
-  const [invitedCount, setInvitedCount] = useState(0);
-  const [myTransactions, setMyTransactions] = useState<PointTransaction[]>([]);
+  // My Account DNA Cards
+  const [dnaLoading, setDnaLoading] = useState(false);
   const [myDnaCards, setMyDnaCards] = useState<DnaCardRecord[]>([]);
-  const [redeemCodeInput, setRedeemCodeInput] = useState('');
-  const [redeemGameContext, setRedeemGameContext] = useState<GameType>('freefire');
-  const [redeemBusy, setRedeemBusy] = useState(false);
-  const [copiedRef, setCopiedRef] = useState(false);
+  const [backdropVideoFailed, setBackdropVideoFailed] = useState(false);
+  const [isDesktopViewport, setIsDesktopViewport] = useState(() =>
+    typeof window !== 'undefined'
+      ? window.matchMedia('(min-width: 640px) and (orientation: landscape)').matches
+      : false
+  );
 
   const wasOpenRef = useRef(false);
   const consumedDeepLinkRef = useRef<string | null>(null);
@@ -605,6 +645,18 @@ export function AuthModal({
   const resendLockRef = useRef(false);
   const checkLockRef = useRef(false);
   const { isOnline: serverOnline, checkNow: recheckConnectivity } = useServerConnectivity();
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(min-width: 640px) and (orientation: landscape)');
+    const onChange = (e: MediaQueryListEvent) => setIsDesktopViewport(e.matches);
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', onChange);
+      return () => mq.removeEventListener('change', onChange);
+    }
+    mq.addListener(onChange);
+    return () => mq.removeListener(onChange);
+  }, []);
 
   const c = COPY[lang];
   const isRtl = lang === 'ar';
@@ -620,25 +672,15 @@ export function AuthModal({
     humanCheckEnabled && verificationSettings?.requireOnForgotPassword !== false;
 
   useEffect(() => {
-    if (initialReferralCode && !regReferralCode) {
-      setRegReferralCode(initialReferralCode);
-    }
-  }, [initialReferralCode, regReferralCode]);
-
-  useEffect(() => {
     if (open && !wasOpenRef.current) {
       setTab(currentUser && initialTab === 'login' ? 'account' : initialTab);
-      if (initialReferralCode) {
-        setRegReferralCode((prev) => prev || initialReferralCode);
-        setRedeemCodeInput((prev) => prev || initialReferralCode);
-      }
       setError(null);
       setNotice(null);
       setCaptcha({});
       setCaptchaRefresh((n) => n + 1);
     }
     wasOpenRef.current = open;
-  }, [open, initialTab, currentUser, initialReferralCode]);
+  }, [open, initialTab, currentUser]);
 
   useEffect(() => {
     setCaptcha({});
@@ -692,13 +734,6 @@ export function AuthModal({
         options?.favoriteUid?.trim() ||
         pendingMeta?.favoriteUid?.trim() ||
         undefined;
-      const resolvedRefCode =
-        pendingMeta?.referralCode?.trim().toUpperCase() ||
-        regReferralCode.trim().toUpperCase() ||
-        initialReferralCode?.trim().toUpperCase() ||
-        undefined;
-      const resolvedRefContext =
-        pendingMeta?.referralContext || regReferralContext || 'freefire';
 
       const sessionRes = await fetch(apiUrl('/api/auth/firebase/session'), {
         method: 'POST',
@@ -709,8 +744,6 @@ export function AuthModal({
           fullName: resolvedName,
           phone: resolvedPhone,
           favoriteUid: resolvedUid,
-          referralCode: resolvedRefCode,
-          referralContext: resolvedRefContext,
           rememberMe: options?.rememberMe,
           acceptTerms: true,
         }),
@@ -753,7 +786,6 @@ export function AuthModal({
       }
 
       clearPendingProfileMeta();
-      if (resolvedRefCode) onReferralConsumed?.();
       setEmailVerifiedStandalone(false);
       onAuthSuccess(parsed.data.user, parsed.data.token ?? null);
       setTab('account');
@@ -767,7 +799,7 @@ export function AuthModal({
       );
       return true;
     },
-    [lang, onAuthSuccess, regReferralCode, regReferralContext, initialReferralCode, onReferralConsumed]
+    [lang, onAuthSuccess]
   );
 
   const handleCheckVerification = useCallback(
@@ -976,44 +1008,35 @@ export function AuthModal({
     return () => window.removeEventListener('message', handleOAuthMessage);
   }, [onAuthSuccess, lang]);
 
-  const loadWalletOverview = useCallback(async () => {
+  const loadMyDnaCards = useCallback(async () => {
     if (!currentUser) return;
-    setWalletLoading(true);
+    setDnaLoading(true);
     try {
-      const res = await fetch(apiUrl('/api/wallets/me'), {
+      const res = await fetch(apiUrl('/api/dna/cards'), {
         credentials: 'include',
         headers: getAuthHeaders(authToken),
       });
       const parsed = await readJsonSafe<{
-        ffPoints?: number;
-        pubgPoints?: number;
-        referralCode?: string;
-        referredByUserId?: string | null;
-        referralContext?: GameType | null;
-        invitedCount?: number;
-        transactions?: PointTransaction[];
-        dnaCards?: DnaCardRecord[];
+        cards?: DnaCardRecord[];
       }>(res);
       if (parsed.ok && parsed.data) {
-        setInvitedCount(parsed.data.invitedCount ?? 0);
-        setMyTransactions(parsed.data.transactions || []);
-        setMyDnaCards(parsed.data.dnaCards || []);
+        setMyDnaCards(parsed.data.cards || []);
       }
     } catch {
       // ignore
     } finally {
-      setWalletLoading(false);
+      setDnaLoading(false);
     }
   }, [currentUser, authToken]);
 
   useEffect(() => {
     if (!open || tab !== 'account' || !currentUser) return;
-    void loadWalletOverview();
-  }, [open, tab, currentUser, loadWalletOverview]);
+    void loadMyDnaCards();
+  }, [open, tab, currentUser, loadMyDnaCards]);
 
   if (!open) return null;
 
-  const startOAuth = async (provider: 'google' | 'tiktok') => {
+  const startOAuth = async (provider: 'google') => {
     if (submitLockRef.current || oauthLoading) return;
     setError(null);
     setNotice(null);
@@ -1076,6 +1099,74 @@ export function AuthModal({
           ? 'Impossible de contacter le serveur OAuth.'
           : 'Could not reach the OAuth server.'
       );
+    }
+  };
+
+  const handleGoogleContinue = async () => {
+    if (submitLockRef.current || loading || oauthLoading !== null) return;
+    setError(null);
+    setNotice(null);
+
+    if (!serverOnline) {
+      const ok = await recheckConnectivity();
+      if (!ok) {
+        setError(getOfflineAuthMessage());
+        return;
+      }
+    }
+
+    if (publicConfig?.firebaseAuthEnabled === false && publicConfig?.googleOAuthConfigured) {
+      await startOAuth('google');
+      return;
+    }
+
+    submitLockRef.current = true;
+    setOauthLoading('google');
+    try {
+      const provider = new GoogleAuthProvider();
+      provider.addScope('email');
+      provider.addScope('profile');
+      provider.setCustomParameters({ prompt: 'select_account' });
+
+      const result = await signInWithPopup(auth, provider);
+      if (!result.user) {
+        throw new Error('Google sign-in did not return a user.');
+      }
+
+      if (!result.user.emailVerified) {
+        setVerifyEmailAddr(result.user.email || '');
+        setTab('verify');
+        setError(
+          lang === 'ar'
+            ? 'يرجى تأكيد البريد الإلكتروني لحساب Google ثم المحاولة مجدداً.'
+            : lang === 'fr'
+            ? "Veuillez vérifier l'e-mail du compte Google puis réessayer."
+            : 'Please verify your Google account email address and try again.'
+        );
+        return;
+      }
+
+      await completeVerifiedFirebaseSession(result.user, {
+        rememberMe: true,
+        fullName:
+          regFullName.trim() || result.user.displayName?.trim() || undefined,
+        phone: regPhone.trim() || undefined,
+        favoriteUid: regUid.trim() || undefined,
+        successNotice: c.googleSuccess,
+      });
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      if (
+        code === 'auth/popup-closed-by-user' ||
+        code === 'auth/cancelled-popup-request'
+      ) {
+        setNotice(mapFirebaseAuthError(err, lang));
+      } else {
+        setError(mapFirebaseAuthError(err, lang));
+      }
+    } finally {
+      submitLockRef.current = false;
+      setOauthLoading(null);
     }
   };
 
@@ -1334,8 +1425,6 @@ export function AuthModal({
         fullName: fullNameTrimmed,
         phone: regPhone.trim() || undefined,
         favoriteUid: regUid.trim() || undefined,
-        referralCode: regReferralCode.trim().toUpperCase() || undefined,
-        referralContext: regReferralContext,
       });
 
       await sendFirebaseVerificationEmailWithFallback(cred.user);
@@ -1579,9 +1668,46 @@ export function AuthModal({
     }
   };
 
-  const showSocialOAuth =
-    Boolean(publicConfig?.googleOAuthConfigured) ||
-    Boolean(publicConfig?.tiktokOAuthConfigured);
+  const backdropVideoSrc = isDesktopViewport
+    ? '/assets/aistudio/krypton-intro-desktop.mp4'
+    : '/assets/aistudio/krypton-intro.mp4';
+
+  const renderSocialAuthHeader = (subtitle: string, title: string) => (
+    <div className="space-y-4">
+      <div className="space-y-1">
+        <h2 className="font-display text-lg sm:text-xl font-bold text-[#F8FAFC] tracking-tight">
+          {title}
+        </h2>
+        <p className="text-xs text-[#94A3B8] leading-relaxed">{subtitle}</p>
+      </div>
+
+      <div>
+        <button
+          type="button"
+          disabled={loading || oauthLoading !== null}
+          onClick={() => void handleGoogleContinue()}
+          className="w-full min-h-[46px] rounded-xl border border-white/20 bg-white px-4 py-2.5 text-sm font-semibold text-[#1F1F1F] shadow-sm hover:bg-[#F1F5F9] active:scale-[0.99] transition-all disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-3 cursor-pointer"
+        >
+          {oauthLoading === 'google' ? (
+            <Loader2 className="h-4 w-4 animate-spin text-[#1F1F1F]" aria-hidden="true" />
+          ) : (
+            <GoogleLogoIcon />
+          )}
+          <span>
+            {oauthLoading === 'google' ? c.googleSigningIn : c.continueGoogle}
+          </span>
+        </button>
+      </div>
+
+      <div className="relative flex items-center py-0.5">
+        <div className="flex-1 border-t border-white/10" />
+        <span className="px-3 text-[11px] font-medium text-[#94A3B8] select-none">
+          {c.orContinueEmail}
+        </span>
+        <div className="flex-1 border-t border-white/10" />
+      </div>
+    </div>
+  );
 
   return (
     <div
@@ -1589,11 +1715,38 @@ export function AuthModal({
       aria-modal="true"
       aria-label="KRYPTON FF Authentication"
       dir={isRtl ? 'rtl' : 'ltr'}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-5 overflow-y-auto"
+      className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-5 overflow-y-auto bg-[#050811]"
     >
-      <div className="relative w-full max-w-lg rounded-2xl border border-white/15 bg-[#080B16] shadow-2xl overflow-hidden my-auto max-h-[92dvh] flex flex-col">
+      {/* Preserved Background Video + Static Image Fallback Overlay */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 overflow-hidden select-none"
+      >
+        <img
+          src="/assets/aistudio/1797592627903_d8ac7841.jpg"
+          alt=""
+          className="absolute inset-0 h-full w-full object-cover opacity-35"
+        />
+        {serverOnline && !backdropVideoFailed && (
+          <video
+            key={backdropVideoSrc}
+            src={backdropVideoSrc}
+            poster="/assets/aistudio/1797592627903_d8ac7841.jpg"
+            autoPlay
+            muted
+            loop
+            playsInline
+            onError={() => setBackdropVideoFailed(true)}
+            className="absolute inset-0 h-full w-full object-cover opacity-35"
+          />
+        )}
+        <div className="absolute inset-0 bg-[#050811]/82 backdrop-blur-md" />
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_top,rgba(0,229,255,0.14),transparent_58%)]" />
+      </div>
+
+      <div className="relative z-10 w-full max-w-[496px] rounded-3xl border border-white/15 bg-[#0A0F1F]/92 backdrop-blur-xl shadow-[0_24px_80px_-16px_rgba(0,0,0,0.9),0_0_48px_-18px_rgba(0,229,255,0.28)] overflow-hidden my-auto max-h-[94dvh] flex flex-col">
         {/* Top Modal Bar */}
-        <div className="flex items-center justify-between gap-2 px-3.5 sm:px-5 py-3 sm:py-4 border-b border-white/10 bg-[#080B16]">
+        <div className="flex items-center justify-between gap-2 px-4 sm:px-6 py-3.5 border-b border-white/10 bg-[#080D1B]/90">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <BrandLogo size="sm" showWordmark />
           </div>
@@ -1602,14 +1755,14 @@ export function AuthModal({
             <div
               role="group"
               aria-label="Auth language"
-              className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#080B16] p-0.5"
+              className="inline-flex items-center gap-0.5 rounded-xl border border-white/10 bg-[#060913] p-1"
             >
               {(['ar', 'en', 'fr'] as const).map((code) => (
                 <button
                   key={code}
                   type="button"
                   onClick={() => setLang(code)}
-                  className={`rounded px-2 py-1 text-[10px] font-bold uppercase cursor-pointer ${
+                  className={`rounded-lg px-2.5 py-1 min-h-[30px] text-[10px] font-bold uppercase transition-colors cursor-pointer ${
                     lang === code
                       ? 'bg-[#00E5FF] text-[#080B16]'
                       : 'text-[#94A3B8] hover:text-[#F8FAFC]'
@@ -1623,27 +1776,28 @@ export function AuthModal({
               type="button"
               aria-label={c.close}
               onClick={onClose}
-              className="rounded-lg p-2 min-h-[40px] min-w-[40px] flex items-center justify-center text-[#94A3B8] hover:text-[#F8FAFC] hover:bg-white/5 cursor-pointer"
+              className="rounded-xl p-2 min-h-[40px] min-w-[40px] flex items-center justify-center text-[#94A3B8] hover:text-[#F8FAFC] hover:bg-white/10 transition-colors cursor-pointer"
             >
               <X className="h-4 w-4" />
             </button>
           </div>
         </div>
 
-        {/* Public Navigation Tabs (ONLY Sign In / Create Account or My Account) */}
-        <div className="flex flex-wrap gap-2 px-3.5 sm:px-5 py-3 border-b border-white/10 bg-[#080B16]">
+        {/* Navigation Switcher (Login / Register OR My Account) */}
+        <div className="px-4 sm:px-6 py-3 border-b border-white/10 bg-[#080D1B]/75">
           {!currentUser ? (
-            <>
+            <div className="grid grid-cols-2 gap-1 rounded-xl border border-white/10 bg-[#060A15] p-1">
               <button
                 type="button"
                 onClick={() => {
                   setTab('login');
                   setError(null);
+                  setNotice(null);
                 }}
-                className={`flex-1 min-h-[42px] rounded-lg px-4 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                className={`min-h-[42px] rounded-lg px-3 py-2 text-xs font-semibold transition-all duration-200 cursor-pointer ${
                   tab === 'login'
-                    ? 'bg-[#00E5FF] text-[#080B16]'
-                    : 'bg-[#0E1326] text-[#94A3B8] hover:text-[#F8FAFC]'
+                    ? 'bg-gradient-to-r from-[#00E5FF] to-[#38EEFF] text-[#060913] font-bold shadow-[0_4px_16px_rgba(0,229,255,0.28)]'
+                    : 'text-[#94A3B8] hover:text-[#F8FAFC] hover:bg-white/[0.04]'
                 }`}
               >
                 {c.signIn}
@@ -1653,23 +1807,24 @@ export function AuthModal({
                 onClick={() => {
                   setTab('register');
                   setError(null);
+                  setNotice(null);
                 }}
-                className={`flex-1 min-h-[42px] rounded-lg px-4 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                className={`min-h-[42px] rounded-lg px-3 py-2 text-xs font-semibold transition-all duration-200 cursor-pointer ${
                   tab === 'register'
-                    ? 'bg-[#00E5FF] text-[#080B16]'
-                    : 'bg-[#0E1326] text-[#94A3B8] hover:text-[#F8FAFC]'
+                    ? 'bg-gradient-to-r from-[#00E5FF] to-[#38EEFF] text-[#060913] font-bold shadow-[0_4px_16px_rgba(0,229,255,0.28)]'
+                    : 'text-[#94A3B8] hover:text-[#F8FAFC] hover:bg-white/[0.04]'
                 }`}
               >
                 {c.createAccount}
               </button>
-            </>
+            </div>
           ) : (
             <div className="flex flex-wrap w-full items-center justify-between gap-1.5 text-xs">
               <span className="inline-flex items-center gap-2 font-semibold text-[#00E5FF]">
                 <UserCheck className="h-4 w-4" />
                 <span>{c.myAccount}</span>
               </span>
-              <span className="text-[#94A3B8] font-mono-tabular truncate max-w-[200px]">
+              <span className="text-[#94A3B8] font-mono-tabular truncate max-w-[210px]">
                 {currentUser.email}
               </span>
             </div>
@@ -1693,55 +1848,74 @@ export function AuthModal({
             </div>
           )}
           {error && (
-            <div className="rounded-xl border border-red-400/35 bg-red-500/10 px-4 py-3 text-xs text-red-200 flex items-start gap-2">
-              <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5" />
-              <span>{error}</span>
+            <div
+              role="alert"
+              className="rounded-xl border border-red-400/35 bg-red-500/10 px-4 py-3 text-xs text-red-200 flex items-start gap-2.5"
+            >
+              <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5 text-red-300" />
+              <span className="leading-relaxed">{error}</span>
             </div>
           )}
           {notice && (
-            <div className="rounded-xl border border-[#00E5FF]/35 bg-[#00E5FF]/10 px-4 py-3 text-xs text-[#00E5FF] flex items-start gap-2">
-              <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" />
-              <span>{notice}</span>
+            <div
+              role="status"
+              className="rounded-xl border border-[#00E5FF]/35 bg-[#00E5FF]/10 px-4 py-3 text-xs text-[#E2F9FF] flex items-start gap-2.5"
+            >
+              <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5 text-[#00E5FF]" />
+              <span className="leading-relaxed">{notice}</span>
             </div>
           )}
 
           {/* SIGN IN TAB */}
           {tab === 'login' && !currentUser && (
-            <div className="space-y-4">
+            <div key="login-panel" className="space-y-4 transition-opacity duration-200">
+              {renderSocialAuthHeader(c.loginSubtitle, c.loginTitle)}
+
               <form onSubmit={handleLogin} className="space-y-4">
                 <div>
-                  <label className="block text-xs text-[#94A3B8] mb-1.5">
+                  <label className="block text-xs font-medium text-[#CBD5E1] mb-1.5">
                     {c.email}
                   </label>
-                  <input
-                    type="email"
-                    required
-                    autoComplete="email"
-                    value={loginEmail}
-                    onChange={(e) => setLoginEmail(e.target.value)}
-                    placeholder="player@example.com"
-                    className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2.5 text-sm text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
-                  />
+                  <div className="relative">
+                    <Mail
+                      className="pointer-events-none absolute top-1/2 -translate-y-1/2 start-3.5 h-4 w-4 text-[#64748B]"
+                      aria-hidden="true"
+                    />
+                    <input
+                      type="email"
+                      required
+                      autoComplete="email"
+                      value={loginEmail}
+                      onChange={(e) => setLoginEmail(e.target.value)}
+                      placeholder="player@example.com"
+                      className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#070B16]/90 ps-10 pe-3.5 py-2.5 text-sm text-[#F8FAFC] placeholder:text-[#475569] focus:border-[#00E5FF] focus:ring-2 focus:ring-[#00E5FF]/20 focus:outline-none transition-all"
+                    />
+                  </div>
                 </div>
 
                 <div>
-                  <label className="block text-xs text-[#94A3B8] mb-1.5">
+                  <label className="block text-xs font-medium text-[#CBD5E1] mb-1.5">
                     {c.password}
                   </label>
                   <div className="relative">
+                    <Lock
+                      className="pointer-events-none absolute top-1/2 -translate-y-1/2 start-3.5 h-4 w-4 text-[#64748B]"
+                      aria-hidden="true"
+                    />
                     <input
                       type={showLoginPass ? 'text' : 'password'}
                       required
                       autoComplete="current-password"
                       value={loginPassword}
                       onChange={(e) => setLoginPassword(e.target.value)}
-                      className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2.5 pe-10 text-sm text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
+                      placeholder="••••••••"
+                      className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#070B16]/90 ps-10 pe-12 py-2.5 text-sm text-[#F8FAFC] placeholder:text-[#475569] focus:border-[#00E5FF] focus:ring-2 focus:ring-[#00E5FF]/20 focus:outline-none transition-all"
                     />
                     <button
                       type="button"
                       onClick={() => setShowLoginPass((v) => !v)}
                       aria-label={showLoginPass ? 'Hide password' : 'Show password'}
-                      className="absolute inset-y-0 end-0 px-3 flex items-center text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
+                      className="absolute inset-y-0 end-0 min-w-[44px] px-3 flex items-center justify-center text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
                     >
                       {showLoginPass ? (
                         <EyeOff className="h-4 w-4" />
@@ -1752,8 +1926,19 @@ export function AuthModal({
                   </div>
                 </div>
 
+                {/* Human Verification placed directly below password field */}
+                {requireLoginCaptcha && (
+                  <TurnstileWidget
+                    config={publicConfig}
+                    refreshSignal={captchaRefresh}
+                    onChange={setCaptcha}
+                    lang={lang}
+                    action="login"
+                  />
+                )}
+
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <label className="inline-flex items-center gap-2 text-[#94A3B8] cursor-pointer select-none min-h-[36px]">
+                  <label className="inline-flex items-center gap-2 text-[#94A3B8] cursor-pointer select-none min-h-[40px]">
                     <input
                       type="checkbox"
                       checked={rememberMe}
@@ -1773,71 +1958,31 @@ export function AuthModal({
                       setError(null);
                       setNotice(null);
                     }}
-                    className="text-[#E2E8F0] hover:underline cursor-pointer min-h-[36px] inline-flex items-center"
+                    className="text-[#00E5FF] hover:text-[#38EEFF] hover:underline cursor-pointer min-h-[40px] inline-flex items-center font-medium"
                   >
                     {c.forgotPasswordLink}
                   </button>
                 </div>
 
-                {requireLoginCaptcha && (
-                  <TurnstileWidget
-                    config={publicConfig}
-                    refreshSignal={captchaRefresh}
-                    onChange={setCaptcha}
-                    lang={lang}
-                    action="login"
-                  />
-                )}
-
                 <button
                   type="submit"
-                  disabled={loading}
-                  className="w-full min-h-[44px] rounded-xl bg-[#00E5FF] py-3 text-sm font-bold text-[#080B16] hover:bg-[#38EEFF] disabled:opacity-60 flex items-center justify-center gap-2 cursor-pointer"
+                  disabled={loading || oauthLoading !== null}
+                  className="w-full min-h-[48px] rounded-xl bg-gradient-to-r from-[#00E5FF] to-[#38EEFF] py-3 text-sm font-bold text-[#060913] shadow-[0_8px_24px_-6px_rgba(0,229,255,0.45)] hover:brightness-105 active:scale-[0.99] transition-all disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-2 cursor-pointer"
                 >
                   {loading && <Loader2 className="h-4 w-4 animate-spin" />}
                   <span>{loading ? c.signingIn : c.signIn}</span>
                 </button>
               </form>
 
-              {showSocialOAuth && (
-                <div className="space-y-2.5 pt-2 border-t border-white/10">
-                  <p className="text-[11px] text-center text-[#94A3B8]">
-                    {c.orSocial}
-                  </p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    {publicConfig?.googleOAuthConfigured && (
-                      <button
-                        type="button"
-                        disabled={oauthLoading !== null}
-                        onClick={() => void startOAuth('google')}
-                        className="rounded-xl border border-white/15 bg-[#0E1326] py-2.5 px-3 text-xs font-semibold text-[#F8FAFC] hover:border-[#E2E8F0] disabled:opacity-60 cursor-pointer"
-                      >
-                        {oauthLoading === 'google'
-                          ? '...'
-                          : c.continueGoogle}
-                      </button>
-                    )}
-                    {publicConfig?.tiktokOAuthConfigured && (
-                      <button
-                        type="button"
-                        disabled={oauthLoading !== null}
-                        onClick={() => void startOAuth('tiktok')}
-                        className="rounded-xl border border-white/15 bg-[#0E1326] py-2.5 px-3 text-xs font-semibold text-[#F8FAFC] hover:border-[#00E5FF] disabled:opacity-60 cursor-pointer"
-                      >
-                        {oauthLoading === 'tiktok'
-                          ? '...'
-                          : c.continueTikTok}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
-
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10 text-xs">
                 <button
                   type="button"
-                  onClick={() => setTab('register')}
-                  className="text-[#00E5FF] hover:underline cursor-pointer"
+                  onClick={() => {
+                    setTab('register');
+                    setError(null);
+                    setNotice(null);
+                  }}
+                  className="text-[#00E5FF] hover:underline cursor-pointer min-h-[36px] inline-flex items-center font-medium"
                 >
                   {c.noAccount}
                 </button>
@@ -1847,7 +1992,7 @@ export function AuthModal({
                     setVerifyEmailAddr(loginEmail);
                     setTab('verify');
                   }}
-                  className="text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
+                  className="text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer min-h-[36px] inline-flex items-center"
                 >
                   {c.verifyEmail}
                 </button>
@@ -1857,46 +2002,64 @@ export function AuthModal({
 
           {/* CREATE ACCOUNT TAB */}
           {tab === 'register' && !currentUser && (
-            <div className="space-y-4">
+            <div key="register-panel" className="space-y-4 transition-opacity duration-200">
+              {renderSocialAuthHeader(c.registerSubtitle, c.registerTitle)}
+
               <form onSubmit={handleRegister} className="space-y-3.5">
                 <div>
-                  <label className="block text-xs text-[#94A3B8] mb-1">
+                  <label className="block text-xs font-medium text-[#CBD5E1] mb-1.5">
                     {c.fullName}
                   </label>
-                  <input
-                    type="text"
-                    required
-                    minLength={2}
-                    maxLength={80}
-                    autoComplete="name"
-                    value={regFullName}
-                    onChange={(e) => setRegFullName(e.target.value)}
-                    placeholder="Mohamed Amine"
-                    className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2.5 text-sm text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
-                  />
+                  <div className="relative">
+                    <UserIcon
+                      className="pointer-events-none absolute top-1/2 -translate-y-1/2 start-3.5 h-4 w-4 text-[#64748B]"
+                      aria-hidden="true"
+                    />
+                    <input
+                      type="text"
+                      required
+                      minLength={2}
+                      maxLength={80}
+                      autoComplete="name"
+                      value={regFullName}
+                      onChange={(e) => setRegFullName(e.target.value)}
+                      placeholder="Mohamed Amine"
+                      className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#070B16]/90 ps-10 pe-3.5 py-2.5 text-sm text-[#F8FAFC] placeholder:text-[#475569] focus:border-[#00E5FF] focus:ring-2 focus:ring-[#00E5FF]/20 focus:outline-none transition-all"
+                    />
+                  </div>
                 </div>
 
                 <div>
-                  <label className="block text-xs text-[#94A3B8] mb-1">
+                  <label className="block text-xs font-medium text-[#CBD5E1] mb-1.5">
                     {c.email}
                   </label>
-                  <input
-                    type="email"
-                    required
-                    autoComplete="email"
-                    value={regEmail}
-                    onChange={(e) => setRegEmail(e.target.value)}
-                    placeholder="player@example.com"
-                    className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2.5 text-sm text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
-                  />
+                  <div className="relative">
+                    <Mail
+                      className="pointer-events-none absolute top-1/2 -translate-y-1/2 start-3.5 h-4 w-4 text-[#64748B]"
+                      aria-hidden="true"
+                    />
+                    <input
+                      type="email"
+                      required
+                      autoComplete="email"
+                      value={regEmail}
+                      onChange={(e) => setRegEmail(e.target.value)}
+                      placeholder="player@example.com"
+                      className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#070B16]/90 ps-10 pe-3.5 py-2.5 text-sm text-[#F8FAFC] placeholder:text-[#475569] focus:border-[#00E5FF] focus:ring-2 focus:ring-[#00E5FF]/20 focus:outline-none transition-all"
+                    />
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs text-[#94A3B8] mb-1">
+                    <label className="block text-xs font-medium text-[#CBD5E1] mb-1.5">
                       {c.password}
                     </label>
                     <div className="relative">
+                      <Lock
+                        className="pointer-events-none absolute top-1/2 -translate-y-1/2 start-3.5 h-4 w-4 text-[#64748B]"
+                        aria-hidden="true"
+                      />
                       <input
                         type={showRegPass ? 'text' : 'password'}
                         required
@@ -1904,12 +2067,14 @@ export function AuthModal({
                         autoComplete="new-password"
                         value={regPassword}
                         onChange={(e) => setRegPassword(e.target.value)}
-                        className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2.5 pe-10 text-sm text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
+                        placeholder="••••••••"
+                        className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#070B16]/90 ps-10 pe-11 py-2.5 text-sm text-[#F8FAFC] placeholder:text-[#475569] focus:border-[#00E5FF] focus:ring-2 focus:ring-[#00E5FF]/20 focus:outline-none transition-all"
                       />
                       <button
                         type="button"
                         onClick={() => setShowRegPass((v) => !v)}
-                        className="absolute inset-y-0 end-0 px-3 flex items-center text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
+                        aria-label={showRegPass ? 'Hide password' : 'Show password'}
+                        className="absolute inset-y-0 end-0 min-w-[44px] px-3 flex items-center justify-center text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
                       >
                         {showRegPass ? (
                           <EyeOff className="h-4 w-4" />
@@ -1921,10 +2086,14 @@ export function AuthModal({
                   </div>
 
                   <div>
-                    <label className="block text-xs text-[#94A3B8] mb-1">
+                    <label className="block text-xs font-medium text-[#CBD5E1] mb-1.5">
                       {c.confirmPassword}
                     </label>
                     <div className="relative">
+                      <Lock
+                        className="pointer-events-none absolute top-1/2 -translate-y-1/2 start-3.5 h-4 w-4 text-[#64748B]"
+                        aria-hidden="true"
+                      />
                       <input
                         type={showRegConfirm ? 'text' : 'password'}
                         required
@@ -1932,12 +2101,14 @@ export function AuthModal({
                         autoComplete="new-password"
                         value={regConfirmPassword}
                         onChange={(e) => setRegConfirmPassword(e.target.value)}
-                        className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2.5 pe-10 text-sm text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
+                        placeholder="••••••••"
+                        className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#070B16]/90 ps-10 pe-11 py-2.5 text-sm text-[#F8FAFC] placeholder:text-[#475569] focus:border-[#00E5FF] focus:ring-2 focus:ring-[#00E5FF]/20 focus:outline-none transition-all"
                       />
                       <button
                         type="button"
                         onClick={() => setShowRegConfirm((v) => !v)}
-                        className="absolute inset-y-0 end-0 px-3 flex items-center text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
+                        aria-label={showRegConfirm ? 'Hide password' : 'Show password'}
+                        className="absolute inset-y-0 end-0 min-w-[44px] px-3 flex items-center justify-center text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
                       >
                         {showRegConfirm ? (
                           <EyeOff className="h-4 w-4" />
@@ -1955,88 +2126,7 @@ export function AuthModal({
                   lang={lang}
                 />
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs text-[#94A3B8] mb-1">
-                      {c.phoneOptional}
-                    </label>
-                    <input
-                      type="tel"
-                      value={regPhone}
-                      onChange={(e) => setRegPhone(e.target.value)}
-                      placeholder="0550123456"
-                      className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2.5 text-sm font-mono-tabular text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs text-[#94A3B8] mb-1">
-                      {c.uidOptional}
-                    </label>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      value={regUid}
-                      onChange={(e) =>
-                        setRegUid(e.target.value.replace(/\D/g, '').slice(0, 12))
-                      }
-                      placeholder="1645791347"
-                      className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2.5 text-sm font-mono-tabular text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
-                    />
-                  </div>
-                </div>
-
-                {publicConfig?.referralsEnabled !== false && (
-                  <div className="rounded-xl border border-[#E2E8F0]/25 bg-[#0E1326]/70 p-3 space-y-2.5">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="inline-flex items-center gap-1.5 font-semibold text-[#E2E8F0]">
-                        <Gift className="h-3.5 w-3.5" />
-                        <span>
-                          {lang === 'ar'
-                            ? `رمز الدعوة (اختياري · +${publicConfig?.referralBonusPoints ?? 10} نقاط)`
-                            : `Referral Code (Optional · +${publicConfig?.referralBonusPoints ?? 10} pts)`}
-                        </span>
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      <input
-                        type="text"
-                        value={regReferralCode}
-                        onChange={(e) =>
-                          setRegReferralCode(
-                            e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 16)
-                          )
-                        }
-                        placeholder="KRP-XXXXXX"
-                        className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3 py-2 text-xs font-mono-tabular text-[#F8FAFC] focus:border-[#E2E8F0] focus:outline-none"
-                      />
-                      <select
-                        value={regReferralContext}
-                        onChange={(e) =>
-                          setRegReferralContext(e.target.value as GameType)
-                        }
-                        className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3 py-2 text-xs text-[#F8FAFC] focus:border-[#E2E8F0] focus:outline-none"
-                      >
-                        <option value="freefire">
-                          {lang === 'ar' ? 'محفظة Free Fire' : 'Free Fire Wallet'}
-                        </option>
-                        <option value="pubg">
-                          {lang === 'ar' ? 'محفظة PUBG Mobile' : 'PUBG Wallet'}
-                        </option>
-                      </select>
-                    </div>
-                  </div>
-                )}
-
-                <label className="flex items-start gap-2.5 text-xs text-[#94A3B8] cursor-pointer select-none pt-1">
-                  <input
-                    type="checkbox"
-                    checked={acceptTerms}
-                    onChange={(e) => setAcceptTerms(e.target.checked)}
-                    className="mt-0.5 h-4 w-4 rounded border-white/20 bg-[#080B16] accent-[#00E5FF]"
-                  />
-                  <span>{c.acceptTerms}</span>
-                </label>
-
+                {/* Human Verification placed directly below password fields & requirements */}
                 {requireRegisterCaptcha && (
                   <TurnstileWidget
                     config={publicConfig}
@@ -2047,10 +2137,62 @@ export function AuthModal({
                   />
                 )}
 
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-[#CBD5E1] mb-1.5">
+                      {c.phoneOptional}
+                    </label>
+                    <div className="relative">
+                      <Phone
+                        className="pointer-events-none absolute top-1/2 -translate-y-1/2 start-3.5 h-4 w-4 text-[#64748B]"
+                        aria-hidden="true"
+                      />
+                      <input
+                        type="tel"
+                        value={regPhone}
+                        onChange={(e) => setRegPhone(e.target.value)}
+                        placeholder="0550123456"
+                        className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#070B16]/90 ps-10 pe-3.5 py-2.5 text-sm font-mono-tabular text-[#F8FAFC] placeholder:text-[#475569] focus:border-[#00E5FF] focus:ring-2 focus:ring-[#00E5FF]/20 focus:outline-none transition-all"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#CBD5E1] mb-1.5">
+                      {c.uidOptional}
+                    </label>
+                    <div className="relative">
+                      <Gamepad2
+                        className="pointer-events-none absolute top-1/2 -translate-y-1/2 start-3.5 h-4 w-4 text-[#64748B]"
+                        aria-hidden="true"
+                      />
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={regUid}
+                        onChange={(e) =>
+                          setRegUid(e.target.value.replace(/\D/g, '').slice(0, 12))
+                        }
+                        placeholder="1645791347"
+                        className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#070B16]/90 ps-10 pe-3.5 py-2.5 text-sm font-mono-tabular text-[#F8FAFC] placeholder:text-[#475569] focus:border-[#00E5FF] focus:ring-2 focus:ring-[#00E5FF]/20 focus:outline-none transition-all"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <label className="flex items-start gap-2.5 text-xs text-[#94A3B8] cursor-pointer select-none pt-1 min-h-[40px]">
+                  <input
+                    type="checkbox"
+                    checked={acceptTerms}
+                    onChange={(e) => setAcceptTerms(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-white/20 bg-[#080B16] accent-[#00E5FF]"
+                  />
+                  <span className="leading-relaxed">{c.acceptTerms}</span>
+                </label>
+
                 <button
                   type="submit"
-                  disabled={loading}
-                  className="w-full rounded-xl bg-[#00E5FF] py-3 text-sm font-bold text-[#080B16] hover:bg-[#38EEFF] disabled:opacity-60 flex items-center justify-center gap-2 cursor-pointer"
+                  disabled={loading || oauthLoading !== null}
+                  className="w-full min-h-[48px] rounded-xl bg-gradient-to-r from-[#00E5FF] to-[#38EEFF] py-3 text-sm font-bold text-[#060913] shadow-[0_8px_24px_-6px_rgba(0,229,255,0.45)] hover:brightness-105 active:scale-[0.99] transition-all disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-2 cursor-pointer"
                 >
                   {loading && <Loader2 className="h-4 w-4 animate-spin" />}
                   <span>{loading ? c.creatingAccount : c.createAccount}</span>
@@ -2060,8 +2202,12 @@ export function AuthModal({
               <div className="pt-2 border-t border-white/10 text-center text-xs">
                 <button
                   type="button"
-                  onClick={() => setTab('login')}
-                  className="text-[#E2E8F0] hover:underline cursor-pointer"
+                  onClick={() => {
+                    setTab('login');
+                    setError(null);
+                    setNotice(null);
+                  }}
+                  className="text-[#00E5FF] hover:underline cursor-pointer min-h-[36px] inline-flex items-center font-medium"
                 >
                   {c.haveAccount}
                 </button>
@@ -2072,9 +2218,9 @@ export function AuthModal({
           {/* VERIFY EMAIL TAB (FIREBASE EMAIL LINK VERIFICATION) */}
           {tab === 'verify' && !currentUser && (
             <div className="space-y-4">
-              <div className="rounded-xl border border-[#E2E8F0]/30 bg-[#0E1326] p-4 space-y-2 text-xs text-[#CBD5E1]">
+              <div className="rounded-2xl border border-[#00E5FF]/25 bg-[#0D1428]/90 p-4 space-y-2 text-xs text-[#CBD5E1]">
                 <div className="flex items-start gap-2.5">
-                  <MailCheck className="h-5 w-5 text-[#E2E8F0] shrink-0 mt-0.5" />
+                  <MailCheck className="h-5 w-5 text-[#00E5FF] shrink-0 mt-0.5" />
                   <div className="space-y-1">
                     <p className="font-semibold text-[#F8FAFC]">
                       {lang === 'ar'
@@ -2102,16 +2248,22 @@ export function AuthModal({
               </div>
 
               <div>
-                <label className="block text-xs text-[#94A3B8] mb-1">
+                <label className="block text-xs font-medium text-[#CBD5E1] mb-1.5">
                   {c.email}
                 </label>
-                <input
-                  type="email"
-                  value={verifyEmailAddr || auth.currentUser?.email || ''}
-                  onChange={(e) => setVerifyEmailAddr(e.target.value)}
-                  placeholder="player@example.com"
-                  className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2.5 text-sm font-mono-tabular text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
-                />
+                <div className="relative">
+                  <Mail
+                    className="pointer-events-none absolute top-1/2 -translate-y-1/2 start-3.5 h-4 w-4 text-[#64748B]"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="email"
+                    value={verifyEmailAddr || auth.currentUser?.email || ''}
+                    onChange={(e) => setVerifyEmailAddr(e.target.value)}
+                    placeholder="player@example.com"
+                    className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#070B16]/90 ps-10 pe-3.5 py-2.5 text-sm font-mono-tabular text-[#F8FAFC] focus:border-[#00E5FF] focus:ring-2 focus:ring-[#00E5FF]/20 focus:outline-none transition-all"
+                  />
+                </div>
               </div>
 
               <div className="flex flex-col sm:flex-row gap-2.5">
@@ -2119,7 +2271,7 @@ export function AuthModal({
                   type="button"
                   disabled={checkingVerification || resendingVerification}
                   onClick={() => void handleCheckVerification(false)}
-                  className="flex-1 rounded-xl bg-[#00E5FF] py-2.5 px-4 text-sm font-bold text-[#080B16] hover:bg-[#38EEFF] disabled:opacity-60 flex items-center justify-center gap-2 cursor-pointer"
+                  className="flex-1 min-h-[46px] rounded-xl bg-gradient-to-r from-[#00E5FF] to-[#38EEFF] py-2.5 px-4 text-sm font-bold text-[#060913] hover:brightness-105 disabled:opacity-60 flex items-center justify-center gap-2 cursor-pointer"
                 >
                   {checkingVerification ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
@@ -2141,7 +2293,7 @@ export function AuthModal({
                     resendCooldown > 0
                   }
                   onClick={() => void handleResendVerification()}
-                  className="rounded-xl border border-[#E2E8F0]/40 bg-[#0E1326] px-4 py-2.5 text-xs font-semibold text-[#F8FAFC] hover:border-[#E2E8F0] disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 cursor-pointer"
+                  className="min-h-[46px] rounded-xl border border-white/20 bg-[#0D1428] px-4 py-2.5 text-xs font-semibold text-[#F8FAFC] hover:border-[#00E5FF]/50 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 cursor-pointer"
                 >
                   {resendingVerification && (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -2165,7 +2317,7 @@ export function AuthModal({
                     setLoginEmail(verifyEmailAddr || auth.currentUser?.email || '');
                     setTab('login');
                   }}
-                  className="w-full rounded-xl border border-[#00E5FF]/40 bg-[#00E5FF]/10 py-2.5 text-xs font-bold text-[#00E5FF] hover:bg-[#00E5FF]/20 cursor-pointer"
+                  className="w-full min-h-[44px] rounded-xl border border-[#00E5FF]/40 bg-[#00E5FF]/10 py-2.5 text-xs font-bold text-[#00E5FF] hover:bg-[#00E5FF]/20 cursor-pointer"
                 >
                   {lang === 'ar'
                     ? 'الانتقال إلى تسجيل الدخول'
@@ -2182,7 +2334,7 @@ export function AuthModal({
                     setError(null);
                     setTab('login');
                   }}
-                  className="text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
+                  className="text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer min-h-[36px]"
                 >
                   {lang === 'ar'
                     ? 'العودة إلى تسجيل الدخول'
@@ -2199,9 +2351,9 @@ export function AuthModal({
             <div className="space-y-4">
               {resetStage === 'request' ? (
                 <form onSubmit={handleForgotRequest} className="space-y-4">
-                  <div className="rounded-xl border border-white/10 bg-[#0E1326] p-4 text-xs text-[#94A3B8] flex items-start gap-2.5">
-                    <KeyRound className="h-4 w-4 text-[#E2E8F0] shrink-0 mt-0.5" />
-                    <span>
+                  <div className="rounded-2xl border border-white/10 bg-[#0D1428]/90 p-4 text-xs text-[#94A3B8] flex items-start gap-2.5">
+                    <KeyRound className="h-4 w-4 text-[#00E5FF] shrink-0 mt-0.5" />
+                    <span className="leading-relaxed">
                       {lang === 'ar'
                         ? 'أدخل بريدك الإلكتروني لإرسال رابط استعادة كلمة المرور عبر Firebase.'
                         : lang === 'fr'
@@ -2210,16 +2362,23 @@ export function AuthModal({
                     </span>
                   </div>
                   <div>
-                    <label className="block text-xs text-[#94A3B8] mb-1">
+                    <label className="block text-xs font-medium text-[#CBD5E1] mb-1.5">
                       {c.email}
                     </label>
-                    <input
-                      type="email"
-                      required
-                      value={forgotEmail}
-                      onChange={(e) => setForgotEmail(e.target.value)}
-                      className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2.5 text-sm text-[#F8FAFC]"
-                    />
+                    <div className="relative">
+                      <Mail
+                        className="pointer-events-none absolute top-1/2 -translate-y-1/2 start-3.5 h-4 w-4 text-[#64748B]"
+                        aria-hidden="true"
+                      />
+                      <input
+                        type="email"
+                        required
+                        value={forgotEmail}
+                        onChange={(e) => setForgotEmail(e.target.value)}
+                        placeholder="player@example.com"
+                        className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#070B16]/90 ps-10 pe-3.5 py-2.5 text-sm text-[#F8FAFC] focus:border-[#00E5FF] focus:ring-2 focus:ring-[#00E5FF]/20 focus:outline-none transition-all"
+                      />
+                    </div>
                   </div>
                   {requireForgotCaptcha && (
                     <TurnstileWidget
@@ -2233,35 +2392,42 @@ export function AuthModal({
                   <button
                     type="submit"
                     disabled={loading}
-                    className="w-full rounded-xl bg-[#E2E8F0] py-2.5 text-sm font-bold text-[#080B16] cursor-pointer"
+                    className="w-full min-h-[46px] rounded-xl bg-gradient-to-r from-[#00E5FF] to-[#38EEFF] py-2.5 text-sm font-bold text-[#060913] hover:brightness-105 disabled:opacity-60 flex items-center justify-center gap-2 cursor-pointer"
                   >
-                    {loading
-                      ? '...'
-                      : lang === 'ar'
-                      ? 'إرسال رابط الاستعادة'
-                      : lang === 'fr'
-                      ? 'Envoyer le lien de réinitialisation'
-                      : 'Send Reset Link'}
+                    {loading && <Loader2 className="h-4 w-4 animate-spin" />}
+                    <span>
+                      {lang === 'ar'
+                        ? 'إرسال رابط الاستعادة'
+                        : lang === 'fr'
+                        ? 'Envoyer le lien de réinitialisation'
+                        : 'Send Reset Link'}
+                    </span>
                   </button>
                 </form>
               ) : (
                 <form onSubmit={handleResetConfirm} className="space-y-3.5">
                   <div>
-                    <label className="block text-xs text-[#94A3B8] mb-1">
+                    <label className="block text-xs font-medium text-[#CBD5E1] mb-1.5">
                       {c.email}
                     </label>
-                    <input
-                      type="email"
-                      required
-                      readOnly={Boolean(firebaseResetOobCode)}
-                      value={forgotEmail}
-                      onChange={(e) => setForgotEmail(e.target.value)}
-                      className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2.5 text-sm text-[#F8FAFC]"
-                    />
+                    <div className="relative">
+                      <Mail
+                        className="pointer-events-none absolute top-1/2 -translate-y-1/2 start-3.5 h-4 w-4 text-[#64748B]"
+                        aria-hidden="true"
+                      />
+                      <input
+                        type="email"
+                        required
+                        readOnly={Boolean(firebaseResetOobCode)}
+                        value={forgotEmail}
+                        onChange={(e) => setForgotEmail(e.target.value)}
+                        className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#070B16]/90 ps-10 pe-3.5 py-2.5 text-sm text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
+                      />
+                    </div>
                   </div>
                   {!firebaseResetOobCode && (
                     <div>
-                      <label className="block text-xs text-[#94A3B8] mb-1">
+                      <label className="block text-xs font-medium text-[#CBD5E1] mb-1.5">
                         {PASSWORD_REQUIREMENT_COPY[lang].resetCode}
                       </label>
                       <input
@@ -2269,18 +2435,22 @@ export function AuthModal({
                         required
                         value={resetCode}
                         onChange={(e) => setResetCode(e.target.value)}
-                        className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2.5 text-sm font-mono-tabular text-[#F8FAFC]"
+                        className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#070B16]/90 px-3.5 py-2.5 text-sm font-mono-tabular text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
                       />
                     </div>
                   )}
                   <div>
-                    <label className="block text-xs text-[#94A3B8] mb-1">
+                    <label className="block text-xs font-medium text-[#CBD5E1] mb-1.5">
                       {PASSWORD_REQUIREMENT_COPY[lang].newPasswordLabel(
                         cachedFirebasePasswordPolicy?.customStrengthOptions
                           ?.minPasswordLength ?? 8
                       )}
                     </label>
                     <div className="relative">
+                      <Lock
+                        className="pointer-events-none absolute top-1/2 -translate-y-1/2 start-3.5 h-4 w-4 text-[#64748B]"
+                        aria-hidden="true"
+                      />
                       <input
                         type={showResetPass ? 'text' : 'password'}
                         required
@@ -2288,12 +2458,14 @@ export function AuthModal({
                         autoComplete="new-password"
                         value={resetNewPass}
                         onChange={(e) => setResetNewPass(e.target.value)}
-                        className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2.5 pe-10 text-sm text-[#F8FAFC]"
+                        placeholder="••••••••"
+                        className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#070B16]/90 ps-10 pe-11 py-2.5 text-sm text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
                       />
                       <button
                         type="button"
                         onClick={() => setShowResetPass((v) => !v)}
-                        className="absolute inset-y-0 end-0 px-3 flex items-center text-[#94A3B8] cursor-pointer"
+                        aria-label={showResetPass ? 'Hide password' : 'Show password'}
+                        className="absolute inset-y-0 end-0 min-w-[44px] px-3 flex items-center justify-center text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
                       >
                         {showResetPass ? (
                           <EyeOff className="h-4 w-4" />
@@ -2304,10 +2476,14 @@ export function AuthModal({
                     </div>
                   </div>
                   <div>
-                    <label className="block text-xs text-[#94A3B8] mb-1">
+                    <label className="block text-xs font-medium text-[#CBD5E1] mb-1.5">
                       {c.confirmPassword}
                     </label>
                     <div className="relative">
+                      <Lock
+                        className="pointer-events-none absolute top-1/2 -translate-y-1/2 start-3.5 h-4 w-4 text-[#64748B]"
+                        aria-hidden="true"
+                      />
                       <input
                         type={showResetConfirmPass ? 'text' : 'password'}
                         required
@@ -2315,12 +2491,14 @@ export function AuthModal({
                         autoComplete="new-password"
                         value={resetConfirmPass}
                         onChange={(e) => setResetConfirmPass(e.target.value)}
-                        className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2.5 pe-10 text-sm text-[#F8FAFC]"
+                        placeholder="••••••••"
+                        className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#070B16]/90 ps-10 pe-11 py-2.5 text-sm text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
                       />
                       <button
                         type="button"
                         onClick={() => setShowResetConfirmPass((v) => !v)}
-                        className="absolute inset-y-0 end-0 px-3 flex items-center text-[#94A3B8] cursor-pointer"
+                        aria-label={showResetConfirmPass ? 'Hide password' : 'Show password'}
+                        className="absolute inset-y-0 end-0 min-w-[44px] px-3 flex items-center justify-center text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
                       >
                         {showResetConfirmPass ? (
                           <EyeOff className="h-4 w-4" />
@@ -2338,7 +2516,7 @@ export function AuthModal({
                   <button
                     type="submit"
                     disabled={loading}
-                    className="w-full rounded-xl bg-[#00E5FF] py-2.5 text-sm font-bold text-[#080B16] disabled:opacity-60 flex items-center justify-center gap-2 cursor-pointer"
+                    className="w-full min-h-[46px] rounded-xl bg-gradient-to-r from-[#00E5FF] to-[#38EEFF] py-2.5 text-sm font-bold text-[#060913] disabled:opacity-60 flex items-center justify-center gap-2 cursor-pointer"
                   >
                     {loading && <Loader2 className="h-4 w-4 animate-spin" />}
                     <span>{PASSWORD_REQUIREMENT_COPY[lang].confirmResetBtn}</span>
@@ -2348,7 +2526,7 @@ export function AuthModal({
               <button
                 type="button"
                 onClick={() => setTab('login')}
-                className="w-full text-xs text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
+                className="w-full text-xs text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer min-h-[36px]"
               >
                 {PASSWORD_REQUIREMENT_COPY[lang].backToLogin}
               </button>
@@ -2475,231 +2653,46 @@ export function AuthModal({
                 </div>
               </div>
 
-              {/* Dual Isolated Wallets */}
-              <div className="grid grid-cols-2 gap-3">
-                <div className="rounded-xl border border-[#00E5FF]/35 bg-[#00E5FF]/10 p-3.5">
-                  <div className="text-[11px] text-[#94A3B8] flex items-center gap-1.5">
-                    <Coins className="h-3.5 w-3.5 text-[#00E5FF]" />
-                    <span>Free Fire Wallet</span>
-                  </div>
-                  <div className="mt-1 font-mono-tabular text-xl font-bold text-[#00E5FF]">
-                    {currentUser.ffPoints ?? 0} pts
-                  </div>
-                </div>
-
-                <div className="rounded-xl border border-amber-400/35 bg-amber-500/10 p-3.5">
-                  <div className="text-[11px] text-[#94A3B8] flex items-center gap-1.5">
-                    <Coins className="h-3.5 w-3.5 text-amber-300" />
-                    <span>PUBG Wallet</span>
-                  </div>
-                  <div className="mt-1 font-mono-tabular text-xl font-bold text-amber-300">
-                    {currentUser.pubgPoints ?? 0} pts
-                  </div>
-                </div>
-              </div>
-
-              {/* Referral Link & One-Time Redeem */}
-              {publicConfig?.referralsEnabled !== false && (
-                <div className="rounded-xl border border-white/10 bg-[#080B16] p-3.5 space-y-3 text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 font-bold text-[#E2E8F0]">
-                      <Gift className="h-3.5 w-3.5" />
-                      <span>
-                        {lang === 'ar'
-                          ? `رابط الدعوة الخاص بك (${invitedCount} مدعوين)`
-                          : `Your Referral Link (${invitedCount} invited)`}
-                      </span>
-                    </span>
-                    <span className="font-mono-tabular font-bold text-[#00E5FF]">
-                      {currentUser.referralCode}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      readOnly
-                      value={
-                        typeof window !== 'undefined'
-                          ? `${window.location.origin}/?ref=${currentUser.referralCode}`
-                          : `?ref=${currentUser.referralCode}`
-                      }
-                      className="flex-1 min-w-0 rounded-lg border border-white/10 bg-[#0E1326] px-2.5 py-1.5 text-[11px] font-mono-tabular text-[#CBD5E1]"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const shareUrl = `${window.location.origin}/?ref=${currentUser.referralCode}`;
-                        void navigator.clipboard?.writeText(shareUrl);
-                        setCopiedRef(true);
-                        setTimeout(() => setCopiedRef(false), 1800);
-                      }}
-                      className="inline-flex items-center gap-1 rounded-lg bg-[#E2E8F0]/15 border border-[#E2E8F0]/35 px-3 py-1.5 text-[11px] font-semibold text-[#E2E8F0] hover:bg-[#E2E8F0]/25 cursor-pointer"
-                    >
-                      {copiedRef ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                      <span>
-                        {copiedRef
-                          ? lang === 'ar'
-                            ? 'تم النسخ'
-                            : lang === 'fr'
-                            ? 'Copié'
-                            : 'Copied'
-                          : lang === 'ar'
-                          ? 'نسخ'
-                          : lang === 'fr'
-                          ? 'Copier'
-                          : 'Copy'}
-                      </span>
-                    </button>
-                  </div>
-
-                  {!currentUser.referredByUserId && (
-                    <div className="pt-2 border-t border-white/10 space-y-2">
-                      <div className="text-[11px] text-[#94A3B8]">
-                        {lang === 'ar'
-                          ? 'تفعيل كود دعوة (مرة واحدة لكل حساب):'
-                          : lang === 'fr'
-                          ? 'Activer un code d’invitation (une fois par compte) :'
-                          : 'Redeem an invite code (once per account):'}
-                      </div>
-                      <div className="flex flex-wrap gap-2">
-                        <input
-                          type="text"
-                          value={redeemCodeInput}
-                          onChange={(e) =>
-                            setRedeemCodeInput(
-                              e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 16)
-                            )
-                          }
-                          placeholder="KRP-XXXXXX"
-                          className="flex-1 min-w-[120px] rounded-lg border border-white/15 bg-[#0E1326] px-2.5 py-1.5 text-xs font-mono-tabular text-[#F8FAFC]"
-                        />
-                        <select
-                          value={redeemGameContext}
-                          onChange={(e) =>
-                            setRedeemGameContext(e.target.value as GameType)
-                          }
-                          className="rounded-lg border border-white/15 bg-[#0E1326] px-2.5 py-1.5 text-xs text-[#F8FAFC]"
-                        >
-                          <option value="freefire">Free Fire</option>
-                          <option value="pubg">PUBG</option>
-                        </select>
-                        <button
-                          type="button"
-                          disabled={redeemBusy || !redeemCodeInput.trim()}
-                          onClick={async () => {
-                            setRedeemBusy(true);
-                            setError(null);
-                            setNotice(null);
-                            try {
-                              const res = await fetch(apiUrl('/api/referrals/redeem'), {
-                                method: 'POST',
-                                credentials: 'include',
-                                headers: getAuthHeaders(authToken, {
-                                  'Content-Type': 'application/json',
-                                }),
-                                body: JSON.stringify({
-                                  referralCode: redeemCodeInput.trim(),
-                                  gameContext: redeemGameContext,
-                                }),
-                              });
-                              const parsed = await readJsonSafe<{
-                                ffPoints?: number;
-                                pubgPoints?: number;
-                                error?: string;
-                              }>(res);
-                              if (!parsed.ok) {
-                                setError(
-                                  parsed.error ||
-                                    (lang === 'ar'
-                                      ? 'تعذّر تفعيل رمز الإحالة.'
-                                      : lang === 'fr'
-                                      ? 'Impossible d’activer le code de parrainage.'
-                                      : 'Could not redeem referral code.')
-                                );
-                              } else {
-                                onReferralConsumed?.();
-                                onAuthSuccess(
-                                  {
-                                    ...currentUser,
-                                    ffPoints: parsed.data?.ffPoints ?? currentUser.ffPoints,
-                                    pubgPoints: parsed.data?.pubgPoints ?? currentUser.pubgPoints,
-                                    referredByUserId: 'redeemed',
-                                    referralContext: redeemGameContext,
-                                  },
-                                  authToken
-                                );
-                                setNotice(
-                                  lang === 'ar'
-                                    ? 'تم تفعيل رمز الإحالة وإضافة النقاط إلى محفظتك!'
-                                    : lang === 'fr'
-                                    ? 'Code activé et points ajoutés à votre portefeuille !'
-                                    : 'Referral code redeemed and points added to your wallet!'
-                                );
-                                void loadWalletOverview();
-                              }
-                            } catch {
-                              setError(getOfflineAuthMessage());
-                            } finally {
-                              setRedeemBusy(false);
-                            }
-                          }}
-                          className="rounded-lg bg-[#00E5FF] px-3 py-1.5 text-xs font-bold text-[#080B16] hover:bg-[#38EEFF] disabled:opacity-50 cursor-pointer"
-                        >
-                          {redeemBusy
-                            ? '...'
-                            : lang === 'ar'
-                            ? 'تفعيل'
-                            : lang === 'fr'
-                            ? 'Activer'
-                            : 'Redeem'}
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* DNA Cards & Wallet Ledger */}
+              {/* Saved Free DNA Cards */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-xs">
                   <h4 className="font-semibold tracking-wider text-[#94A3B8] inline-flex items-center gap-1.5">
-                    <Dna className="h-3.5 w-3.5 text-amber-300" />
+                    <Dna className="h-3.5 w-3.5 text-[#00E5FF]" />
                     <span>
                       {lang === 'ar'
-                        ? `بطاقات DNA (${myDnaCards.length}) · الحركات (${myTransactions.length})`
-                        : `DNA Cards (${myDnaCards.length}) · Ledger (${myTransactions.length})`}
+                        ? `بطاقات DNA المجانية (${myDnaCards.length})`
+                        : lang === 'fr'
+                        ? `Mes cartes DNA (${myDnaCards.length})`
+                        : `My Free DNA Cards (${myDnaCards.length})`}
                     </span>
                   </h4>
-                  {walletLoading && <Loader2 className="h-3.5 w-3.5 animate-spin text-[#00E5FF]" />}
+                  {dnaLoading && <Loader2 className="h-3.5 w-3.5 animate-spin text-[#00E5FF]" />}
                 </div>
-                {myTransactions.length === 0 && myDnaCards.length === 0 ? (
+                {myDnaCards.length === 0 ? (
                   <p className="text-xs text-[#94A3B8] rounded-xl border border-white/10 bg-[#080B16] p-4">
                     {lang === 'ar'
-                      ? 'لا توجد حركات نقاط أو بطاقات DNA بعد.'
-                      : 'No point transactions or DNA cards yet.'}
+                      ? 'لا توجد بطاقات DNA محفوظة بعد. يمكنك إنشاء بطاقة مجاناً بعد فحص أي حساب.'
+                      : lang === 'fr'
+                      ? 'Aucune carte DNA générée. Générez la vôtre gratuitement après une vérification.'
+                      : 'No DNA cards generated yet. Check any player account to mint yours free.'}
                   </p>
                 ) : (
                   <div className="space-y-2 max-h-48 overflow-y-auto">
-                    {myTransactions.slice(0, 6).map((tx) => (
+                    {myDnaCards.slice(0, 6).map((card) => (
                       <div
-                        key={tx.id}
+                        key={card.id}
                         className="rounded-xl border border-white/10 bg-[#080B16] px-3.5 py-2 flex items-center justify-between gap-2 text-xs"
                       >
                         <div className="min-w-0">
                           <div className="font-semibold text-[#F8FAFC] truncate">
-                            {tx.description}
+                            {card.nickname}
                           </div>
                           <div className="text-[11px] text-[#94A3B8] uppercase font-mono-tabular">
-                            {tx.game} · {new Date(tx.createdAt).toLocaleDateString()}
+                            {card.game} · UID {card.uid} · {card.certificateCode}
                           </div>
                         </div>
-                        <span
-                          className={`font-mono-tabular font-bold shrink-0 ${
-                            tx.amount >= 0 ? 'text-[#00E5FF]' : 'text-amber-300'
-                          }`}
-                        >
-                          {tx.amount >= 0 ? `+${tx.amount}` : tx.amount} pts
+                        <span className="rounded border border-[#00E5FF]/35 bg-[#00E5FF]/10 px-2 py-0.5 text-[10px] font-bold text-[#00E5FF] shrink-0">
+                          DNA
                         </span>
                       </div>
                     ))}

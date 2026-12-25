@@ -1,17 +1,13 @@
 import type {
   Complaint,
   DnaCardRecord,
-  PointTransaction,
   UserNotification,
 } from '../types/krypton.ts';
 
 export const VIEW_CACHE_TTL_MS = 60_000;
 
-export interface CachedWalletsData {
-  transactions: PointTransaction[];
+export interface CachedDnaCardsData {
   dnaCards: DnaCardRecord[];
-  ffPoints: number;
-  pubgPoints: number;
   fetchedAt: number;
 }
 
@@ -27,14 +23,14 @@ export interface CachedNotificationsData {
 }
 
 let cachedUserId: string | null = null;
-let walletsCache: CachedWalletsData | null = null;
+let dnaCardsCache: CachedDnaCardsData | null = null;
 let complaintsCache: CachedComplaintsData | null = null;
 let notificationsCache: CachedNotificationsData | null = null;
 
 function ensureUserScope(userId: string): void {
   if (cachedUserId !== userId) {
     cachedUserId = userId;
-    walletsCache = null;
+    dnaCardsCache = null;
     complaintsCache = null;
     notificationsCache = null;
   }
@@ -47,25 +43,25 @@ export function isCacheFresh(
   return Boolean(entry && Date.now() - entry.fetchedAt < ttlMs);
 }
 
-export function getWalletsCache(userId: string | null): CachedWalletsData | null {
+export function getDnaCardsCache(userId: string | null): CachedDnaCardsData | null {
   if (!userId || cachedUserId !== userId) return null;
-  return walletsCache;
+  return dnaCardsCache;
 }
 
-export function setWalletsCache(
+export function setDnaCardsCache(
   userId: string,
-  data: Omit<CachedWalletsData, 'fetchedAt'>
+  dnaCards: DnaCardRecord[]
 ): void {
   ensureUserScope(userId);
-  walletsCache = {
-    ...data,
+  dnaCardsCache = {
+    dnaCards,
     fetchedAt: Date.now(),
   };
 }
 
-export function invalidateWalletsCache(userId?: string | null): void {
+export function invalidateDnaCardsCache(userId?: string | null): void {
   if (!userId || cachedUserId === userId) {
-    walletsCache = null;
+    dnaCardsCache = null;
   }
 }
 
@@ -121,7 +117,7 @@ export function invalidateNotificationsCache(userId?: string | null): void {
 
 export function clearViewCache(): void {
   cachedUserId = null;
-  walletsCache = null;
+  dnaCardsCache = null;
   complaintsCache = null;
   notificationsCache = null;
 }

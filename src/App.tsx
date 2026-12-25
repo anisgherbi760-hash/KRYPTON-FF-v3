@@ -1,7 +1,11 @@
 import { AlertTriangle, Loader2, RefreshCw, Sparkles, WifiOff } from 'lucide-react';
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { AccountCheckerSection } from './components/AccountCheckerSection.tsx';
-import type { AuthDeepLinkPayload, PublicAuthTab } from './components/AuthModal.tsx';
+import {
+  AuthModal,
+  type AuthDeepLinkPayload,
+  type PublicAuthTab,
+} from './components/AuthModal.tsx';
 import { FeatureUnavailableModal } from './components/FeatureUnavailableModal.tsx';
 import { FeaturesAndFaqSection } from './components/FeaturesAndFaqSection.tsx';
 import { GameSelectionSection } from './components/GameSelectionSection.tsx';
@@ -26,8 +30,8 @@ import { I18nProvider, useI18n } from './lib/i18n.ts';
 import {
   clearViewCache,
   setComplaintsCache,
+  setDnaCardsCache,
   setNotificationsCache,
-  setWalletsCache,
 } from './lib/viewCache.ts';
 import type {
   AiClientContext,
@@ -36,7 +40,6 @@ import type {
   DnaCardRecord,
   FreeFireAccountProfile,
   GameType,
-  PointTransaction,
   PubgAccountProfile,
   PublicAppConfig,
   PublicContentPayload,
@@ -93,10 +96,6 @@ const ComplaintsSection = lazyWithRetry(
   () => import('./components/ComplaintsSection.tsx'),
   'ComplaintsSection'
 );
-const AuthModal = lazyWithRetry(
-  () => import('./components/AuthModal.tsx'),
-  'AuthModal'
-);
 const KryptonDnaCardModal = lazyWithRetry(
   () => import('./components/KryptonDnaCardModal.tsx'),
   'KryptonDnaCardModal'
@@ -132,7 +131,6 @@ function ViewLoadingFallback() {
   );
 }
 
-const PENDING_REFERRAL_STORAGE_KEY = 'krypton_pending_ref';
 const ENTERED_PLATFORM_STORAGE_KEY = 'krypton_entered';
 
 function checkIsAdminPath(): boolean {
@@ -153,7 +151,6 @@ function shouldBypassWelcomeGate(): boolean {
     params.has('mode') ||
     params.has('authAction') ||
     params.has('action') ||
-    params.has('ref') ||
     params.has('uid')
   ) {
     return true;
@@ -181,14 +178,6 @@ function KryptonApp() {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalTab, setAuthModalTab] = useState<PublicAuthTab>('login');
   const [authDeepLink, setAuthDeepLink] = useState<AuthDeepLinkPayload | null>(null);
-  const [pendingReferralCode, setPendingReferralCode] = useState<string>(() => {
-    if (typeof window === 'undefined') return '';
-    try {
-      return window.sessionStorage.getItem(PENDING_REFERRAL_STORAGE_KEY) || '';
-    } catch {
-      return '';
-    }
-  });
 
   const [publicConfig, setPublicConfig] = useState<PublicAppConfig | null>(() => {
     if (typeof window === 'undefined') return null;
@@ -353,16 +342,6 @@ function KryptonApp() {
     const legacyAction = params.get('action');
     const emailParam = params.get('email')?.trim() || '';
     const tokenParam = params.get('token')?.trim() || '';
-    const refParam = params.get('ref')?.trim().toUpperCase() || '';
-
-    if (refParam) {
-      setPendingReferralCode(refParam);
-      try {
-        window.sessionStorage.setItem(PENDING_REFERRAL_STORAGE_KEY, refParam);
-      } catch {
-        // ignore storage error
-      }
-    }
 
     let nextDeepLink: AuthDeepLinkPayload | null = null;
     let nextTab: PublicAuthTab | null = null;
@@ -392,22 +371,6 @@ function KryptonApp() {
       } catch {
         // ignore history error
       }
-    } else if (refParam) {
-      try {
-        const cleanUrl = `${window.location.pathname}${window.location.hash || ''}`;
-        window.history.replaceState(null, '', cleanUrl || '/');
-      } catch {
-        // ignore history error
-      }
-    }
-  }, []);
-
-  const clearPendingReferralCode = useCallback(() => {
-    setPendingReferralCode('');
-    try {
-      window.sessionStorage.removeItem(PENDING_REFERRAL_STORAGE_KEY);
-    } catch {
-      // ignore storage error
     }
   }, []);
 
@@ -509,7 +472,7 @@ function KryptonApp() {
             );
           }
 
-          // Quietly pre-warm Complaints and Profile wallet data once on idle so first click is instant
+          // Quietly pre-warm Complaints and DNA cards once on idle so first click is instant
           const warmUserId = user.id;
           activeUserIdRef.current = warmUserId;
           const warmTask = () => {
@@ -532,37 +495,22 @@ function KryptonApp() {
               })
               .catch(() => {});
 
-            void fetch(apiUrl('/api/wallets/me'), {
+            void fetch(apiUrl('/api/dna/cards'), {
               credentials: 'include',
               cache: 'no-store',
               headers,
             })
               .then((r) =>
                 readJsonSafe<{
-                  transactions?: PointTransaction[];
-                  dnaCards?: DnaCardRecord[];
-                  ffPoints?: number;
-                  pubgPoints?: number;
+                  cards?: DnaCardRecord[];
                 }>(r)
               )
               .then((p) => {
                 if (activeUserIdRef.current === warmUserId && p.ok && p.data) {
-                  setWalletsCache(warmUserId, {
-                    transactions: Array.isArray(p.data.transactions)
-                      ? p.data.transactions
-                      : [],
-                    dnaCards: Array.isArray(p.data.dnaCards)
-                      ? p.data.dnaCards
-                      : [],
-                    ffPoints:
-                      typeof p.data.ffPoints === 'number'
-                        ? p.data.ffPoints
-                        : user.ffPoints ?? 0,
-                    pubgPoints:
-                      typeof p.data.pubgPoints === 'number'
-                        ? p.data.pubgPoints
-                        : user.pubgPoints ?? 0,
-                  });
+                  setDnaCardsCache(
+                    warmUserId,
+                    Array.isArray(p.data.cards) ? p.data.cards : []
+                  );
                 }
               })
               .catch(() => {});
@@ -828,20 +776,6 @@ function KryptonApp() {
     });
   };
 
-  const handleUserWalletUpdated = useCallback((ffPoints: number, pubgPoints: number) => {
-    setCurrentUser((prev) => {
-      if (!prev) return prev;
-      if (prev.ffPoints === ffPoints && prev.pubgPoints === pubgPoints) {
-        return prev;
-      }
-      return {
-        ...prev,
-        ffPoints,
-        pubgPoints,
-      };
-    });
-  }, []);
-
   const handleLogout = async () => {
     try {
       const tasks: Promise<unknown>[] = [
@@ -909,7 +843,6 @@ function KryptonApp() {
   }
 
   const dnaEnabled = publicConfig?.dnaEnabled !== false;
-  const dnaCardCost = publicConfig?.dnaCardCost ?? 5;
 
   return (
     <div className="relative min-h-dvh w-full overflow-x-clip bg-[#080B16] text-[#F8FAFC]">
@@ -1054,7 +987,6 @@ function KryptonApp() {
                   publicConfig={publicConfig}
                   currentUser={currentUser}
                   dnaEnabled={dnaEnabled}
-                  dnaCardCost={dnaCardCost}
                   onOpenDnaCard={(p) => openDnaCardModal('freefire', p)}
                   onFeatureDisabled={openFeatureDisabledModal}
                   onDiagnosticChange={handleDiagnosticChange}
@@ -1079,7 +1011,6 @@ function KryptonApp() {
                     publicConfig={publicConfig}
                     currentUser={currentUser}
                     dnaEnabled={dnaEnabled}
-                    dnaCardCost={dnaCardCost}
                     onOpenDnaCard={(p) => openDnaCardModal('pubg', p)}
                     onFeatureDisabled={openFeatureDisabledModal}
                     onBackToHome={() => navigateView('home')}
@@ -1127,7 +1058,6 @@ function KryptonApp() {
                 bannerPresets={publicContent?.bannerPresets}
                 profileSettings={publicContent?.profileSettings}
                 publicConfig={publicConfig}
-                onUserWalletUpdated={handleUserWalletUpdated}
                 onBackToHome={() => navigateView('home')}
                 onOpenAuth={(mode) => handleOpenAuth(mode)}
                 onLogout={() => void handleLogout()}
@@ -1141,7 +1071,6 @@ function KryptonApp() {
                   }
                 }}
                 onQuickCheckUid={handleQuickCheckUid}
-                onFeatureDisabled={openFeatureDisabledModal}
               />
             </Suspense>
           )}
@@ -1177,50 +1106,44 @@ function KryptonApp() {
             user={currentUser}
             authToken={authToken}
             dnaEnabled={dnaEnabled}
-            dnaCardCost={dnaCardCost}
             idempotencySeed={dnaModalState.idempotencySeed}
             onRequireAuth={() => {
               setDnaModalState((prev) => ({ ...prev, isOpen: false }));
               handleOpenAuth('login');
             }}
-            onUserWalletUpdated={handleUserWalletUpdated}
             lang={lang}
           />
         </Suspense>
       )}
 
       {authModalOpen && (
-        <Suspense fallback={null}>
-          <AuthModal
-            open={authModalOpen}
-            initialTab={authModalTab}
-            initialReferralCode={pendingReferralCode}
-            deepLink={authDeepLink}
-            onDeepLinkConsumed={() => setAuthDeepLink(null)}
-            onReferralConsumed={clearPendingReferralCode}
-            publicConfig={publicConfig}
-            verificationSettings={publicContent?.verification}
-            currentUser={currentUser}
-            authToken={authToken}
-            onClose={() => setAuthModalOpen(false)}
-            onAuthSuccess={(user, token) => {
-              setCurrentUser(user);
-              if (user.preferredLanguage) {
-                setLang(user.preferredLanguage);
-              }
-              setAuthToken(token);
-              if (token) {
-                setStoredAuthToken(token);
-              }
-              void hydrateSession(token);
-            }}
-            onLogout={() => void handleLogout()}
-            onQuickCheckUid={handleQuickCheckUid}
-            onOpenComplaints={() => navigateView('complaints')}
-            onOpenAdminDashboard={openAdminDashboardRoute}
-            onOpenSettings={() => navigateView('account')}
-          />
-        </Suspense>
+        <AuthModal
+          open={authModalOpen}
+          initialTab={authModalTab}
+          deepLink={authDeepLink}
+          onDeepLinkConsumed={() => setAuthDeepLink(null)}
+          publicConfig={publicConfig}
+          verificationSettings={publicContent?.verification}
+          currentUser={currentUser}
+          authToken={authToken}
+          onClose={() => setAuthModalOpen(false)}
+          onAuthSuccess={(user, token) => {
+            setCurrentUser(user);
+            if (user.preferredLanguage) {
+              setLang(user.preferredLanguage);
+            }
+            setAuthToken(token);
+            if (token) {
+              setStoredAuthToken(token);
+            }
+            void hydrateSession(token);
+          }}
+          onLogout={() => void handleLogout()}
+          onQuickCheckUid={handleQuickCheckUid}
+          onOpenComplaints={() => navigateView('complaints')}
+          onOpenAdminDashboard={openAdminDashboardRoute}
+          onOpenSettings={() => navigateView('account')}
+        />
       )}
 
       <FeatureUnavailableModal

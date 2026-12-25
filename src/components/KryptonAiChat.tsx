@@ -70,28 +70,28 @@ interface KryptonAiChatProps {
 const OFFLINE_CHAT_STORAGE_KEY = 'krypton_offline_chat_v1';
 
 const ONLINE_GREETING_BY_LANG: Record<SupportedLanguage, string> = {
-  ar: 'مرحباً بك في مساعد KRYPTON AI! اسألني حول فحص حسابات Free Fire وPUBG Mobile، تشخيص أخطاء الاتصال (503 / 504 / VPN 403)، زيادة الإعجابات، النقاط وبطاقات DNA.',
-  en: 'Welcome to KRYPTON AI! Ask me about Free Fire & PUBG checks, connection diagnostics (503, 504, VPN 403), Likes, wallets & DNA cards.',
-  fr: 'Bienvenue sur KRYPTON AI ! Posez vos questions sur Free Fire & PUBG, diagnostics (503, 504, VPN 403), Likes, points & cartes DNA.',
+  ar: 'مرحباً بك في مساعد KRYPTON AI! اسألني حول فحص حسابات Free Fire وPUBG Mobile، تشخيص أخطاء الاتصال (503 / 504 / VPN 403)، زيادة الإعجابات، وبطاقات KRYPTON DNA المجانية.',
+  en: 'Welcome to KRYPTON AI! Ask me about Free Fire & PUBG checks, connection diagnostics (503, 504, VPN 403), Likes & free DNA cards.',
+  fr: 'Bienvenue sur KRYPTON AI ! Posez vos questions sur Free Fire & PUBG, diagnostics (503, 504, VPN 403), Likes & cartes DNA gratuites.',
 };
 
 const ONLINE_PROMPTS_BY_LANG: Record<SupportedLanguage, string[]> = {
   ar: [
     'لماذا ظهر خطأ 503 أو 504؟',
-    'كيفاش نربح نقاط الإحالة (+10 نقاط)؟',
-    'كيف تعمل بطاقة KRYPTON DNA؟',
+    'كيف أنشئ بطاقة DNA مجاناً؟',
+    'ما الفرق بين فاحص Free Fire وPUBG؟',
     'كيفاش نبعث لايكات لـ Free Fire؟',
   ],
   en: [
     'Why did error 503 or 504 happen?',
-    'How do I earn referral points (+10 pts)?',
-    'How does KRYPTON DNA Card work?',
+    'How do I generate a free DNA Card?',
+    'Free Fire vs PUBG Checker?',
     'How do Free Fire Likes work?',
   ],
   fr: [
     'Pourquoi l’erreur 503 ou 504 ?',
-    'Comment gagner des points (+10 pts) ?',
-    'Comment fonctionne la carte DNA ?',
+    'Comment générer une carte DNA gratuite ?',
+    'Différence Free Fire vs PUBG ?',
     'Comment envoyer des Likes Free Fire ?',
   ],
 };

@@ -1,13 +1,16 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
-  Coins,
   Dna,
   Download,
+  Heart,
   Loader2,
   ShieldCheck,
   Sparkles,
+  Swords,
+  Trophy,
+  Users,
   X,
 } from 'lucide-react';
 import type {
@@ -34,11 +37,237 @@ interface KryptonDnaCardModalProps {
   user: AuthUser | null;
   authToken?: string | null;
   dnaEnabled: boolean;
-  dnaCardCost: number;
   idempotencySeed: string;
   onRequireAuth: () => void;
-  onUserWalletUpdated: (ffPoints: number, pubgPoints: number) => void;
   lang: SupportedLanguage;
+}
+
+const MODAL_COPY: Record<
+  SupportedLanguage,
+  {
+    modalTitle: string;
+    freeBadge: string;
+    generateBtn: string;
+    generatingBtn: string;
+    downloadHdBtn: string;
+    closeBtn: string;
+    previewTag: string;
+    verifiedTag: string;
+    signInHint: string;
+    freeNote: string;
+    disabledErr: string;
+    renderErr: string;
+    issuedSuccess: string;
+    replaySuccess: string;
+    levelLabel: string;
+    regionLabel: string;
+    likesLabel: string;
+    brRankLabel: string;
+    csRankLabel: string;
+    guildLabel: string;
+    creditScoreLabel: string;
+    loadoutTitle: string;
+    noLoadoutText: string;
+    rankingPtsLabel: string;
+    kdRatioLabel: string;
+    matchesLabel: string;
+    clanLabel: string;
+    tierLabel: string;
+    statusClean: string;
+    statusBanned: string;
+    statusUnknown: string;
+    winsPrefix: string;
+    winRatePrefix: string;
+    avgDmgPrefix: string;
+    killsPrefix: string;
+    starsSuffix: string;
+    independentGuild: string;
+    noClan: string;
+    unranked: string;
+  }
+> = {
+  ar: {
+    modalTitle: 'بطاقة KRYPTON DNA الأسطورية',
+    freeBadge: 'مجانية 100%',
+    generateBtn: 'إنشاء بطاقة DNA',
+    generatingBtn: 'جاري التوليد...',
+    downloadHdBtn: 'تحميل PNG عالية الدقة',
+    closeBtn: 'إغلاق',
+    previewTag: 'معاينة حية',
+    verifiedTag: 'موثّقة',
+    signInHint: 'يتطلب إصدار الشهادة الرسمية وحفظها في حسابك تسجيل الدخول (مجاناً بالكامل).',
+    freeNote: 'بطاقات KRYPTON DNA مجانية بالكامل — لا تحتاج إلى أي نقاط أو إحالات.',
+    disabledErr: 'ميزة بطاقات KRYPTON DNA متوقفة مؤقتاً من قبل الإدارة.',
+    renderErr: 'تعذّر تجهيز ملف صورة PNG عالية الدقة على المتصفح.',
+    issuedSuccess: 'تم إصدار وتنزيل بطاقة KRYPTON DNA المجانية بنجاح',
+    replaySuccess: 'تمت إعادة تنزيل بطاقة KRYPTON DNA بنجاح',
+    levelLabel: 'المستوى',
+    regionLabel: 'السيرفر',
+    likesLabel: 'الإعجابات',
+    brRankLabel: 'تصنيف BR',
+    csRankLabel: 'تصنيف CS',
+    guildLabel: 'الكلان / النقابة',
+    creditScoreLabel: 'نقاط السلوك',
+    loadoutTitle: 'الأزياء والعناصر المجهزة',
+    noLoadoutText: 'لم يُرجع المزود عناصر مجهزة لهذا الحساب',
+    rankingPtsLabel: 'نقاط التصنيف',
+    kdRatioLabel: 'معدل K/D',
+    matchesLabel: 'المباريات',
+    clanLabel: 'الكلان',
+    tierLabel: 'التصنيف',
+    statusClean: 'سليم',
+    statusBanned: 'محظور',
+    statusUnknown: 'غير محدد',
+    winsPrefix: 'انتصارات',
+    winRatePrefix: 'نسبة الفوز',
+    avgDmgPrefix: 'متوسط الضرر',
+    killsPrefix: 'الإقصاءات',
+    starsSuffix: 'نجمة',
+    independentGuild: 'بدون نقابة',
+    noClan: 'بدون كلان',
+    unranked: 'غير مصنف',
+  },
+  en: {
+    modalTitle: 'KRYPTON DNA Collectible Card',
+    freeBadge: '100% FREE',
+    generateBtn: 'Generate DNA Card',
+    generatingBtn: 'Minting Card...',
+    downloadHdBtn: 'Download HD PNG',
+    closeBtn: 'Close',
+    previewTag: 'LIVE PREVIEW',
+    verifiedTag: 'VERIFIED',
+    signInHint: 'Sign in when ready to mint & save your verified DNA certificate (100% free).',
+    freeNote: 'KRYPTON DNA Cards are completely free — no points, wallets, or referrals required.',
+    disabledErr: 'KRYPTON DNA cards are temporarily disabled by the administrator.',
+    renderErr: 'Failed to render high-resolution PNG card on this browser.',
+    issuedSuccess: 'Issued & downloaded your free KRYPTON DNA Card',
+    replaySuccess: 'Re-downloaded your verified KRYPTON DNA Card',
+    levelLabel: 'LEVEL',
+    regionLabel: 'REGION',
+    likesLabel: 'LIKES',
+    brRankLabel: 'BR RANK',
+    csRankLabel: 'CS RANK',
+    guildLabel: 'GUILD',
+    creditScoreLabel: 'HONOR SCORE',
+    loadoutTitle: 'EQUIPPED OUTFITS & COLLECTION',
+    noLoadoutText: 'No equipped items returned by the live API for this account',
+    rankingPtsLabel: 'RANK POINTS',
+    kdRatioLabel: 'K/D RATIO',
+    matchesLabel: 'MATCHES',
+    clanLabel: 'CLAN SQUAD',
+    tierLabel: 'TIER',
+    statusClean: 'CLEAN',
+    statusBanned: 'BANNED',
+    statusUnknown: 'VERIFIED',
+    winsPrefix: 'Wins',
+    winRatePrefix: 'Win Rate',
+    avgDmgPrefix: 'Avg DMG',
+    killsPrefix: 'Kills',
+    starsSuffix: 'Stars',
+    independentGuild: 'No Guild',
+    noClan: 'No Clan',
+    unranked: 'Unranked',
+  },
+  fr: {
+    modalTitle: 'Carte KRYPTON DNA Légendaire',
+    freeBadge: '100% GRATUIT',
+    generateBtn: 'Générer carte DNA',
+    generatingBtn: 'Génération...',
+    downloadHdBtn: 'Télécharger PNG HD',
+    closeBtn: 'Fermer',
+    previewTag: 'APERÇU DIRECT',
+    verifiedTag: 'VÉRIFIÉE',
+    signInHint: 'Connectez-vous pour enregistrer votre certificat DNA officiel (100% gratuit).',
+    freeNote: 'Les cartes KRYPTON DNA sont entièrement gratuites — aucun point ni parrainage requis.',
+    disabledErr: 'Les cartes KRYPTON DNA sont temporairement désactivées.',
+    renderErr: 'Impossible de générer le fichier PNG haute définition.',
+    issuedSuccess: 'Carte KRYPTON DNA gratuite générée et téléchargée',
+    replaySuccess: 'Carte KRYPTON DNA téléchargée à nouveau',
+    levelLabel: 'NIVEAU',
+    regionLabel: 'SERVEUR',
+    likesLabel: 'J’AIME',
+    brRankLabel: 'RANG BR',
+    csRankLabel: 'RANG CS',
+    guildLabel: 'GUILDE',
+    creditScoreLabel: 'SCORE HONNEUR',
+    loadoutTitle: 'TENUES & ÉQUIPEMENT',
+    noLoadoutText: 'Aucun équipement renvoyé par l’API pour ce compte',
+    rankingPtsLabel: 'POINTS CLASSEMENT',
+    kdRatioLabel: 'RATIO K/D',
+    matchesLabel: 'PARTIES',
+    clanLabel: 'CLAN',
+    tierLabel: 'PALIER',
+    statusClean: 'SAIN',
+    statusBanned: 'BANNI',
+    statusUnknown: 'VÉRIFIÉ',
+    winsPrefix: 'Victoires',
+    winRatePrefix: 'Taux victoire',
+    avgDmgPrefix: 'Dégâts moy.',
+    killsPrefix: 'Éliminations',
+    starsSuffix: 'Étoiles',
+    independentGuild: 'Sans guilde',
+    noClan: 'Sans clan',
+    unranked: 'Non classé',
+  },
+};
+
+function KryptonDnaEmblem({ className = 'w-6 h-6' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 48 48"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      className={className}
+      aria-hidden="true"
+    >
+      <path
+        d="M24 3L42 12.5V28.5C42 37.2 33.8 43.2 24 46C14.2 43.2 6 37.2 6 28.5V12.5L24 3Z"
+        stroke="url(#kryptonShieldStroke)"
+        strokeWidth="2.2"
+        fill="rgba(8, 11, 22, 0.85)"
+      />
+      <path
+        d="M17 13C21.5 16.5 26.5 16.5 31 13M17 35C21.5 31.5 26.5 31.5 31 35M17 13C17 20 31 20 31 27C31 31 27 33 24 35M31 13C31 20 17 20 17 27C17 31 21 33 24 35"
+        stroke="url(#kryptonHelixStroke)"
+        strokeWidth="2.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <circle cx="24" cy="24" r="2.6" fill="#00E5FF" />
+      <defs>
+        <linearGradient id="kryptonShieldStroke" x1="6" y1="3" x2="42" y2="46" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#00E5FF" />
+          <stop offset="0.52" stopColor="#E2E8F0" />
+          <stop offset="1" stopColor="#FBBF24" />
+        </linearGradient>
+        <linearGradient id="kryptonHelixStroke" x1="17" y1="13" x2="31" y2="35" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#00E5FF" />
+          <stop offset="1" stopColor="#FBBF24" />
+        </linearGradient>
+      </defs>
+    </svg>
+  );
+}
+
+function drawCutCornerPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  cut: number
+) {
+  const c = Math.min(cut, w / 3, h / 3);
+  ctx.beginPath();
+  ctx.moveTo(x + c, y);
+  ctx.lineTo(x + w - c, y);
+  ctx.lineTo(x + w, y + c);
+  ctx.lineTo(x + w, y + h - c);
+  ctx.lineTo(x + w - c, y + h);
+  ctx.lineTo(x + c, y + h);
+  ctx.lineTo(x, y + h - c);
+  ctx.lineTo(x, y + c);
+  ctx.closePath();
 }
 
 function drawRoundedRect(
@@ -63,7 +292,53 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
-function drawDnaHelixAccent(
+function drawCanvasEmblem(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  const s = size / 48;
+  ctx.scale(s, s);
+  ctx.translate(-24, -24);
+
+  ctx.beginPath();
+  ctx.moveTo(24, 3);
+  ctx.lineTo(42, 12.5);
+  ctx.lineTo(42, 28.5);
+  ctx.bezierCurveTo(42, 37.2, 33.8, 43.2, 24, 46);
+  ctx.bezierCurveTo(14.2, 43.2, 6, 37.2, 6, 28.5);
+  ctx.lineTo(6, 12.5);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(8, 11, 22, 0.92)';
+  ctx.fill();
+  const shieldGrad = ctx.createLinearGradient(6, 3, 42, 46);
+  shieldGrad.addColorStop(0, '#00E5FF');
+  shieldGrad.addColorStop(0.55, '#E2E8F0');
+  shieldGrad.addColorStop(1, '#FBBF24');
+  ctx.strokeStyle = shieldGrad;
+  ctx.lineWidth = 2.4;
+  ctx.stroke();
+
+  ctx.strokeStyle = '#00E5FF';
+  ctx.lineWidth = 2.2;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(17, 14);
+  ctx.bezierCurveTo(17, 21, 31, 21, 31, 28);
+  ctx.stroke();
+
+  ctx.strokeStyle = '#FBBF24';
+  ctx.beginPath();
+  ctx.moveTo(31, 14);
+  ctx.bezierCurveTo(31, 21, 17, 21, 17, 28);
+  ctx.stroke();
+
+  ctx.fillStyle = '#00E5FF';
+  ctx.beginPath();
+  ctx.arc(24, 24, 2.8, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawDnaHelixWatermark(
   ctx: CanvasRenderingContext2D,
   xCenter: number,
   yStart: number,
@@ -72,17 +347,17 @@ function drawDnaHelixAccent(
   secondary: string
 ) {
   ctx.save();
-  ctx.globalAlpha = 0.24;
-  const steps = 18;
+  ctx.globalAlpha = 0.2;
+  const steps = 20;
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
     const y = yStart + t * height;
-    const wave = Math.sin(t * Math.PI * 3.2) * 32;
+    const wave = Math.sin(t * Math.PI * 3.4) * 34;
     const x1 = xCenter + wave;
     const x2 = xCenter - wave;
 
-    ctx.strokeStyle = primary;
-    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.35)';
+    ctx.lineWidth = 1.4;
     ctx.beginPath();
     ctx.moveTo(x1, y);
     ctx.lineTo(x2, y);
@@ -90,12 +365,12 @@ function drawDnaHelixAccent(
 
     ctx.fillStyle = primary;
     ctx.beginPath();
-    ctx.arc(x1, y, 4.2, 0, Math.PI * 2);
+    ctx.arc(x1, y, 4, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.fillStyle = secondary;
     ctx.beginPath();
-    ctx.arc(x2, y, 4.2, 0, Math.PI * 2);
+    ctx.arc(x2, y, 4, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.restore();
@@ -109,10 +384,111 @@ function loadImage(src?: string | null): Promise<HTMLImageElement | null> {
     }
     const img = new Image();
     img.crossOrigin = 'anonymous';
-    img.onload = () => resolve(img);
-    img.onerror = () => resolve(null);
+    const timer = window.setTimeout(() => resolve(null), 5000);
+    img.onload = () => {
+      window.clearTimeout(timer);
+      resolve(img);
+    };
+    img.onerror = () => {
+      window.clearTimeout(timer);
+      resolve(null);
+    };
     img.src = src;
   });
+}
+
+function drawCommonOuterShell(
+  ctx: CanvasRenderingContext2D,
+  W: number,
+  H: number,
+  accentHex: string,
+  secondaryHex: string,
+  bannerImg: HTMLImageElement | null
+) {
+  ctx.fillStyle = '#080B16';
+  ctx.fillRect(0, 0, W, H);
+
+  if (bannerImg) {
+    ctx.save();
+    drawCutCornerPath(ctx, 20, 20, W - 40, H - 40, 32);
+    ctx.clip();
+    const scale = Math.max(W / bannerImg.width, H / bannerImg.height);
+    const drawW = bannerImg.width * scale;
+    const drawH = bannerImg.height * scale;
+    ctx.globalAlpha = 0.42;
+    ctx.drawImage(bannerImg, (W - drawW) / 2, (H - drawH) / 2, drawW, drawH);
+    ctx.globalAlpha = 1;
+    const scrim = ctx.createLinearGradient(0, 0, W, H);
+    scrim.addColorStop(0, 'rgba(8, 11, 22, 0.90)');
+    scrim.addColorStop(0.45, 'rgba(14, 19, 38, 0.72)');
+    scrim.addColorStop(1, 'rgba(8, 11, 22, 0.94)');
+    ctx.fillStyle = scrim;
+    ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+  }
+
+  // Ambient cyan & gold/amber glows
+  const glowA = ctx.createRadialGradient(220, 140, 24, 220, 140, 620);
+  glowA.addColorStop(0, 'rgba(0, 229, 255, 0.18)');
+  glowA.addColorStop(1, 'rgba(0, 229, 255, 0)');
+  ctx.fillStyle = glowA;
+  ctx.fillRect(0, 0, W, H);
+
+  const glowB = ctx.createRadialGradient(W - 220, H - 120, 20, W - 220, H - 120, 560);
+  glowB.addColorStop(0, 'rgba(251, 191, 36, 0.12)');
+  glowB.addColorStop(1, 'rgba(251, 191, 36, 0)');
+  ctx.fillStyle = glowB;
+  ctx.fillRect(0, 0, W, H);
+
+  // Subtle tactical micro-grid
+  ctx.save();
+  ctx.strokeStyle = 'rgba(226, 232, 240, 0.035)';
+  ctx.lineWidth = 1;
+  for (let gx = 44; gx < W; gx += 56) {
+    ctx.beginPath();
+    ctx.moveTo(gx, 24);
+    ctx.lineTo(gx, H - 24);
+    ctx.stroke();
+  }
+  for (let gy = 44; gy < H; gy += 56) {
+    ctx.beginPath();
+    ctx.moveTo(24, gy);
+    ctx.lineTo(W - 24, gy);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Subtle diagonal light gleam sweep
+  ctx.save();
+  drawCutCornerPath(ctx, 20, 20, W - 40, H - 40, 32);
+  ctx.clip();
+  const gleam = ctx.createLinearGradient(0, 0, W, H);
+  gleam.addColorStop(0, 'rgba(255, 255, 255, 0)');
+  gleam.addColorStop(0.46, 'rgba(255, 255, 255, 0)');
+  gleam.addColorStop(0.5, 'rgba(255, 255, 255, 0.045)');
+  gleam.addColorStop(0.54, 'rgba(255, 255, 255, 0)');
+  gleam.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = gleam;
+  ctx.fillRect(0, 0, W, H);
+  ctx.restore();
+
+  drawDnaHelixWatermark(ctx, W - 92, 145, 550, accentHex, secondaryHex);
+
+  // Outer angular metallic cut-corner frame
+  const frameGrad = ctx.createLinearGradient(20, 20, W - 20, H - 20);
+  frameGrad.addColorStop(0, accentHex);
+  frameGrad.addColorStop(0.5, 'rgba(226, 232, 240, 0.65)');
+  frameGrad.addColorStop(1, secondaryHex);
+  drawCutCornerPath(ctx, 20, 20, W - 40, H - 40, 32);
+  ctx.strokeStyle = frameGrad;
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  // Inner bezel hairline
+  drawCutCornerPath(ctx, 30, 30, W - 60, H - 60, 26);
+  ctx.strokeStyle = 'rgba(226, 232, 240, 0.14)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
 }
 
 async function drawFreeFireDnaCanvas(
@@ -123,452 +499,378 @@ async function drawFreeFireDnaCanvas(
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
 
-  const W = 1200;
-  const H = 720;
+  const W = 1400;
+  const H = 840;
   canvas.width = W;
   canvas.height = H;
 
-  // 1. Base Obsidian Backdrop (#080B16)
-  ctx.fillStyle = '#080B16';
-  ctx.fillRect(0, 0, W, H);
+  const bannerImg = profile.bannerUrl ? await loadImage(profile.bannerUrl) : null;
+  drawCommonOuterShell(ctx, W, H, '#00E5FF', '#FBBF24', bannerImg);
 
-  // 2. Real Account Banner as Background (if available)
-  if (profile.bannerUrl) {
-    const bannerImg = await loadImage(profile.bannerUrl);
-    if (bannerImg) {
-      ctx.save();
-      ctx.drawImage(bannerImg, 0, 0, W, H);
-      // High-contrast Obsidian Scrim (#080B16 with smooth gradient)
-      const scrim = ctx.createLinearGradient(0, 0, W, H);
-      scrim.addColorStop(0, 'rgba(23, 23, 23, 0.88)');
-      scrim.addColorStop(0.5, 'rgba(23, 23, 23, 0.82)');
-      scrim.addColorStop(1, 'rgba(23, 23, 23, 0.94)');
-      ctx.fillStyle = scrim;
-      ctx.fillRect(0, 0, W, H);
-      ctx.restore();
-    }
-  }
-
-  // 3. Luxurious Gold Ambient Glow (#00E5FF)
-  const glowGold = ctx.createRadialGradient(200, 140, 20, 200, 140, 560);
-  glowGold.addColorStop(0, 'rgba(212, 175, 55, 0.22)');
-  glowGold.addColorStop(1, 'rgba(212, 175, 55, 0)');
-  ctx.fillStyle = glowGold;
-  ctx.fillRect(0, 0, W, H);
-
-  const glowIvory = ctx.createRadialGradient(1040, 620, 20, 1040, 620, 480);
-  glowIvory.addColorStop(0, 'rgba(245, 241, 230, 0.08)');
-  glowIvory.addColorStop(1, 'rgba(245, 241, 230, 0)');
-  ctx.fillStyle = glowIvory;
-  ctx.fillRect(0, 0, W, H);
-
-  // 4. Subtle Tactical Esport Grid
-  ctx.save();
-  ctx.strokeStyle = 'rgba(212, 175, 55, 0.04)';
-  ctx.lineWidth = 1;
-  for (let gx = 40; gx < W; gx += 60) {
-    ctx.beginPath();
-    ctx.moveTo(gx, 0);
-    ctx.lineTo(gx, H);
-    ctx.stroke();
-  }
-  for (let gy = 40; gy < H; gy += 60) {
-    ctx.beginPath();
-    ctx.moveTo(0, gy);
-    ctx.lineTo(W, gy);
-    ctx.stroke();
-  }
-  ctx.restore();
-
-  // 5. Golden DNA Helix Accent (#00E5FF & #E2E8F0)
-  drawDnaHelixAccent(ctx, 1115, 110, 500, '#00E5FF', '#E2E8F0');
-
-  // 6. Master Outer Frame with Gold Trim
-  drawRoundedRect(ctx, 28, 28, W - 56, H - 56, 24);
-  ctx.strokeStyle = 'rgba(212, 175, 55, 0.65)';
-  ctx.lineWidth = 2.5;
-  ctx.stroke();
-
-  // Tactical Corner Marks
-  ctx.strokeStyle = '#00E5FF';
-  ctx.lineWidth = 3;
-  // Top-left
-  ctx.beginPath();
-  ctx.moveTo(24, 60);
-  ctx.lineTo(24, 24);
-  ctx.lineTo(60, 24);
-  ctx.stroke();
-  // Top-right
-  ctx.beginPath();
-  ctx.moveTo(W - 60, 24);
-  ctx.lineTo(W - 24, 24);
-  ctx.lineTo(W - 24, 60);
-  ctx.stroke();
-  // Bottom-left
-  ctx.beginPath();
-  ctx.moveTo(24, H - 60);
-  ctx.lineTo(24, H - 24);
-  ctx.lineTo(60, H - 24);
-  ctx.stroke();
-  // Bottom-right
-  ctx.beginPath();
-  ctx.moveTo(W - 60, H - 24);
-  ctx.lineTo(W - 24, H - 24);
-  ctx.lineTo(W - 24, H - 60);
-  ctx.stroke();
-
-  // 7. Top Header Bar
-  ctx.fillStyle = '#00E5FF';
-  ctx.font = 'bold 13px monospace';
-  ctx.fillText('KRYPTON // ESPORTS DIGITAL IDENTITY CERTIFICATE', 64, 76);
-
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = 'bold 32px system-ui, -apple-system, sans-serif';
-  ctx.fillText('FREE FIRE PLAYER DNA', 64, 116);
-
-  // Verification Badge Top Right
-  drawRoundedRect(ctx, 840, 54, 296, 56, 12);
-  ctx.fillStyle = 'rgba(23, 23, 23, 0.85)';
-  ctx.fill();
-  ctx.strokeStyle = '#00E5FF';
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-  ctx.fillStyle = '#00E5FF';
-  ctx.font = 'bold 15px monospace';
-  ctx.fillText(`CERT: ${certificateCode}`, 860, 88);
-
-  // 8. Identity Panel (Left Top)
-  drawRoundedRect(ctx, 64, 150, 680, 186, 18);
-  ctx.fillStyle = 'rgba(23, 23, 23, 0.9)';
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(212, 175, 55, 0.35)';
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-
-  // Real Avatar Image
-  let avatarLoaded = false;
-  if (profile.avatarUrl) {
-    const avatarImg = await loadImage(profile.avatarUrl);
-    if (avatarImg) {
-      avatarLoaded = true;
-      ctx.save();
-      drawRoundedRect(ctx, 88, 172, 138, 138, 16);
-      ctx.clip();
-      ctx.drawImage(avatarImg, 88, 172, 138, 138);
-      ctx.restore();
-
-      // Golden Avatar Border
-      drawRoundedRect(ctx, 88, 172, 138, 138, 16);
-      ctx.strokeStyle = '#00E5FF';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-    }
-  }
-
-  const textStartX = avatarLoaded ? 246 : 96;
-
-  ctx.fillStyle = '#E2E8F0';
-  ctx.font = '600 12px monospace';
-  ctx.fillText('PLAYER NICKNAME', textStartX, 186);
-
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = 'bold 34px system-ui, -apple-system, sans-serif';
-  const nick = (profile.nickname || `Player_${profile.uid}`).slice(0, 20);
-  ctx.fillText(nick, textStartX, 226);
+  // Top Header Strip
+  drawCanvasEmblem(ctx, 86, 86, 48);
 
   ctx.fillStyle = '#00E5FF';
-  ctx.font = 'bold 20px monospace';
-  ctx.fillText(`UID: ${profile.uid}`, textStartX, 268);
-
-  ctx.fillStyle = '#E2E8F0';
   ctx.font = 'bold 14px monospace';
-  ctx.fillText(
-    `SERVER: ${(profile.accountRegion || profile.region || 'AUTO').toUpperCase()}`,
-    textStartX,
-    300
-  );
+  ctx.fillText('KRYPTON FF // COLLECTIBLE PLAYER DNA', 124, 76);
+
+  ctx.fillStyle = '#F8FAFC';
+  ctx.font = 'bold 34px system-ui, -apple-system, sans-serif';
+  ctx.fillText('DNA CARD · FREE FIRE DIVISION', 124, 114);
+
+  // Top Right Certificate Pill
+  drawCutCornerPath(ctx, W - 420, 56, 356, 62, 14);
+  ctx.fillStyle = 'rgba(14, 19, 38, 0.9)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(0, 229, 255, 0.55)';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  ctx.fillStyle = '#94A3B8';
+  ctx.font = 'bold 11px monospace';
+  ctx.fillText('OFFICIAL CERTIFICATE', W - 396, 78);
+
+  ctx.fillStyle = '#00E5FF';
+  ctx.font = 'bold 18px monospace';
+  ctx.fillText(certificateCode, W - 396, 104);
+
+  // Main Left Identity Panel
+  drawCutCornerPath(ctx, 64, 152, 816, 224, 20);
+  ctx.fillStyle = 'rgba(14, 19, 38, 0.86)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(226, 232, 240, 0.2)';
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+
+  const portraitSrc = profile.avatarUrl || profile.characterImageUrl;
+  const avatarImg = portraitSrc ? await loadImage(portraitSrc) : null;
+
+  if (avatarImg) {
+    ctx.save();
+    drawCutCornerPath(ctx, 92, 180, 168, 168, 18);
+    ctx.clip();
+    ctx.drawImage(avatarImg, 92, 180, 168, 168);
+    ctx.restore();
+
+    drawCutCornerPath(ctx, 92, 180, 168, 168, 18);
+    ctx.strokeStyle = '#00E5FF';
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+  } else {
+    drawCutCornerPath(ctx, 92, 180, 168, 168, 18);
+    ctx.fillStyle = 'rgba(8, 11, 22, 0.9)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(0, 229, 255, 0.4)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    drawCanvasEmblem(ctx, 176, 264, 72);
+  }
+
+  const ix = 290;
+  ctx.fillStyle = '#94A3B8';
+  ctx.font = 'bold 13px monospace';
+  ctx.fillText('VERIFIED SURVIVOR IDENTITY', ix, 204);
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = 'bold 42px system-ui, -apple-system, sans-serif';
+  ctx.fillText((profile.nickname || `Player_${profile.uid}`).slice(0, 20), ix, 256);
+
+  ctx.fillStyle = '#00E5FF';
+  ctx.font = 'bold 22px monospace';
+  ctx.fillText(`UID: ${profile.uid}`, ix, 302);
+
+  ctx.fillStyle = '#E2E8F0';
+  ctx.font = 'bold 15px monospace';
+  const regionStr = (profile.accountRegion || profile.region || 'AUTO').toUpperCase();
+  ctx.fillText(`SERVER: ${regionStr}`, ix, 342);
 
   if (profile.characterName) {
-    ctx.fillStyle = '#00E5FF';
-    ctx.font = '600 12px monospace';
-    ctx.fillText(`OPERATIVE: ${profile.characterName.slice(0, 16)}`, textStartX + 200, 300);
+    ctx.fillStyle = '#FBBF24';
+    ctx.font = 'bold 14px monospace';
+    ctx.fillText(`CHARACTER: ${profile.characterName.slice(0, 16)}`, ix + 190, 342);
   }
 
-  // 9. Level & Integrity Panel (Right Top)
-  drawRoundedRect(ctx, 764, 150, 372, 186, 18);
-  ctx.fillStyle = 'rgba(23, 23, 23, 0.9)';
+  // Right Level & Integrity Panel
+  drawCutCornerPath(ctx, 902, 152, 434, 224, 20);
+  ctx.fillStyle = 'rgba(14, 19, 38, 0.86)';
   ctx.fill();
-  ctx.strokeStyle = 'rgba(212, 175, 55, 0.35)';
-  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = 'rgba(251, 191, 36, 0.32)';
+  ctx.lineWidth = 1.4;
   ctx.stroke();
 
-  ctx.fillStyle = '#E2E8F0';
-  ctx.font = '600 12px monospace';
-  ctx.fillText('LEVEL & INTEGRITY', 790, 186);
+  ctx.fillStyle = '#94A3B8';
+  ctx.font = 'bold 13px monospace';
+  ctx.fillText('LEVEL & INTEGRITY', 932, 192);
 
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = 'bold 44px monospace';
-  ctx.fillText(`LV. ${profile.level ?? '--'}`, 790, 240);
+  ctx.fillStyle = '#F8FAFC';
+  ctx.font = 'bold 54px monospace';
+  ctx.fillText(
+    typeof profile.level === 'number' ? `LV. ${profile.level}` : 'LV. --',
+    932,
+    258
+  );
 
   const isBanned = profile.banStatus === 'Banned';
-  ctx.fillStyle = isBanned ? '#EF4444' : '#00E5FF';
+  ctx.fillStyle = isBanned ? '#FB7185' : '#00E5FF';
+  ctx.font = 'bold 17px monospace';
+  ctx.fillText(
+    isBanned
+      ? 'STATUS: BANNED'
+      : profile.banStatus === 'Clean'
+      ? 'STATUS: CLEAN ACCOUNT'
+      : 'STATUS: VERIFIED',
+    932,
+    302
+  );
+
+  ctx.fillStyle = '#FBBF24';
   ctx.font = 'bold 16px monospace';
-  ctx.fillText(
-    isBanned ? 'STATUS: BANNED' : 'STATUS: VERIFIED CLEAN',
-    790,
-    280
-  );
+  const likesStr =
+    typeof profile.likes === 'number' ? profile.likes.toLocaleString('en-US') : '--';
+  ctx.fillText(`LIKES: ${likesStr}`, 932, 342);
 
-  ctx.fillStyle = '#E2E8F0';
-  ctx.font = '600 12px monospace';
-  ctx.fillText(
-    `LIKES: ${(profile.likes ?? 0).toLocaleString('en-US')}`,
-    790,
-    312
-  );
-
-  // 10. 4-Column Stat Cards (Middle)
+  // 4 Stat Telemetry Modules
   const stats = [
     {
       label: 'BR RANK',
       value: profile.brRank || 'Unranked',
-      sub: profile.brPoints ? `${profile.brPoints.toLocaleString()} RP` : 'Battle Royale',
+      sub: typeof profile.brPoints === 'number' ? `${profile.brPoints.toLocaleString('en-US')} PTS` : 'Battle Royale',
       accent: '#00E5FF',
     },
     {
       label: 'CS RANK',
       value: profile.csRank || 'Unranked',
       sub: typeof profile.csStars === 'number' ? `${profile.csStars} Stars` : 'Clash Squad',
-      accent: '#00E5FF',
+      accent: '#FBBF24',
     },
     {
       label: 'GUILD / CLAN',
-      value: (profile.guildName || 'Independent').slice(0, 16),
-      sub: profile.guildLevel ? `Level ${profile.guildLevel}` : 'No Guild',
+      value: (profile.guildName || 'No Guild').slice(0, 16),
+      sub: profile.guildLevel ? `Level ${profile.guildLevel}` : 'Independent',
       accent: '#E2E8F0',
     },
     {
-      label: 'HONOR / CREDITS',
-      value: typeof profile.creditScore === 'number' ? `${profile.creditScore}` : '100',
-      sub: 'Behavioral Score',
+      label: 'HONOR / SCORE',
+      value:
+        typeof profile.creditScore === 'number'
+          ? `${profile.creditScore}`
+          : typeof profile.booyahPassBadges === 'number'
+          ? `${profile.booyahPassBadges} BP`
+          : '--',
+      sub:
+        typeof profile.creditScore === 'number'
+          ? 'Integrity Rating'
+          : typeof profile.booyahPassBadges === 'number'
+          ? 'Booyah Pass Badges'
+          : 'Live Telemetry',
       accent: '#00E5FF',
     },
   ];
 
   stats.forEach((st, idx) => {
-    const x = 64 + idx * 274;
-    const y = 356;
-    drawRoundedRect(ctx, x, y, 254, 160, 16);
-    ctx.fillStyle = 'rgba(23, 23, 23, 0.92)';
+    const x = 64 + idx * 324;
+    const y = 400;
+    drawCutCornerPath(ctx, x, y, 300, 174, 16);
+    ctx.fillStyle = 'rgba(14, 19, 38, 0.88)';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(212, 175, 55, 0.25)';
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.14)';
     ctx.lineWidth = 1.2;
     ctx.stroke();
 
     ctx.fillStyle = st.accent;
-    ctx.fillRect(x + 18, y + 18, 32, 3);
+    ctx.fillRect(x + 22, y + 22, 42, 3.5);
 
-    ctx.fillStyle = '#E2E8F0';
-    ctx.font = 'bold 11px monospace';
-    ctx.fillText(st.label, x + 18, y + 46);
+    ctx.fillStyle = '#94A3B8';
+    ctx.font = 'bold 12px monospace';
+    ctx.fillText(st.label, x + 22, y + 54);
 
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = 'bold 22px system-ui, -apple-system, sans-serif';
-    ctx.fillText(st.value.slice(0, 16), x + 18, y + 92);
+    ctx.font = 'bold 26px system-ui, -apple-system, sans-serif';
+    ctx.fillText(st.value.slice(0, 16), x + 22, y + 104);
 
-    ctx.fillStyle = '#00E5FF';
-    ctx.font = '600 12px monospace';
-    ctx.fillText(st.sub.slice(0, 22), x + 18, y + 130);
+    ctx.fillStyle = st.accent;
+    ctx.font = '600 13px monospace';
+    ctx.fillText(st.sub.slice(0, 22), x + 22, y + 146);
   });
 
-  // 11. Equipped Loadout Strip (Bottom)
+  // Equipped Loadout Strip
   const items = profile.equippedItems || [];
-  drawRoundedRect(ctx, 64, 532, 1072, 108, 14);
-  ctx.fillStyle = 'rgba(23, 23, 23, 0.95)';
+  drawCutCornerPath(ctx, 64, 598, 1272, 146, 16);
+  ctx.fillStyle = 'rgba(8, 11, 22, 0.92)';
   ctx.fill();
-  ctx.strokeStyle = 'rgba(212, 175, 55, 0.3)';
+  ctx.strokeStyle = 'rgba(0, 229, 255, 0.25)';
   ctx.lineWidth = 1.2;
   ctx.stroke();
 
   ctx.fillStyle = '#00E5FF';
-  ctx.font = 'bold 11px monospace';
-  ctx.fillText('EQUIPPED OUTFITS & ITEMS // BATTLE LOADOUT', 84, 554);
+  ctx.font = 'bold 12px monospace';
+  ctx.fillText('EQUIPPED OUTFITS & COLLECTION // LIVE LOADOUT', 88, 626);
 
   if (items.length > 0) {
     const maxItems = Math.min(items.length, 6);
-    const itemWidth = 160;
     for (let i = 0; i < maxItems; i++) {
       const item = items[i];
-      const ix = 84 + i * 170;
-      const iy = 566;
-
-      drawRoundedRect(ctx, ix, iy, 154, 62, 10);
-      ctx.fillStyle = 'rgba(31, 31, 31, 0.85)';
+      const ix = 88 + i * 204;
+      const iy = 642;
+      drawRoundedRect(ctx, ix, iy, 190, 80, 12);
+      ctx.fillStyle = 'rgba(19, 26, 53, 0.9)';
       ctx.fill();
-      ctx.strokeStyle = 'rgba(212, 175, 55, 0.2)';
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.14)';
+      ctx.lineWidth = 1;
       ctx.stroke();
 
       if (item.imageUrl) {
         const itemImg = await loadImage(item.imageUrl);
         if (itemImg) {
-          ctx.drawImage(itemImg, ix + 8, iy + 8, 46, 46);
+          ctx.save();
+          drawRoundedRect(ctx, ix + 10, iy + 10, 60, 60, 8);
+          ctx.clip();
+          ctx.drawImage(itemImg, ix + 10, iy + 10, 60, 60);
+          ctx.restore();
         }
       }
 
-      ctx.fillStyle = '#FFFFFF';
-      ctx.font = 'bold 11px system-ui, -apple-system, sans-serif';
-      ctx.fillText((item.name || item.category || 'Item').slice(0, 11), ix + 60, iy + 28);
+      ctx.fillStyle = '#F8FAFC';
+      ctx.font = 'bold 13px system-ui, -apple-system, sans-serif';
+      ctx.fillText((item.name || item.category || 'Item').slice(0, 12), ix + 80, iy + 36);
 
-      ctx.fillStyle = '#00E5FF';
-      ctx.font = '600 10px monospace';
-      ctx.fillText((item.rarity || 'Default').slice(0, 12), ix + 60, iy + 48);
+      ctx.fillStyle = '#94A3B8';
+      ctx.font = '600 11px monospace';
+      ctx.fillText((item.rarity || item.category || 'Equipped').slice(0, 13), ix + 80, iy + 58);
     }
   } else {
-    ctx.fillStyle = '#E2E8F0';
-    ctx.font = '600 12px monospace';
-    ctx.fillText('STANDARD TACTICAL SURVIVOR GEAR', 84, 595);
+    ctx.fillStyle = '#94A3B8';
+    ctx.font = '600 14px monospace';
+    ctx.fillText('NO EQUIPPED OUTFITS RETURNED BY LIVE LOOKUP', 88, 686);
   }
 
-  // 12. Footer Watermark
-  ctx.fillStyle = 'rgba(245, 241, 230, 0.55)';
-  ctx.font = '600 12px monospace';
+  // Footer Signature
+  ctx.fillStyle = 'rgba(226, 232, 240, 0.55)';
+  ctx.font = '600 13px monospace';
   ctx.fillText(
-    `VERIFIED BY KRYPTON PLATFORM // OFFICIAL KRYPTON FF ENGINE • ${new Date().toISOString().slice(0, 10)}`,
+    `VERIFIED BY KRYPTON FF ENGINE • ${new Date().toISOString().slice(0, 10)}`,
     64,
-    668
+    784
   );
-
   ctx.fillStyle = '#00E5FF';
-  ctx.font = 'bold 13px monospace';
-  ctx.fillText('KRYPTON DNA // FREE FIRE ELITE DIVISION', 810, 668);
+  ctx.font = 'bold 14px monospace';
+  ctx.fillText('KRYPTON FF // FREE LEGENDARY DNA ARCHIVE', W - 445, 784);
 }
 
-function drawPubgDnaCanvas(
+async function drawPubgDnaCanvas(
   canvas: HTMLCanvasElement,
   profile: PubgAccountProfile,
   certificateCode: string
-) {
+): Promise<void> {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
 
-  const W = 1200;
-  const H = 720;
+  const W = 1400;
+  const H = 840;
   canvas.width = W;
   canvas.height = H;
 
-  // Tactical Slate + Steel Dark Canvas
-  const bgGrad = ctx.createLinearGradient(0, 0, W, H);
-  bgGrad.addColorStop(0, '#070B10');
-  bgGrad.addColorStop(0.5, '#0C141E');
-  bgGrad.addColorStop(1, '#101A26');
-  ctx.fillStyle = bgGrad;
-  ctx.fillRect(0, 0, W, H);
+  drawCommonOuterShell(ctx, W, H, '#FBBF24', '#00E5FF', null);
 
-  const glowGold = ctx.createRadialGradient(220, 120, 20, 220, 120, 520);
-  glowGold.addColorStop(0, 'rgba(234, 179, 8, 0.2)');
-  glowGold.addColorStop(1, 'rgba(234, 179, 8, 0)');
-  ctx.fillStyle = glowGold;
-  ctx.fillRect(0, 0, W, H);
+  drawCanvasEmblem(ctx, 86, 86, 48);
 
-  const glowSteel = ctx.createRadialGradient(980, 590, 20, 980, 590, 480);
-  glowSteel.addColorStop(0, 'rgba(56, 189, 248, 0.16)');
-  glowSteel.addColorStop(1, 'rgba(56, 189, 248, 0)');
-  ctx.fillStyle = glowSteel;
-  ctx.fillRect(0, 0, W, H);
-
-  // Tactical HUD crosshair lines
-  ctx.save();
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.035)';
-  ctx.lineWidth = 1;
-  for (let gx = 48; gx < W; gx += 64) {
-    ctx.beginPath();
-    ctx.moveTo(gx, 0);
-    ctx.lineTo(gx, H);
-    ctx.stroke();
-  }
-  for (let gy = 48; gy < H; gy += 64) {
-    ctx.beginPath();
-    ctx.moveTo(0, gy);
-    ctx.lineTo(W, gy);
-    ctx.stroke();
-  }
-  ctx.restore();
-
-  drawDnaHelixAccent(ctx, 1085, 110, 500, '#EAB308', '#38BDF8');
-
-  // Outer frame
-  drawRoundedRect(ctx, 28, 28, W - 56, H - 56, 24);
-  ctx.strokeStyle = 'rgba(234, 179, 8, 0.5)';
-  ctx.lineWidth = 2;
-  ctx.stroke();
-
-  // Header
-  ctx.fillStyle = '#EAB308';
+  ctx.fillStyle = '#FBBF24';
   ctx.font = 'bold 14px monospace';
-  ctx.fillText('KRYPTON // TACTICAL OPERATOR IDENTITY', 64, 78);
+  ctx.fillText('KRYPTON // TACTICAL PUBG DNA', 124, 76);
 
   ctx.fillStyle = '#F8FAFC';
   ctx.font = 'bold 34px system-ui, -apple-system, sans-serif';
-  ctx.fillText('PUBG MOBILE PLAYER DNA', 64, 122);
+  ctx.fillText('DNA CARD · PUBG MOBILE DIVISION', 124, 114);
 
-  drawRoundedRect(ctx, 835, 58, 300, 56, 12);
-  ctx.fillStyle = 'rgba(234, 179, 8, 0.14)';
+  drawCutCornerPath(ctx, W - 420, 56, 356, 62, 14);
+  ctx.fillStyle = 'rgba(14, 19, 38, 0.9)';
   ctx.fill();
-  ctx.strokeStyle = 'rgba(234, 179, 8, 0.45)';
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-  ctx.fillStyle = '#FDE047';
-  ctx.font = 'bold 15px monospace';
-  ctx.fillText(`CERT: ${certificateCode}`, 858, 92);
-
-  // Operator Card
-  drawRoundedRect(ctx, 64, 162, 650, 178, 18);
-  ctx.fillStyle = 'rgba(14, 22, 33, 0.92)';
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
-  ctx.lineWidth = 1.2;
+  ctx.strokeStyle = 'rgba(251, 191, 36, 0.55)';
+  ctx.lineWidth = 1.6;
   ctx.stroke();
 
   ctx.fillStyle = '#94A3B8';
-  ctx.font = '600 13px monospace';
-  ctx.fillText('OPERATOR CALLSIGN', 92, 198);
+  ctx.font = 'bold 11px monospace';
+  ctx.fillText('OFFICIAL CERTIFICATE', W - 396, 78);
+
+  ctx.fillStyle = '#FBBF24';
+  ctx.font = 'bold 18px monospace';
+  ctx.fillText(certificateCode, W - 396, 104);
+
+  // Operator Identity Panel
+  drawCutCornerPath(ctx, 64, 152, 816, 224, 20);
+  ctx.fillStyle = 'rgba(14, 19, 38, 0.88)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(226, 232, 240, 0.2)';
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+
+  const avatarImg = profile.avatarUrl ? await loadImage(profile.avatarUrl) : null;
+  if (avatarImg) {
+    ctx.save();
+    drawCutCornerPath(ctx, 92, 180, 168, 168, 18);
+    ctx.clip();
+    ctx.drawImage(avatarImg, 92, 180, 168, 168);
+    ctx.restore();
+    drawCutCornerPath(ctx, 92, 180, 168, 168, 18);
+    ctx.strokeStyle = '#FBBF24';
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+  } else {
+    drawCutCornerPath(ctx, 92, 180, 168, 168, 18);
+    ctx.fillStyle = 'rgba(8, 11, 22, 0.9)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.4)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    drawCanvasEmblem(ctx, 176, 264, 72);
+  }
+
+  const ix = 290;
+  ctx.fillStyle = '#94A3B8';
+  ctx.font = 'bold 13px monospace';
+  ctx.fillText('TACTICAL OPERATOR CALLSIGN', ix, 204);
 
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = 'bold 38px system-ui, -apple-system, sans-serif';
-  const nick = (profile.nickname || `Player_${profile.uid}`).slice(0, 22);
-  ctx.fillText(nick, 92, 246);
+  ctx.font = 'bold 42px system-ui, -apple-system, sans-serif';
+  ctx.fillText((profile.nickname || `Player_${profile.uid}`).slice(0, 20), ix, 256);
 
-  ctx.fillStyle = '#EAB308';
-  ctx.font = 'bold 20px monospace';
-  ctx.fillText(`ID: ${profile.playerId || profile.uid}`, 92, 296);
+  ctx.fillStyle = '#FBBF24';
+  ctx.font = 'bold 22px monospace';
+  ctx.fillText(`PLAYER ID: ${profile.playerId || profile.uid}`, ix, 302);
 
-  ctx.fillStyle = '#38BDF8';
-  ctx.font = 'bold 16px monospace';
-  ctx.fillText(`REGION: ${(profile.region || 'GLOBAL').toUpperCase()}`, 370, 296);
+  ctx.fillStyle = '#00E5FF';
+  ctx.font = 'bold 15px monospace';
+  ctx.fillText(`REGION: ${(profile.region || 'GLOBAL').toUpperCase()}`, ix, 342);
 
-  // Tier Card
-  drawRoundedRect(ctx, 738, 162, 310, 178, 18);
-  ctx.fillStyle = 'rgba(14, 22, 33, 0.92)';
+  // Right Tier & Level Panel
+  drawCutCornerPath(ctx, 902, 152, 434, 224, 20);
+  ctx.fillStyle = 'rgba(14, 19, 38, 0.88)';
   ctx.fill();
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
+  ctx.strokeStyle = 'rgba(0, 229, 255, 0.35)';
+  ctx.lineWidth = 1.4;
   ctx.stroke();
 
   ctx.fillStyle = '#94A3B8';
-  ctx.font = '600 13px monospace';
-  ctx.fillText('OPERATOR LEVEL', 764, 198);
+  ctx.font = 'bold 13px monospace';
+  ctx.fillText('OPERATOR LEVEL & TIER', 932, 192);
 
   ctx.fillStyle = '#F8FAFC';
-  ctx.font = 'bold 46px monospace';
-  ctx.fillText(`LV.${profile.level ?? '--'}`, 764, 256);
+  ctx.font = 'bold 54px monospace';
+  ctx.fillText(
+    typeof profile.level === 'number' ? `LV. ${profile.level}` : 'LV. --',
+    932,
+    258
+  );
 
-  ctx.fillStyle = '#EAB308';
+  ctx.fillStyle = '#FBBF24';
   ctx.font = 'bold 18px monospace';
-  ctx.fillText(`TIER: ${(profile.rank || 'Unranked').slice(0, 18)}`, 764, 302);
+  ctx.fillText(`TIER: ${(profile.rank || 'Unranked').slice(0, 20)}`, 932, 314);
 
-  // 4 Combat Telemetry Boxes
   const st = profile.statistics;
   const kdValue = st?.kdRatio ?? st?.kd;
   const avgDmg = st?.avgDamage ?? st?.damageAvg;
+
   const boxes = [
     {
       label: 'RANKING POINTS',
@@ -577,7 +879,7 @@ function drawPubgDnaCanvas(
           ? profile.rankingPoints.toLocaleString('en-US')
           : '--',
       sub: profile.rank || 'Season Standing',
-      accent: '#EAB308',
+      accent: '#FBBF24',
     },
     {
       label: 'K/D & WIN RATE',
@@ -587,8 +889,8 @@ function drawPubgDnaCanvas(
           ? `Win Rate: ${st.winRate}%`
           : typeof st?.wins === 'number'
           ? `Wins: ${st.wins}`
-          : 'Combat Efficiency',
-      accent: '#38BDF8',
+          : 'Combat Telemetry',
+      accent: '#00E5FF',
     },
     {
       label: 'MATCHES / DMG',
@@ -601,8 +903,8 @@ function drawPubgDnaCanvas(
           ? `Avg DMG: ${Math.round(avgDmg)}`
           : typeof st?.kills === 'number'
           ? `Kills: ${st.kills}`
-          : 'Combat Telemetry',
-      accent: '#10B981',
+          : 'Career Record',
+      accent: '#E2E8F0',
     },
     {
       label: 'CLAN SQUAD',
@@ -610,48 +912,46 @@ function drawPubgDnaCanvas(
       sub: profile.clan?.tag
         ? `[${profile.clan.tag}] Lv.${profile.clan.level ?? '-'}`
         : 'Independent Unit',
-      accent: '#F97316',
+      accent: '#FBBF24',
     },
   ];
 
   boxes.forEach((box, idx) => {
-    const x = 64 + idx * 252;
-    const y = 372;
-    drawRoundedRect(ctx, x, y, 232, 196, 16);
-    ctx.fillStyle = 'rgba(12, 19, 29, 0.94)';
+    const x = 64 + idx * 324;
+    const y = 416;
+    drawCutCornerPath(ctx, x, y, 300, 248, 16);
+    ctx.fillStyle = 'rgba(14, 19, 38, 0.9)';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.09)';
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.14)';
     ctx.lineWidth = 1.2;
     ctx.stroke();
 
     ctx.fillStyle = box.accent;
-    ctx.fillRect(x + 20, y + 20, 38, 4);
+    ctx.fillRect(x + 22, y + 24, 42, 4);
 
     ctx.fillStyle = '#94A3B8';
-    ctx.font = 'bold 12px monospace';
-    ctx.fillText(box.label, x + 20, y + 54);
+    ctx.font = 'bold 13px monospace';
+    ctx.fillText(box.label, x + 22, y + 66);
 
     ctx.fillStyle = '#F8FAFC';
-    ctx.font = 'bold 24px system-ui, -apple-system, sans-serif';
-    ctx.fillText(box.value.slice(0, 15), x + 20, y + 106);
+    ctx.font = 'bold 30px system-ui, -apple-system, sans-serif';
+    ctx.fillText(box.value.slice(0, 15), x + 22, y + 132);
 
-    ctx.fillStyle = '#64748B';
-    ctx.font = '600 13px monospace';
-    ctx.fillText(box.sub.slice(0, 22), x + 20, y + 156);
+    ctx.fillStyle = box.accent;
+    ctx.font = '600 14px monospace';
+    ctx.fillText(box.sub.slice(0, 22), x + 22, y + 200);
   });
 
-  // Footer watermark
-  ctx.fillStyle = 'rgba(255,255,255,0.45)';
+  ctx.fillStyle = 'rgba(226, 232, 240, 0.55)';
   ctx.font = '600 13px monospace';
   ctx.fillText(
-    `VERIFIED BY KRYPTON PLATFORM • ${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC`,
+    `VERIFIED BY KRYPTON PLATFORM • ${new Date().toISOString().slice(0, 10)}`,
     64,
-    654
+    784
   );
-
-  ctx.fillStyle = 'rgba(234, 179, 8, 0.78)';
-  ctx.font = 'bold 15px monospace';
-  ctx.fillText('KRYPTON DNA // PUBG MOBILE DIVISION', 735, 654);
+  ctx.fillStyle = '#FBBF24';
+  ctx.font = 'bold 14px monospace';
+  ctx.fillText('KRYPTON FF // FREE LEGENDARY DNA ARCHIVE', W - 445, 784);
 }
 
 async function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob | null> {
@@ -668,17 +968,29 @@ export const KryptonDnaCardModal: React.FC<KryptonDnaCardModalProps> = ({
   user,
   authToken,
   dnaEnabled,
-  dnaCardCost,
   idempotencySeed,
   onRequireAuth,
-  onUserWalletUpdated,
   lang,
 }) => {
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [claimedCard, setClaimedCard] = useState<DnaCardRecord | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [avatarBroken, setAvatarBroken] = useState(false);
+  const [bannerBroken, setBannerBroken] = useState(false);
+  const [tilt, setTilt] = useState<{ rx: number; ry: number; gx: number; gy: number }>({
+    rx: 0,
+    ry: 0,
+    gx: 50,
+    gy: 35,
+  });
+  const [canHoverTilt, setCanHoverTilt] = useState(false);
+
+  const cardRef = useRef<HTMLDivElement | null>(null);
+
+  const copy = MODAL_COPY[lang] || MODAL_COPY.en;
+  const isRtl = lang === 'ar';
 
   const uid = useMemo(() => {
     if (!profile) return '';
@@ -692,74 +1004,106 @@ export const KryptonDnaCardModal: React.FC<KryptonDnaCardModalProps> = ({
     [game, uid, idempotencySeed]
   );
 
-  const matchingBalance = user
-    ? game === 'pubg'
-      ? user.pubgPoints
-      : user.ffPoints
-    : 0;
-
-  // Render preview PNG in memory whenever modal opens or card updates
   useEffect(() => {
-    if (!isOpen || !profile) return;
-    setErrorMsg(null);
-    let cancelled = false;
-    let url: string | null = null;
-
-    const render = async () => {
-      const canvas = document.createElement('canvas');
-      const previewCert =
-        claimedCard?.certificateCode ||
-        (game === 'pubg' ? 'DNA-PUBG-PREVIEW' : 'DNA-FF-PREVIEW');
-
-      if (game === 'pubg') {
-        drawPubgDnaCanvas(canvas, profile as PubgAccountProfile, previewCert);
-      } else {
-        await drawFreeFireDnaCanvas(
-          canvas,
-          profile as FreeFireAccountProfile,
-          previewCert
-        );
-      }
-
-      if (cancelled) return;
-      const blob = await canvasToPngBlob(canvas);
-      if (!blob || cancelled) return;
-      url = URL.createObjectURL(blob);
-      setPreviewUrl((prev) => {
-        if (prev) URL.revokeObjectURL(prev);
-        return url;
-      });
+    if (typeof window === 'undefined') return;
+    const finePointer = window.matchMedia('(hover: hover) and (pointer: fine)');
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const update = () => {
+      setCanHoverTilt(finePointer.matches && !reducedMotion.matches);
     };
-
-    void render();
-
+    update();
+    finePointer.addEventListener?.('change', update);
+    reducedMotion.addEventListener?.('change', update);
     return () => {
-      cancelled = true;
-      if (url) URL.revokeObjectURL(url);
+      finePointer.removeEventListener?.('change', update);
+      reducedMotion.removeEventListener?.('change', update);
     };
-  }, [isOpen, profile, game, claimedCard]);
+  }, []);
 
-  // Reset claimed state when session seed changes
   useEffect(() => {
     setClaimedCard(null);
     setSuccessMsg(null);
     setErrorMsg(null);
+    setAvatarBroken(false);
+    setBannerBroken(false);
   }, [idempotencySeed, uid, game]);
+
+  const handlePointerMove = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (!canHoverTilt || !cardRef.current) return;
+      const rect = cardRef.current.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const nx = (e.clientX - rect.left) / rect.width;
+      const ny = (e.clientY - rect.top) / rect.height;
+      const ry = (nx - 0.5) * 9;
+      const rx = (0.5 - ny) * 7;
+      setTilt({
+        rx,
+        ry,
+        gx: Math.round(nx * 100),
+        gy: Math.round(ny * 100),
+      });
+    },
+    [canHoverTilt]
+  );
+
+  const handlePointerLeave = useCallback(() => {
+    setTilt({ rx: 0, ry: 0, gx: 50, gy: 35 });
+  }, []);
+
+  const exportCardPng = useCallback(
+    async (certificateCode: string) => {
+      if (!profile) return;
+      const canvas = document.createElement('canvas');
+      if (game === 'pubg') {
+        await drawPubgDnaCanvas(
+          canvas,
+          profile as PubgAccountProfile,
+          certificateCode
+        );
+      } else {
+        await drawFreeFireDnaCanvas(
+          canvas,
+          profile as FreeFireAccountProfile,
+          certificateCode
+        );
+      }
+      const blob = await canvasToPngBlob(canvas);
+      if (!blob || blob.size < 1024) {
+        throw new Error(copy.renderErr);
+      }
+      const dlUrl = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = dlUrl;
+      anchor.download = `KRYPTON-DNA-${game.toUpperCase()}-${uid}.png`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(dlUrl), 3000);
+    },
+    [profile, game, uid, copy.renderErr]
+  );
 
   if (!isOpen || !profile) return null;
 
-  const isAr = lang === 'ar';
+  const isPubg = game === 'pubg';
+  const ffProfile = !isPubg ? (profile as FreeFireAccountProfile) : null;
+  const pubgProfile = isPubg ? (profile as PubgAccountProfile) : null;
 
-  const handleGenerateAndDownload = async () => {
+  const certificateCode = claimedCard?.certificateCode || `DNA-${game.toUpperCase()}-PREVIEW`;
+  const portraitUrl = !avatarBroken
+    ? ffProfile
+      ? ffProfile.avatarUrl || ffProfile.characterImageUrl || null
+      : pubgProfile?.avatarUrl || null
+    : null;
+  const bannerUrl = !bannerBroken && ffProfile?.bannerUrl ? ffProfile.bannerUrl : null;
+
+  const handleGenerateCard = async () => {
     setErrorMsg(null);
     setSuccessMsg(null);
 
     if (!dnaEnabled) {
-      setErrorMsg(
-        isAr
-          ? 'ميزة بطاقات KRYPTON DNA متوقفة مؤقتاً من قبل الإدارة.'
-          : 'KRYPTON DNA cards are temporarily disabled.'
-      );
+      setErrorMsg(copy.disabledErr);
       return;
     }
 
@@ -768,58 +1112,31 @@ export const KryptonDnaCardModal: React.FC<KryptonDnaCardModalProps> = ({
       return;
     }
 
-    if (!claimedCard && matchingBalance < dnaCardCost) {
-      setErrorMsg(
-        isAr
-          ? `رصيد محفظة ${game === 'pubg' ? 'PUBG' : 'Free Fire'} غير كافٍ (${matchingBalance} / ${dnaCardCost} نقطة). يمكنك ربح +10 نقاط عبر رابط الإحالة.`
-          : `Insufficient ${game === 'pubg' ? 'PUBG' : 'Free Fire'} wallet points (${matchingBalance}/${dnaCardCost}). Invite friends to earn points.`
-      );
+    if (claimedCard) {
+      setDownloading(true);
+      try {
+        await exportCardPng(claimedCard.certificateCode);
+        setSuccessMsg(`${copy.replaySuccess} (${claimedCard.certificateCode}).`);
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : copy.renderErr);
+      } finally {
+        setDownloading(false);
+      }
       return;
     }
 
     setSubmitting(true);
     try {
-      // 1. Verify client can render a real PNG image before charging any points
-      const verifyCanvas = document.createElement('canvas');
-      if (game === 'pubg') {
-        drawPubgDnaCanvas(
-          verifyCanvas,
-          profile as PubgAccountProfile,
-          'DNA-PUBG-VERIFY'
-        );
-      } else {
-        await drawFreeFireDnaCanvas(
-          verifyCanvas,
-          profile as FreeFireAccountProfile,
-          'DNA-FF-VERIFY'
-        );
-      }
-      const verifyBlob = await canvasToPngBlob(verifyCanvas);
-      if (!verifyBlob || verifyBlob.size < 1024) {
-        throw new Error(
-          isAr
-            ? 'تعذّر إنشاء ملف صورة PNG على المتصفح. لم يتم خصم أي نقاط.'
-            : 'Failed to generate PNG image. No points were deducted.'
-        );
-      }
-
-      // 2. Atomically claim DNA card and deduct points from matching wallet (idempotent on replay)
-      const nickname =
-        profile.nickname || `${game.toUpperCase()}_${uid}`;
-      const region =
-        game === 'pubg'
-          ? (profile as PubgAccountProfile).region || 'GLOBAL'
-          : (profile as FreeFireAccountProfile).accountRegion ||
-            profile.region ||
-            'AUTO';
-      const rank =
-        game === 'pubg'
-          ? (profile as PubgAccountProfile).rank || null
-          : (profile as FreeFireAccountProfile).brRank || null;
-      const guildOrClan =
-        game === 'pubg'
-          ? (profile as PubgAccountProfile).clan?.name || null
-          : (profile as FreeFireAccountProfile).guildName || null;
+      const nickname = profile.nickname || `${game.toUpperCase()}_${uid}`;
+      const region = pubgProfile
+        ? pubgProfile.region || 'GLOBAL'
+        : ffProfile?.accountRegion || ffProfile?.region || 'AUTO';
+      const rank = pubgProfile
+        ? pubgProfile.rank || null
+        : ffProfile?.brRank || null;
+      const guildOrClan = pubgProfile
+        ? pubgProfile.clan?.name || null
+        : ffProfile?.guildName || null;
 
       const res = await fetch(apiUrl('/api/dna/claim'), {
         method: 'POST',
@@ -847,66 +1164,22 @@ export const KryptonDnaCardModal: React.FC<KryptonDnaCardModalProps> = ({
       });
       const parsed = await readJsonSafe<{
         card?: DnaCardRecord;
-        ffPoints?: number;
-        pubgPoints?: number;
         idempotentReplay?: boolean;
         error?: string;
       }>(res);
       const data = parsed.data;
       if (!parsed.ok || !data?.card) {
-        if (
-          typeof data?.ffPoints === 'number' &&
-          typeof data?.pubgPoints === 'number'
-        ) {
-          onUserWalletUpdated(data.ffPoints, data.pubgPoints);
-        }
-        throw new Error(parsed.error || data?.error || 'تعذّر إصدار بطاقة KRYPTON DNA.');
+        throw new Error(parsed.error || data?.error || copy.renderErr);
       }
 
       const issuedCard: DnaCardRecord = data.card;
       setClaimedCard(issuedCard);
-      if (typeof data.ffPoints === 'number' && typeof data.pubgPoints === 'number') {
-        onUserWalletUpdated(data.ffPoints, data.pubgPoints);
-      }
       markServerOnline();
 
-      // 3. Render final PNG stamped with the verified server certificate code and download
-      const finalCanvas = document.createElement('canvas');
-      if (game === 'pubg') {
-        drawPubgDnaCanvas(
-          finalCanvas,
-          profile as PubgAccountProfile,
-          issuedCard.certificateCode
-        );
-      } else {
-        await drawFreeFireDnaCanvas(
-          finalCanvas,
-          profile as FreeFireAccountProfile,
-          issuedCard.certificateCode
-        );
-      }
-      const finalBlob = await canvasToPngBlob(finalCanvas);
-      if (!finalBlob) {
-        throw new Error('Failed to export final DNA PNG.');
-      }
-
-      const dlUrl = URL.createObjectURL(finalBlob);
-      const a = document.createElement('a');
-      a.href = dlUrl;
-      a.download = `KRYPTON-DNA-${game.toUpperCase()}-${uid}.png`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(dlUrl), 3000);
+      await exportCardPng(issuedCard.certificateCode);
 
       setSuccessMsg(
-        data.idempotentReplay
-          ? isAr
-            ? `تمت إعادة تنزيل البطاقة (${issuedCard.certificateCode}) مجاناً دون خصم إضافي.`
-            : `Re-downloaded card (${issuedCard.certificateCode}) with no extra charge.`
-          : isAr
-          ? `تم إصدار وتنزيل بطاقة KRYPTON DNA (${issuedCard.certificateCode}) وخصم ${dnaCardCost} نقاط من محفظة ${game === 'pubg' ? 'PUBG' : 'Free Fire'}.`
-          : `Issued & downloaded DNA card (${issuedCard.certificateCode}). ${dnaCardCost} pts deducted.`
+        `${data.idempotentReplay ? copy.replaySuccess : copy.issuedSuccess} (${issuedCard.certificateCode}).`
       );
     } catch (err) {
       if (err instanceof TypeError) {
@@ -917,36 +1190,47 @@ export const KryptonDnaCardModal: React.FC<KryptonDnaCardModalProps> = ({
             : getNetworkOfflineMessage('dna', lang)
         );
       } else {
-        setErrorMsg(
-          err instanceof Error
-            ? err.message
-            : 'حدث خطأ أثناء إنشاء بطاقة KRYPTON DNA.'
-        );
+        setErrorMsg(err instanceof Error ? err.message : copy.renderErr);
       }
     } finally {
       setSubmitting(false);
     }
   };
 
+  const regionText = (
+    pubgProfile
+      ? pubgProfile.region || 'GLOBAL'
+      : ffProfile?.accountRegion || ffProfile?.region || 'AUTO'
+  ).toUpperCase();
+
+  const equippedItems = ffProfile?.equippedItems?.slice(0, 6) ?? [];
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-sm overflow-y-auto"
+      dir={isRtl ? 'rtl' : 'ltr'}
+      className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-[#04060E]/88 backdrop-blur-md overflow-y-auto"
       role="dialog"
       aria-modal="true"
+      aria-label={copy.modalTitle}
     >
-      <div className="relative my-auto w-full max-w-3xl rounded-2xl border border-amber-500/30 bg-[#0B0F17] text-slate-100 shadow-2xl overflow-hidden">
-        {/* Top bar */}
-        <div className="flex items-center justify-between gap-3 px-4 py-3 sm:px-6 sm:py-4 border-b border-white/10 bg-[#0E1420]">
+      <div className="relative my-auto w-full max-w-4xl rounded-3xl border border-[#00E5FF]/30 bg-[#080B16]/95 text-[#F8FAFC] shadow-[0_28px_90px_-18px_rgba(0,229,255,0.28)] overflow-hidden krypton-hero-enter">
+        {/* Modal Header */}
+        <div className="flex items-center justify-between gap-3 px-4 py-3.5 sm:px-6 sm:py-4 border-b border-white/10 bg-gradient-to-r from-[#0E1326] via-[#0B1022] to-[#0E1326]">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-amber-500/15 border border-amber-500/35 flex items-center justify-center text-amber-400 shrink-0">
-              <Dna className="w-5 h-5" />
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#00E5FF]/20 to-[#FBBF24]/15 border border-[#00E5FF]/40 flex items-center justify-center shrink-0">
+              <KryptonDnaEmblem className="w-6 h-6" />
             </div>
             <div className="min-w-0">
-              <h3 className="text-sm sm:text-base font-bold text-white truncate">
-                {isAr ? 'مولّد بطاقة KRYPTON DNA' : 'KRYPTON DNA Card Generator'}
-              </h3>
-              <p className="text-xs text-slate-400 font-mono truncate">
-                {game === 'pubg' ? 'PUBG MOBILE' : 'FREE FIRE'} • ID {uid}
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="font-display text-sm sm:text-base font-extrabold text-[#F8FAFC] truncate">
+                  {copy.modalTitle}
+                </h3>
+                <span className="rounded-md border border-[#00E5FF]/45 bg-[#00E5FF]/12 px-2 py-0.5 text-[10px] font-mono-tabular font-bold text-[#00E5FF]">
+                  {copy.freeBadge}
+                </span>
+              </div>
+              <p className="text-[11px] text-[#94A3B8] font-mono-tabular truncate">
+                KRYPTON FF · {isPubg ? 'PUBG MOBILE' : 'FREE FIRE'} · ID {uid}
               </p>
             </div>
           </div>
@@ -954,115 +1238,487 @@ export const KryptonDnaCardModal: React.FC<KryptonDnaCardModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors shrink-0 cursor-pointer"
-            aria-label="Close"
+            className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] text-[#94A3B8] hover:text-white hover:border-[#00E5FF]/45 transition-colors shrink-0 cursor-pointer"
+            aria-label={copy.closeBtn}
           >
-            <X className="w-5 h-5" />
+            <X className="w-4.5 h-4.5" />
           </button>
         </div>
 
         {/* Body */}
-        <div className="p-4 sm:p-6 space-y-4 sm:space-y-5 max-h-[82vh] overflow-y-auto">
-          {/* Wallet & Cost strip */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3">
-              <div className="text-[11px] uppercase tracking-wider text-slate-400">
-                {isAr
-                  ? `محفظة ${game === 'pubg' ? 'PUBG' : 'Free Fire'}`
-                  : `${game === 'pubg' ? 'PUBG' : 'Free Fire'} Wallet`}
-              </div>
-              <div className="mt-1 flex items-center gap-2 font-mono text-lg font-bold text-amber-400 tabular-nums">
-                <Coins className="w-4 h-4" />
-                {user ? `${matchingBalance} pts` : isAr ? 'سجّل الدخول' : 'Sign in'}
+        <div className="p-3.5 sm:p-6 space-y-4 sm:space-y-5 max-h-[84dvh] overflow-y-auto">
+          {/* AAA Collectible Card Showcase */}
+          <div
+            ref={cardRef}
+            onPointerMove={handlePointerMove}
+            onPointerLeave={handlePointerLeave}
+            style={
+              canHoverTilt
+                ? {
+                    transform: `perspective(1200px) rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg)`,
+                    transition: 'transform 160ms ease-out',
+                  }
+                : undefined
+            }
+            className="relative mx-auto w-full select-none will-change-transform"
+          >
+            {/* Outer Metallic Cut-Corner Bezel */}
+            <div
+              className="relative p-[1.5px] shadow-[0_24px_64px_-16px_rgba(0,0,0,0.9),0_0_32px_-12px_rgba(0,229,255,0.3)]"
+              style={{
+                clipPath:
+                  'polygon(22px 0%, calc(100% - 22px) 0%, 100% 22px, 100% calc(100% - 22px), calc(100% - 22px) 100%, 22px 100%, 0% calc(100% - 22px), 0% 22px)',
+                background: isPubg
+                  ? 'linear-gradient(135deg, #FBBF24 0%, rgba(226,232,240,0.65) 48%, #00E5FF 100%)'
+                  : 'linear-gradient(135deg, #00E5FF 0%, rgba(226,232,240,0.65) 50%, #FBBF24 100%)',
+              }}
+            >
+              {/* Card Inner Surface */}
+              <div
+                className="relative overflow-hidden bg-[#080B16]"
+                style={{
+                  clipPath:
+                    'polygon(21px 0%, calc(100% - 21px) 0%, 100% 21px, 100% calc(100% - 21px), calc(100% - 21px) 100%, 21px 100%, 0% calc(100% - 21px), 0% 21px)',
+                }}
+              >
+                {/* Real Player Banner Atmospheric Backdrop */}
+                {bannerUrl && (
+                  <img
+                    src={bannerUrl}
+                    alt=""
+                    aria-hidden="true"
+                    referrerPolicy="no-referrer"
+                    onError={() => setBannerBroken(true)}
+                    className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center opacity-35"
+                  />
+                )}
+
+                {/* Dynamic High-Contrast Obsidian & Cosmic Scrim */}
+                <div
+                  className="pointer-events-none absolute inset-0"
+                  style={{
+                    background:
+                      'linear-gradient(145deg, rgba(8,11,22,0.92) 0%, rgba(14,19,38,0.74) 48%, rgba(8,11,22,0.96) 100%)',
+                  }}
+                />
+
+                {/* Micro Tactical Grid Overlay */}
+                <div className="pointer-events-none absolute inset-0 krypton-grid-overlay opacity-75" />
+
+                {/* Interactive Holographic Specular Reflection */}
+                <div
+                  className="pointer-events-none absolute inset-0 transition-opacity duration-300"
+                  style={{
+                    background: `radial-gradient(circle at ${tilt.gx}% ${tilt.gy}%, rgba(0, 229, 255, 0.16) 0%, rgba(251, 191, 36, 0.06) 28%, transparent 62%)`,
+                  }}
+                />
+
+                {/* Subtle Ambient Energy Glows */}
+                <div className="pointer-events-none absolute -top-20 -start-20 h-56 w-56 rounded-full bg-[#00E5FF]/15 blur-3xl" />
+                <div className="pointer-events-none absolute -bottom-24 -end-16 h-56 w-56 rounded-full bg-[#FBBF24]/12 blur-3xl" />
+
+                {/* Card Content Stack */}
+                <div className="relative z-10 p-4 sm:p-6 space-y-4">
+                  {/* Card Top Bar: Branding, DNA CARD badge, Emblem & Certificate */}
+                  <div className="flex flex-wrap items-center justify-between gap-2.5 pb-3 border-b border-white/10">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <KryptonDnaEmblem className="w-7 h-7 sm:w-8 sm:h-8 shrink-0" />
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-display text-xs sm:text-sm font-black tracking-wider text-[#F8FAFC]">
+                            KRYPTON FF
+                          </span>
+                          <span
+                            className={`rounded px-2 py-0.5 text-[10px] font-mono-tabular font-bold tracking-wider border ${
+                              isPubg
+                                ? 'border-[#FBBF24]/45 bg-[#FBBF24]/15 text-[#FBBF24]'
+                                : 'border-[#00E5FF]/45 bg-[#00E5FF]/15 text-[#00E5FF]'
+                            }`}
+                          >
+                            DNA CARD
+                          </span>
+                        </div>
+                        <div className="text-[10px] font-mono-tabular text-[#94A3B8] tracking-widest uppercase truncate">
+                          {isPubg ? 'PUBG MOBILE DIVISION' : 'FREE FIRE ELITE DIVISION'}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 rounded-xl border border-white/15 bg-[#080B16]/85 px-3 py-1.5 backdrop-blur-md">
+                      <ShieldCheck
+                        className={`h-3.5 w-3.5 shrink-0 ${
+                          claimedCard ? 'text-[#00FF87]' : 'text-[#00E5FF]'
+                        }`}
+                      />
+                      <div className="text-start">
+                        <div className="text-[9px] font-mono-tabular uppercase tracking-wider text-[#94A3B8]">
+                          {claimedCard ? copy.verifiedTag : copy.previewTag}
+                        </div>
+                        <div className="text-[11px] font-mono-tabular font-bold text-[#F8FAFC]">
+                          {certificateCode}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Hero Player Showcase */}
+                  <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-stretch">
+                    {/* Player Portrait + Nickname + UID + Server */}
+                    <div className="md:col-span-8 rounded-2xl border border-white/12 bg-[#0E1326]/75 backdrop-blur-md p-3.5 sm:p-4 flex flex-col sm:flex-row items-center sm:items-stretch gap-4">
+                      <div className="relative shrink-0">
+                        <div
+                          className={`p-[2px] rounded-2xl bg-gradient-to-br ${
+                            isPubg
+                              ? 'from-[#FBBF24] via-[#E2E8F0] to-[#00E5FF]'
+                              : 'from-[#00E5FF] via-[#E2E8F0] to-[#FBBF24]'
+                          }`}
+                        >
+                          <div className="h-24 w-24 sm:h-28 sm:w-28 overflow-hidden rounded-[14px] bg-[#080B16] flex items-center justify-center">
+                            {portraitUrl ? (
+                              <img
+                                src={portraitUrl}
+                                alt={profile.nickname || uid}
+                                referrerPolicy="no-referrer"
+                                onError={() => setAvatarBroken(true)}
+                                className="h-full w-full object-cover"
+                              />
+                            ) : (
+                              <KryptonDnaEmblem className="w-12 h-12 opacity-90" />
+                            )}
+                          </div>
+                        </div>
+                        {typeof profile.level === 'number' && (
+                          <div className="absolute -bottom-2 inset-x-2 rounded-md border border-[#00E5FF]/50 bg-[#080B16] px-2 py-0.5 text-center font-mono-tabular text-[10px] font-extrabold text-[#00E5FF] shadow-md">
+                            LV.{profile.level}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex-1 min-w-0 flex flex-col justify-between text-center sm:text-start space-y-2">
+                        <div>
+                          <div className="text-[10px] font-mono-tabular uppercase tracking-widest text-[#94A3B8]">
+                            {isPubg ? 'PUBG OPERATOR' : 'FREE FIRE SURVIVOR'}
+                          </div>
+                          <h4 className="font-display text-xl sm:text-2xl font-black text-white truncate mt-0.5">
+                            {profile.nickname || `Player_${uid}`}
+                          </h4>
+                          <div className="mt-1 flex flex-wrap items-center justify-center sm:justify-start gap-2 font-mono-tabular text-xs">
+                            <span className="rounded-md border border-[#00E5FF]/35 bg-[#00E5FF]/10 px-2.5 py-0.5 font-bold text-[#00E5FF]">
+                              UID {uid}
+                            </span>
+                            <span className="rounded-md border border-white/15 bg-white/[0.04] px-2.5 py-0.5 text-[#E2E8F0]">
+                              {copy.regionLabel}: {regionText}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 text-[11px] font-mono-tabular">
+                          {ffProfile?.characterName && (
+                            <span className="rounded-md border border-[#FBBF24]/30 bg-[#FBBF24]/10 px-2 py-0.5 text-[#FBBF24]">
+                              {ffProfile.characterName}
+                            </span>
+                          )}
+                          {ffProfile && (
+                            <span
+                              className={`rounded-md border px-2 py-0.5 font-bold ${
+                                ffProfile.banStatus === 'Banned'
+                                  ? 'border-rose-400/40 bg-rose-500/15 text-rose-300'
+                                  : 'border-[#00FF87]/35 bg-[#00FF87]/10 text-[#00FF87]'
+                              }`}
+                            >
+                              {ffProfile.banStatus === 'Banned'
+                                ? copy.statusBanned
+                                : ffProfile.banStatus === 'Clean'
+                                ? copy.statusClean
+                                : copy.statusUnknown}
+                            </span>
+                          )}
+                          {pubgProfile?.rank && (
+                            <span className="rounded-md border border-[#FBBF24]/35 bg-[#FBBF24]/12 px-2 py-0.5 font-bold text-[#FBBF24]">
+                              {copy.tierLabel}: {pubgProfile.rank}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Level & Likes / Tier Highlight Box */}
+                    <div className="md:col-span-4 rounded-2xl border border-[#FBBF24]/25 bg-[#0E1326]/75 backdrop-blur-md p-3.5 sm:p-4 flex flex-col justify-between gap-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-mono-tabular uppercase tracking-widest text-[#94A3B8]">
+                          {copy.levelLabel}
+                        </span>
+                        <Trophy className="h-4 w-4 text-[#FBBF24]" />
+                      </div>
+                      <div className="font-mono-tabular text-3xl sm:text-4xl font-black text-[#F8FAFC]">
+                        {typeof profile.level === 'number' ? `LV. ${profile.level}` : 'LV. --'}
+                      </div>
+                      {ffProfile ? (
+                        <div className="flex items-center justify-between rounded-xl border border-white/10 bg-[#080B16]/75 px-3 py-2 text-xs">
+                          <span className="inline-flex items-center gap-1.5 text-[#94A3B8]">
+                            <Heart className="h-3.5 w-3.5 text-rose-400 fill-rose-400/80" />
+                            <span>{copy.likesLabel}</span>
+                          </span>
+                          <span className="font-mono-tabular font-bold text-[#F8FAFC]">
+                            {typeof ffProfile.likes === 'number'
+                              ? ffProfile.likes.toLocaleString('en-US')
+                              : '--'}
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="flex items-center justify-between rounded-xl border border-white/10 bg-[#080B16]/75 px-3 py-2 text-xs">
+                          <span className="text-[#94A3B8]">{copy.tierLabel}</span>
+                          <span className="font-mono-tabular font-bold text-[#FBBF24] truncate">
+                            {pubgProfile?.rank || copy.unranked}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Stats Matrix */}
+                  {ffProfile ? (
+                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+                      <div className="rounded-xl border border-white/12 bg-[#0E1326]/80 p-3 backdrop-blur-sm">
+                        <div className="h-0.5 w-8 bg-[#00E5FF] mb-2" />
+                        <div className="text-[10px] font-mono-tabular uppercase tracking-wider text-[#94A3B8]">
+                          {copy.brRankLabel}
+                        </div>
+                        <div className="mt-1 font-display text-sm sm:text-base font-bold text-white truncate">
+                          {ffProfile.brRank || copy.unranked}
+                        </div>
+                        <div className="mt-0.5 text-[11px] font-mono-tabular text-[#00E5FF] truncate">
+                          {typeof ffProfile.brPoints === 'number'
+                            ? `${ffProfile.brPoints.toLocaleString('en-US')} PTS`
+                            : 'Battle Royale'}
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl border border-white/12 bg-[#0E1326]/80 p-3 backdrop-blur-sm">
+                        <div className="h-0.5 w-8 bg-[#FBBF24] mb-2" />
+                        <div className="text-[10px] font-mono-tabular uppercase tracking-wider text-[#94A3B8]">
+                          {copy.csRankLabel}
+                        </div>
+                        <div className="mt-1 font-display text-sm sm:text-base font-bold text-white truncate">
+                          {ffProfile.csRank || copy.unranked}
+                        </div>
+                        <div className="mt-0.5 text-[11px] font-mono-tabular text-[#FBBF24] truncate">
+                          {typeof ffProfile.csStars === 'number'
+                            ? `${ffProfile.csStars} ${copy.starsSuffix}`
+                            : 'Clash Squad'}
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl border border-white/12 bg-[#0E1326]/80 p-3 backdrop-blur-sm">
+                        <div className="h-0.5 w-8 bg-[#E2E8F0] mb-2" />
+                        <div className="text-[10px] font-mono-tabular uppercase tracking-wider text-[#94A3B8] flex items-center gap-1">
+                          <Users className="h-3 w-3" />
+                          <span>{copy.guildLabel}</span>
+                        </div>
+                        <div className="mt-1 font-display text-sm sm:text-base font-bold text-white truncate">
+                          {ffProfile.guildName || copy.independentGuild}
+                        </div>
+                        <div className="mt-0.5 text-[11px] font-mono-tabular text-[#94A3B8] truncate">
+                          {ffProfile.guildLevel ? `Lv.${ffProfile.guildLevel}` : '—'}
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl border border-white/12 bg-[#0E1326]/80 p-3 backdrop-blur-sm">
+                        <div className="h-0.5 w-8 bg-[#00E5FF] mb-2" />
+                        <div className="text-[10px] font-mono-tabular uppercase tracking-wider text-[#94A3B8] flex items-center gap-1">
+                          <Swords className="h-3 w-3" />
+                          <span>{copy.creditScoreLabel}</span>
+                        </div>
+                        <div className="mt-1 font-display text-sm sm:text-base font-bold text-white truncate">
+                          {typeof ffProfile.creditScore === 'number'
+                            ? ffProfile.creditScore
+                            : typeof ffProfile.booyahPassBadges === 'number'
+                            ? `${ffProfile.booyahPassBadges}`
+                            : '—'}
+                        </div>
+                        <div className="mt-0.5 text-[11px] font-mono-tabular text-[#00E5FF] truncate">
+                          {typeof ffProfile.creditScore === 'number'
+                            ? 'Honor'
+                            : typeof ffProfile.booyahPassBadges === 'number'
+                            ? 'Booyah Pass'
+                            : '—'}
+                        </div>
+                      </div>
+                    </div>
+                  ) : pubgProfile ? (
+                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+                      <div className="rounded-xl border border-white/12 bg-[#0E1326]/80 p-3 backdrop-blur-sm">
+                        <div className="h-0.5 w-8 bg-[#FBBF24] mb-2" />
+                        <div className="text-[10px] font-mono-tabular uppercase tracking-wider text-[#94A3B8]">
+                          {copy.rankingPtsLabel}
+                        </div>
+                        <div className="mt-1 font-mono-tabular text-base sm:text-lg font-bold text-white truncate">
+                          {typeof pubgProfile.rankingPoints === 'number'
+                            ? pubgProfile.rankingPoints.toLocaleString('en-US')
+                            : '--'}
+                        </div>
+                        <div className="mt-0.5 text-[11px] font-mono-tabular text-[#FBBF24] truncate">
+                          {pubgProfile.rank || copy.unranked}
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl border border-white/12 bg-[#0E1326]/80 p-3 backdrop-blur-sm">
+                        <div className="h-0.5 w-8 bg-[#00E5FF] mb-2" />
+                        <div className="text-[10px] font-mono-tabular uppercase tracking-wider text-[#94A3B8]">
+                          {copy.kdRatioLabel}
+                        </div>
+                        <div className="mt-1 font-mono-tabular text-base sm:text-lg font-bold text-white truncate">
+                          {typeof (pubgProfile.statistics?.kdRatio ?? pubgProfile.statistics?.kd) === 'number'
+                            ? Number(pubgProfile.statistics?.kdRatio ?? pubgProfile.statistics?.kd).toFixed(2)
+                            : '--'}
+                        </div>
+                        <div className="mt-0.5 text-[11px] font-mono-tabular text-[#00E5FF] truncate">
+                          {typeof pubgProfile.statistics?.winRate === 'number'
+                            ? `${copy.winRatePrefix}: ${pubgProfile.statistics.winRate}%`
+                            : typeof pubgProfile.statistics?.wins === 'number'
+                            ? `${copy.winsPrefix}: ${pubgProfile.statistics.wins}`
+                            : '—'}
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl border border-white/12 bg-[#0E1326]/80 p-3 backdrop-blur-sm">
+                        <div className="h-0.5 w-8 bg-[#E2E8F0] mb-2" />
+                        <div className="text-[10px] font-mono-tabular uppercase tracking-wider text-[#94A3B8]">
+                          {copy.matchesLabel}
+                        </div>
+                        <div className="mt-1 font-mono-tabular text-base sm:text-lg font-bold text-white truncate">
+                          {typeof pubgProfile.statistics?.matches === 'number'
+                            ? pubgProfile.statistics.matches.toLocaleString('en-US')
+                            : '--'}
+                        </div>
+                        <div className="mt-0.5 text-[11px] font-mono-tabular text-[#94A3B8] truncate">
+                          {typeof (pubgProfile.statistics?.avgDamage ?? pubgProfile.statistics?.damageAvg) === 'number'
+                            ? `${copy.avgDmgPrefix}: ${Math.round(Number(pubgProfile.statistics?.avgDamage ?? pubgProfile.statistics?.damageAvg))}`
+                            : typeof pubgProfile.statistics?.kills === 'number'
+                            ? `${copy.killsPrefix}: ${pubgProfile.statistics.kills}`
+                            : '—'}
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl border border-white/12 bg-[#0E1326]/80 p-3 backdrop-blur-sm">
+                        <div className="h-0.5 w-8 bg-[#FBBF24] mb-2" />
+                        <div className="text-[10px] font-mono-tabular uppercase tracking-wider text-[#94A3B8]">
+                          {copy.clanLabel}
+                        </div>
+                        <div className="mt-1 font-display text-sm sm:text-base font-bold text-white truncate">
+                          {pubgProfile.clan?.name || copy.noClan}
+                        </div>
+                        <div className="mt-0.5 text-[11px] font-mono-tabular text-[#FBBF24] truncate">
+                          {pubgProfile.clan?.tag
+                            ? `[${pubgProfile.clan.tag}] Lv.${pubgProfile.clan.level ?? '-'}`
+                            : '—'}
+                        </div>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {/* Real Equipped Outfits / Collection (Free Fire) */}
+                  {ffProfile && (
+                    <div className="rounded-2xl border border-[#00E5FF]/20 bg-[#080B16]/85 p-3 sm:p-3.5 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-mono-tabular font-bold uppercase tracking-wider text-[#00E5FF]">
+                          {copy.loadoutTitle}
+                        </span>
+                        {equippedItems.length > 0 && (
+                          <span className="text-[10px] font-mono-tabular text-[#94A3B8]">
+                            {equippedItems.length}
+                          </span>
+                        )}
+                      </div>
+                      {equippedItems.length > 0 ? (
+                        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+                          {equippedItems.map((item, idx) => (
+                            <div
+                              key={`${item.id}-${idx}`}
+                              className="flex items-center gap-2 rounded-xl border border-white/10 bg-[#0E1326]/90 p-2 min-w-0"
+                            >
+                              {item.imageUrl ? (
+                                <img
+                                  src={item.imageUrl}
+                                  alt={item.name || item.category}
+                                  referrerPolicy="no-referrer"
+                                  className="h-9 w-9 rounded-lg object-cover bg-[#080B16] shrink-0"
+                                />
+                              ) : (
+                                <div className="h-9 w-9 rounded-lg bg-[#080B16] border border-white/10 flex items-center justify-center shrink-0">
+                                  <Dna className="h-4 w-4 text-[#00E5FF]" />
+                                </div>
+                              )}
+                              <div className="min-w-0">
+                                <div className="text-[11px] font-semibold text-[#F8FAFC] truncate">
+                                  {item.name || item.category}
+                                </div>
+                                <div className="text-[9px] font-mono-tabular text-[#94A3B8] truncate">
+                                  {item.rarity || item.category}
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-[11px] text-[#94A3B8]">{copy.noLoadoutText}</p>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
-
-            <div className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3">
-              <div className="text-[11px] uppercase tracking-wider text-slate-400">
-                {isAr ? 'تكلفة البطاقة' : 'Card Cost'}
-              </div>
-              <div className="mt-1 font-mono text-lg font-bold text-cyan-300 tabular-nums">
-                {claimedCard ? (isAr ? 'تم الإصدار (0 pts)' : 'Issued (0 pts)') : `${dnaCardCost} pts`}
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3">
-              <div className="text-[11px] uppercase tracking-wider text-slate-400">
-                {isAr ? 'حالة الشهادة' : 'Certificate'}
-              </div>
-              <div className="mt-1 flex items-center gap-1.5 font-mono text-sm font-semibold text-emerald-400">
-                <ShieldCheck className="w-4 h-4" />
-                {claimedCard ? claimedCard.certificateCode : isAr ? 'معاينة فورية' : 'Live Preview'}
-              </div>
-            </div>
-          </div>
-
-          {/* Live PNG Canvas Preview */}
-          <div className="rounded-xl border border-white/10 bg-black/50 p-2">
-            {previewUrl ? (
-              <img
-                src={previewUrl}
-                alt={`KRYPTON DNA ${uid}`}
-                className="w-full h-auto rounded-lg block"
-              />
-            ) : (
-              <div className="h-64 flex items-center justify-center text-slate-400 text-sm">
-                <Loader2 className="w-5 h-5 animate-spin mr-2" />
-                {isAr ? 'جاري تجهيز المعاينة...' : 'Rendering preview...'}
-              </div>
-            )}
           </div>
 
           {errorMsg && (
-            <div className="flex items-start gap-2.5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
+            <div className="flex items-start gap-2.5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs sm:text-sm text-rose-200">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
               <span>{errorMsg}</span>
             </div>
           )}
 
           {successMsg && (
-            <div className="flex items-start gap-2.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">
+            <div className="flex items-start gap-2.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-xs sm:text-sm text-emerald-200">
               <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-400" />
               <span>{successMsg}</span>
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <div className="flex items-center gap-2 text-xs text-slate-400">
-              <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
-              <span>
-                {isAr
-                  ? 'لا يتم خصم النقاط إلا بعد التحقق من توليد ملف PNG بنجاح. إعادة تنزيل نفس البطاقة مجانية.'
-                  : 'Points are only deducted after PNG verification. Re-downloading the same check is free.'}
-              </span>
+          {/* Action Footer */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+            <div className="flex items-start gap-2 text-xs text-[#94A3B8]">
+              <Sparkles className="w-4 h-4 text-[#00E5FF] shrink-0 mt-0.5" />
+              <span>{user ? copy.freeNote : copy.signInHint}</span>
             </div>
 
-            <div className="flex flex-wrap items-center justify-end gap-2 w-full sm:w-auto">
+            <div className="flex flex-wrap items-center justify-end gap-2.5 w-full sm:w-auto shrink-0">
               <button
                 type="button"
                 onClick={onClose}
-                className="px-4 py-2.5 rounded-xl border border-white/10 text-sm text-slate-300 hover:bg-white/5 transition-colors cursor-pointer"
+                className="min-h-[44px] px-4 py-2 rounded-xl border border-white/15 bg-white/[0.03] text-xs sm:text-sm font-semibold text-[#CBD5E1] hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
               >
-                {isAr ? 'إغلاق' : 'Close'}
+                {copy.closeBtn}
               </button>
               <button
                 type="button"
-                onClick={handleGenerateAndDownload}
-                disabled={submitting || !dnaEnabled}
-                className="inline-flex items-center justify-center gap-2 px-4 sm:px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 font-bold text-sm transition-colors cursor-pointer"
+                onClick={() => void handleGenerateCard()}
+                disabled={submitting || downloading || !dnaEnabled}
+                className="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 sm:px-6 py-2.5 rounded-xl bg-gradient-to-r from-[#00E5FF] to-[#2563EB] hover:brightness-110 disabled:opacity-50 text-[#060913] font-extrabold text-xs sm:text-sm shadow-[0_10px_28px_-8px_rgba(0,229,255,0.55)] transition-all cursor-pointer"
               >
-                {submitting ? (
+                {submitting || downloading ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
+                ) : claimedCard ? (
                   <Download className="w-4 h-4" />
+                ) : (
+                  <Dna className="w-4 h-4" />
                 )}
-                {claimedCard
-                  ? isAr
-                    ? 'إعادة تحميل PNG مجاناً'
-                    : 'Re-download PNG'
-                  : isAr
-                  ? `تأكيد وتنزيل DNA (${dnaCardCost} نقاط)`
-                  : `Confirm & Download (${dnaCardCost} pts)`}
+                <span>
+                  {submitting
+                    ? copy.generatingBtn
+                    : claimedCard
+                    ? copy.downloadHdBtn
+                    : copy.generateBtn}
+                </span>
               </button>
             </div>
           </div>

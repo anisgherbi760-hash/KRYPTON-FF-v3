@@ -4,7 +4,6 @@ import {
   CheckCircle2,
   ChevronDown,
   Clock,
-  Coins,
   Globe,
   Heart,
   Loader2,
@@ -47,7 +46,6 @@ interface AccountCheckerSectionProps {
   publicConfig?: PublicAppConfig | null;
   currentUser?: AuthUser | null;
   dnaEnabled?: boolean;
-  dnaCardCost?: number;
   onOpenDnaCard?: (profile: FreeFireAccountProfile) => void;
   onFeatureDisabled?: (info: { title?: string; message?: string; featureLabel?: string }) => void;
   onDiagnosticChange?: (ctx: Partial<AiClientContext>) => void;
@@ -176,7 +174,6 @@ export function AccountCheckerSection({
   publicConfig,
   currentUser,
   dnaEnabled = true,
-  dnaCardCost = 5,
   onOpenDnaCard,
   onFeatureDisabled,
   onDiagnosticChange,
@@ -745,25 +742,6 @@ export function AccountCheckerSection({
                 </>
               )}
             </p>
-            <div className="inline-flex items-center gap-2 rounded-xl border border-[#00E5FF]/35 bg-[#00E5FF]/10 px-3.5 py-2 text-xs font-mono-tabular text-[#00E5FF] max-w-full">
-              <Coins className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">
-                {lang === 'ar'
-                  ? 'محفظة Free Fire:'
-                  : lang === 'fr'
-                  ? 'Portefeuille Free Fire :'
-                  : 'Free Fire Wallet:'}{' '}
-                <strong>
-                  {currentUser
-                    ? `${currentUser.ffPoints ?? 0} ${lang === 'ar' ? 'نقطة' : 'pts'}`
-                    : lang === 'ar'
-                    ? 'سجّل الدخول'
-                    : lang === 'fr'
-                    ? 'Connexion'
-                    : 'Sign in'}
-                </strong>
-              </span>
-            </div>
           </div>
         </div>
 
@@ -1102,7 +1080,6 @@ export function AccountCheckerSection({
                 resolvedBannerSrc={resolvedBannerSrc}
                 onBannerError={() => setBannerImgError(true)}
                 dnaEnabled={Boolean(dnaEnabled)}
-                dnaCardCost={dnaCardCost}
                 onOpenDnaCard={onOpenDnaCard}
                 likesDrawerOpen={likesDrawerOpen}
                 onToggleLikesDrawer={handleToggleLikesDrawer}

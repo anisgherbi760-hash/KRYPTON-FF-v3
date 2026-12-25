@@ -305,9 +305,34 @@ export function mapFirebaseAuthError(
       fr: 'Veuillez vous reconnecter pour continuer.',
     },
     'auth/operation-not-allowed': {
-      ar: 'خدمة التسجيل بالبريد وكلمة المرور غير مفعّلة في إعدادات Firebase Console (Authentication > Sign-in method).',
-      en: 'Email/Password sign-in is not enabled in Firebase Console (Authentication > Sign-in method).',
-      fr: "La connexion par e-mail/mot de passe n'est pas activée dans Firebase Console.",
+      ar: 'طريقة تسجيل الدخول هذه غير مفعّلة في إعدادات Firebase Console (Authentication > Sign-in method).',
+      en: 'This sign-in method is not enabled in Firebase Console (Authentication > Sign-in method).',
+      fr: "Cette méthode de connexion n'est pas activée dans Firebase Console (Authentication > Sign-in method).",
+    },
+    'auth/popup-closed-by-user': {
+      ar: 'تم إلغاء تسجيل الدخول عبر Google قبل إكماله.',
+      en: 'Google sign-in was cancelled before completion.',
+      fr: 'La connexion avec Google a été annulée.',
+    },
+    'auth/cancelled-popup-request': {
+      ar: 'تم إلغاء طلب نافذة Google السابق. يرجى المحاولة مرة أخرى.',
+      en: 'Previous Google sign-in request was cancelled. Please try again.',
+      fr: 'La demande de connexion précédente a été annulée. Veuillez réessayer.',
+    },
+    'auth/popup-blocked': {
+      ar: 'حظر المتصفح نافذة Google المنبثقة. يرجى السماح بالنوافذ المنبثقة ثم المحاولة مجدداً.',
+      en: 'Pop-up was blocked by your browser. Please allow pop-ups and try again.',
+      fr: 'La fenêtre contextuelle a été bloquée par votre navigateur. Veuillez autoriser les pop-ups.',
+    },
+    'auth/unauthorized-domain': {
+      ar: 'هذا النطاق غير مضاف في Authorized domains ضمن Firebase Console > Authentication > Settings.',
+      en: 'This domain is not allowlisted in Firebase Console > Authentication > Settings > Authorized domains.',
+      fr: "Ce domaine n'est pas autorisé dans Firebase Console > Authentication > Settings > Authorized domains.",
+    },
+    'auth/account-exists-with-different-credential': {
+      ar: 'يوجد حساب مسجّل مسبقاً بنفس البريد الإلكتروني بطريقة دخول مختلفة. يرجى تسجيل الدخول بالبريد وكلمة المرور.',
+      en: 'An account already exists with this email using a different sign-in method. Sign in with email and password.',
+      fr: 'Un compte existe déjà avec cet e-mail via une autre méthode. Connectez-vous par e-mail et mot de passe.',
     },
   };
 

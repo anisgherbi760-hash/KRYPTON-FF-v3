@@ -13,14 +13,9 @@ import { DEFAULT_AI_SETTINGS } from './store.ts';
 const baseUserContext: {
   signedIn: boolean;
   username?: string;
-  ffPoints?: number;
-  pubgPoints?: number;
-  referralCode?: string;
   complaints: Complaint[];
 } = {
   signedIn: false,
-  ffPoints: 0,
-  pubgPoints: 0,
   complaints: [],
 };
 
@@ -102,7 +97,7 @@ test('Q7: ما هو قسم PUBG Mobile وبطاقة KRYPTON DNA؟ -> dedicated P
 
   const dnaRes = await ask('كم تكلفة بطاقة KRYPTON DNA؟');
   assert.equal(dnaRes.intent, 'dna_cards');
-  assert.match(dnaRes.reply, /5/);
+  assert.match(dnaRes.reply, /مجان/);
   assert.match(dnaRes.reply, /PNG/);
 });
 
@@ -191,9 +186,9 @@ test('Admin-added KB item takes strict priority and inactive items are ignored',
     },
     {
       id: 'kb-inactive-test',
-      question: 'هل يوجد نقاط مجانية بلا حدود؟',
+      question: 'هل يوجد تصميم بطاقة DNA سري غير مفعّل؟',
       answer: 'هذا العنصر معطل ولا يجب أن يظهر.',
-      category: 'points',
+      category: 'dna',
       source: 'admin',
       active: false,
     },
@@ -205,8 +200,8 @@ test('Admin-added KB item takes strict priority and inactive items are ignored',
   assert.match(promoRes.reply, /شعارات الكلان/);
 
   const inactiveSearch = semanticSearchKnowledgeBase(
-    'هل يوجد نقاط مجانية بلا حدود؟',
-    'points_referrals',
+    'هل يوجد تصميم بطاقة DNA سري غير مفعّل؟',
+    'dna_cards',
     customKb
   );
   assert.equal(
@@ -243,24 +238,37 @@ test('Follow-up requests preserve topic and switch language cleanly', async () =
   assert.match(nextTopic.reply, /KRYPTON AI/);
 });
 
-test('Signed-in user sees their own wallet balances and complaints while guests do not', async () => {
+test('Signed-in user sees their own complaints while guests do not', async () => {
   const signedOutRes = await ask('ما هي حالة شكوتي CMP-AABB11؟');
   assert.match(signedOutRes.reply, /غير مسجّل الدخول|تسجيل الدخول/);
 
-  const signedInRes = await ask('كم رصيد نقاطي ورمز الإحالة؟', {
+  const signedInRes = await ask('ما هي حالة شكوتي CMP-AABB11؟', {
     userContext: {
       signedIn: true,
       username: 'Anis',
-      ffPoints: 25,
-      pubgPoints: 15,
-      referralCode: 'KRP-TEST99',
-      complaints: [],
+      complaints: [
+        {
+          id: 'cmp-1',
+          complaintCode: 'CMP-AABB11',
+          userId: 'u-1',
+          userEmail: 'anis@krypton-ff.test',
+          userName: 'Anis',
+          category: 'account_checker',
+          title: 'UID check delay',
+          details: 'Checking delayed briefly',
+          status: 'replied',
+          aiAutoReplied: false,
+          escalatedToAdmin: true,
+          unreadByUser: true,
+          messages: [],
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        },
+      ],
     },
   });
-  assert.equal(signedInRes.intent, 'points_referrals');
-  assert.match(signedInRes.reply, /25/);
-  assert.match(signedInRes.reply, /15/);
-  assert.match(signedInRes.reply, /KRP-TEST99/);
+  assert.equal(signedInRes.intent, 'platform_services');
+  assert.match(signedInRes.reply, /CMP-AABB11/);
 });
 
 test('Intent classification covers core KRYPTON intents accurately', () => {
@@ -270,7 +278,6 @@ test('Intent classification covers core KRYPTON intents accurately', () => {
   assert.equal(classifyKryptonIntent('ما هي لعبة Free Fire؟').intent, 'freefire_game');
   assert.equal(classifyKryptonIntent('كيف أفحص حساب PUBG؟').intent, 'pubg_game');
   assert.equal(classifyKryptonIntent('ماذا يقدم فاحص Free Fire؟').intent, 'account_uid');
-  assert.equal(classifyKryptonIntent('كم رصيد نقاطي؟').intent, 'points_referrals');
   assert.equal(classifyKryptonIntent('كيف أصمم بطاقة KRYPTON DNA؟').intent, 'dna_cards');
   assert.equal(classifyKryptonIntent('ما هي عاصمة البرازيل؟').intent, 'general_knowledge');
   assert.equal(classifyKryptonIntent('ما الفرق بين REST API و GraphQL؟').intent, 'technical_programming');
@@ -366,16 +373,13 @@ test('generateKryptonAiReply uses clientContext for error diagnosis and returns 
   assert.ok((after.diagnosticTotal ?? 0) > (before.diagnosticTotal ?? 0));
 });
 
-test('generateKryptonAiReply separates verified_user_db for wallet lookup', async () => {
+test('generateKryptonAiReply separates verified_user_db for user complaints lookup', async () => {
   const res = await generateKryptonAiReply({
-    message: 'كم رصيد نقاطي؟',
+    message: 'ما هي حالة شكوتي؟',
     history: [],
     userContext: {
       signedIn: true,
       username: 'KryptonTester',
-      ffPoints: 40,
-      pubgPoints: 20,
-      referralCode: 'KRP-4020',
       complaints: [],
     },
     knowledgeBase: sampleKb,

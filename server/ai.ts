@@ -33,7 +33,6 @@ export interface IntentClassificationResult {
     | 'uid_password_safety'
     | 'uid_checker_overview'
     | 'pubg_checker_overview'
-    | 'wallets_referrals'
     | 'dna_generator'
     | 'music_settings';
   language: SupportedAiLanguage;
@@ -165,8 +164,6 @@ const STOP_WORDS = new Set([
 const SYNONYM_GROUPS: string[][] = [
   ['فحص', 'فاحص', 'تحقق', 'تفتيش', 'تشييك', 'تشيكر', 'يفحص', 'تفحص', 'checker', 'check', 'verify', 'verifier', 'inspect'],
   ['ببجي', 'بابجي', 'pubg', 'bgmi'],
-  ['نقاط', 'نقطه', 'رصيد', 'محفظه', 'محفظتي', 'points', 'wallet', 'wallets', 'balance', 'solde', 'portefeuille'],
-  ['دعوه', 'دعوات', 'احاله', 'احالات', 'رابط', 'referral', 'referrals', 'invite', 'parrainage'],
   ['dna', 'بطاقه', 'بطاقات', 'هويه', 'توليد', 'شهاده', 'card', 'cards', 'carte'],
   ['موسيقي', 'صوت', 'اغنيه', 'اعدادات', 'music', 'audio', 'sound', 'musique'],
   ['كلمه مرور', 'باسورد', 'باسوورد', 'مودباس', 'سر', 'password', 'pass', 'mot de passe', 'otp'],
@@ -493,21 +490,6 @@ export function classifyKryptonIntent(
     };
   }
 
-  // Points & Referrals intent
-  if (
-    /(نقاط|نقطه|محفظه|دعوه|دعوات|احاله|احالات|كود الدعوه|points?|wallet|referral|invite|parrainage)/i.test(
-      norm
-    )
-  ) {
-    return {
-      intent: 'points_referrals',
-      subIntent: 'wallets_referrals',
-      language,
-      normalizedQuery: norm,
-      confidence: 0.96,
-    };
-  }
-
   // Music / Settings intent
   if (/(موسيقي|اغنيه|صوت الخلفيه|background music|musique)/i.test(norm)) {
     return {
@@ -641,7 +623,6 @@ export function classifyKryptonIntent(
           prevClass.intent === 'platform_services' ||
           prevClass.intent === 'freefire_game' ||
           prevClass.intent === 'pubg_game' ||
-          prevClass.intent === 'points_referrals' ||
           prevClass.intent === 'dna_cards' ||
           prevClass.intent === 'technical_programming'
         ) {
@@ -675,8 +656,6 @@ const CATEGORY_TO_INTENTS: Record<string, KryptonAiIntent[]> = {
   checker: ['account_uid', 'freefire_game'],
   uid: ['account_uid'],
   pubg: ['pubg_game', 'account_uid'],
-  points: ['points_referrals'],
-  referrals: ['points_referrals'],
   dna: ['dna_cards'],
   platform: ['platform_services'],
   complaints: ['platform_services'],
@@ -834,9 +813,6 @@ function buildLocalStructuredAnswer(params: {
   userContext: {
     signedIn: boolean;
     username?: string;
-    ffPoints?: number;
-    pubgPoints?: number;
-    referralCode?: string;
     complaints: Complaint[];
   };
   kbMatches: KnowledgeBaseMatch[];
@@ -852,8 +828,7 @@ function buildLocalStructuredAnswer(params: {
     intent !== 'identity' &&
     intent !== 'developer_tech' &&
     subIntent !== 'complaints_status' &&
-    subIntent !== 'store_removed' &&
-    !(intent === 'points_referrals' && userContext.signedIn && kbMatches[0].item.source === 'system')
+    subIntent !== 'store_removed'
   ) {
     return {
       reply: kbMatches[0].item.answer,
@@ -910,10 +885,10 @@ function buildLocalStructuredAnswer(params: {
     return {
       reply:
         language === 'fr'
-          ? 'Je suis KRYPTON AI, l’assistant officiel de KRYPTON. Je vous guide sur la vérification des comptes Free Fire et PUBG (/pubg), vos deux portefeuilles de points, le parrainage (+10 pts), les cartes KRYPTON DNA (5 pts) et vos réclamations.'
+          ? 'Je suis KRYPTON AI, l’assistant officiel de KRYPTON. Je vous guide sur la vérification des comptes Free Fire et PUBG (/pubg), les cartes KRYPTON DNA gratuites et vos réclamations.'
           : language === 'en'
-          ? 'I am KRYPTON AI, the official assistant for KRYPTON. I help you with Free Fire & PUBG (/pubg) account checks, dual isolated point wallets, +10 pt referrals, 5 pt KRYPTON DNA cards, and support tickets.'
-          : 'أنا KRYPTON AI، المساعد الذكي الرسمي لمنصة KRYPTON.\nأساعدك في التعرف على فحص حسابات Free Fire وPUBG Mobile (/pubg)، نظام النقاط المنفصل لكل لعبة، مكافآت الدعوات (+10 نقاط)، إنشاء بطاقات KRYPTON DNA (5 نقاط)، ومتابعة الشكاوى.',
+          ? 'I am KRYPTON AI, the official assistant for KRYPTON. I help you with Free Fire & PUBG (/pubg) account checks, free KRYPTON DNA cards, and support tickets.'
+          : 'أنا KRYPTON AI، المساعد الذكي الرسمي لمنصة KRYPTON.\nأساعدك في التعرف على فحص حسابات Free Fire وPUBG Mobile (/pubg)، إنشاء بطاقات KRYPTON DNA مجاناً، ومتابعة الشكاوى.',
       escalateSuggested: false,
     };
   }
@@ -978,10 +953,10 @@ function buildLocalStructuredAnswer(params: {
         return {
           reply:
             language === 'fr'
-              ? 'Je peux vous aider sur les vérifications Free Fire & PUBG (/pubg), les portefeuilles de points, le parrainage, les cartes KRYPTON DNA et les réclamations.'
+              ? 'Je peux vous aider sur les vérifications Free Fire & PUBG (/pubg), les cartes KRYPTON DNA gratuites et les réclamations.'
               : language === 'en'
-              ? 'I can assist with Free Fire & PUBG (/pubg) UID lookups, dual point wallets, referral rewards, KRYPTON DNA cards, and support complaints.'
-              : 'أستطيع مساعدتك في شرح فحص حسابات Free Fire وPUBG (/pubg)، نظام النقاط المنفصل، الإحالات (+10 نقاط)، بطاقات KRYPTON DNA (5 نقاط)، ومتابعة شكاويك.',
+              ? 'I can assist with Free Fire & PUBG (/pubg) UID lookups, free KRYPTON DNA cards, and support complaints.'
+              : 'أستطيع مساعدتك في شرح فحص حسابات Free Fire وPUBG (/pubg)، بطاقات KRYPTON DNA المجانية، ومتابعة شكاويك.',
           escalateSuggested: false,
         };
     }
@@ -991,25 +966,10 @@ function buildLocalStructuredAnswer(params: {
     return {
       reply:
         language === 'fr'
-          ? 'La carte KRYPTON DNA est une carte d’identité gaming haute résolution (PNG) générée après une vérification réussie d’un compte Free Fire ou PUBG réel. Elle coûte 5 points du portefeuille du jeu concerné, déduits uniquement une fois le PNG généré.'
+          ? 'La carte KRYPTON DNA est une carte d’identité gaming haute résolution (PNG) générée gratuitement après une vérification réussie d’un compte Free Fire ou PUBG réel, sans aucun point ni parrainage requis.'
           : language === 'en'
-          ? 'A KRYPTON DNA Card is a high-resolution PNG gaming identity card generated directly from a verified Free Fire or PUBG lookup. Each new card costs 5 points from that specific game wallet, deducted atomically only after generation succeeds.'
-          : 'بطاقة KRYPTON DNA هي بطاقة هوية رقمية احترافية (PNG) يتم إنشاؤها مباشرة بعد فحص حساب حقيقي في Free Fire أو PUBG. تكلفة البطاقة 5 نقاط تُخصم ذرياً من محفظة اللعبة نفسها فقط بعد نجاح توليد الصورة دون تكرار خصم.',
-      escalateSuggested: false,
-    };
-  }
-
-  if (intent === 'points_referrals') {
-    const balanceLineAr = userContext.signedIn
-      ? `\n\nرصيدك الحالي:\n- محفظة Free Fire: ${userContext.ffPoints ?? 0} نقطة\n- محفظة PUBG: ${userContext.pubgPoints ?? 0} نقطة${userContext.referralCode ? `\n- رمز الإحالة الخاص بك: ${userContext.referralCode}` : ''}`
-      : '';
-    return {
-      reply:
-        language === 'fr'
-          ? 'Chaque compte dispose de deux portefeuilles séparés (Free Fire et PUBG, non transférables). Les nouveaux utilisateurs qui s’inscrivent avec un code de parrainage valide reçoivent +10 points (1 seule fois par compte).'
-          : language === 'en'
-          ? 'Every user has two strictly separate wallets (Free Fire and PUBG — non-transferable). New users who register with or redeem a valid referral code once receive +10 bonus points in their selected game wallet.'
-          : `يمتلك كل حساب محفظتين منفصلتين تماماً: محفظة Free Fire ومحفظة PUBG (لا يمكن تحويل النقاط بينهما).\nعند التسجيل أو تفعيل رمز دعوة صالح لمرة واحدة يحصل الحساب الجديد على +10 نقاط في محفظة اللعبة المختارة.${balanceLineAr}`,
+          ? 'A KRYPTON DNA Card is a free high-resolution PNG gaming identity card generated directly from any verified Free Fire or PUBG lookup—no points or referrals required.'
+          : 'بطاقة KRYPTON DNA هي بطاقة هوية رقمية احترافية (PNG) مجانية بالكامل يتم إنشاؤها مباشرة بعد فحص أي حساب حقيقي في Free Fire أو PUBG دون الحاجة لأي نقاط.',
       escalateSuggested: false,
     };
   }
@@ -1018,10 +978,10 @@ function buildLocalStructuredAnswer(params: {
     return {
       reply:
         language === 'fr'
-          ? 'Le vérificateur PUBG Mobile (/pubg) est totalement indépendant de Free Fire. Il affiche les vraies données du joueur (nom, niveau, rang, points, clan et statistiques) via un fournisseur API configuré et actif, sans aucune donnée fictive.'
+          ? 'Le vérificateur PUBG Mobile (/pubg) est totalement indépendant de Free Fire. Il affiche les vraies données du joueur (nom, niveau, rang, points de classement, clan et statistiques) via un fournisseur API configuré et actif, sans aucune donnée fictive.'
           : language === 'en'
           ? 'The PUBG Mobile checker (/pubg) is completely isolated from Free Fire. It queries real live player telemetry (nickname, level, rank, ranking points, clan, and stats) from a configured real provider with zero mock data.'
-          : 'قسم PUBG Mobile (/pubg) مستقل تماماً عن Free Fire في المزودات والسجلات ومحفظة النقاط. يعرض الاسم والمستوى والرتبة ونقاط التصنيف والكلان وإحصائيات اللعب الحقيقية مباشرة من المزود المفعّل في لوحة الإدارة.',
+          : 'قسم PUBG Mobile (/pubg) مستقل تماماً عن Free Fire في المزودات والسجلات. يعرض الاسم والمستوى والرتبة ونقاط التصنيف والكلان وإحصائيات اللعب الحقيقية مباشرة من المزود المفعّل في لوحة الإدارة.',
       escalateSuggested: false,
     };
   }
@@ -1041,10 +1001,10 @@ function buildLocalStructuredAnswer(params: {
     return {
       reply:
         language === 'fr'
-          ? 'Saisissez simplement l’UID public Free Fire (#checker) ou PUBG (/pubg) pour consulter gratuitement (0 point) les statistiques publiques réelles du joueur.'
+          ? 'Saisissez simplement l’UID public Free Fire (#checker) ou PUBG (/pubg) pour consulter gratuitement les statistiques publiques réelles du joueur et générer votre carte KRYPTON DNA gratuitement.'
           : language === 'en'
-          ? 'Enter a public Free Fire UID (#checker) or PUBG Player ID (/pubg) to inspect live player stats for free (0 points), then optionally generate a KRYPTON DNA Card (5 points).'
-          : 'أدخل معرّف اللاعب العام (UID) في قسم Free Fire أو انتقل إلى قسم PUBG (/pubg) لفحص إحصائيات الحساب الحقيقية مجاناً (0 نقطة)، ويمكنك بعدها إنشاء بطاقة KRYPTON DNA مقابل 5 نقاط.',
+          ? 'Enter a public Free Fire UID (#checker) or PUBG Player ID (/pubg) to inspect live player stats for free, then generate your KRYPTON DNA Card for free.'
+          : 'أدخل معرّف اللاعب العام (UID) في قسم Free Fire أو انتقل إلى قسم PUBG (/pubg) لفحص إحصائيات الحساب الحقيقية مجاناً، ويمكنك بعدها إنشاء بطاقة KRYPTON DNA مجاناً بالكامل.',
       escalateSuggested: false,
     };
   }
@@ -1054,10 +1014,10 @@ function buildLocalStructuredAnswer(params: {
       return {
         reply:
           language === 'fr'
-            ? 'La boutique de diamants et le paiement Flexy Ooredoo ont été définitivement supprimés. KRYPTON est désormais une plateforme dédiée à la vérification des comptes Free Fire & PUBG, aux points/parrainage et aux cartes KRYPTON DNA.'
+            ? 'La boutique de diamants et le paiement Flexy Ooredoo ont été définitivement supprimés. KRYPTON est désormais une plateforme dédiée à la vérification des comptes Free Fire & PUBG et aux cartes KRYPTON DNA gratuites.'
             : language === 'en'
-            ? 'The diamond store and Flexy Ooredoo payments have been permanently removed. KRYPTON is now exclusively focused on Free Fire & PUBG account checking, dual point wallets, referrals, and KRYPTON DNA cards.'
-            : 'تمت إزالة متجر الجواهر والدفع عبر Flexy Ooredoo والشحن بالكامل من المنصة.\nمنصة KRYPTON متخصصة الآن في فحص حسابات Free Fire وPUBG Mobile، نظام النقاط والدعوات، وبطاقات الهوية KRYPTON DNA فقط.',
+            ? 'The diamond store and Flexy Ooredoo payments have been permanently removed. KRYPTON is now exclusively focused on Free Fire & PUBG account checking and free KRYPTON DNA cards.'
+            : 'تمت إزالة متجر الجواهر والدفع عبر Flexy Ooredoo والشحن بالكامل من المنصة.\nمنصة KRYPTON متخصصة الآن في فحص حسابات Free Fire وPUBG Mobile وبطاقات الهوية KRYPTON DNA المجانية فقط.',
         escalateSuggested: false,
       };
     }
@@ -1085,10 +1045,10 @@ function buildLocalStructuredAnswer(params: {
     return {
       reply:
         language === 'fr'
-          ? 'KRYPTON est une plateforme multi-jeux dédiée à Free Fire et PUBG Mobile (/pubg) :\n1) Vérification réelle par UID (gratuite).\n2) Deux portefeuilles de points isolés.\n3) Parrainage (+10 pts) & Cartes KRYPTON DNA (5 pts).\n4) Support par réclamations (CMP-XXXXXX).'
+          ? 'KRYPTON est une plateforme multi-jeux dédiée à Free Fire et PUBG Mobile (/pubg) :\n1) Vérification réelle par UID (gratuite).\n2) Cartes KRYPTON DNA gratuites en PNG haute résolution.\n3) Support par réclamations (CMP-XXXXXX).'
           : language === 'en'
-          ? 'KRYPTON is a dual-game platform for Free Fire and PUBG Mobile (/pubg):\n1) Free real-time UID account inspection (0 pts).\n2) Strictly isolated Free Fire & PUBG point wallets.\n3) +10 pt referrals & 5 pt PNG KRYPTON DNA cards.\n4) Complaint desk (CMP-XXXXXX) with notifications.'
-          : 'منصة KRYPTON متخصصة في فحص حسابات Free Fire وPUBG Mobile (/pubg) والهوية الرقمية للاعبين:\n1) فحص حسابات Free Fire وPUBG ببيانات حقيقية مجاناً (0 نقطة).\n2) محفظتا نقاط منفصلتان تماماً لكل لعبة.\n3) مكافآت الدعوات (+10 نقاط) وإنشاء بطاقات KRYPTON DNA عالية الدقة (5 نقاط).\n4) نظام الشكاوى والدعم (CMP-XXXXXX) وإعدادات الموسيقى داخل إعدادات الحساب.',
+          ? 'KRYPTON is a dual-game platform for Free Fire and PUBG Mobile (/pubg):\n1) Free real-time UID account inspection.\n2) Free high-resolution PNG KRYPTON DNA cards.\n3) Complaint desk (CMP-XXXXXX) with notifications.'
+          : 'منصة KRYPTON متخصصة في فحص حسابات Free Fire وPUBG Mobile (/pubg) والهوية الرقمية للاعبين:\n1) فحص حسابات Free Fire وPUBG ببيانات حقيقية مجاناً.\n2) إنشاء بطاقات KRYPTON DNA عالية الدقة مجاناً بالكامل (PNG).\n3) نظام الشكاوى والدعم (CMP-XXXXXX) وإعدادات الموسيقى داخل إعدادات الحساب.',
       escalateSuggested: false,
     };
   }
@@ -1097,10 +1057,10 @@ function buildLocalStructuredAnswer(params: {
     return {
       reply:
         language === 'fr'
-          ? 'La section Free Fire de KRYPTON permet la vérification gratuite de tout UID public et la création de cartes KRYPTON DNA (5 points du portefeuille Free Fire).'
+          ? 'La section Free Fire de KRYPTON permet la vérification gratuite de tout UID public et la création gratuite de cartes KRYPTON DNA.'
           : language === 'en'
-          ? 'KRYPTON’s Free Fire section lets you inspect real player UIDs for free (0 pts) and generate Free Fire KRYPTON DNA cards for 5 Free Fire points.'
-          : 'في قسم Free Fire يمكنك فحص أي حساب عبر الـ UID مجاناً ببيانات حقيقية، وإنشاء بطاقة KRYPTON DNA خاصة بحساب Free Fire مقابل 5 نقاط من محفظة Free Fire فقط.',
+          ? 'KRYPTON’s Free Fire section lets you inspect real player UIDs for free and generate Free Fire KRYPTON DNA cards for free.'
+          : 'في قسم Free Fire يمكنك فحص أي حساب عبر الـ UID مجاناً ببيانات حقيقية، وإنشاء بطاقة KRYPTON DNA خاصة بحساب Free Fire مجاناً بالكامل.',
       escalateSuggested: false,
     };
   }
@@ -1121,10 +1081,10 @@ function buildLocalStructuredAnswer(params: {
     return {
       reply:
         language === 'fr'
-          ? 'Pouvez-vous préciser votre question (ex. : vérificateur Free Fire, section PUBG /pubg, points et parrainage, carte KRYPTON DNA ou réclamations) ?'
+          ? 'Pouvez-vous préciser votre question (ex. : vérificateur Free Fire, section PUBG /pubg, carte KRYPTON DNA ou réclamations) ?'
           : language === 'en'
-          ? 'Could you clarify what you need help with (e.g. Free Fire checker, PUBG /pubg section, point wallets & referrals, KRYPTON DNA cards, or complaints)?'
-          : 'سؤالك مختصر جداً. هل يمكنك التوضيح (مثلاً: فحص Free Fire، قسم PUBG /pubg، النقاط والدعوات، بطاقة KRYPTON DNA، أو متابعة شكوى)؟',
+          ? 'Could you clarify what you need help with (e.g. Free Fire checker, PUBG /pubg section, KRYPTON DNA cards, or complaints)?'
+          : 'سؤالك مختصر جداً. هل يمكنك التوضيح (مثلاً: فحص Free Fire، قسم PUBG /pubg، بطاقة KRYPTON DNA، أو متابعة شكوى)؟',
       escalateSuggested: false,
     };
   }
@@ -1135,7 +1095,7 @@ function buildLocalStructuredAnswer(params: {
         ? "Je ne dispose pas d'une information confirmée pour répondre avec certitude à cette question dans ma base de connaissances actuelle."
         : language === 'en'
         ? 'I do not have confirmed information in my current Knowledge Base to answer this question accurately.'
-        : 'لا أملك معلومة مؤكدة حول هذا السؤال في قاعدة المعرفة الحالية. إذا كان استفسارك يخص Free Fire أو PUBG أو النقاط أو بطاقات DNA، أخبرني وسأساعدك فوراً.',
+        : 'لا أملك معلومة مؤكدة حول هذا السؤال في قاعدة المعرفة الحالية. إذا كان استفسارك يخص Free Fire أو PUBG أو بطاقات DNA، أخبرني وسأساعدك فوراً.',
     escalateSuggested: false,
   };
 }
@@ -1319,39 +1279,24 @@ export function diagnoseKnownError(params: {
 function buildSmartSuggestions(
   intent: KryptonAiIntent,
   language: SupportedAiLanguage,
-  signedIn: boolean
+  _signedIn: boolean
 ): string[] {
   if (language === 'fr') {
     if (intent === 'account_uid' || intent === 'freefire_game') {
       return ['Comment créer une carte DNA ?', 'Pourquoi un code 504 apparaît ?', 'Est-ce que le mot de passe est requis ?'];
     }
-    if (intent === 'points_referrals') {
-      return signedIn
-        ? ['Comment fonctionne la carte DNA ?', 'Comment ouvrir une réclamation ?']
-        : ['Comment vérifier un UID Free Fire ?', 'Quelles sont les sections de KRYPTON ?'];
-    }
-    return ['Comment vérifier un UID Free Fire ?', 'Comment fonctionne PUBG (/pubg) ?', 'Combien coûte une carte KRYPTON DNA ?'];
+    return ['Comment vérifier un UID Free Fire ?', 'Comment fonctionne PUBG (/pubg) ?', 'La carte KRYPTON DNA est-elle gratuite ?'];
   }
   if (language === 'en') {
     if (intent === 'account_uid' || intent === 'freefire_game') {
       return ['How do I create a DNA card?', 'Why did I get a 504 timeout error?', 'Do you ever ask for passwords?'];
     }
-    if (intent === 'points_referrals') {
-      return signedIn
-        ? ['How much is a KRYPTON DNA card?', 'Check my complaints status']
-        : ['How to inspect a Free Fire UID?', 'What is KRYPTON?'];
-    }
-    return ['How to check a Free Fire UID?', 'What is PUBG (/pubg) section?', 'How do referral points work?'];
+    return ['How to check a Free Fire UID?', 'What is PUBG (/pubg) section?', 'Is KRYPTON DNA Card free?'];
   }
   if (intent === 'account_uid' || intent === 'freefire_game') {
     return ['كيفاش نصنع بطاقة KRYPTON DNA؟', 'ما سبب خطأ 504 أو 503؟', 'هل تطلبون كلمة مرور؟'];
   }
-  if (intent === 'points_referrals') {
-    return signedIn
-      ? ['كم تكلفة بطاقة KRYPTON DNA؟', 'ما حالة شكاويي؟']
-      : ['كيف أفحص حساب Free Fire؟', 'ما هو قسم PUBG؟'];
-  }
-  return ['كيف أفحص حساب Free Fire عبر UID؟', 'كيفاش نربح نقاط الإحالة (+10 نقاط)؟', 'كم تكلفة بطاقة KRYPTON DNA؟'];
+  return ['كيف أفحص حساب Free Fire عبر UID؟', 'ما هو قسم PUBG (/pubg)؟', 'هل بطاقة KRYPTON DNA مجانية؟'];
 }
 
 export async function testKryptonAiConnection(
@@ -1496,9 +1441,6 @@ export async function generateKryptonAiReply(params: {
   userContext: {
     signedIn: boolean;
     username?: string;
-    ffPoints?: number;
-    pubgPoints?: number;
-    referralCode?: string;
     complaints: Complaint[];
   };
   clientContext?: AiClientContext;
@@ -1616,9 +1558,6 @@ ${kbContextText}
 
 VERIFIED USER CONTEXT:
 Signed In: ${params.userContext.signedIn ? `Yes (${params.userContext.username})` : 'No'}
-Free Fire Wallet: ${params.userContext.ffPoints ?? 0} pts
-PUBG Wallet: ${params.userContext.pubgPoints ?? 0} pts
-Referral Code: ${params.userContext.referralCode || 'N/A'}
 Complaints:
 ${userComplaintsSummary}
 
@@ -1716,19 +1655,12 @@ STRICT RULES:
 
   const dataSource: AiDataSource = externalAttempted
     ? 'local_fallback'
-    : classification.subIntent === 'complaints_status' ||
-      (classification.intent === 'points_referrals' && params.userContext.signedIn)
+    : classification.subIntent === 'complaints_status'
     ? 'verified_user_db'
     : 'verified_local_kb';
 
   const verifiedFacts: string[] = [];
-  if (classification.intent === 'points_referrals' && params.userContext.signedIn) {
-    verifiedFacts.push(`Free Fire Wallet: ${params.userContext.ffPoints ?? 0} pts`);
-    verifiedFacts.push(`PUBG Wallet: ${params.userContext.pubgPoints ?? 0} pts`);
-    if (params.userContext.referralCode) {
-      verifiedFacts.push(`Referral Code: ${params.userContext.referralCode}`);
-    }
-  } else if (classification.subIntent === 'complaints_status' && params.userContext.signedIn) {
+  if (classification.subIntent === 'complaints_status' && params.userContext.signedIn) {
     verifiedFacts.push(`Complaints on record: ${params.userContext.complaints.length}`);
   }
 

@@ -74,14 +74,6 @@ const CATEGORY_OPTIONS: {
     },
   },
   {
-    id: 'points_referral',
-    labels: {
-      ar: 'النقاط ومكافآت الإحالة',
-      en: 'Points & referral rewards',
-      fr: 'Points et récompenses de parrainage',
-    },
-  },
-  {
     id: 'account_access',
     labels: {
       ar: 'الحساب وتسجيل الدخول',
@@ -197,7 +189,7 @@ const COPY: Record<
     notificationsTitle: (count) => `الإشعارات (${count} غير مقروءة)`,
     markAllRead: 'تحديد الكل كمقروء',
     noNotifications:
-      'لا توجد إشعارات بعد. ستظهر هنا إشعارات ردود الإدارة على شكاواك وتحديثات النقاط والإحالات.',
+      'لا توجد إشعارات بعد. ستظهر هنا إشعارات ردود الإدارة على شكاواك والتنبيهات الرسمية.',
     newBadge: 'جديد',
     myTicketsTitle: (count) => `شكاواي ومتابعة الردود (${count})`,
     noTickets:
@@ -232,7 +224,7 @@ const COPY: Record<
     notificationsTitle: (count) => `Notifications (${count} unread)`,
     markAllRead: 'Mark all as read',
     noNotifications:
-      'No notifications yet. Admin replies, points updates, and referral alerts will appear here.',
+      'No notifications yet. Admin replies and platform notices will appear here.',
     newBadge: 'NEW',
     myTicketsTitle: (count) => `My Tickets & Replies (${count})`,
     noTickets:
@@ -267,7 +259,7 @@ const COPY: Record<
     notificationsTitle: (count) => `Notifications (${count} non lues)`,
     markAllRead: 'Tout marquer comme lu',
     noNotifications:
-      'Aucune notification pour le moment. Les réponses admin et mises à jour de points apparaîtront ici.',
+      'Aucune notification pour le moment. Les réponses admin et alertes de la plateforme apparaîtront ici.',
     newBadge: 'NOUVEAU',
     myTicketsTitle: (count) => `Mes tickets et réponses (${count})`,
     noTickets:

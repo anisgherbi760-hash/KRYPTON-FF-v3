@@ -8,7 +8,6 @@ import type {
 import {
   ALL_ADMIN_PERMISSIONS,
   DEFAULT_ROLE_PERMISSIONS,
-  generateDeterministicReferralCode,
   getDb,
   getOwnerAdminEmailsFromEnv,
   isDesignatedAdminEmail,
@@ -560,7 +559,6 @@ export async function resolveLiveAdminAccess(
 
 export async function buildPublicUserWithAccess(
   user: StoredUserRecord,
-  referredCount = 0,
   knownAdminAccess?: ResolvedAdminAccess | null
 ): Promise<AuthUser> {
   const adminAccess =
@@ -608,20 +606,10 @@ export async function buildPublicUserWithAccess(
       showUid: meta.privacy?.showUid !== false,
       showActivity: meta.privacy?.showActivity !== false,
       showFavorites: meta.privacy?.showFavorites !== false,
-      showWallets: meta.privacy?.showWallets !== false,
     },
     favorites: Array.isArray(meta.favorites) ? meta.favorites : [],
     preferredLanguage: user.preferredLanguage || 'ar',
     preferredTheme: user.preferredTheme || undefined,
-    ffPoints: Math.max(0, Math.round(Number(user.ffPoints ?? 0) || 0)),
-    pubgPoints: Math.max(0, Math.round(Number(user.pubgPoints ?? 0) || 0)),
-    referralCode:
-      typeof user.referralCode === 'string' && user.referralCode.trim()
-        ? user.referralCode.trim().toUpperCase()
-        : generateDeterministicReferralCode(user.id),
-    referredByUserId: user.referredByUserId ?? null,
-    referralContext: user.referralContext ?? null,
-    referredCount,
     emailVerified: user.emailVerified,
     status: user.status || 'active',
     role: adminAccess ? 'admin' : 'user',
