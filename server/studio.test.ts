@@ -1,15 +1,23 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import * as studioData from '../src/lib/kryptonStudioData.ts';
 import {
-  BIO_LIBRARY_ITEMS,
+  clearExternalBiosCache,
+  EXTERNAL_BIO_SOURCES,
+  fetchExternalBios,
+  parseFreeFireStyleCodeBios,
+  parseGitHubCommunityBios,
+  parsePalStuBios,
+} from './studioBios.ts';
+
+const {
   checkUnicodeCompatibility,
-  COLOR_BIO_TEMPLATES,
   containsArabicScript,
   generateDecoratedNames,
   NAME_FRAMES,
   parseFreeFireColorBio,
   VERIFIED_BIO_HEX_COLORS,
-} from '../src/lib/kryptonStudioData.ts';
+} = studioData;
 
 test('Name Generator produces unique, non-empty English results across every category', () => {
   const categories = ['all', 'luxury', 'horror', 'legendary', 'pro', 'clan', 'esports'] as const;
@@ -52,9 +60,7 @@ test('Name Generator preserves Arabic script integrity without Latin surrogate b
 
   for (const r of results) {
     assert.equal(r.isArabic, true);
-    // Must still contain Arabic letters (never stripped or replaced with unrelated scripts)
     assert.equal(containsArabicScript(r.value), true);
-    // Never insert Mathematical Alphanumeric Symbols onto Arabic base letters
     assert.equal(r.compatibility.hasMathematicalAlpha, false);
   }
 });
@@ -96,18 +102,12 @@ test('All NAME_FRAMES have unique IDs and non-empty prefix or suffix', () => {
   }
 });
 
-test('Free Fire Color Bio parser validates all templates & swatches cleanly with zero errors', () => {
+test('Local hardcoded bio arrays are completely removed from kryptonStudioData', () => {
+  assert.equal('COLOR_BIO_TEMPLATES' in studioData, false);
+  assert.equal('BIO_LIBRARY_ITEMS' in studioData, false);
   assert.ok(VERIFIED_BIO_HEX_COLORS.length >= 10);
   for (const swatch of VERIFIED_BIO_HEX_COLORS) {
     assert.match(swatch.hex, /^[0-9A-F]{6}$/);
-  }
-
-  for (const tpl of COLOR_BIO_TEMPLATES) {
-    const parsed = parseFreeFireColorBio(tpl.code);
-    assert.equal(parsed.isValidSyntax, true, `Template ${tpl.id} failed validation`);
-    assert.equal(parsed.issues.filter((i) => i.severity === 'error').length, 0);
-    assert.ok(parsed.plainText.trim().length > 0);
-    assert.ok(parsed.colorCodesUsed.length > 0);
   }
 });
 
@@ -137,29 +137,112 @@ test('Free Fire Color Bio parser flags HTML, #HEX, 3/8-digit hex, and unclosed b
   assert.equal(validReset.segments[1].bold, false);
 });
 
-test('Professional Bio Library contains unique AR & EN entries across all required categories', () => {
-  const ids = new Set<string>();
-  const texts = new Set<string>();
-  const requiredCategories = new Set(['pro', 'clan', 'luxury', 'short', 'esports']);
-  const seenCategories = new Set<string>();
-  const seenLangs = new Set<string>();
+test('parsePalStuBios extracts unique Arabic colored bios and filters swatches/invalid entries', () => {
+  const source = EXTERNAL_BIO_SOURCES.find((s) => s.id === 'pal-stu')!;
+  const html = `
+    <button data-code="[FF0000]">Copy</button>
+    <button data-code="[D4A017]ملك الساحة [FF0000]♛">Copy</button>
+    <button data-code="[D4A017]ملك الساحة [FF0000]♛">Copy Dup</button>
+    <button data-code="[00FFFF]هدوئي [FFFFFF]لا يعني [FF0000]ضعفي">Copy</button>
+    <button data-code="[FF0000]Only English Here">Skip Non-AR</button>
+    <button data-code="[FF0000]كار باركينج">Skip Other Game</button>
+  `;
+  const items = parsePalStuBios(html, source);
+  assert.equal(items.length, 2);
+  assert.equal(items[0].lang, 'ar');
+  assert.equal(items[0].sourceId, 'pal-stu');
+  assert.equal(items[0].isColorBio, true);
+  assert.ok(items[0].colorCode?.includes('[D4A017]'));
+  assert.equal(items[0].category, 'luxury');
+});
 
-  for (const item of BIO_LIBRARY_ITEMS) {
-    assert.equal(ids.has(item.id), false, `Duplicate bio id: ${item.id}`);
-    assert.equal(texts.has(item.text), false, `Duplicate bio text: ${item.text}`);
-    ids.add(item.id);
-    texts.add(item.text);
-    seenCategories.add(item.category);
-    seenLangs.add(item.lang);
-    if (item.colorCode) {
-      const parsed = parseFreeFireColorBio(item.colorCode);
-      assert.equal(parsed.isValidSyntax, true, `Bio ${item.id} colorCode invalid`);
-    }
-  }
+test('parseFreeFireStyleCodeBios parses JS arrays safely without eval and filters spam URLs', () => {
+  const source = EXTERNAL_BIO_SOURCES.find((s) => s.id === 'freefirestylecode')!;
+  const script = `
+    const boyBioData = [
+      "[00E5FF]ESPORTS [FFD700]SCRIM READY",
+      "[00E5FF]ESPORTS [FFD700]SCRIM READY",
+      "[FF0000]Visit https://spam.example.com now",
+    ];
+    const girlBioData = [
+      "[FF69B4]STAR QUEEN [FFFFFF]RANK UP",
+    ];
+  `;
+  const items = parseFreeFireStyleCodeBios(script, source);
+  assert.equal(items.length, 2);
+  assert.equal(items[0].category, 'esports');
+  assert.equal(items[0].lang, 'en');
+  assert.equal(items[1].category, 'luxury');
+});
 
-  for (const cat of requiredCategories) {
-    assert.equal(seenCategories.has(cat), true, `Missing category: ${cat}`);
-  }
-  assert.equal(seenLangs.has('ar'), true);
-  assert.equal(seenLangs.has('en'), true);
+test('parseGitHubCommunityBios extracts community bios and rejects HTML/links', () => {
+  const source = EXTERNAL_BIO_SOURCES.find((s) => s.id === 'github-ffbio')!;
+  const html = `
+    <script>
+      const bios = [
+        \`[B][C][00FF00]CLAN SQUAD READY\`,
+        \`[B][C][00FF00]CLAN SQUAD READY\`,
+        \`[FF0000]<script>alert(1)</script>\`,
+        \`[FF0000]https://evil.example\`
+      ]
+      function loadBio(list){}
+    </script>
+  `;
+  const items = parseGitHubCommunityBios(html, source);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].sourceId, 'github-ffbio');
+  assert.equal(items[0].category, 'clan');
+});
+
+test('fetchExternalBios handles partial outages, total outages, and honest caching', async () => {
+  clearExternalBiosCache();
+
+  // Partial failure: 1 succeeds, 2 fail
+  const partialRes = await fetchExternalBios({
+    bypassCache: false,
+    nowMs: 1_000_000,
+    fetcher: async (url) => {
+      if (url.includes('pal-stu.com')) {
+        return new Response('<button data-code="[FFD700]أسطورة الساحة [FFFFFF]★"></button>', {
+          status: 200,
+        });
+      }
+      return new Response('Upstream error', { status: 503 });
+    },
+  });
+  assert.equal(partialRes.items.length, 1);
+  assert.equal(partialRes.cached, false);
+  assert.equal(partialRes.stale, false);
+  assert.equal(partialRes.sources.find((s) => s.id === 'pal-stu')?.ok, true);
+  assert.equal(partialRes.sources.find((s) => s.id === 'freefirestylecode')?.ok, false);
+
+  // Cache hit within TTL
+  const cachedRes = await fetchExternalBios({
+    nowMs: 1_000_000 + 5_000,
+    fetcher: async () => {
+      throw new Error('Should not be called while cache is warm');
+    },
+  });
+  assert.equal(cachedRes.cached, true);
+  assert.equal(cachedRes.stale, false);
+  assert.equal(cachedRes.items.length, 1);
+
+  // Total outage after TTL returns stale snapshot honestly (never mocks new bios)
+  const staleRes = await fetchExternalBios({
+    nowMs: 1_000_000 + 20 * 60 * 1000,
+    fetcher: async () => new Response('Down', { status: 503 }),
+  });
+  assert.equal(staleRes.stale, true);
+  assert.equal(staleRes.items.length, 1);
+  assert.ok(staleRes.sources.every((s) => !s.ok));
+
+  // Total outage with empty cache returns zero items (never fabricates bios)
+  clearExternalBiosCache();
+  const emptyRes = await fetchExternalBios({
+    nowMs: 2_000_000,
+    fetcher: async () => new Response('Down', { status: 503 }),
+  });
+  assert.equal(emptyRes.items.length, 0);
+  assert.equal(emptyRes.stale, false);
+  assert.ok(emptyRes.sources.every((s) => !s.ok));
 });

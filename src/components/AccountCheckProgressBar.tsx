@@ -103,7 +103,7 @@ export function AccountCheckProgressBar({
       role="status"
       aria-live="polite"
       data-testid="account-check-progress"
-      className="rounded-xl border border-[#00E5FF]/40 bg-[#080B16]/95 p-4 sm:p-5 space-y-3.5 transition-colors shadow-[0_0_28px_-12px_rgba(0,229,255,0.45),0_0_18px_-10px_rgba(147,51,234,0.45)]"
+      className="rounded-xl border border-[#00E5FF]/40 bg-[#080B16]/95 p-4 sm:p-5 space-y-3.5 transition-colors shadow-[0_0_28px_-12px_rgba(0,229,255,0.45),0_0_18px_-10px_rgba(0,229,255,0.45)]"
     >
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
@@ -125,7 +125,7 @@ export function AccountCheckProgressBar({
         </div>
 
         <div
-          className="font-mono-tabular text-base sm:text-lg font-extrabold tracking-tight shrink-0 bg-gradient-to-r from-[#00FF87] via-[#00E5FF] to-[#9333EA] bg-clip-text text-transparent"
+          className="font-mono-tabular text-base sm:text-lg font-extrabold tracking-tight shrink-0 text-[#00E5FF]"
         >
           {clampedPercent}%
         </div>
@@ -159,7 +159,7 @@ export function AccountCheckProgressBar({
           const cardStyle = stepDone
             ? 'border-[#00FF87]/45 bg-[#00FF87]/10 text-[#F8FAFC]'
             : stepActive
-            ? 'border-[#00E5FF]/60 bg-gradient-to-r from-[#2563EB]/20 via-[#00E5FF]/15 to-[#9333EA]/20 text-[#F8FAFC] shadow-[0_0_16px_-6px_rgba(0,229,255,0.5)]'
+            ? 'border-[#00E5FF]/60 bg-gradient-to-r from-[#00E5FF]/20 via-[#00E5FF]/15 to-[#00E5FF]/20 text-[#F8FAFC] shadow-[0_0_16px_-6px_rgba(0,229,255,0.5)]'
             : 'border-white/8 bg-[#0E1326]/75 text-[#94A3B8]/70';
 
           const iconColor = stepDone

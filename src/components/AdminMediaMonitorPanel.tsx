@@ -199,7 +199,7 @@ export const AdminMediaMonitorPanel: React.FC<AdminMediaMonitorPanelProps> = ({
         <button
           type="button"
           onClick={() => void loadAll()}
-          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-white/15 bg-[#0E1326] px-3 py-1.5 text-xs text-[#CBD5E1] hover:text-white cursor-pointer"
+          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-white/10 bg-[#0E1326] px-3 py-1.5 text-xs text-[#CBD5E1] hover:text-white cursor-pointer"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
           <span>Refresh</span>
@@ -297,7 +297,7 @@ export const AdminMediaMonitorPanel: React.FC<AdminMediaMonitorPanelProps> = ({
                       )
                     }
                     className={`rounded border px-2 py-0.5 text-[10px] cursor-pointer ${
-                      b.active ? 'border-[#00E5FF]/40 text-[#00E5FF]' : 'border-white/15 text-[#94A3B8]'
+                      b.active ? 'border-[#00E5FF]/40 text-[#00E5FF]' : 'border-white/10 text-[#94A3B8]'
                     }`}
                   >
                     {b.active ? 'Active' : 'Hidden'}
@@ -320,12 +320,12 @@ export const AdminMediaMonitorPanel: React.FC<AdminMediaMonitorPanelProps> = ({
             value={newBannerName}
             onChange={(e) => setNewBannerName(e.target.value)}
             placeholder="Banner Name"
-            className="rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 min-h-[38px]"
+            className="rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 min-h-[38px]"
           />
           <select
             value={newBannerCategory}
             onChange={(e) => setNewBannerCategory(e.target.value as 'freefire' | 'pubg' | 'anime')}
-            className="rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 min-h-[38px]"
+            className="rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 min-h-[38px]"
           >
             <option value="freefire">Free Fire</option>
             <option value="pubg">PUBG Mobile</option>
@@ -335,7 +335,7 @@ export const AdminMediaMonitorPanel: React.FC<AdminMediaMonitorPanelProps> = ({
             value={newBannerUrl}
             onChange={(e) => setNewBannerUrl(e.target.value)}
             placeholder="/assets/freefire/..."
-            className="rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 min-h-[38px]"
+            className="rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 min-h-[38px]"
           />
           <button
             type="button"
@@ -391,7 +391,7 @@ export const AdminMediaMonitorPanel: React.FC<AdminMediaMonitorPanelProps> = ({
             <input
               value={profileSettings.defaultAvatarUrl}
               onChange={(e) => setProfileSettings((p) => ({ ...p, defaultAvatarUrl: e.target.value }))}
-              className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 min-h-[38px]"
+              className="w-full rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 min-h-[38px]"
             />
           </label>
           <label className="space-y-1">
@@ -399,7 +399,7 @@ export const AdminMediaMonitorPanel: React.FC<AdminMediaMonitorPanelProps> = ({
             <input
               value={profileSettings.defaultBannerUrl}
               onChange={(e) => setProfileSettings((p) => ({ ...p, defaultBannerUrl: e.target.value }))}
-              className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 min-h-[38px]"
+              className="w-full rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 min-h-[38px]"
             />
           </label>
           <label className="space-y-1">
@@ -409,7 +409,7 @@ export const AdminMediaMonitorPanel: React.FC<AdminMediaMonitorPanelProps> = ({
               onChange={(e) =>
                 setProfileSettings((p) => ({ ...p, defaultTheme: e.target.value as ProfileThemeId }))
               }
-              className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 min-h-[38px]"
+              className="w-full rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 min-h-[38px]"
             >
               <option value="cyber_cyan">Cyber Cyan</option>
               <option value="neon_purple">Neon Purple</option>
@@ -428,7 +428,7 @@ export const AdminMediaMonitorPanel: React.FC<AdminMediaMonitorPanelProps> = ({
                   defaultBackground: e.target.value as ProfileBackgroundId,
                 }))
               }
-              className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 min-h-[38px]"
+              className="w-full rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 min-h-[38px]"
             >
               <option value="obsidian_grid">Obsidian Grid</option>
               <option value="cyber_aurora">Cyber Aurora</option>
@@ -450,7 +450,7 @@ export const AdminMediaMonitorPanel: React.FC<AdminMediaMonitorPanelProps> = ({
                   maxAvatarSizeMb: Math.min(5, Math.max(1, Number(e.target.value) || 3)),
                 }))
               }
-              className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 min-h-[38px]"
+              className="w-full rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 min-h-[38px]"
             />
           </label>
           <label className="space-y-1">
@@ -466,7 +466,7 @@ export const AdminMediaMonitorPanel: React.FC<AdminMediaMonitorPanelProps> = ({
                   maxBannerSizeMb: Math.min(5, Math.max(1, Number(e.target.value) || 4)),
                 }))
               }
-              className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 min-h-[38px]"
+              className="w-full rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 min-h-[38px]"
             />
           </label>
         </div>
@@ -487,7 +487,7 @@ export const AdminMediaMonitorPanel: React.FC<AdminMediaMonitorPanelProps> = ({
               className={`min-h-[36px] rounded-lg border px-3 py-1.5 text-xs font-semibold cursor-pointer ${
                 profileSettings[toggle.key]
                   ? 'border-[#00FF87]/40 bg-[#00FF87]/10 text-[#00FF87]'
-                  : 'border-white/15 bg-[#080B16] text-[#94A3B8]'
+                  : 'border-white/10 bg-[#080B16] text-[#94A3B8]'
               }`}
             >
               {profileSettings[toggle.key] ? 'ON' : 'OFF'} · {toggle.label}
@@ -585,7 +585,7 @@ export const AdminMediaMonitorPanel: React.FC<AdminMediaMonitorPanelProps> = ({
                       disabled={resettingUserId === u.userId}
                       onClick={() => void handleResetUserAvatar(u.userId)}
                       title="Reset to default avatar"
-                      className="rounded-lg border border-white/15 p-1.5 text-[#CBD5E1] hover:text-white hover:border-red-400/40 cursor-pointer"
+                      className="rounded-lg border border-white/10 p-1.5 text-[#CBD5E1] hover:text-white hover:border-red-400/40 cursor-pointer"
                     >
                       <RotateCcw className={`h-3.5 w-3.5 ${resettingUserId === u.userId ? 'animate-spin' : ''}`} />
                     </button>

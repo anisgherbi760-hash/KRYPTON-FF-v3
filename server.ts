@@ -145,6 +145,7 @@ import {
   sendEmailWithResend,
 } from './server/mailer.ts';
 import { createRateLimiter } from './server/rateLimit.ts';
+import { fetchExternalBios } from './server/studioBios.ts';
 import {
   acknowledgeSecurityAlertById,
   assertSafeExternalHttpsUrl,
@@ -218,6 +219,7 @@ import {
   listDnaCardsInSupabase,
   listNotificationsByUserInSupabase,
   listRecentCheckLogsFromSupabase,
+  listUserCheckLogsFromSupabase,
   listRecentPubgCheckLogsFromSupabase,
   listUserActivitiesFromSupabase,
   lookupUserByEmailInSupabase,
@@ -291,6 +293,7 @@ const aiLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 25, keyPref
 const checkerLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 30, keyPrefix: 'checker', keyByUser: true });
 const likesLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 15, keyPrefix: 'ff_likes', keyByUser: true });
 const pubgCheckerLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 30, keyPrefix: 'pubg_checker', keyByUser: true });
+const studioBiosLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 30, keyPrefix: 'studio_bios' });
 const apiGeneralLimiter = createRateLimiter({
   windowMs: 60_000,
   maxRequests: 120,
@@ -1308,6 +1311,52 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     });
   });
 
+  app.get('/api/studio/bios', studioBiosLimiter, async (req, res) => {
+    try {
+      const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+      const langFilter =
+        req.query.lang === 'ar' || req.query.lang === 'en' ? req.query.lang : 'all';
+      const allowedCategories = new Set(['pro', 'clan', 'luxury', 'short', 'esports']);
+      const categoryFilter =
+        typeof req.query.category === 'string' && allowedCategories.has(req.query.category)
+          ? req.query.category
+          : 'all';
+      const allowedSources = new Set(['pal-stu', 'freefirestylecode', 'github-ffbio']);
+      const sourceFilter =
+        typeof req.query.source === 'string' && allowedSources.has(req.query.source)
+          ? req.query.source
+          : 'all';
+
+      const payload = await fetchExternalBios({ forceRefresh });
+      const items = payload.items.filter((item) => {
+        if (langFilter !== 'all' && item.lang !== langFilter) return false;
+        if (categoryFilter !== 'all' && item.category !== categoryFilter) return false;
+        if (sourceFilter !== 'all' && item.sourceId !== sourceFilter) return false;
+        return true;
+      });
+
+      res.setHeader(
+        'Cache-Control',
+        forceRefresh ? 'no-store' : 'public, max-age=120, stale-while-revalidate=300'
+      );
+      res.json({
+        items,
+        totalAvailable: payload.items.length,
+        sources: payload.sources,
+        fetchedAt: payload.fetchedAt,
+        cached: payload.cached,
+        stale: payload.stale,
+      });
+    } catch {
+      res.status(502).json({
+        error: 'Failed to load external bio sources.',
+        items: [],
+        totalAvailable: 0,
+        sources: [],
+      });
+    }
+  });
+
   // --------------------------------------------------
   // FREE FIRE LIKES SERVICE & ASSET/CHECKER ENDPOINTS
   // --------------------------------------------------
@@ -1751,6 +1800,30 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       usedFallback: Boolean(result.usedFallback),
       providerDiagnostics: sanitizedDiagnostics,
     });
+  });
+
+  app.get('/api/freefire/check-history', requireAuth, async (req, res) => {
+    const userId = req.userRecord?.id;
+    if (!userId) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    const rawLimit = Number(req.query.limit ?? 20);
+    const limit = Number.isFinite(rawLimit)
+      ? Math.min(Math.max(Math.floor(rawLimit), 1), 30)
+      : 20;
+
+    if (isSupabaseConfigured()) {
+      const logs = await listUserCheckLogsFromSupabase(userId, limit).catch(() => []);
+      res.json({ logs });
+      return;
+    }
+
+    const db = getDb();
+    const logs = db.checkLogs
+      .filter((entry) => entry.userId === userId)
+      .slice(0, limit);
+    res.json({ logs });
   });
 
   app.get('/api/freefire/image', async (req, res) => {

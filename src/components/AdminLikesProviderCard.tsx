@@ -237,7 +237,7 @@ export function AdminLikesProviderCard({
           type="button"
           onClick={() => void loadConfig()}
           disabled={loading}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-[#080B16] px-3 py-2 text-xs font-medium text-[#F8FAFC] hover:border-[#00E5FF]/50 cursor-pointer"
+          className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#080B16] px-3 py-2 text-xs font-medium text-[#F8FAFC] hover:border-[#00E5FF]/50 cursor-pointer"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
           <span>تحديث</span>
@@ -273,7 +273,7 @@ export function AdminLikesProviderCard({
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3 py-2 text-xs text-white focus:border-[#00E5FF] focus:outline-none"
+              className="w-full rounded-xl border border-white/10 bg-[#080B16] px-3 py-2 text-xs text-white focus:border-[#00E5FF] focus:outline-none"
               placeholder="Free Fire Likes API"
             />
           </div>
@@ -284,7 +284,7 @@ export function AdminLikesProviderCard({
               dir="ltr"
               value={baseUrl}
               onChange={(e) => setBaseUrl(e.target.value)}
-              className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3 py-2 text-xs font-mono text-white focus:border-[#00E5FF] focus:outline-none"
+              className="w-full rounded-xl border border-white/10 bg-[#080B16] px-3 py-2 text-xs font-mono text-white focus:border-[#00E5FF] focus:outline-none"
               placeholder="https://api.example.com"
             />
           </div>
@@ -295,7 +295,7 @@ export function AdminLikesProviderCard({
               dir="ltr"
               value={endpoint}
               onChange={(e) => setEndpoint(e.target.value)}
-              className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3 py-2 text-xs font-mono text-white focus:border-[#00E5FF] focus:outline-none"
+              className="w-full rounded-xl border border-white/10 bg-[#080B16] px-3 py-2 text-xs font-mono text-white focus:border-[#00E5FF] focus:outline-none"
               placeholder="/likes"
             />
           </div>
@@ -307,7 +307,7 @@ export function AdminLikesProviderCard({
             <select
               value={httpMethod}
               onChange={(e) => setHttpMethod(e.target.value as ApiHttpMethod)}
-              className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3 py-2 text-xs text-white focus:border-[#00E5FF] focus:outline-none"
+              className="w-full rounded-xl border border-white/10 bg-[#080B16] px-3 py-2 text-xs text-white focus:border-[#00E5FF] focus:outline-none"
             >
               <option value="POST">POST (JSON)</option>
               <option value="GET">GET (Query)</option>
@@ -318,7 +318,7 @@ export function AdminLikesProviderCard({
             <select
               value={authType}
               onChange={(e) => setAuthType(e.target.value as ApiAuthType)}
-              className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3 py-2 text-xs text-white focus:border-[#00E5FF] focus:outline-none"
+              className="w-full rounded-xl border border-white/10 bg-[#080B16] px-3 py-2 text-xs text-white focus:border-[#00E5FF] focus:outline-none"
             >
               <option value="none">بدون مفتاح (None)</option>
               <option value="bearer">Bearer Token</option>
@@ -334,7 +334,7 @@ export function AdminLikesProviderCard({
               value={authParamName}
               onChange={(e) => setAuthParamName(e.target.value)}
               disabled={authType === 'none' || authType === 'bearer'}
-              className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3 py-2 text-xs font-mono text-white disabled:opacity-45"
+              className="w-full rounded-xl border border-white/10 bg-[#080B16] px-3 py-2 text-xs font-mono text-white disabled:opacity-45"
               placeholder="X-API-Key"
             />
           </div>
@@ -351,7 +351,7 @@ export function AdminLikesProviderCard({
               dir="ltr"
               value={apiKey}
               onChange={(e) => setApiKey(e.target.value)}
-              className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3 py-2 text-xs font-mono text-white focus:border-[#00E5FF] focus:outline-none"
+              className="w-full rounded-xl border border-white/10 bg-[#080B16] px-3 py-2 text-xs font-mono text-white focus:border-[#00E5FF] focus:outline-none"
               placeholder={provider?.hasApiKey ? 'اتركه فارغاً للإبقاء على المفتاح' : 'أدخل مفتاح API'}
             />
           </div>
@@ -365,7 +365,7 @@ export function AdminLikesProviderCard({
               dir="ltr"
               value={uidParam}
               onChange={(e) => setUidParam(e.target.value)}
-              className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3 py-2 text-xs font-mono text-white"
+              className="w-full rounded-xl border border-white/10 bg-[#080B16] px-3 py-2 text-xs font-mono text-white"
             />
           </div>
           <div className="space-y-1">
@@ -375,7 +375,7 @@ export function AdminLikesProviderCard({
               dir="ltr"
               value={countParam}
               onChange={(e) => setCountParam(e.target.value)}
-              className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3 py-2 text-xs font-mono text-white"
+              className="w-full rounded-xl border border-white/10 bg-[#080B16] px-3 py-2 text-xs font-mono text-white"
             />
           </div>
           <div className="space-y-1">
@@ -385,7 +385,7 @@ export function AdminLikesProviderCard({
               dir="ltr"
               value={regionParam}
               onChange={(e) => setRegionParam(e.target.value)}
-              className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3 py-2 text-xs font-mono text-white"
+              className="w-full rounded-xl border border-white/10 bg-[#080B16] px-3 py-2 text-xs font-mono text-white"
             />
           </div>
           <div className="space-y-1">
@@ -396,7 +396,7 @@ export function AdminLikesProviderCard({
               max={30000}
               value={timeoutMs}
               onChange={(e) => setTimeoutMs(Number(e.target.value) || 12000)}
-              className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3 py-2 text-xs font-mono text-white"
+              className="w-full rounded-xl border border-white/10 bg-[#080B16] px-3 py-2 text-xs font-mono text-white"
             />
           </div>
         </div>
@@ -444,7 +444,7 @@ export function AdminLikesProviderCard({
               value={testUid}
               onChange={(e) => setTestUid(e.target.value.replace(/\D/g, '').slice(0, 12))}
               placeholder="338277714"
-              className="w-32 rounded-xl border border-white/15 bg-[#080B16] px-3 py-2 text-xs font-mono text-white"
+              className="w-32 rounded-xl border border-white/10 bg-[#080B16] px-3 py-2 text-xs font-mono text-white"
             />
             <button
               type="button"

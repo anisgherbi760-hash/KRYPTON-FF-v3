@@ -399,7 +399,7 @@ export function TurnstileWidget({
       ? 'border-amber-400/40 bg-gradient-to-b from-amber-950/25 via-[#0B1224]/95 to-[#070B16]/95 shadow-[0_12px_32px_-16px_rgba(245,158,11,0.3)]'
       : !serverOnline || status === 'error'
       ? 'border-red-400/40 bg-gradient-to-b from-red-950/25 via-[#0B1224]/95 to-[#070B16]/95 shadow-[0_12px_32px_-16px_rgba(239,68,68,0.28)]'
-      : 'border-white/12 bg-gradient-to-b from-[#0E1529]/95 to-[#080D1B]/95 shadow-[0_14px_34px_-16px_rgba(0,229,255,0.22)]';
+      : 'border-white/12 bg-gradient-to-b from-[#0E1529]/95 to-[#080D1B]/95';
 
   const statusText =
     status === 'success'
@@ -476,7 +476,7 @@ export function TurnstileWidget({
             <button
               type="button"
               onClick={() => void handleRetryClick()}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-white/15 bg-[#121A30] px-2.5 py-1 min-h-[34px] text-[11px] font-semibold text-[#F8FAFC] hover:border-[#00E5FF] hover:text-[#00E5FF] transition-colors cursor-pointer"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-white/10 bg-[#121A30] px-2.5 py-1 min-h-[34px] text-[11px] font-semibold text-[#F8FAFC] hover:border-[#00E5FF] hover:text-[#00E5FF] transition-colors cursor-pointer"
             >
               <RefreshCw className="h-3 w-3" aria-hidden="true" />
               <span>{c.retry}</span>

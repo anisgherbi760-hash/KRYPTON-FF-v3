@@ -4,26 +4,31 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Loader2,
   Palette,
   Pencil,
+  RefreshCw,
   Search,
   X,
 } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
 import {
   BIO_CATEGORY_META,
-  BIO_LIBRARY_ITEMS,
+  containsArabicScript,
   copyTextSafely,
+  parseFreeFireColorBio,
   type BioLanguageFilter,
   type BioLibraryCategory,
   type BioLibraryItem,
   type StudioLang,
 } from '../../lib/kryptonStudioData.ts';
+import type { ExternalBiosState } from '../../lib/useExternalBios.ts';
 
 interface BioLibraryToolProps {
   lang: StudioLang;
   theme: 'dark' | 'light';
   onSendToColorEditor: (code: string) => void;
+  externalBios: ExternalBiosState;
 }
 
 const CATEGORIES: BioLibraryCategory[] = ['all', 'pro', 'clan', 'luxury', 'short', 'esports'];
@@ -32,6 +37,7 @@ export function BioLibraryTool({
   lang,
   theme,
   onSendToColorEditor,
+  externalBios,
 }: BioLibraryToolProps) {
   const isAr = lang === 'ar';
   const isFr = lang === 'fr';
@@ -51,7 +57,7 @@ export function BioLibraryTool({
 
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return BIO_LIBRARY_ITEMS.filter((item) => {
+    return externalBios.items.filter((item) => {
       if (category !== 'all' && item.category !== category) return false;
       if (bioLangFilter !== 'all' && item.lang !== bioLangFilter) return false;
       if (q) {
@@ -64,11 +70,15 @@ export function BioLibraryTool({
       }
       return true;
     });
-  }, [category, bioLangFilter, searchQuery, drafts, lang]);
+  }, [externalBios.items, category, bioLangFilter, searchQuery, drafts, lang]);
 
   const handleCopy = useCallback(
     async (item: BioLibraryItem) => {
-      const value = (drafts[item.id] ?? item.text).trim();
+      const currentText = (drafts[item.id] ?? item.text).trim();
+      const value =
+        item.colorCode && currentText === item.text.trim()
+          ? item.colorCode
+          : currentText;
       const res = await copyTextSafely(value);
       if (res.ok) {
         setCopiedId(item.id);
@@ -102,10 +112,13 @@ export function BioLibraryTool({
     ? 'bg-[#0E1326] border-white/10 text-[#F8FAFC]'
     : 'bg-white border-slate-200 text-slate-900 shadow-sm';
   const inputCls = isDark
-    ? 'bg-[#080B16] border-white/15 text-[#F8FAFC] placeholder-[#64748B] focus:border-[#00E5FF]'
+    ? 'bg-[#080B16] border-white/10 text-[#F8FAFC] placeholder-[#64748B] focus:border-[#00E5FF]'
     : 'bg-slate-50 border-slate-300 text-slate-900 placeholder-slate-400 focus:border-sky-600';
   const mutedCls = isDark ? 'text-[#94A3B8]' : 'text-slate-600';
   const dividerCls = isDark ? 'border-white/10' : 'border-slate-200';
+  const btnOutlineCls = isDark
+    ? 'border-white/10 bg-[#080B16] text-[#E2E8F0] hover:border-[#00E5FF] hover:text-[#00E5FF]'
+    : 'border-slate-300 bg-slate-50 text-slate-800 hover:border-sky-500 hover:text-sky-700';
 
   return (
     <section
@@ -125,40 +138,59 @@ export function BioLibraryTool({
                 {isAr
                   ? 'مكتبة البايوهات الاحترافية'
                   : isFr
-                  ? 'Bibliothèque de Bios Professionnelles'
+                  ? 'Bibliothèque de Bios Pro'
                   : 'Professional Bio Library'}
               </span>
             </h2>
             <p className={`text-xs sm:text-sm ${mutedCls}`}>
               {isAr
-                ? 'بايوهات جاهزة وقابلة للتعديل بالعربية والإنجليزية للمحترفين والكلانات والبطولات.'
+                ? 'بايوهات جاهزة وملوّنة مناسبة لـ Free Fire للمحترفين والكلانات، قابلة للتعديل والنسخ بضغطة واحدة.'
                 : isFr
-                ? 'Bios modifiables en arabe et en anglais pour joueurs pro, clans et tournois.'
-                : 'Editable Arabic and English bios for pro players, clans, and competitive rosters.'}
+                ? 'Bios prêtes et colorées adaptées à Free Fire pour joueurs pro et clans, modifiables et copiables en un clic.'
+                : 'Ready-to-use colorful Free Fire bios for pro players and clans—edit, customize, and copy in one tap.'}
             </p>
           </div>
 
-          <div className="relative w-full md:w-72">
-            <Search className={`h-4 w-4 absolute top-1/2 -translate-y-1/2 start-3 ${mutedCls}`} />
-            <input
-              type="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={
-                isAr ? 'ابحث في البايوهات...' : isFr ? 'Rechercher...' : 'Search bios...'
-              }
-              className={`w-full rounded-xl border ps-9 pe-8 py-2.5 text-xs sm:text-sm focus:outline-none ${inputCls}`}
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                aria-label="Clear search"
-                className={`absolute top-1/2 -translate-y-1/2 end-2.5 p-0.5 cursor-pointer ${mutedCls}`}
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
+          <div className="flex items-center gap-2 w-full md:w-auto">
+            <div className="relative flex-1 md:w-64">
+              <Search className={`h-4 w-4 absolute top-1/2 -translate-y-1/2 start-3 ${mutedCls}`} />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={
+                  isAr ? 'ابحث في البايوهات...' : isFr ? 'Rechercher...' : 'Search bios...'
+                }
+                className={`w-full rounded-xl border ps-9 pe-8 py-2.5 text-xs sm:text-sm focus:outline-none ${inputCls}`}
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Clear search"
+                  className={`absolute top-1/2 -translate-y-1/2 end-2.5 p-0.5 cursor-pointer ${mutedCls}`}
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              disabled={externalBios.loading || externalBios.refreshing}
+              onClick={() => void externalBios.refresh(true)}
+              aria-label={isAr ? 'تحديث البايوهات' : isFr ? 'Actualiser les bios' : 'Refresh bios'}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2.5 min-h-[40px] text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${btnOutlineCls}`}
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${
+                  externalBios.refreshing ? 'animate-spin' : ''
+                }`}
+              />
+              <span className="hidden sm:inline">
+                {isAr ? 'تحديث' : isFr ? 'Actualiser' : 'Refresh'}
+              </span>
+            </button>
           </div>
         </div>
 
@@ -246,16 +278,56 @@ export function BioLibraryTool({
       )}
 
       {/* Results Count */}
-      <div className={`text-xs font-medium px-1 ${mutedCls}`}>
-        {isAr
-          ? `عرض ${filteredItems.length} بايو من أصل ${BIO_LIBRARY_ITEMS.length}`
-          : isFr
-          ? `${filteredItems.length} bios affichées sur ${BIO_LIBRARY_ITEMS.length}`
-          : `Showing ${filteredItems.length} of ${BIO_LIBRARY_ITEMS.length} bios`}
-      </div>
+      {!externalBios.loading && (
+        <div className={`flex flex-wrap items-center justify-between gap-2 text-xs font-medium px-1 ${mutedCls}`}>
+          <span>
+            {isAr
+              ? `عرض ${filteredItems.length} بايو من أصل ${externalBios.items.length}`
+              : isFr
+              ? `${filteredItems.length} bios affichées sur ${externalBios.items.length}`
+              : `Showing ${filteredItems.length} of ${externalBios.items.length} bios`}
+          </span>
+        </div>
+      )}
 
-      {/* Grid */}
-      {filteredItems.length > 0 ? (
+      {/* Loading / Error / Grid */}
+      {externalBios.loading ? (
+        <div className={`rounded-2xl border p-12 flex flex-col items-center justify-center gap-3 text-sm ${surfaceCls}`}>
+          <Loader2 className="h-6 w-6 animate-spin text-[#00E5FF]" />
+          <p className="font-semibold">
+            {isAr
+              ? 'جاري تحميل البايوهات...'
+              : isFr
+              ? 'Chargement des bios...'
+              : 'Loading bios...'}
+          </p>
+        </div>
+      ) : externalBios.error && externalBios.items.length === 0 ? (
+        <div
+          className={`rounded-2xl border p-10 text-center space-y-3 ${
+            isDark
+              ? 'border-rose-500/35 bg-rose-500/10 text-rose-200'
+              : 'border-rose-200 bg-rose-50 text-rose-900'
+          }`}
+        >
+          <AlertTriangle className="h-7 w-7 mx-auto text-rose-500" />
+          <p className="text-sm font-semibold">
+            {isAr
+              ? 'تعذّر تحديث البايوهات حالياً.'
+              : isFr
+              ? 'Impossible de charger les bios pour le moment.'
+              : 'Unable to load bios right now.'}
+          </p>
+          <button
+            type="button"
+            onClick={() => void externalBios.refresh(true)}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-bold cursor-pointer ${btnOutlineCls}`}
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>{isAr ? 'إعادة المحاولة' : isFr ? 'Réessayer' : 'Retry'}</span>
+          </button>
+        </div>
+      ) : filteredItems.length > 0 ? (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {filteredItems.map((item) => {
             const isEditing = editingId === item.id;
@@ -292,10 +364,35 @@ export function BioLibraryTool({
                       }
                       className={`w-full rounded-lg border p-2.5 text-sm leading-relaxed focus:outline-none ${inputCls}`}
                     />
+                  ) : item.colorCode && currentText === item.text ? (
+                    (() => {
+                      const parsedColor = parseFreeFireColorBio(item.colorCode);
+                      const rtl = containsArabicScript(parsedColor.plainText);
+                      return (
+                        <div
+                          dir={rtl ? 'rtl' : 'ltr'}
+                          className={`rounded-lg px-3 py-2.5 text-sm leading-relaxed break-words whitespace-pre-line ${
+                            isDark ? 'bg-[#080B16]' : 'bg-slate-900 text-white'
+                          }`}
+                        >
+                          {parsedColor.segments.map((seg, segIdx) => (
+                            <span
+                              key={segIdx}
+                              style={{
+                                color: seg.color || '#F8FAFC',
+                                fontWeight: seg.bold ? 800 : 500,
+                              }}
+                            >
+                              {seg.text}
+                            </span>
+                          ))}
+                        </div>
+                      );
+                    })()
                   ) : (
                     <p
                       dir={item.lang === 'ar' ? 'rtl' : 'ltr'}
-                      className="text-sm leading-relaxed break-words"
+                      className="text-sm leading-relaxed break-words whitespace-pre-line"
                     >
                       {currentText}
                     </p>
@@ -354,7 +451,7 @@ export function BioLibraryTool({
                       isCopied
                         ? 'bg-emerald-500 text-black'
                         : isDark
-                        ? 'bg-[#131A35] text-[#F8FAFC] border border-white/15 hover:border-[#00E5FF] hover:text-[#00E5FF]'
+                        ? 'bg-[#131A35] text-[#F8FAFC] border border-white/10 hover:border-[#00E5FF] hover:text-[#00E5FF]'
                         : 'bg-slate-900 text-white hover:bg-sky-700'
                     }`}
                   >
@@ -379,7 +476,7 @@ export function BioLibraryTool({
         <div
           className={`rounded-2xl border border-dashed p-10 text-center space-y-2 ${
             isDark
-              ? 'border-white/15 bg-[#0E1326]/60 text-[#94A3B8]'
+              ? 'border-white/10 bg-[#0E1326]/60 text-[#94A3B8]'
               : 'border-slate-300 bg-white text-slate-600'
           }`}
         >

@@ -1360,6 +1360,38 @@ export async function listRecentCheckLogsFromSupabase(
   }
 }
 
+export async function listUserCheckLogsFromSupabase(
+  userId: string,
+  limit = 25
+): Promise<AccountCheckLog[]> {
+  const client = getSupabaseAdmin();
+  if (!client || !userId) return [];
+  try {
+    const { data, error } = await client
+      .from('account_check_logs')
+      .select('*')
+      .eq('user_id', userId)
+      .order('checked_at', { ascending: false })
+      .limit(Math.min(Math.max(limit, 1), 50));
+    if (error || !data) {
+      return [];
+    }
+    return data.map((row) => ({
+      id: String(row.id),
+      userId: row.user_id ? String(row.user_id) : null,
+      uid: String(row.uid),
+      region: String(row.region) as ServerRegion,
+      nickname: String(row.nickname),
+      level: Number(row.level),
+      success: row.success === undefined ? true : Boolean(row.success),
+      errorMessage: row.error_message ? String(row.error_message) : undefined,
+      checkedAt: String(row.checked_at),
+    }));
+  } catch {
+    return [];
+  }
+}
+
 export async function persistPubgCheckLogToSupabase(
   log: PubgCheckLog
 ): Promise<void> {

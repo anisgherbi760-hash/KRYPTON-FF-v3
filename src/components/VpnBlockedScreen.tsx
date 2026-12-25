@@ -41,7 +41,6 @@ export function VpnBlockedScreen({
       dir="rtl"
       className="min-h-dvh w-full flex items-center justify-center p-5 bg-[#080B16] text-[#F8FAFC] relative overflow-hidden"
     >
-      {/* Matching KRYPTON FF ambient palette */}
       <div
         aria-hidden="true"
         className="pointer-events-none fixed inset-0"

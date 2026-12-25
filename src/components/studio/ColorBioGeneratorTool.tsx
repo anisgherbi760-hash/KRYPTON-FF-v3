@@ -8,42 +8,52 @@ import {
   Eye,
   Info,
   Italic,
+  Loader2,
   Palette,
+  RefreshCw,
   RotateCcw,
   Strikethrough,
   Underline,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  COLOR_BIO_TEMPLATES,
   containsArabicScript,
   copyTextSafely,
   parseFreeFireColorBio,
   VERIFIED_BIO_HEX_COLORS,
   type StudioLang,
 } from '../../lib/kryptonStudioData.ts';
+import type { ExternalBiosState } from '../../lib/useExternalBios.ts';
 
 interface ColorBioGeneratorToolProps {
   lang: StudioLang;
   theme: 'dark' | 'light';
   /** Optional bio code pushed from the Bio Library tool */
   incomingCode?: { id: number; code: string } | null;
+  externalBios: ExternalBiosState;
 }
 
 export function ColorBioGeneratorTool({
   lang,
   theme,
   incomingCode,
+  externalBios,
 }: ColorBioGeneratorToolProps) {
   const isAr = lang === 'ar';
   const isFr = lang === 'fr';
   const isDark = theme === 'dark';
 
-  const [bioCode, setBioCode] = useState(
-    isAr
-      ? COLOR_BIO_TEMPLATES[1].code
-      : COLOR_BIO_TEMPLATES[0].code
-  );
+  const colorTemplates = useMemo(() => {
+    const withColor = externalBios.items.filter((item) => Boolean(item.colorCode));
+    const preferredLang = isAr ? 'ar' : 'en';
+    const preferred = withColor.filter((item) => item.lang === preferredLang);
+    const others = withColor.filter((item) => item.lang !== preferredLang);
+    // Interleave lightly after the first 6 so both Arabic & English templates are immediately visible
+    return [...preferred.slice(0, 6), ...others.slice(0, 6), ...preferred.slice(6), ...others.slice(6)];
+  }, [externalBios.items, isAr]);
+
+  const [bioCode, setBioCode] = useState('');
+  const [showAllTemplates, setShowAllTemplates] = useState(false);
   const [customHex, setCustomHex] = useState('#00E5FF');
   const [previewSurface, setPreviewSurface] = useState<'dark' | 'light'>('dark');
   const [copiedMode, setCopiedMode] = useState<'code' | 'plain' | null>(null);
@@ -151,12 +161,12 @@ export function ColorBioGeneratorTool({
     ? 'bg-[#0E1326] border-white/10 text-[#F8FAFC]'
     : 'bg-white border-slate-200 text-slate-900 shadow-sm';
   const inputCls = isDark
-    ? 'bg-[#080B16] border-white/15 text-[#F8FAFC] placeholder-[#64748B] focus:border-[#00E5FF]'
+    ? 'bg-[#080B16] border-white/10 text-[#F8FAFC] placeholder-[#64748B] focus:border-[#00E5FF]'
     : 'bg-slate-50 border-slate-300 text-slate-900 placeholder-slate-400 focus:border-sky-600';
   const mutedCls = isDark ? 'text-[#94A3B8]' : 'text-slate-600';
   const dividerCls = isDark ? 'border-white/10' : 'border-slate-200';
   const toolBtnCls = isDark
-    ? 'border-white/15 bg-[#080B16] text-[#E2E8F0] hover:border-[#00E5FF] hover:text-[#00E5FF]'
+    ? 'border-white/10 bg-[#080B16] text-[#E2E8F0] hover:border-[#00E5FF] hover:text-[#00E5FF]'
     : 'border-slate-300 bg-slate-50 text-slate-800 hover:border-sky-500 hover:text-sky-700';
 
   return (
@@ -203,15 +213,19 @@ export function ColorBioGeneratorTool({
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() =>
-                  setBioCode(
-                    isAr ? COLOR_BIO_TEMPLATES[1].code : COLOR_BIO_TEMPLATES[0].code
-                  )
-                }
-                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium cursor-pointer ${toolBtnCls}`}
+                disabled={colorTemplates.length === 0}
+                onClick={() => {
+                  const preferred =
+                    (isAr
+                      ? colorTemplates.find((t) => t.lang === 'ar')
+                      : colorTemplates.find((t) => t.lang === 'en')) ??
+                    colorTemplates[0];
+                  if (preferred?.colorCode) setBioCode(preferred.colorCode);
+                }}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-40 ${toolBtnCls}`}
               >
                 <RotateCcw className="h-3.5 w-3.5" />
-                <span>{isAr ? 'افتراضي' : isFr ? 'Réinit.' : 'Reset'}</span>
+                <span>{isAr ? 'مثال خارجي' : isFr ? 'Exemple' : 'Load sample'}</span>
               </button>
               <button
                 type="button"
@@ -294,7 +308,7 @@ export function ColorBioGeneratorTool({
                   aria-label={isAr ? 'اختيار لون مخصص' : 'Custom HEX color'}
                   value={customHex}
                   onChange={(e) => setCustomHex(e.target.value.toUpperCase())}
-                  className="h-8 w-8 rounded border border-white/20 bg-transparent cursor-pointer"
+                  className="h-8 w-8 rounded border border-white/10 bg-transparent cursor-pointer"
                 />
                 <input
                   type="text"
@@ -619,102 +633,196 @@ export function ColorBioGeneratorTool({
         </div>
       </div>
 
-      {/* Ready Color Bio Templates */}
+      {/* Colorful Free Fire Bio Templates */}
       <div className="space-y-3">
-        <div className="flex items-center justify-between gap-2 px-1">
-          <h3 className="font-display text-base font-bold">
-            {isAr
-              ? 'قوالب بايو ملوّنة جاهزة'
-              : isFr
-              ? 'Modèles de bios colorées prêts'
-              : 'Ready Colorful Bio Templates'}
-          </h3>
-          <span className={`text-xs ${mutedCls}`}>
-            {COLOR_BIO_TEMPLATES.length}{' '}
-            {isAr ? 'قالب' : isFr ? 'modèles' : 'templates'}
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
-          {COLOR_BIO_TEMPLATES.map((tpl) => {
-            const p = parseFreeFireColorBio(tpl.code);
-            const rtl = containsArabicScript(p.plainText);
-            return (
-              <article
-                key={tpl.id}
-                className={`rounded-xl border p-4 flex flex-col justify-between gap-3 transition-colors ${
-                  isDark
-                    ? 'bg-[#0E1326] border-white/10 hover:border-[#00E5FF]/45'
-                    : 'bg-white border-slate-200 hover:border-sky-400 shadow-sm'
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+          <div className="space-y-0.5">
+            <h3 className="font-display text-base font-bold">
+              {isAr
+                ? 'قوالب بايو ملوّنة لـ Free Fire'
+                : isFr
+                ? 'Modèles de bios colorées Free Fire'
+                : 'Colorful Free Fire Bio Templates'}
+            </h3>
+            <p className={`text-[11px] ${mutedCls}`}>
+              {isAr
+                ? 'اختر أي قالب ملوّن لتعديله داخل المحرر أو نسخه مباشرةً إلى اللعبة.'
+                : isFr
+                ? 'Choisissez un modèle coloré pour le modifier dans l’éditeur ou le copier directement.'
+                : 'Pick any colorful template to customize in the editor or copy directly.'}
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className={`text-xs ${mutedCls}`}>
+              {colorTemplates.length}{' '}
+              {isAr ? 'قالب' : isFr ? 'modèles' : 'templates'}
+            </span>
+            <button
+              type="button"
+              disabled={externalBios.loading || externalBios.refreshing}
+              onClick={() => void externalBios.refresh(true)}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-50 ${toolBtnCls}`}
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${
+                  externalBios.refreshing ? 'animate-spin' : ''
                 }`}
-              >
-                <div className="space-y-2.5 min-w-0">
-                  <div className={`text-[11px] flex items-center gap-1.5 ${mutedCls}`}>
-                    <span className="font-semibold">{tpl.title[lang]}</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="uppercase">{tpl.lang}</span>
-                  </div>
-                  <div
-                    dir={rtl ? 'rtl' : 'ltr'}
-                    className={`rounded-lg px-3 py-2.5 text-sm leading-relaxed break-words ${
-                      isDark ? 'bg-[#080B16]' : 'bg-slate-900 text-white'
-                    }`}
-                  >
-                    {p.segments.map((seg, i) => (
-                      <span
-                        key={i}
-                        style={{
-                          color: seg.color || '#F8FAFC',
-                          fontWeight: seg.bold ? 800 : 500,
-                        }}
-                      >
-                        {seg.text}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-
-                <div className={`pt-2.5 border-t flex items-center justify-between gap-2 ${dividerCls}`}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setBioCode(tpl.code);
-                      textareaRef.current?.focus();
-                      textareaRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                    }}
-                    className={`text-xs font-bold cursor-pointer hover:underline underline-offset-2 ${
-                      isDark ? 'text-[#00E5FF]' : 'text-sky-700'
-                    }`}
-                  >
-                    {isAr ? 'تعديل في المحرر' : isFr ? 'Modifier' : 'Edit template'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void copyTextSafely(tpl.code).then((r) => {
-                        setCopyFeedback({
-                          type: r.ok ? 'success' : 'error',
-                          message: r.ok
-                            ? isAr
-                              ? `تم نسخ قالب "${tpl.title.ar}".`
-                              : `Copied "${tpl.title[lang]}".`
-                            : isAr
-                            ? 'تعذّر النسخ تلقائياً.'
-                            : 'Copy failed.',
-                        });
-                        window.setTimeout(() => setCopyFeedback(null), 2600);
-                      });
-                    }}
-                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 min-h-[34px] text-xs font-bold cursor-pointer ${toolBtnCls}`}
-                  >
-                    <Copy className="h-3.5 w-3.5" />
-                    <span>{isAr ? 'نسخ' : isFr ? 'Copier' : 'Copy'}</span>
-                  </button>
-                </div>
-              </article>
-            );
-          })}
+              />
+              <span>{isAr ? 'تحديث' : isFr ? 'Actualiser' : 'Refresh'}</span>
+            </button>
+          </div>
         </div>
+
+        {externalBios.loading ? (
+          <div
+            className={`rounded-2xl border p-8 flex items-center justify-center gap-2.5 text-xs sm:text-sm ${surfaceCls}`}
+          >
+            <Loader2 className="h-4 w-4 animate-spin text-[#00E5FF]" />
+            <span>
+              {isAr
+                ? 'جاري تحميل قوالب البايو الملوّنة...'
+                : isFr
+                ? 'Chargement des modèles colorés...'
+                : 'Loading colorful bio templates...'}
+            </span>
+          </div>
+        ) : externalBios.error && colorTemplates.length === 0 ? (
+          <div
+            className={`rounded-2xl border p-6 text-center space-y-3 ${
+              isDark
+                ? 'border-rose-500/35 bg-rose-500/10 text-rose-200'
+                : 'border-rose-200 bg-rose-50 text-rose-900'
+            }`}
+          >
+            <AlertTriangle className="h-6 w-6 mx-auto text-rose-500" />
+            <p className="text-xs sm:text-sm font-semibold">
+              {isAr
+                ? 'تعذّر تحميل القوالب الملوّنة حالياً.'
+                : isFr
+                ? 'Impossible de charger les modèles colorés pour le moment.'
+                : 'Unable to load colorful templates right now.'}
+            </p>
+            <button
+              type="button"
+              onClick={() => void externalBios.refresh(true)}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-bold cursor-pointer ${toolBtnCls}`}
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              <span>{isAr ? 'إعادة المحاولة' : isFr ? 'Réessayer' : 'Retry'}</span>
+            </button>
+          </div>
+        ) : colorTemplates.length === 0 ? (
+          <div className={`rounded-2xl border border-dashed p-8 text-center text-xs sm:text-sm ${surfaceCls}`}>
+            {isAr
+              ? 'لا توجد قوالب ملوّنة متاحة حالياً.'
+              : isFr
+              ? 'Aucun modèle coloré disponible actuellement.'
+              : 'No colorful templates available right now.'}
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+              {(showAllTemplates ? colorTemplates : colorTemplates.slice(0, 18)).map((tpl) => {
+              const rawCode = tpl.colorCode || '';
+              const p = parseFreeFireColorBio(rawCode);
+              const rtl = containsArabicScript(p.plainText);
+              return (
+                <article
+                  key={tpl.id}
+                  className={`rounded-xl border p-4 flex flex-col justify-between gap-3 transition-colors ${
+                    isDark
+                      ? 'bg-[#0E1326] border-white/10 hover:border-[#00E5FF]/45'
+                      : 'bg-white border-slate-200 hover:border-sky-400 shadow-sm'
+                  }`}
+                >
+                  <div className="space-y-2.5 min-w-0">
+                    <div className={`text-[11px] flex items-center justify-between gap-2 ${mutedCls}`}>
+                      <span className="font-semibold truncate">{tpl.title}</span>
+                    </div>
+                    <div
+                      dir={rtl ? 'rtl' : 'ltr'}
+                      className={`rounded-lg px-3 py-2.5 text-sm leading-relaxed break-words whitespace-pre-line ${
+                        isDark ? 'bg-[#080B16]' : 'bg-slate-900 text-white'
+                      }`}
+                    >
+                      {p.segments.map((seg, i) => (
+                        <span
+                          key={i}
+                          style={{
+                            color: seg.color || '#F8FAFC',
+                            fontWeight: seg.bold ? 800 : 500,
+                          }}
+                        >
+                          {seg.text}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className={`pt-2.5 border-t flex items-center justify-between gap-2 ${dividerCls}`}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBioCode(rawCode);
+                        textareaRef.current?.focus();
+                        textareaRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                      }}
+                      className={`text-xs font-bold cursor-pointer hover:underline underline-offset-2 ${
+                        isDark ? 'text-[#00E5FF]' : 'text-sky-700'
+                      }`}
+                    >
+                      {isAr ? 'تعديل في المحرر' : isFr ? 'Modifier' : 'Edit template'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void copyTextSafely(rawCode).then((r) => {
+                          setCopyFeedback({
+                            type: r.ok ? 'success' : 'error',
+                            message: r.ok
+                              ? isAr
+                                ? `تم نسخ قالب "${tpl.title}".`
+                                : `Copied "${tpl.title}".`
+                              : isAr
+                              ? 'تعذّر النسخ تلقائياً.'
+                              : 'Copy failed.',
+                          });
+                          window.setTimeout(() => setCopyFeedback(null), 2600);
+                        });
+                      }}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 min-h-[34px] text-xs font-bold cursor-pointer ${toolBtnCls}`}
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                      <span>{isAr ? 'نسخ' : isFr ? 'Copier' : 'Copy'}</span>
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+            </div>
+            {colorTemplates.length > 18 && (
+              <div className="flex justify-center pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowAllTemplates((prev) => !prev)}
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-bold cursor-pointer ${toolBtnCls}`}
+                >
+                  {showAllTemplates
+                    ? isAr
+                      ? 'عرض أقل'
+                      : isFr
+                      ? 'Voir moins'
+                      : 'Show fewer'
+                    : isAr
+                    ? `عرض جميع القوالب (${colorTemplates.length})`
+                    : isFr
+                    ? `Voir tous les modèles (${colorTemplates.length})`
+                    : `Show all templates (${colorTemplates.length})`}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </section>
   );

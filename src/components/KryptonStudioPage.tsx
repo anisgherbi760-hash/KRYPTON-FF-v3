@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import { useI18n } from '../lib/i18n.ts';
+import { useExternalBios } from '../lib/useExternalBios.ts';
 import { BioLibraryTool } from './studio/BioLibraryTool.tsx';
 import { ColorBioGeneratorTool } from './studio/ColorBioGeneratorTool.tsx';
 import { NameGeneratorTool } from './studio/NameGeneratorTool.tsx';
@@ -44,6 +45,7 @@ export function KryptonStudioPage({ onBackToHome }: KryptonStudioPageProps) {
     id: number;
     code: string;
   } | null>(null);
+  const externalBios = useExternalBios();
 
   const isDark = studioTheme === 'dark';
 
@@ -129,7 +131,7 @@ export function KryptonStudioPage({ onBackToHome }: KryptonStudioPageProps) {
         <header
           className={`rounded-2xl border p-5 sm:p-8 flex flex-col gap-6 ${
             isDark
-              ? 'border-[#00E5FF]/25 bg-gradient-to-br from-[#0E1326] via-[#0B1021] to-[#131A35]'
+              ? 'border-[#00E5FF]/25 bg-gradient-to-br from-[#0E1326] via-[#0B1021] to-[#131A35] shadow-[0_18px_48px_-22px_rgba(0,229,255,0.28)]'
               : 'border-slate-200 bg-white shadow-sm'
           }`}
         >
@@ -153,7 +155,7 @@ export function KryptonStudioPage({ onBackToHome }: KryptonStudioPageProps) {
               aria-label={isDark ? 'Switch Studio to Light Mode' : 'Switch Studio to Dark Mode'}
               className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 min-h-[40px] text-xs font-bold cursor-pointer transition-colors ${
                 isDark
-                  ? 'border-white/15 bg-[#080B16] text-[#F8FAFC] hover:border-[#00E5FF]'
+                  ? 'border-white/10 bg-[#080B16] text-[#F8FAFC] hover:border-[#00E5FF]'
                   : 'border-slate-300 bg-slate-100 text-slate-900 hover:bg-slate-200'
               }`}
             >
@@ -192,10 +194,10 @@ export function KryptonStudioPage({ onBackToHome }: KryptonStudioPageProps) {
               }`}
             >
               {isAr
-                ? 'ثلاث أدوات محلية مستقلة لتصميم أسماء Free Fire مزخرفة بالعربية والإنجليزية، أكواد بايو ملوّنة بصيغة مؤكدة، ومكتبة بايوهات جاهزة للتعديل والنسخ الفوري دون الحاجة لنقاط أو حساب.'
+                ? 'مولّد أسماء Free Fire مزخرفة بالعربية والإنجليزية، محرر أكواد بايو ملوّنة بمعاينة فورية، ومكتبة بايوهات جاهزة ومناسبة لـ Free Fire بدون الحاجة لتسجيل دخول.'
                 : isFr
-                ? 'Trois outils locaux indépendants pour créer des pseudos Unicode, éditer des bios colorées Free Fire vérifiées et copier des modèles professionnels sans compte ni API externe.'
-                : 'Three independent local tools for unique Arabic & English Unicode nicknames, validated colorful Free Fire bio codes, and curated pro/clan bios—no sign-in, points, or external API needed.'}
+                ? 'Générateur de pseudos Unicode arabes et anglais, éditeur de bios colorées Free Fire avec aperçu en direct et bibliothèque de bios prêtes à copier sans connexion.'
+                : 'Arabic & English Unicode nickname generator, colorful Free Fire bio editor with live preview, and a ready-to-copy bio library—no sign-in required.'}
             </p>
           </div>
 
@@ -261,6 +263,7 @@ export function KryptonStudioPage({ onBackToHome }: KryptonStudioPageProps) {
             lang={lang}
             theme={studioTheme}
             incomingCode={incomingBioCode}
+            externalBios={externalBios}
           />
         )}
         {activeTab === 'bio-library' && (
@@ -268,6 +271,7 @@ export function KryptonStudioPage({ onBackToHome }: KryptonStudioPageProps) {
             lang={lang}
             theme={studioTheme}
             onSendToColorEditor={handleSendToColorEditor}
+            externalBios={externalBios}
           />
         )}
       </div>

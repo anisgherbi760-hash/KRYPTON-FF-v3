@@ -42,9 +42,9 @@ const PROVIDER_OPTIONS: Array<{
 function getReasonBadgeClass(reason: VpnReasonCode): string {
   switch (reason) {
     case 'VPN':
-      return 'border-[#FF3D9A]/45 bg-[#FF3D9A]/15 text-[#FF7AB8]';
+      return 'border-[#00FF87]/45 bg-[#00FF87]/15 text-[#00FF87]';
     case 'PROXY':
-      return 'border-[#9333EA]/45 bg-[#9333EA]/15 text-[#C084FC]';
+      return 'border-[#00E5FF]/45 bg-[#00E5FF]/15 text-[#00FF87]';
     case 'TOR':
       return 'border-red-400/50 bg-red-500/15 text-red-300';
     case 'DATACENTER':
@@ -376,7 +376,7 @@ export function AdminVpnProtectionPanel({ authToken }: AdminVpnProtectionPanelPr
   const cfg = overview?.config;
 
   return (
-    <div className="rounded-2xl border border-[#9333EA]/35 bg-[#0E1326] p-5 space-y-5 shadow-[0_18px_42px_-20px_rgba(147,51,234,0.35)]">
+    <div className="rounded-2xl border border-[#00E5FF]/35 bg-[#0E1326] p-5 space-y-5">
       {/* Header */}
       <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 border-b border-white/10 pb-4">
         <div className="flex items-start gap-3">
@@ -384,7 +384,7 @@ export function AdminVpnProtectionPanel({ authToken }: AdminVpnProtectionPanelPr
             className={`h-12 w-12 shrink-0 rounded-xl border flex items-center justify-center ${
               enabled
                 ? 'border-[#00FF87]/45 bg-[#00FF87]/12 text-[#00FF87]'
-                : 'border-[#FF3D9A]/40 bg-[#FF3D9A]/12 text-[#FF3D9A]'
+                : 'border-[#00FF87]/40 bg-[#00FF87]/12 text-[#00FF87]'
             }`}
           >
             {enabled ? (
@@ -402,7 +402,7 @@ export function AdminVpnProtectionPanel({ authToken }: AdminVpnProtectionPanelPr
                 className={`rounded-md border px-2 py-0.5 font-mono-tabular text-[10px] font-bold uppercase ${
                   enabled
                     ? 'border-[#00FF87]/45 bg-[#00FF87]/15 text-[#00FF87]'
-                    : 'border-white/20 bg-white/5 text-[#94A3B8]'
+                    : 'border-white/10 bg-white/5 text-[#94A3B8]'
                 }`}
               >
                 {enabled ? 'ENFORCING HTTP 403' : 'STANDBY (OFF)'}
@@ -425,7 +425,7 @@ export function AdminVpnProtectionPanel({ authToken }: AdminVpnProtectionPanelPr
             type="button"
             disabled={loading}
             onClick={() => void loadOverview()}
-            className="min-h-[38px] rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-1.5 text-xs font-medium text-[#F8FAFC] hover:border-[#00E5FF] flex items-center gap-1.5 cursor-pointer"
+            className="min-h-[38px] rounded-xl border border-white/10 bg-[#080B16] px-3.5 py-1.5 text-xs font-medium text-[#F8FAFC] hover:border-[#00E5FF] flex items-center gap-1.5 cursor-pointer"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             Refresh
@@ -434,7 +434,7 @@ export function AdminVpnProtectionPanel({ authToken }: AdminVpnProtectionPanelPr
             type="button"
             disabled={clearingCache}
             onClick={() => void handleClearCache()}
-            className="min-h-[38px] rounded-xl border border-[#2563EB]/40 bg-[#2563EB]/15 px-3.5 py-1.5 text-xs font-medium text-[#93C5FD] hover:border-[#00E5FF] flex items-center gap-1.5 cursor-pointer"
+            className="min-h-[38px] rounded-xl border border-[#00E5FF]/40 bg-[#00E5FF]/15 px-3.5 py-1.5 text-xs font-medium text-[#93C5FD] hover:border-[#00E5FF] flex items-center gap-1.5 cursor-pointer"
           >
             <Database className="h-3.5 w-3.5" />
             Clear Cache ({overview?.cacheSize ?? 0})
@@ -445,8 +445,8 @@ export function AdminVpnProtectionPanel({ authToken }: AdminVpnProtectionPanelPr
             onClick={() => void handleSaveConfig({ enabled: !enabled })}
             className={`min-h-[38px] rounded-xl px-4 py-1.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
               enabled
-                ? 'border border-[#FF3D9A]/50 bg-[#FF3D9A]/20 text-[#FF7AB8] hover:bg-[#FF3D9A]/30'
-                : 'bg-gradient-to-r from-[#00FF87] via-[#00E5FF] to-[#2563EB] text-[#080B16]'
+                ? 'border border-[#00FF87]/50 bg-[#00FF87]/20 text-[#00FF87] hover:bg-[#00FF87]/30'
+                : 'bg-gradient-to-r from-[#00FF87] via-[#00E5FF] to-[#00E5FF] text-[#080B16]'
             }`}
           >
             <Shield className="h-3.5 w-3.5" />
@@ -472,8 +472,8 @@ export function AdminVpnProtectionPanel({ authToken }: AdminVpnProtectionPanelPr
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
         {[
           { label: 'Total Checks', value: stats?.totalChecks ?? 0, color: 'text-[#00E5FF]' },
-          { label: 'Total Blocked', value: stats?.totalBlocked ?? 0, color: 'text-[#FF3D9A]' },
-          { label: 'VPN / Proxy', value: (stats?.vpnBlocked ?? 0) + (stats?.proxyBlocked ?? 0), color: 'text-[#C084FC]' },
+          { label: 'Total Blocked', value: stats?.totalBlocked ?? 0, color: 'text-[#00FF87]' },
+          { label: 'VPN / Proxy', value: (stats?.vpnBlocked ?? 0) + (stats?.proxyBlocked ?? 0), color: 'text-[#00FF87]' },
           { label: 'Tor Exit Nodes', value: stats?.torBlocked ?? 0, color: 'text-red-300' },
           { label: 'Datacenter IPs', value: stats?.datacenterBlocked ?? 0, color: 'text-amber-300' },
           { label: 'Cache Hits', value: stats?.cacheHits ?? 0, color: 'text-[#00FF87]' },
@@ -532,7 +532,7 @@ export function AdminVpnProtectionPanel({ authToken }: AdminVpnProtectionPanelPr
                 step={250}
                 value={timeoutMs}
                 onChange={(e) => setTimeoutMs(Number(e.target.value) || 3500)}
-                className="w-full rounded-lg border border-white/15 bg-[#0E1326] px-3 py-2 font-mono-tabular text-[#F8FAFC]"
+                className="w-full rounded-lg border border-white/10 bg-[#0E1326] px-3 py-2 font-mono-tabular text-[#F8FAFC]"
               />
             </div>
             <div>
@@ -544,7 +544,7 @@ export function AdminVpnProtectionPanel({ authToken }: AdminVpnProtectionPanelPr
                 step={60}
                 value={cacheTtlSeconds}
                 onChange={(e) => setCacheTtlSeconds(Number(e.target.value) || 1800)}
-                className="w-full rounded-lg border border-white/15 bg-[#0E1326] px-3 py-2 font-mono-tabular text-[#F8FAFC]"
+                className="w-full rounded-lg border border-white/10 bg-[#0E1326] px-3 py-2 font-mono-tabular text-[#F8FAFC]"
               />
             </div>
           </div>
@@ -557,7 +557,7 @@ export function AdminVpnProtectionPanel({ authToken }: AdminVpnProtectionPanelPr
         {/* Provider & Write-Only Encrypted API Key */}
         <div className="rounded-xl border border-white/10 bg-[#080B16]/75 p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <div className="font-display text-xs font-bold uppercase tracking-wider text-[#C084FC] flex items-center gap-1.5">
+            <div className="font-display text-xs font-bold uppercase tracking-wider text-[#00FF87] flex items-center gap-1.5">
               <Globe className="h-3.5 w-3.5" />
               IP Intelligence Provider
             </div>
@@ -575,7 +575,7 @@ export function AdminVpnProtectionPanel({ authToken }: AdminVpnProtectionPanelPr
               <select
                 value={provider}
                 onChange={(e) => setProvider(e.target.value as VpnDetectionProvider)}
-                className="w-full rounded-lg border border-white/15 bg-[#0E1326] px-3 py-2 text-[#F8FAFC]"
+                className="w-full rounded-lg border border-white/10 bg-[#0E1326] px-3 py-2 text-[#F8FAFC]"
               >
                 {PROVIDER_OPTIONS.map((opt) => (
                   <option key={opt.id} value={opt.id}>
@@ -597,7 +597,7 @@ export function AdminVpnProtectionPanel({ authToken }: AdminVpnProtectionPanelPr
                   value={apiKeyInput}
                   onChange={(e) => setApiKeyInput(e.target.value)}
                   placeholder={cfg?.hasApiKey ? 'Enter new key to replace...' : 'Paste provider API key...'}
-                  className="flex-1 min-w-0 rounded-lg border border-white/15 bg-[#0E1326] px-3 py-2 font-mono-tabular text-[#F8FAFC]"
+                  className="flex-1 min-w-0 rounded-lg border border-white/10 bg-[#0E1326] px-3 py-2 font-mono-tabular text-[#F8FAFC]"
                 />
                 {cfg?.apiKeySource === 'encrypted_db' && (
                   <button
@@ -622,7 +622,7 @@ export function AdminVpnProtectionPanel({ authToken }: AdminVpnProtectionPanelPr
                 type="button"
                 disabled={saving}
                 onClick={() => void handleSaveConfig()}
-                className="min-h-[40px] rounded-xl bg-gradient-to-r from-[#9333EA] via-[#2563EB] to-[#00E5FF] px-5 py-2 text-xs font-bold text-white flex items-center gap-2 cursor-pointer"
+                className="min-h-[40px] rounded-lg bg-[#00E5FF] hover:bg-[#00FF87] px-5 py-2 text-xs font-bold text-[#080B16] flex items-center gap-2 cursor-pointer transition-colors"
               >
                 {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 Save VPN Protection Settings
@@ -643,7 +643,7 @@ export function AdminVpnProtectionPanel({ authToken }: AdminVpnProtectionPanelPr
             value={testIpInput}
             onChange={(e) => setTestIpInput(e.target.value)}
             placeholder="Enter IPv4 or IPv6 address (e.g. 1.1.1.1 or 8.8.8.8)..."
-            className="flex-1 min-w-0 rounded-lg border border-white/15 bg-[#0E1326] px-3 py-2 font-mono-tabular text-xs text-[#F8FAFC] min-h-[40px]"
+            className="flex-1 min-w-0 rounded-lg border border-white/10 bg-[#0E1326] px-3 py-2 font-mono-tabular text-xs text-[#F8FAFC] min-h-[40px]"
           />
           <button
             type="button"
@@ -659,7 +659,7 @@ export function AdminVpnProtectionPanel({ authToken }: AdminVpnProtectionPanelPr
           <div
             className={`rounded-lg border p-3 text-xs flex flex-wrap items-center justify-between gap-2 ${
               testResult.blocked
-                ? 'border-[#FF3D9A]/45 bg-[#FF3D9A]/10 text-[#F8FAFC]'
+                ? 'border-[#00FF87]/45 bg-[#00FF87]/10 text-[#F8FAFC]'
                 : 'border-[#00FF87]/40 bg-[#00FF87]/10 text-[#F8FAFC]'
             }`}
           >
@@ -692,7 +692,7 @@ export function AdminVpnProtectionPanel({ authToken }: AdminVpnProtectionPanelPr
               value={whitelistIp}
               onChange={(e) => setWhitelistIp(e.target.value)}
               placeholder="Trusted IPv4 / IPv6..."
-              className="flex-1 min-w-0 rounded-lg border border-white/15 bg-[#0E1326] px-3 py-2 font-mono-tabular text-[#F8FAFC]"
+              className="flex-1 min-w-0 rounded-lg border border-white/10 bg-[#0E1326] px-3 py-2 font-mono-tabular text-[#F8FAFC]"
             />
             <button
               type="button"
@@ -724,7 +724,7 @@ export function AdminVpnProtectionPanel({ authToken }: AdminVpnProtectionPanelPr
 
         {/* Manual Blocklist */}
         <div className="rounded-xl border border-white/10 bg-[#080B16]/75 p-4 space-y-3 text-xs">
-          <div className="font-display text-xs font-bold uppercase tracking-wider text-[#FF3D9A] flex items-center gap-1.5">
+          <div className="font-display text-xs font-bold uppercase tracking-wider text-[#00FF87] flex items-center gap-1.5">
             <Ban className="h-3.5 w-3.5" />
             Manual IP Blocklist ({cfg?.manualBlockedIps.length ?? 0})
           </div>
@@ -733,19 +733,19 @@ export function AdminVpnProtectionPanel({ authToken }: AdminVpnProtectionPanelPr
               value={manualBlockIp}
               onChange={(e) => setManualBlockIp(e.target.value)}
               placeholder="IP to block..."
-              className="sm:w-40 rounded-lg border border-white/15 bg-[#0E1326] px-3 py-2 font-mono-tabular text-[#F8FAFC]"
+              className="sm:w-40 rounded-lg border border-white/10 bg-[#0E1326] px-3 py-2 font-mono-tabular text-[#F8FAFC]"
             />
             <input
               value={manualBlockReason}
               onChange={(e) => setManualBlockReason(e.target.value)}
               placeholder="Reason (e.g. Abuse / Proxy)..."
-              className="flex-1 min-w-0 rounded-lg border border-white/15 bg-[#0E1326] px-3 py-2 text-[#F8FAFC]"
+              className="flex-1 min-w-0 rounded-lg border border-white/10 bg-[#0E1326] px-3 py-2 text-[#F8FAFC]"
             />
             <button
               type="button"
               disabled={saving || !manualBlockIp.trim()}
               onClick={() => void handleAddManualBlock()}
-              className="rounded-lg border border-[#FF3D9A]/45 bg-[#FF3D9A]/20 px-3 py-2 font-bold text-[#FF7AB8] flex items-center justify-center gap-1 cursor-pointer shrink-0 disabled:opacity-50"
+              className="rounded-lg border border-[#00FF87]/45 bg-[#00FF87]/20 px-3 py-2 font-bold text-[#00FF87] flex items-center justify-center gap-1 cursor-pointer shrink-0 disabled:opacity-50"
             >
               <Ban className="h-3.5 w-3.5" />
               Block
@@ -758,10 +758,10 @@ export function AdminVpnProtectionPanel({ authToken }: AdminVpnProtectionPanelPr
             {cfg?.manualBlockedIps.map((entry) => (
               <div
                 key={entry.ip}
-                className="flex items-center justify-between gap-2 rounded-lg border border-[#FF3D9A]/30 bg-[#FF3D9A]/10 px-2.5 py-1.5"
+                className="flex items-center justify-between gap-2 rounded-lg border border-[#00FF87]/30 bg-[#00FF87]/10 px-2.5 py-1.5"
               >
                 <div className="min-w-0">
-                  <span className="font-mono-tabular font-bold text-[#FF7AB8]">{entry.ip}</span>
+                  <span className="font-mono-tabular font-bold text-[#00FF87]">{entry.ip}</span>
                   <span className="text-[#CBD5E1] ml-2 truncate">{entry.reason}</span>
                 </div>
                 <button

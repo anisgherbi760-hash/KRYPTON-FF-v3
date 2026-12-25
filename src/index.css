@@ -5,10 +5,12 @@
   --color-brand-deep: #060913;
   --color-brand-surface: #0E1326;
   --color-brand-surface-elevated: #131A35;
+  --color-brand-border: rgba(147, 51, 234, 0.24);
   --color-brand-purple: #9333EA;
   --color-brand-cyan: #00E5FF;
   --color-brand-blue: #2563EB;
   --color-brand-pink: #FF3D9A;
+  --color-brand-green: #00FF87;
   --color-brand-gold: #00E5FF;
   --color-brand-ivory: #E2E8F0;
   --color-brand-text: #F8FAFC;
@@ -29,6 +31,7 @@
   --kf-cyan: #00E5FF;
   --kf-blue: #2563EB;
   --kf-pink: #FF3D9A;
+  --kf-green: #00FF87;
   --kf-gold: #00E5FF;
   --kf-ivory: #E2E8F0;
 }
@@ -127,23 +130,53 @@
   text-shadow: 0 0 24px rgba(0, 229, 255, 0.42), 0 0 8px rgba(0, 229, 255, 0.22);
 }
 
-.krypton-btn-neon {
+/* Primary & Secondary Action Buttons */
+.krypton-btn-neon,
+.krypton-btn-primary {
   background: linear-gradient(100deg, #9333EA 0%, #2563EB 55%, #00E5FF 100%);
   color: #F8FAFC;
+  border: 1px solid rgba(0, 229, 255, 0.28);
+  font-weight: 700;
   box-shadow:
     0 10px 28px -8px rgba(0, 229, 255, 0.42),
     0 0 22px -6px rgba(147, 51, 234, 0.55);
-  transition: transform 0.18s ease, box-shadow 0.22s ease, filter 0.22s ease;
+  transition: transform 0.18s ease, box-shadow 0.22s ease, filter 0.22s ease, opacity 0.18s ease;
 }
 
-.krypton-btn-neon:hover {
+.krypton-btn-neon:hover:not(:disabled),
+.krypton-btn-primary:hover:not(:disabled) {
   filter: brightness(1.09);
   box-shadow:
     0 14px 34px -6px rgba(0, 229, 255, 0.58),
     0 0 28px -4px rgba(147, 51, 234, 0.65);
 }
 
-.krypton-btn-neon:active {
+.krypton-btn-neon:active:not(:disabled),
+.krypton-btn-primary:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.krypton-btn-neon:disabled,
+.krypton-btn-primary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.krypton-btn-secondary {
+  background: rgba(14, 19, 38, 0.9);
+  color: #F8FAFC;
+  border: 1px solid rgba(147, 51, 234, 0.45);
+  font-weight: 600;
+  transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.16s ease;
+}
+
+.krypton-btn-secondary:hover:not(:disabled) {
+  background: rgba(19, 26, 53, 0.96);
+  border-color: #00E5FF;
+  color: #FFFFFF;
+}
+
+.krypton-btn-secondary:active:not(:disabled) {
   transform: scale(0.985);
 }
 
@@ -248,6 +281,14 @@
 
 .krypton-hero-enter {
   animation: krypton-hero-enter 0.55s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

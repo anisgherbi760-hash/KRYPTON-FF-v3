@@ -19,15 +19,11 @@ export function KryptonHeroShowcase({
     <div
       className={`krypton-hero-enter relative w-full aspect-square select-none ${className}`}
     >
-      {/* Ambient Neon Green Deep-Space Aura */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute -inset-3 rounded-3xl bg-[radial-gradient(circle_at_50%_45%,rgba(0,255,135,0.22),rgba(0,255,135,0.05)_52%,transparent_75%)] blur-xl"
       />
-
-      {/* Angled Cyber Frame Shadow Container */}
       <div className="krypton-cyber-frame-shadow relative h-full w-full">
-        {/* Clipped Geometric Angled Artwork Surface */}
         <div className="krypton-cyber-clip relative h-full w-full overflow-hidden bg-[#04080C]">
           {!imgError ? (
             <img
@@ -52,8 +48,6 @@ export function KryptonHeroShowcase({
               </div>
             </div>
           )}
-
-          {/* Balanced Inner Glassmorphism Sheen & Cinematic Green Rim Lighting */}
           <div
             aria-hidden="true"
             className="pointer-events-none absolute inset-0 bg-[linear-gradient(135deg,rgba(0,255,135,0.12)_0%,transparent_28%,transparent_74%,rgba(0,255,135,0.14)_100%)]"
@@ -63,15 +57,12 @@ export function KryptonHeroShowcase({
             className="pointer-events-none absolute inset-0 ring-1 ring-inset ring-white/10"
           />
         </div>
-
-        {/* Precision Angled SVG Borders & Glowing Neon Green Selective Edge Accents */}
         <svg
           aria-hidden="true"
           viewBox="0 0 100 100"
           preserveAspectRatio="none"
           className="pointer-events-none absolute inset-0 h-full w-full overflow-visible"
         >
-          {/* Base hairline cyber bevel frame */}
           <polygon
             points="10,0 95,0 100,5 100,90 90,100 5,100 0,95 0,10"
             fill="none"
@@ -79,8 +70,6 @@ export function KryptonHeroShowcase({
             strokeWidth="1.25"
             vectorEffect="non-scaling-stroke"
           />
-
-          {/* Glowing Neon Green primary angled cut — Top-Left */}
           <polyline
             points="0,24 0,10 10,0 32,0"
             fill="none"
@@ -90,8 +79,6 @@ export function KryptonHeroShowcase({
             vectorEffect="non-scaling-stroke"
             style={{ filter: 'drop-shadow(0 0 6px rgba(0, 255, 135, 0.9))' }}
           />
-
-          {/* Glowing Neon Green primary angled cut — Bottom-Right */}
           <polyline
             points="100,76 100,90 90,100 68,100"
             fill="none"
@@ -101,8 +88,6 @@ export function KryptonHeroShowcase({
             vectorEffect="non-scaling-stroke"
             style={{ filter: 'drop-shadow(0 0 6px rgba(0, 255, 135, 0.9))' }}
           />
-
-          {/* Subtle Cyber Edge Ticks — Top-Right & Bottom-Left */}
           <polyline
             points="86,0 95,0 100,5 100,14"
             fill="none"

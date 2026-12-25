@@ -61,21 +61,21 @@ const FAQS: LocalizedFaqItem[] = [
       fr: 'Dois-je saisir mon mot de passe Free Fire ou PUBG Mobile ?',
     },
     a: {
-      en: 'No. KRYPTON FF never asks for your game password, Facebook/Google login, or OTP. Only your public Player UID is required.',
+      en: 'No. KRYPTON FF never asks for your game password, social login, or OTP. Only your public Player UID is required.',
       ar: 'لا أبداً. منصة KRYPTON FF لا تطلب كلمة مرور اللعبة أو تسجيل الدخول الاجتماعي أو رمز OTP. يكفي فقط معرف اللاعب العام (UID).',
       fr: 'Non. KRYPTON FF ne demande jamais votre mot de passe ni votre code OTP. Seul votre UID public est requis.',
     },
   },
   {
     q: {
-      en: 'How does the Increase Likes button inside Free Fire Checker work?',
-      ar: 'كيف يعمل زر زيادة الإعجابات داخل فاحص Free Fire؟',
-      fr: 'Comment fonctionne le bouton Augmenter les Likes dans le vérificateur ?',
+      en: 'What tools are included in KRYPTON STUDIO?',
+      ar: 'ما هي الأدوات المتوفرة داخل KRYPTON STUDIO؟',
+      fr: 'Quels outils sont inclus dans KRYPTON STUDIO ?',
     },
     a: {
-      en: 'After inspecting any Free Fire UID, click "❤️ زيادة الإعجابات" next to the result to open the Likes selector (25, 50, or 100 Likes) backed by the live server API.',
-      ar: 'بعد فحص حساب Free Fire عبر الـ UID يظهر زر "❤️ زيادة الإعجابات" لفتح نافذة اختيار 25 أو 50 أو 100 إعجاباً مرتبطة بمزوّد API حقيقي وآمن دون نتائج وهمية.',
-      fr: 'Après vérification d’un UID Free Fire, cliquez sur "❤️ زيادة الإعجابات" pour choisir 25, 50 ou 100 Likes via notre API sécurisée.',
+      en: 'KRYPTON STUDIO includes an Arabic & English Unicode name generator, a colorful Free Fire bio editor with live preview, and a ready-to-use bio library.',
+      ar: 'يضم KRYPTON STUDIO مولّد أسماء مزخرفة عربية وإنجليزية، ومحرراً لأكواد البايو الملوّنة لـ Free Fire مع معاينة فورية، ومكتبة بايوهات جاهزة للنسخ.',
+      fr: 'KRYPTON STUDIO inclut un générateur de pseudos Unicode, un éditeur de bios colorées Free Fire avec aperçu et une bibliothèque de bios prêtes à copier.',
     },
   },
   {
@@ -85,20 +85,20 @@ const FAQS: LocalizedFaqItem[] = [
       fr: 'Comment fonctionnent les cartes KRYPTON DNA gratuites ?',
     },
     a: {
-      en: 'Generate high-resolution KRYPTON DNA player cards completely free from any verified Free Fire or PUBG lookup result—no points or referrals required.',
-      ar: 'يمكنك إنشاء بطاقات KRYPTON DNA عالية الدقة مجاناً 100% انطلاقاً من أي نتيجة فحص لـ Free Fire أو PUBG دون الحاجة لأي نقاط أو إحالات.',
-      fr: 'Créez gratuitement des cartes KRYPTON DNA haute résolution à partir de toute vérification Free Fire ou PUBG—aucun point requis.',
+      en: 'Generate high-resolution KRYPTON DNA player cards free from any verified Free Fire or PUBG lookup result.',
+      ar: 'يمكنك إنشاء بطاقات KRYPTON DNA عالية الدقة مجاناً انطلاقاً من أي نتيجة فحص لـ Free Fire أو PUBG.',
+      fr: 'Créez gratuitement des cartes KRYPTON DNA haute résolution à partir de toute vérification Free Fire ou PUBG.',
     },
   },
   {
     q: {
-      en: 'How can I contact support if an account lookup or likes request fails?',
+      en: 'How can I contact support if an account lookup fails?',
       ar: 'كيف أتواصل مع الدعم الفني عند وجود مشكلة؟',
       fr: 'Comment contacter le support en cas de problème ?',
     },
     a: {
-      en: 'Signed-in players can submit a support ticket from the Complaints section with a CMP-XXXXXX tracking code and receive live notifications when an Admin replies.',
-      ar: 'يمكنك إرسال تذكرة من قسم الشكاوى والدعم برقم متابعة CMP-XXXXXX وسيصلك إشعار مباشر فور رد فريق الإدارة.',
+      en: 'Signed-in players can submit a support ticket from the Complaints section with a CMP-XXXXXX tracking code and receive updates when an Admin replies.',
+      ar: 'يمكنك إرسال تذكرة من قسم الشكاوى والدعم برقم متابعة CMP-XXXXXX وسيصلك إشعار عند رد فريق الإدارة.',
       fr: 'Les joueurs connectés peuvent ouvrir un ticket avec code CMP-XXXXXX et recevoir une notification dès la réponse de l’admin.',
     },
   },
@@ -110,8 +110,6 @@ export function FeaturesAndFaqSection({
   faqs,
 }: FeaturesAndFaqSectionProps) {
   const { lang, dir } = useI18n();
-  const [squadImgError, setSquadImgError] = useState(false);
-  const [squadImgLoaded, setSquadImgLoaded] = useState(false);
   const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
   const [faqLang, setFaqLang] = useState<FaqLang>(lang);
 
@@ -136,7 +134,7 @@ export function FeaturesAndFaqSection({
                   </p>
                   <h3 className="mt-1 font-display text-2xl font-bold text-[#F8FAFC]">
                     {lang === 'ar'
-                      ? 'نظام مزدوج الألعاب وآمن 100%'
+                      ? 'نظام مزدوج الألعاب وآمن بدون كلمة مرور'
                       : 'Dual-Game Precision & Protection'}
                   </h3>
                 </div>
@@ -144,42 +142,46 @@ export function FeaturesAndFaqSection({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
                   <div className="space-y-1.5">
                     <div className="text-sm font-semibold text-[#F8FAFC]">
-                      01. {lang === 'ar' ? 'فحص Free Fire وPUBG' : 'FF & PUBG UID Checkers'}
+                      <span className="font-mono-tabular text-[#00E5FF] me-1.5">01.</span>
+                      {lang === 'ar' ? 'فحص Free Fire وPUBG' : 'FF & PUBG UID Checkers'}
                     </div>
                     <p className="text-xs leading-relaxed text-[#94A3B8]">
                       {lang === 'ar'
-                        ? 'فحص حقيقي للمستوى والإعجابات والرتب والنقابة والأزياء عبر معرف اللاعب العام بدون كلمة مرور.'
-                        : 'Live lookup of level, likes, ranks, guild, and outfits via public Player UID.'}
+                        ? 'فحص حقيقي للمستوى والرتب والنقابة والأزياء عبر معرف اللاعب العام بدون كلمة مرور.'
+                        : 'Live lookup of level, ranks, guild, and outfits via public Player UID.'}
                     </p>
                   </div>
                   <div className="space-y-1.5">
                     <div className="text-sm font-semibold text-[#F8FAFC]">
-                      02. {lang === 'ar' ? 'زر زيادة الإعجابات' : 'In-Checker Likes Boost'}
+                      <span className="font-mono-tabular text-[#FF3D9A] me-1.5">02.</span>
+                      {lang === 'ar' ? 'استوديو الأسماء والبايو' : 'KRYPTON STUDIO Suite'}
                     </div>
                     <p className="text-xs leading-relaxed text-[#94A3B8]">
                       {lang === 'ar'
-                        ? 'أرسل 25 أو 50 أو 100 إعجاباً مباشرة بعد ظهور نتيجة فحص Free Fire عبر مزود API حقيقي.'
-                        : 'Order 25, 50, or 100 Likes right beside the inspected Free Fire result.'}
+                        ? 'مولّد أسماء مزخرفة عربية وإنجليزية، محرر بايو ملوّن، ومكتبة بايوهات جاهزة لـ Free Fire.'
+                        : 'Unicode name generator, colorful Free Fire bio editor, and ready-to-use bio library.'}
                     </p>
                   </div>
                   <div className="space-y-1.5">
                     <div className="text-sm font-semibold text-[#F8FAFC]">
-                      03. {lang === 'ar' ? 'بطاقات KRYPTON DNA' : 'KRYPTON DNA Cards'}
+                      <span className="font-mono-tabular text-[#C084FC] me-1.5">03.</span>
+                      {lang === 'ar' ? 'بطاقات KRYPTON DNA' : 'KRYPTON DNA Cards'}
                     </div>
                     <p className="text-xs leading-relaxed text-[#94A3B8]">
                       {lang === 'ar'
                         ? 'صمّم بطاقة هوية رقمية أسطورية عالية الدقة مجاناً بالكامل من أي فحص موثّق.'
-                        : 'Generate HD legendary player DNA cards 100% free from any verified lookup.'}
+                        : 'Generate HD legendary player DNA cards free from any verified lookup.'}
                     </p>
                   </div>
                   <div className="space-y-1.5">
                     <div className="text-sm font-semibold text-[#F8FAFC]">
-                      04. {lang === 'ar' ? 'دعم فني وتذاكر CMP' : 'Support Tickets'}
+                      <span className="font-mono-tabular text-[#00FF87] me-1.5">04.</span>
+                      {lang === 'ar' ? 'دعم فني وتذاكر CMP' : 'Support Tickets'}
                     </div>
                     <p className="text-xs leading-relaxed text-[#94A3B8]">
                       {lang === 'ar'
                         ? 'نظام تذاكر وشكاوى متكامل مع متابعة فورية وإشعارات عند رد فريق الإدارة.'
-                        : 'Tracked support tickets with instant AI acknowledgment and admin replies.'}
+                        : 'Tracked support tickets with admin replies and live status notifications.'}
                     </p>
                   </div>
                 </div>
@@ -191,7 +193,7 @@ export function FeaturesAndFaqSection({
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="text-xs font-semibold tracking-wider text-[#F5F1E6]">
+                    <p className="text-xs font-semibold tracking-wider text-[#00E5FF]">
                       {faqCopy.eyebrow}
                     </p>
                     <h3 className="mt-1 font-display text-xl sm:text-2xl font-bold text-[#F8FAFC] break-words">
@@ -306,7 +308,7 @@ export function FeaturesAndFaqSection({
             </p>
             <div className="inline-flex items-center gap-2 text-[11px] text-[#94A3B8]">
               <Smartphone className="h-3.5 w-3.5 text-[#00E5FF]" />
-              <span>PWA & Mobile Responsive Ready</span>
+              <span>PWA &amp; Mobile Responsive Ready</span>
             </div>
           </div>
 
@@ -331,6 +333,13 @@ export function FeaturesAndFaqSection({
               className="py-1.5 hover:text-[#00E5FF] cursor-pointer"
             >
               {lang === 'ar' ? 'فاحص PUBG' : 'PUBG'}
+            </button>
+            <button
+              type="button"
+              onClick={() => onSelectView('studio')}
+              className="py-1.5 hover:text-[#00E5FF] cursor-pointer"
+            >
+              {lang === 'ar' ? 'استوديو الأسماء والبايو' : 'Studio'}
             </button>
             <button
               type="button"

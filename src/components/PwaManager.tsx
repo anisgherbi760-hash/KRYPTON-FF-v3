@@ -99,8 +99,8 @@ export function PWAInstallButton({ compact = false }: { compact?: boolean }) {
           onClick={() => setShowIOSGuide(true)}
           className={
             compact
-              ? 'inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#1F1F1F] px-2.5 py-2 text-xs font-semibold text-[#94A3B8] hover:border-[#D4AF37]/60 hover:text-[#F8FAFC] transition-colors whitespace-nowrap shrink-0 min-h-[40px] cursor-pointer'
-              : 'w-full inline-flex items-center justify-center gap-2 rounded-lg border border-white/15 bg-[#1F1F1F] px-3 py-2.5 text-sm font-semibold text-[#F8FAFC] cursor-pointer'
+              ? 'inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#1F1F1F] px-2.5 py-2 text-xs font-semibold text-[#94A3B8] hover:border-[#D4AF37]/60 hover:text-[#F8FAFC] transition-colors whitespace-nowrap shrink-0 min-h-[40px] cursor-pointer'
+              : 'w-full inline-flex items-center justify-center gap-2 rounded-lg border border-white/10 bg-[#1F1F1F] px-3 py-2.5 text-sm font-semibold text-[#F8FAFC] cursor-pointer'
           }
         >
           <Smartphone className="h-3.5 w-3.5 shrink-0" />
@@ -111,7 +111,7 @@ export function PWAInstallButton({ compact = false }: { compact?: boolean }) {
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
             <div
               dir="rtl"
-              className="w-full max-w-sm rounded-2xl border border-white/15 bg-[#171717] p-5 shadow-2xl space-y-3 text-right"
+              className="w-full max-w-sm rounded-2xl border border-white/10 bg-[#171717] p-5 shadow-2xl space-y-3 text-right"
             >
               <div className="flex items-center justify-between">
                 <h3 className="font-display text-sm font-bold text-[#F8FAFC]">

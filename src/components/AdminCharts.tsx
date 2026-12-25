@@ -122,7 +122,7 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
         <div
           role="group"
           aria-label="Chart timeframe"
-          className="flex flex-wrap sm:inline-flex items-center gap-1 rounded-lg border border-[#9333EA]/25 bg-[#080B16] p-1 w-full sm:w-auto"
+          className="flex flex-wrap sm:inline-flex items-center gap-1 rounded-lg border border-[#00E5FF]/25 bg-[#080B16] p-1 w-full sm:w-auto"
         >
           {(['daily', 'weekly', 'monthly', 'yearly'] as AnalyticsTimeframe[]).map(
             (tf) => (
@@ -135,7 +135,7 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
                 }}
                 className={`flex-1 sm:flex-none min-h-[38px] rounded-md px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
                   timeframe === tf
-                    ? 'bg-gradient-to-r from-[#9333EA] to-[#2563EB] text-[#F8FAFC] shadow-[0_4px_14px_-4px_rgba(147,51,234,0.65)]'
+                    ? 'bg-[#00E5FF] text-[#080B16]'
                     : 'text-[#94A3B8] hover:text-[#F8FAFC]'
                 }`}
               >
@@ -148,7 +148,7 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
         {/* Free DNA Cards Area Chart (Neon Cyan -> Electric Purple) */}
-        <div className="rounded-xl border border-[#00E5FF]/25 bg-[#0E1326] p-4 space-y-3 shadow-[0_10px_28px_-16px_rgba(0,229,255,0.28)]">
+        <div className="rounded-xl border border-[#00E5FF]/25 bg-[#0E1326] p-4 space-y-3">
           <div className="flex items-center justify-between text-xs">
             <span className="font-semibold text-[#F8FAFC]">
               {METRIC_LABELS.dnaCards[lang]}
@@ -166,12 +166,12 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
             <defs>
               <linearGradient id="dnaRefGrad" x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stopColor="#00E5FF" stopOpacity="0.38" />
-                <stop offset="65%" stopColor="#9333EA" stopOpacity="0.14" />
+                <stop offset="65%" stopColor="#00E5FF" stopOpacity="0.14" />
                 <stop offset="100%" stopColor="#080B16" stopOpacity="0.02" />
               </linearGradient>
               <linearGradient id="dnaRefStroke" x1="0" y1="0" x2="1" y2="0">
                 <stop offset="0%" stopColor="#00E5FF" />
-                <stop offset="100%" stopColor="#9333EA" />
+                <stop offset="100%" stopColor="#00E5FF" />
               </linearGradient>
             </defs>
             {[0, 0.5, 1].map((t) => {
@@ -226,7 +226,7 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
                     cx={x}
                     cy={y}
                     r={isHov ? 5.8 : 3.4}
-                    fill={isHov ? '#FF3D9A' : '#00E5FF'}
+                    fill={isHov ? '#00FF87' : '#00E5FF'}
                     stroke="#080B16"
                     strokeWidth="1.2"
                   />
@@ -246,12 +246,12 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
         </div>
 
         {/* User Growth Bar Chart (Electric Purple -> Gaming Blue) */}
-        <div className="rounded-xl border border-[#9333EA]/30 bg-[#0E1326] p-4 space-y-3 shadow-[0_10px_28px_-16px_rgba(147,51,234,0.32)]">
+        <div className="rounded-xl border border-[#00E5FF]/30 bg-[#0E1326] p-4 space-y-3">
           <div className="flex items-center justify-between text-xs">
             <span className="font-semibold text-[#F8FAFC]">
               {METRIC_LABELS.users[lang]}
             </span>
-            <span className="font-mono-tabular text-[#C084FC] font-bold">
+            <span className="font-mono-tabular text-[#00FF87] font-bold">
               +{series.reduce((acc, item) => acc + item.users, 0)}
             </span>
           </div>
@@ -263,8 +263,8 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
           >
             <defs>
               <linearGradient id="usersBarGrad" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#9333EA" />
-                <stop offset="100%" stopColor="#2563EB" />
+                <stop offset="0%" stopColor="#00E5FF" />
+                <stop offset="100%" stopColor="#00E5FF" />
               </linearGradient>
             </defs>
             {[0, 0.5, 1].map((t) => {
@@ -321,7 +321,7 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
         </div>
 
         {/* FF & PUBG Checks Stacked Bar Chart (Gaming Blue / Cyan OK vs Hot Pink Failed) */}
-        <div className="rounded-xl border border-[#2563EB]/30 bg-[#0E1326] p-4 space-y-3 shadow-[0_10px_28px_-16px_rgba(37,99,235,0.32)]">
+        <div className="rounded-xl border border-[#00E5FF]/30 bg-[#0E1326] p-4 space-y-3 shadow-[0_10px_28px_-16px_rgba(37,99,235,0.32)]">
           <div className="flex items-center justify-between text-xs">
             <span className="font-semibold text-[#F8FAFC]">
               {METRIC_LABELS.checks[lang]}
@@ -339,7 +339,7 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
             <defs>
               <linearGradient id="checksOkGrad" x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stopColor="#00E5FF" />
-                <stop offset="100%" stopColor="#2563EB" />
+                <stop offset="100%" stopColor="#00E5FF" />
               </linearGradient>
             </defs>
             {[0, 0.5, 1].map((t) => {
@@ -387,7 +387,7 @@ export function AdminCharts({ charts, lang = 'en' }: AdminChartsProps) {
                       width={barW}
                       height={Math.max(2, failH)}
                       rx={3}
-                      fill="#FF3D9A"
+                      fill="#00FF87"
                     />
                   )}
                   <text

@@ -37,10 +37,10 @@ export function GameSelectionSection({
 
   const subheading =
     lang === 'ar'
-      ? 'نظامان منفصلان تماماً: فحص حسابات Free Fire من جهة، وفحص حسابات PUBG Mobile من جهة أخرى بدقة عالية.'
+      ? 'نظامان منفصلان تماماً: فحص حسابات Free Fire من جهة، وفحص حسابات PUBG Mobile من جهة أخرى عبر مزوّد خارجي.'
       : lang === 'fr'
-      ? 'Deux systèmes totalement séparés : vérificateur Free Fire d’un côté et PUBG Mobile de l’autre avec des résultats authentiques.'
-      : 'Two completely isolated checkers: Free Fire account lookup & PUBG Mobile lookup with verified real-time results.';
+      ? 'Deux systèmes totalement séparés : vérificateur Free Fire d’un côté et PUBG Mobile de l’autre via un fournisseur externe.'
+      : 'Two isolated checkers: Free Fire account lookup & PUBG Mobile lookup powered by external providers.';
 
   return (
     <section className="relative z-10 py-6 sm:py-8">
@@ -49,7 +49,7 @@ export function GameSelectionSection({
           <div>
             <p className="text-xs font-semibold uppercase tracking-wider text-[#00E5FF]">
               {lang === 'ar'
-                ? 'بوابة الألعاب الرسمية · KRYPTON'
+                ? 'بوابة الألعاب · KRYPTON'
                 : lang === 'fr'
                 ? 'HUB MULTI-JEUX · KRYPTON'
                 : 'GAME SELECTION HUB · KRYPTON'}
@@ -65,7 +65,7 @@ export function GameSelectionSection({
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
           {/* Card 1: FREE FIRE */}
-          <article className="group relative overflow-hidden rounded-2xl border border-[#00E5FF]/30 bg-[#0E1326] flex flex-col justify-between min-h-[280px] sm:min-h-[320px] transition-all hover:border-[#00E5FF]/80 hover:shadow-[0_18px_48px_-16px_rgba(0,229,255,0.35)]">
+          <article className="group relative overflow-hidden rounded-2xl border border-[#00E5FF]/30 bg-[#0E1326] flex flex-col justify-between min-h-[290px] sm:min-h-[320px] transition-all hover:border-[#00E5FF]/80 hover:shadow-[0_18px_48px_-16px_rgba(0,229,255,0.35)]">
             {!ffBgError && (
               <img
                 src="/assets/freefire/ff_event_1.jpg"
@@ -101,7 +101,7 @@ export function GameSelectionSection({
                 <div className="inline-flex items-center gap-2 rounded-lg border border-[#00E5FF]/40 bg-[#00E5FF]/12 px-2.5 py-1 text-xs font-bold text-[#00E5FF]">
                   <img
                     src="/assets/freefire/ff_app_icon.png"
-                    alt="Free Fire official icon"
+                    alt="Free Fire icon"
                     decoding="async"
                     className="h-5 w-5 rounded object-cover shrink-0"
                   />
@@ -131,7 +131,7 @@ export function GameSelectionSection({
                 </p>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/10">
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-white/10">
                 <div className="inline-flex items-center gap-1.5 text-[11px] text-[#94A3B8]">
                   <ShieldCheck className="h-3.5 w-3.5 text-[#00E5FF]" />
                   <span>
@@ -166,11 +166,11 @@ export function GameSelectionSection({
           </article>
 
           {/* Card 2: PUBG MOBILE */}
-          <article className="group relative overflow-hidden rounded-2xl border border-[#9333EA]/35 bg-[#0E1326] flex flex-col justify-between min-h-[280px] sm:min-h-[320px] transition-all hover:border-[#FF3D9A]/70 hover:shadow-[0_18px_48px_-16px_rgba(147,51,234,0.40)]">
+          <article className="group relative overflow-hidden rounded-2xl border border-[#9333EA]/35 bg-[#0E1326] flex flex-col justify-between min-h-[290px] sm:min-h-[320px] transition-all hover:border-[#FF3D9A]/70 hover:shadow-[0_18px_48px_-16px_rgba(147,51,234,0.40)]">
             {!pubgBgError && (
               <img
                 src="/assets/pubg/pubg_official_1.jpg"
-                alt="PUBG Mobile official artwork"
+                alt="PUBG Mobile artwork"
                 loading="lazy"
                 decoding="async"
                 referrerPolicy="no-referrer"
@@ -188,7 +188,7 @@ export function GameSelectionSection({
                 <div className="inline-flex items-center gap-2 rounded-lg border border-[#9333EA]/45 bg-[#9333EA]/20 px-2.5 py-1 text-xs font-bold text-[#E9D5FF]">
                   <img
                     src="/assets/pubg/pubg_app_icon.png"
-                    alt="PUBG Mobile official icon"
+                    alt="PUBG Mobile icon"
                     decoding="async"
                     className="h-5 w-5 rounded object-cover shrink-0"
                   />
@@ -211,14 +211,14 @@ export function GameSelectionSection({
                 </h3>
                 <p className="text-xs sm:text-sm text-[#CBD5E1] leading-relaxed">
                   {lang === 'ar'
-                    ? 'صفحة مستقلة لفحص حسابات PUBG Mobile عبر Player ID وعرض الرتبة والكلان والإحصائيات الحقيقية من المزود.'
+                    ? 'صفحة مستقلة لفحص حسابات PUBG Mobile عبر Player ID وعرض الرتبة والكلان والإحصائيات من المزوّد الخارجي.'
                     : lang === 'fr'
-                    ? 'Page dédiée pour inspecter les comptes PUBG Mobile par Player ID : rang, clan et statistiques officielles.'
-                    : 'Dedicated checker for PUBG Mobile Player IDs displaying live rank, clan info, and verified statistics.'}
+                    ? 'Page dédiée pour inspecter les comptes PUBG Mobile par Player ID : rang, clan et statistiques.'
+                    : 'Dedicated checker for PUBG Mobile Player IDs displaying rank, clan info, and provider statistics.'}
                 </p>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/10">
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-white/10">
                 <div className="inline-flex items-center gap-1.5 text-[11px] text-[#94A3B8]">
                   <ShieldCheck className="h-3.5 w-3.5 text-[#C084FC]" />
                   <span>

@@ -374,7 +374,7 @@ export function AdminAdminsManager({
               value={inviteEmail}
               onChange={(e) => setInviteEmail(e.target.value)}
               placeholder="moderator@krypton-ff.dz"
-              className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2.5 text-sm text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
+              className="w-full rounded-xl border border-white/10 bg-[#080B16] px-3.5 py-2.5 text-sm text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
             />
           </div>
 
@@ -387,7 +387,7 @@ export function AdminAdminsManager({
               onChange={(e) =>
                 handleRolePresetChange(e.target.value as AdminRole)
               }
-              className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3 py-2.5 text-sm text-[#F8FAFC]"
+              className="w-full rounded-xl border border-white/10 bg-[#080B16] px-3 py-2.5 text-sm text-[#F8FAFC]"
             >
               {currentAdminRole === 'super_admin' && (
                 <option value="super_admin">Super Admin (Full)</option>
@@ -447,7 +447,7 @@ export function AdminAdminsManager({
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Filter by admin email..."
-            className="w-full min-h-[42px] rounded-xl border border-white/15 bg-[#080B16] pl-9 pr-3 py-2 text-xs text-[#F8FAFC]"
+            className="w-full min-h-[42px] rounded-xl border border-white/10 bg-[#080B16] pl-9 pr-3 py-2 text-xs text-[#F8FAFC]"
           />
         </div>
 
@@ -455,7 +455,7 @@ export function AdminAdminsManager({
           <select
             value={roleFilter}
             onChange={(e) => setRoleFilter(e.target.value as 'all' | AdminRole)}
-            className="rounded-xl border border-white/15 bg-[#080B16] px-3 py-2 text-xs text-[#F8FAFC]"
+            className="rounded-xl border border-white/10 bg-[#080B16] px-3 py-2 text-xs text-[#F8FAFC]"
           >
             <option value="all">All Roles</option>
             <option value="super_admin">Super Admin</option>
@@ -475,7 +475,7 @@ export function AdminAdminsManager({
                   | 'suspended'
               )
             }
-            className="rounded-xl border border-white/15 bg-[#080B16] px-3 py-2 text-xs text-[#F8FAFC]"
+            className="rounded-xl border border-white/10 bg-[#080B16] px-3 py-2 text-xs text-[#F8FAFC]"
           >
             <option value="all">All Statuses</option>
             <option value="active">Active</option>
@@ -487,7 +487,7 @@ export function AdminAdminsManager({
           <button
             type="button"
             onClick={() => void loadAdmins()}
-            className="rounded-xl border border-white/15 bg-[#0E1326] px-3 py-2 text-xs text-[#F8FAFC] hover:border-[#E2E8F0] inline-flex items-center gap-1.5 cursor-pointer"
+            className="rounded-xl border border-white/10 bg-[#0E1326] px-3 py-2 text-xs text-[#F8FAFC] hover:border-[#E2E8F0] inline-flex items-center gap-1.5 cursor-pointer"
           >
             <RefreshCw className="h-3.5 w-3.5" />
             <span>Refresh</span>
@@ -620,7 +620,7 @@ export function AdminAdminsManager({
                                 setEditRole(entry.adminRole);
                                 setEditPerms(entry.permissions);
                               }}
-                              className="rounded-lg border border-white/15 px-2.5 py-1 text-[11px] text-[#F8FAFC] hover:border-[#00E5FF] cursor-pointer"
+                              className="rounded-lg border border-white/10 px-2.5 py-1 text-[11px] text-[#F8FAFC] hover:border-[#00E5FF] cursor-pointer"
                             >
                               Edit Role
                             </button>
@@ -690,7 +690,7 @@ export function AdminAdminsManager({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
           <form
             onSubmit={handleSaveRoleEdit}
-            className="w-full max-w-lg max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl border border-white/15 bg-[#080B16] p-4 sm:p-5 space-y-4"
+            className="w-full max-w-lg max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl border border-white/10 bg-[#080B16] p-4 sm:p-5 space-y-4"
           >
             <div className="flex items-center justify-between">
               <h4 className="font-display text-sm font-bold text-[#F8FAFC] flex items-center gap-2">
@@ -707,7 +707,7 @@ export function AdminAdminsManager({
                   setEditRole(next);
                   setEditPerms(defaultRolePerms[next] || []);
                 }}
-                className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3 py-2 text-sm text-[#F8FAFC]"
+                className="w-full rounded-xl border border-white/10 bg-[#080B16] px-3 py-2 text-sm text-[#F8FAFC]"
               >
                 {currentAdminRole === 'super_admin' && (
                   <option value="super_admin">Super Admin</option>
@@ -738,7 +738,7 @@ export function AdminAdminsManager({
               <button
                 type="button"
                 onClick={() => setEditingEntry(null)}
-                className="rounded-xl border border-white/15 px-4 py-2 text-xs text-[#94A3B8] cursor-pointer"
+                className="rounded-xl border border-white/10 px-4 py-2 text-xs text-[#94A3B8] cursor-pointer"
               >
                 Cancel
               </button>
@@ -757,7 +757,7 @@ export function AdminAdminsManager({
       {/* Confirmation Modal */}
       {confirmAction && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
-          <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl border border-white/15 bg-[#080B16] p-4 sm:p-5 space-y-4">
+          <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl border border-white/10 bg-[#080B16] p-4 sm:p-5 space-y-4">
             <h4 className="font-display text-base font-bold text-[#F8FAFC]">
               Confirm Admin Security Action
             </h4>
@@ -772,7 +772,7 @@ export function AdminAdminsManager({
               <button
                 type="button"
                 onClick={() => setConfirmAction(null)}
-                className="rounded-xl border border-white/15 px-4 py-2 text-xs text-[#94A3B8] cursor-pointer"
+                className="rounded-xl border border-white/10 px-4 py-2 text-xs text-[#94A3B8] cursor-pointer"
               >
                 Cancel
               </button>

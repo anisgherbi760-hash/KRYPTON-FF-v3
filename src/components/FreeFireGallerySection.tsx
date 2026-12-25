@@ -265,7 +265,7 @@ export function FreeFireGallerySection({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="relative max-w-4xl w-full max-h-[92dvh] flex flex-col rounded-2xl border border-white/15 bg-[#171717] overflow-hidden"
+            className="relative max-w-4xl w-full max-h-[92dvh] flex flex-col rounded-2xl border border-white/10 bg-[#171717] overflow-hidden"
           >
             <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3 border-b border-white/10">
               <div className="min-w-0">

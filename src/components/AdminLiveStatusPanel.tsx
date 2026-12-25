@@ -55,18 +55,18 @@ function getStateVisual(state: ServiceLiveState) {
     case 'CHECKING':
       return {
         label: 'CHECKING',
-        textClass: 'text-[#C084FC]',
-        borderClass: 'border-[#9333EA]/45',
-        bgClass: 'bg-[#9333EA]/12',
+        textClass: 'text-[#00FF87]',
+        borderClass: 'border-[#00E5FF]/45',
+        bgClass: 'bg-[#00E5FF]/12',
         icon: Loader2,
       };
     case 'OFFLINE':
     default:
       return {
         label: 'OFFLINE',
-        textClass: 'text-[#FF3D9A]',
-        borderClass: 'border-[#FF3D9A]/45',
-        bgClass: 'bg-[#FF3D9A]/10',
+        textClass: 'text-[#00FF87]',
+        borderClass: 'border-[#00FF87]/45',
+        bgClass: 'bg-[#00FF87]/10',
         icon: XCircle,
       };
   }
@@ -114,7 +114,7 @@ function ProviderStatusCard({
       className={`rounded-2xl p-4 flex flex-col gap-3 transition-all ${
         primary
           ? 'border border-[#00E5FF]/50 bg-gradient-to-br from-[#131A35] via-[#0E1326] to-[#080B16] shadow-[0_0_28px_-10px_rgba(0,229,255,0.40)] lg:col-span-2'
-          : 'border border-[#9333EA]/25 bg-[#0E1326]/95 hover:border-[#9333EA]/50'
+          : 'border border-[#00E5FF]/25 bg-[#0E1326]/95 hover:border-[#00E5FF]/50'
       }`}
     >
       <div className="flex items-start justify-between gap-3">
@@ -123,7 +123,7 @@ function ProviderStatusCard({
             className={`h-9 w-9 rounded-xl flex items-center justify-center shrink-0 border ${
               primary
                 ? 'border-[#00E5FF]/45 bg-[#00E5FF]/12 text-[#00E5FF]'
-                : 'border-[#9333EA]/35 bg-[#9333EA]/12 text-[#C084FC]'
+                : 'border-[#00E5FF]/35 bg-[#00E5FF]/12 text-[#00FF87]'
             }`}
           >
             <CardIcon className="h-4 w-4" />
@@ -165,7 +165,7 @@ function ProviderStatusCard({
                 node.healthStatus === 'ok'
                   ? 'text-[#00E5FF] font-bold'
                   : node.healthStatus === 'error'
-                  ? 'text-[#FF3D9A] font-bold'
+                  ? 'text-[#00FF87] font-bold'
                   : 'text-amber-300'
               }
             >
@@ -187,7 +187,7 @@ function ProviderStatusCard({
                   : node.lookupStatus === 'timeout'
                   ? 'text-amber-300 font-bold'
                   : node.lookupStatus === 'error'
-                  ? 'text-[#FF3D9A] font-bold'
+                  ? 'text-[#00FF87] font-bold'
                   : 'text-[#94A3B8]'
               }
             >
@@ -231,7 +231,7 @@ function ProviderStatusCard({
       <div className="space-y-1 text-[11px] font-mono-tabular text-[#94A3B8] border-t border-white/8 pt-2.5">
         <div className="flex items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1">
-            <Clock className="h-3 w-3 text-[#9333EA]" />
+            <Clock className="h-3 w-3 text-[#00E5FF]" />
             <span>{lang === 'ar' ? 'آخر فحص' : 'Last checked'}:</span>
           </span>
           <span className="text-[#E2E8F0]">{formatUtcShort(node.lastCheckedAt)}</span>
@@ -272,7 +272,7 @@ export function AdminLiveStatusPanel({
   const BackendIcon = fetchFailed ? WifiOff : backendVis.icon;
 
   return (
-    <section className="rounded-2xl border border-[#9333EA]/30 bg-gradient-to-br from-[#0E1326] to-[#080B16] p-4 sm:p-5 space-y-4 shadow-[0_14px_38px_-18px_rgba(147,51,234,0.38)]">
+    <section className="rounded-2xl border border-[#00E5FF]/30 bg-gradient-to-br from-[#0E1326] to-[#080B16] p-4 sm:p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="space-y-1 min-w-0">
           <div className="flex items-center gap-2">
@@ -325,8 +325,8 @@ export function AdminLiveStatusPanel({
       </div>
 
       {fetchFailed && (
-        <div className="rounded-xl border border-[#FF3D9A]/45 bg-[#FF3D9A]/10 px-4 py-3 text-xs text-pink-200 flex items-center gap-2">
-          <WifiOff className="h-4 w-4 shrink-0 text-[#FF3D9A]" />
+        <div className="rounded-xl border border-[#00FF87]/45 bg-[#00FF87]/10 px-4 py-3 text-xs text-pink-200 flex items-center gap-2">
+          <WifiOff className="h-4 w-4 shrink-0 text-[#00FF87]" />
           <span>
             {lang === 'ar'
               ? 'تعذّر الاتصال بخادم الإدارة (/api/admin/system-status). الحالة الحقيقية: OFFLINE.'

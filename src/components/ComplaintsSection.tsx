@@ -591,7 +591,7 @@ export function ComplaintsSection({
               <button
                 type="button"
                 onClick={() => onOpenAuth('register')}
-                className="min-h-[44px] rounded-xl border border-white/15 bg-[#0E1326] px-6 py-3 text-sm font-semibold text-[#F8FAFC] hover:border-[#E2E8F0] cursor-pointer"
+                className="min-h-[44px] rounded-xl border border-white/10 bg-[#0E1326] px-6 py-3 text-sm font-semibold text-[#F8FAFC] hover:border-[#E2E8F0] cursor-pointer"
               >
                 {c.registerBtn}
               </button>
@@ -623,7 +623,7 @@ export function ComplaintsSection({
                       onChange={(e) =>
                         setCategory(e.target.value as ComplaintCategory)
                       }
-                      className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2.5 text-sm text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
+                      className="w-full rounded-xl border border-white/10 bg-[#080B16] px-3.5 py-2.5 text-sm text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
                     >
                       {CATEGORY_OPTIONS.map((opt) => (
                         <option key={opt.id} value={opt.id}>
@@ -648,7 +648,7 @@ export function ComplaintsSection({
                       value={title}
                       onChange={(e) => setTitle(e.target.value)}
                       placeholder={c.titlePlaceholder}
-                      className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2.5 text-sm text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
+                      className="w-full rounded-xl border border-white/10 bg-[#080B16] px-3.5 py-2.5 text-sm text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
                     />
                   </div>
 
@@ -665,7 +665,7 @@ export function ComplaintsSection({
                       value={orderCode}
                       onChange={(e) => setOrderCode(e.target.value.toUpperCase())}
                       placeholder={c.orderPlaceholder}
-                      className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2.5 text-sm font-mono-tabular text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
+                      className="w-full rounded-xl border border-white/10 bg-[#080B16] px-3.5 py-2.5 text-sm font-mono-tabular text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
                     />
                   </div>
 
@@ -684,7 +684,7 @@ export function ComplaintsSection({
                       value={details}
                       onChange={(e) => setDetails(e.target.value)}
                       placeholder={c.detailsPlaceholder}
-                      className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2.5 text-sm text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
+                      className="w-full rounded-xl border border-white/10 bg-[#080B16] px-3.5 py-2.5 text-sm text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
                     />
                   </div>
 
@@ -889,13 +889,13 @@ export function ComplaintsSection({
                                   }))
                                 }
                                 placeholder={c.followUpPlaceholder}
-                                className="flex-1 min-w-0 min-h-[44px] rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2 text-xs text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
+                                className="flex-1 min-w-0 min-h-[44px] rounded-xl border border-white/10 bg-[#080B16] px-3.5 py-2 text-xs text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
                               />
                               <button
                                 type="button"
                                 disabled={sendingFollowUpId === comp.id}
                                 onClick={() => void handleSendFollowUp(comp.id)}
-                                className="min-h-[44px] rounded-xl bg-[#0E1326] border border-white/15 px-4 py-2 text-xs font-semibold text-[#F8FAFC] hover:border-[#00E5FF] disabled:opacity-50 cursor-pointer"
+                                className="min-h-[44px] rounded-xl bg-[#0E1326] border border-white/10 px-4 py-2 text-xs font-semibold text-[#F8FAFC] hover:border-[#00E5FF] disabled:opacity-50 cursor-pointer"
                               >
                                 {sendingFollowUpId === comp.id ? (
                                   <Loader2 className="h-4 w-4 animate-spin mx-auto" />

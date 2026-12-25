@@ -1,10 +1,9 @@
 /**
  * KRYPTON STUDIO – Name & Bio Generator
- * Pure local library: zero external APIs, zero login, zero points required.
  * Includes:
  *   1. Unicode Name Generator engine (Arabic-safe + English styled alphabets, frames, deduplication)
- *   2. Free Fire Colorful Bio syntax parser, validator & curated templates
- *   3. Curated Professional Bio Library (AR / EN across pro, clan, luxury, short, esports)
+ *   2. Free Fire Colorful Bio syntax parser, validator & HEX color swatches
+ *   3. Shared Bio types & categories (bios themselves are fetched live from external sources via /api/studio/bios)
  */
 
 export type StudioLang = 'ar' | 'en' | 'fr';
@@ -815,92 +814,7 @@ export interface ColorBioTemplate {
   code: string;
 }
 
-export const COLOR_BIO_TEMPLATES: ColorBioTemplate[] = [
-  {
-    id: 'cb-1',
-    category: 'pro',
-    lang: 'en',
-    title: { ar: 'نيون هيدشوت', en: 'Neon Headshot', fr: 'Headshot néon' },
-    code: '[b][00E5FF]KRYPTON [FFFFFF]PLAYER [c]· [FF3355]AIM [FFD700]ONLY',
-  },
-  {
-    id: 'cb-2',
-    category: 'luxury',
-    lang: 'ar',
-    title: { ar: 'فخامة ملكية', en: 'Royal Gold AR', fr: 'Or royal AR' },
-    code: '[b][FFD700]الهدوء [FFFFFF]قبل [FF3355]العاصفة [c]· [00E5FF]مجد بلا حدود',
-  },
-  {
-    id: 'cb-3',
-    category: 'esports',
-    lang: 'en',
-    title: { ar: 'وسم Esports نظيف', en: 'Clean Esports', fr: 'Esports épuré' },
-    code: '[b][00FF87]RUSHER [FFFFFF]| [00E5FF]IGL [c]— [FFD700]SCRIMS & TOURNAMENTS',
-  },
-  {
-    id: 'cb-4',
-    category: 'clan',
-    lang: 'mixed',
-    title: { ar: 'قائد كلان', en: 'Guild Leader', fr: 'Chef de guilde' },
-    code: '[b][A855F7]『CLAN』 [FFFFFF]القيادة [FFD700]ليست لقباً [c]· [00E5FF]بل أفعال',
-  },
-  {
-    id: 'cb-5',
-    category: 'short',
-    lang: 'en',
-    title: { ar: 'قصير وحاد', en: 'Short & Sharp', fr: 'Court et net' },
-    code: '[b][FF3355]NO MERCY [c][FFFFFF]· [00E5FF]NO EXCUSES',
-  },
-  {
-    id: 'cb-6',
-    category: 'luxury',
-    lang: 'en',
-    title: { ar: 'لمسة ذهبية وفضية', en: 'Gold & Silver', fr: 'Or et argent' },
-    code: '[b][FFD700]♕ [FFFFFF]PLAY [FFD700]SMART [c][CBD5E1]· [00E5FF]STAY HUMBLE',
-  },
-  {
-    id: 'cb-7',
-    category: 'pro',
-    lang: 'ar',
-    title: { ar: 'قنّاص صامت', en: 'Silent Sniper', fr: 'Sniper silencieux' },
-    code: '[b][FF3355]طلقة واحدة [FFFFFF]· [00E5FF]انتهت الجولة [c][CBD5E1]— [FFD700]SNIPER',
-  },
-  {
-    id: 'cb-8',
-    category: 'esports',
-    lang: 'mixed',
-    title: { ar: 'حالة البطولات', en: 'Competitive Tag', fr: 'Tag compétitif' },
-    code: '[b][00E5FF]FF [FFFFFF]· [00FF87]OPEN FOR SCRIMS [c][FFD700]★',
-  },
-  {
-    id: 'cb-9',
-    category: 'short',
-    lang: 'ar',
-    title: { ar: 'عربي مختصر فخم', en: 'Minimal Arabic', fr: 'Arabe minimal' },
-    code: '[b][00E5FF]صمتٌ [FFFFFF]يليقُ [FFD700]بالكبار',
-  },
-  {
-    id: 'cb-10',
-    category: 'clan',
-    lang: 'en',
-    title: { ar: 'تجنيد الكلان', en: 'Clan Recruiting', fr: 'Recrutement clan' },
-    code: '[b][FF8C00]CLAN [FFFFFF]RECRUITING [c]· [00FF87]KD 3+ [FFFFFF]· [00E5FF]ACTIVE',
-  },
-  {
-    id: 'cb-11',
-    category: 'luxury',
-    lang: 'mixed',
-    title: { ar: 'وردي وسماوي نيون', en: 'Cyber Rose', fr: 'Rose cyber' },
-    code: '[b][FF4DB8]KRYPTON [00E5FF]✦ [FFFFFF]STYLE & SKILL',
-  },
-  {
-    id: 'cb-12',
-    category: 'pro',
-    lang: 'en',
-    title: { ar: 'تصنيف جاد', en: 'Rank Grinder', fr: 'Rush rang' },
-    code: '[b][FFD700]GRANDMASTER [c][FFFFFF]MINDSET · [00FF87]ZERO TOXIC',
-  },
-];
+// Local hardcoded color bio templates have been removed; live templates are fetched from external sources via /api/studio/bios.
 
 export interface BioRenderSegment {
   text: string;
@@ -1117,7 +1031,8 @@ export function parseFreeFireColorBio(input: string): ParsedFreeFireBio {
 }
 
 // ---------------------------------------------------------------------------
-// 6. PROFESSIONAL BIO LIBRARY (CURATED, NON-DUPLICATE, AR & EN)
+// 6. EXTERNAL BIO LIBRARY TYPES & CATEGORY METADATA
+//    All bios are fetched live from external sources via GET /api/studio/bios.
 // ---------------------------------------------------------------------------
 
 export type BioLibraryCategory = 'all' | 'pro' | 'clan' | 'luxury' | 'short' | 'esports';
@@ -1129,8 +1044,22 @@ export interface BioLibraryItem {
   lang: 'ar' | 'en';
   title: string;
   text: string;
-  /** Optional suggested colorized version using confirmed [RRGGBB] codes */
+  /** Original color-tagged bio code when the external source provides [RRGGBB] codes */
   colorCode?: string;
+  isColorBio?: boolean;
+  /** Verified external source attribution */
+  sourceId: string;
+  sourceName: string;
+  sourceUrl: string;
+}
+
+export interface ExternalBioSourceInfo {
+  id: string;
+  name: string;
+  url: string;
+  ok: boolean;
+  count: number;
+  error?: string;
 }
 
 export const BIO_CATEGORY_META: Record<
@@ -1145,395 +1074,7 @@ export const BIO_CATEGORY_META: Record<
   esports: { ar: 'Esports', en: 'Esports', fr: 'Esports' },
 };
 
-export const BIO_LIBRARY_ITEMS: BioLibraryItem[] = [
-  // PRO PLAYERS — ARABIC
-  {
-    id: 'bio-pro-ar-1',
-    category: 'pro',
-    lang: 'ar',
-    title: 'قناص صامت',
-    text: 'لا أبحث عن الضجيج في اللوبي، النتائج في ساحة المعركة تتكلم عني.',
-    colorCode: '[b][00E5FF]لا أبحث عن الضجيج [c]· [FFD700]النتائج تتكلم عني',
-  },
-  {
-    id: 'bio-pro-ar-2',
-    category: 'pro',
-    lang: 'ar',
-    title: 'دقة وثبات',
-    text: 'الفرق بين الهاوي والمحترف ليس في الأسلحة، بل في هدوء القرار عند آخر زون.',
-    colorCode: '[b][FFFFFF]هدوء القرار [00FF87]عند آخر زون',
-  },
-  {
-    id: 'bio-pro-ar-3',
-    category: 'pro',
-    lang: 'ar',
-    title: 'أسلوب هجومي',
-    text: 'اندفاع محسوب · تغطية ذكية · حسم الجولة بأقل عدد من الأخطاء.',
-    colorCode: '[b][FF3355]اندفاع محسوب [c]· [00E5FF]حسم الجولة',
-  },
-  {
-    id: 'bio-pro-ar-4',
-    category: 'pro',
-    lang: 'ar',
-    title: 'بلا أعذار',
-    text: 'الخصم القوي يرفع مستواي، والخسارة تُعلّمني ما لا تُعلّمه الانتصارات السهلة.',
-    colorCode: '[b][FFD700]اللعب النظيف [FFFFFF]أولاً · [00FF87]التطور دائماً',
-  },
-  {
-    id: 'bio-pro-ar-5',
-    category: 'pro',
-    lang: 'ar',
-    title: 'تحكّم كامل',
-    text: 'لا تعتمد على الحظ في جولة مصيرية؛ المدرّب جيداً يخلق فرصته بنفسه.',
-    colorCode: '[b][00E5FF]المهارة [FFFFFF]تصنع الفارق [FFD700]★',
-  },
-  {
-    id: 'bio-pro-ar-6',
-    category: 'pro',
-    lang: 'ar',
-    title: 'احترام قبل الفوز',
-    text: 'نقاتل بكل شراسة داخل الماب، ونحترم كل لاعب خارجها.',
-    colorCode: '[b][00FF87]تنافس شريف [FFFFFF]· [00E5FF]أداء ثابت',
-  },
-
-  // PRO PLAYERS — ENGLISH
-  {
-    id: 'bio-pro-en-1',
-    category: 'pro',
-    lang: 'en',
-    title: 'Cold Precision',
-    text: 'Quiet lobby, loud scoreboard. Every shot earns its place.',
-    colorCode: '[b][00E5FF]QUIET LOBBY [FFFFFF]· [FF3355]LOUD SCOREBOARD',
-  },
-  {
-    id: 'bio-pro-en-2',
-    category: 'pro',
-    lang: 'en',
-    title: 'Final Circle',
-    text: 'Stay calm when the circle closes. Good positioning beats panic every time.',
-    colorCode: '[b][00FF87]CALM AIM [FFFFFF]· [FFD700]FINAL CIRCLE',
-  },
-  {
-    id: 'bio-pro-en-3',
-    category: 'pro',
-    lang: 'en',
-    title: 'Rusher Mentality',
-    text: 'First entry, clean reset, zero hesitation. Built for close-range pressure.',
-    colorCode: '[b][FF3355]FIRST ENTRY [FFFFFF]· [00E5FF]ZERO HESITATION',
-  },
-  {
-    id: 'bio-pro-en-4',
-    category: 'pro',
-    lang: 'en',
-    title: 'Consistency',
-    text: 'Highlights are lucky once. Consistency wins rooms every night.',
-    colorCode: '[b][FFD700]CONSISTENCY [FFFFFF]> [CBD5E1]HIGHLIGHTS',
-  },
-  {
-    id: 'bio-pro-en-5',
-    category: 'pro',
-    lang: 'en',
-    title: 'Pure Skill',
-    text: 'No toxicity, no shortcuts. Just hours of aim drills and clean teamplay.',
-    colorCode: '[b][00FF87]CLEAN PLAY [FFFFFF]· [00E5FF]NO SHORTCUTS',
-  },
-  {
-    id: 'bio-pro-en-6',
-    category: 'pro',
-    lang: 'en',
-    title: 'Sniper Focus',
-    text: 'One breath, one angle, one knock. Patience wins duels.',
-    colorCode: '[b][FF3355]ONE ANGLE [FFFFFF]· [FFD700]ONE KNOCK',
-  },
-
-  // CLANS & GUILDS — ARABIC
-  {
-    id: 'bio-clan-ar-1',
-    category: 'clan',
-    lang: 'ar',
-    title: 'ميثاق الكلان',
-    text: 'عائلة واحدة · احترام متبادل · لعب جماعي منظم في البطولات والرومات.',
-    colorCode: '[b][A855F7]عائلة واحدة [FFFFFF]· [FFD700]لعب جماعي',
-  },
-  {
-    id: 'bio-clan-ar-2',
-    category: 'clan',
-    lang: 'ar',
-    title: 'دعوة انضمام راقية',
-    text: 'نفتح باب الانضمام للاعبين الملتزمين بالأخلاق العالية والروح التنافسية.',
-    colorCode: '[b][00FF87]التجنيد مفتوح [FFFFFF]· [00E5FF]أخلاق ومهارة',
-  },
-  {
-    id: 'bio-clan-ar-3',
-    category: 'clan',
-    lang: 'ar',
-    title: 'روح الفريق',
-    text: 'الاسم على السيرفر ليس للزينة؛ نحمل شعار الكلان بالعمل والانضباط.',
-    colorCode: '[b][FFD700]انضباط [FFFFFF]· [00E5FF]تعاون [FFFFFF]· [FF3355]حسم',
-  },
-  {
-    id: 'bio-clan-ar-4',
-    category: 'clan',
-    lang: 'ar',
-    title: 'القيادة',
-    text: 'القائد الحقيقي يرفع مستوى فريقه قبل أن يطلب منهم المجد.',
-    colorCode: '[b][A855F7]قيادة هادئة [FFFFFF]· [FFD700]نتائج قوية',
-  },
-  {
-    id: 'bio-clan-ar-5',
-    category: 'clan',
-    lang: 'ar',
-    title: 'سكواد ثابت',
-    text: 'أربعة لاعبين، خطة واحدة، تواصل واضح — نحن لا نترك أحداً خلفنا.',
-    colorCode: '[b][00E5FF]4 لاعبين [FFFFFF]· [00FF87]خطة واحدة',
-  },
-
-  // CLANS & GUILDS — ENGLISH
-  {
-    id: 'bio-clan-en-1',
-    category: 'clan',
-    lang: 'en',
-    title: 'Guild Standard',
-    text: 'Four players, one callout, zero ego. Win together, review together.',
-    colorCode: '[b][A855F7]ONE CALLOUT [FFFFFF]· [FFD700]ZERO EGO',
-  },
-  {
-    id: 'bio-clan-en-2',
-    category: 'clan',
-    lang: 'en',
-    title: 'Recruiting Notice',
-    text: 'Active clan open for disciplined players. Respect first, stats second.',
-    colorCode: '[b][00FF87]RECRUITING [FFFFFF]· [00E5FF]RESPECT FIRST',
-  },
-  {
-    id: 'bio-clan-en-3',
-    category: 'clan',
-    lang: 'en',
-    title: 'Built Together',
-    text: 'No solo heroes. Every round belongs to the squad that trades together.',
-    colorCode: '[b][FF8C00]TEAM FIRST [FFFFFF]· [00E5FF]ALWAYS',
-  },
-  {
-    id: 'bio-clan-en-4',
-    category: 'clan',
-    lang: 'en',
-    title: 'Legacy Tag',
-    text: 'Wearing this tag means showing up sharp, humble, and ready for scrims.',
-    colorCode: '[b][FFD700]SHARP [FFFFFF]· [00FF87]HUMBLE [FFFFFF]· [00E5FF]READY',
-  },
-
-  // LUXURY — ARABIC
-  {
-    id: 'bio-lux-ar-1',
-    category: 'luxury',
-    lang: 'ar',
-    title: 'هيبة الصمت',
-    text: 'الهدوء أبلغ من الاستعراض، والأفعال الراقية تترك أثراً لا يُمحى.',
-    colorCode: '[b][FFD700]الهدوء هيبة [c]· [FFFFFF]والأثر يبقى',
-  },
-  {
-    id: 'bio-lux-ar-2',
-    category: 'luxury',
-    lang: 'ar',
-    title: 'أناقة نادرة',
-    text: 'ذوقٌ رفيع في اللعب والحضور، لا أقلّد أحداً بل أصنع طريقي.',
-    colorCode: '[b][FFD700]♕ [FFFFFF]أصنع طريقي [00E5FF]بهدوء',
-  },
-  {
-    id: 'bio-lux-ar-3',
-    category: 'luxury',
-    lang: 'ar',
-    title: 'مقام عالٍ',
-    text: 'القليل الذي يُصنع بإتقان أجمل بكثير من الكثير العابر.',
-    colorCode: '[b][E2E8F0]إتقان [FFD700]· [FFFFFF]بساطة · [00E5FF]تميّز',
-  },
-  {
-    id: 'bio-lux-ar-4',
-    category: 'luxury',
-    lang: 'ar',
-    title: 'ثقة متزنة',
-    text: 'أعرف قيمتي دون حاجة لصوتٍ عالٍ أو إثباتٍ لأحد.',
-    colorCode: '[b][FFD700]ثقة هادئة [FFFFFF]· [A855F7]حضور لافت',
-  },
-
-  // LUXURY — ENGLISH
-  {
-    id: 'bio-lux-en-1',
-    category: 'luxury',
-    lang: 'en',
-    title: 'Minimal Prestige',
-    text: 'Less noise, sharper standards. Presence speaks before words do.',
-    colorCode: '[b][FFD700]LESS NOISE [FFFFFF]· [00E5FF]SHARPER STANDARDS',
-  },
-  {
-    id: 'bio-lux-en-2',
-    category: 'luxury',
-    lang: 'en',
-    title: 'Timeless Aura',
-    text: 'Built on taste, patience, and discipline — never rushing the crown.',
-    colorCode: '[b][FFD700]♕ [FFFFFF]TASTE · PATIENCE · DISCIPLINE',
-  },
-  {
-    id: 'bio-lux-en-3',
-    category: 'luxury',
-    lang: 'en',
-    title: 'Rare Breed',
-    text: 'I don’t chase trends in the lobby; I set my own pace.',
-    colorCode: '[b][A855F7]OWN PACE [FFFFFF]· [FFD700]OWN RULES',
-  },
-  {
-    id: 'bio-lux-en-4',
-    category: 'luxury',
-    lang: 'en',
-    title: 'Golden Silence',
-    text: 'Refined energy. Unbothered focus. Only quality matches.',
-    colorCode: '[b][FFD700]REFINED [FFFFFF]· [00E5FF]UNBOTHERED',
-  },
-
-  // SHORT — ARABIC
-  {
-    id: 'bio-short-ar-1',
-    category: 'short',
-    lang: 'ar',
-    title: 'قليل الكلام',
-    text: 'حضورٌ هادئ، لعبٌ حاسم.',
-    colorCode: '[b][00E5FF]حضور هادئ [FFFFFF]· [FFD700]لعب حاسم',
-  },
-  {
-    id: 'bio-short-ar-2',
-    category: 'short',
-    lang: 'ar',
-    title: 'خطوة واحدة',
-    text: 'لا تستهين بمن يبتسم قبل الجولة.',
-    colorCode: '[b][FFFFFF]التركيز [FFD700]هو السلاح',
-  },
-  {
-    id: 'bio-short-ar-3',
-    category: 'short',
-    lang: 'ar',
-    title: 'الهدوء التام',
-    text: 'صمتٌ يليق بالكبار.',
-    colorCode: '[b][FFD700]صمتٌ يليق بالكبار',
-  },
-  {
-    id: 'bio-short-ar-4',
-    category: 'short',
-    lang: 'ar',
-    title: 'نقطة فارقة',
-    text: 'تعلّم · اصبر · انتصر.',
-    colorCode: '[b][00E5FF]تعلّم [FFFFFF]· [FFD700]اصبر [FFFFFF]· [00FF87]انتصر',
-  },
-  {
-    id: 'bio-short-ar-5',
-    category: 'short',
-    lang: 'ar',
-    title: 'مختصر',
-    text: 'الأفعال دائماً أصدق من الوعود.',
-    colorCode: '[b][FFFFFF]الأفعال أصدق من الوعود',
-  },
-
-  // SHORT — ENGLISH
-  {
-    id: 'bio-short-en-1',
-    category: 'short',
-    lang: 'en',
-    title: 'Clean Line',
-    text: 'Stay sharp. Stay silent.',
-    colorCode: '[b][00E5FF]STAY SHARP [FFFFFF]· [FFD700]STAY SILENT',
-  },
-  {
-    id: 'bio-short-en-2',
-    category: 'short',
-    lang: 'en',
-    title: 'No Noise',
-    text: 'Pure focus. Zero drama.',
-    colorCode: '[b][00FF87]PURE FOCUS [FFFFFF]· [CBD5E1]ZERO DRAMA',
-  },
-  {
-    id: 'bio-short-en-3',
-    category: 'short',
-    lang: 'en',
-    title: 'Brief Edge',
-    text: 'Earned, never handed.',
-    colorCode: '[b][FFD700]EARNED [FFFFFF]· [FF3355]NEVER HANDED',
-  },
-  {
-    id: 'bio-short-en-4',
-    category: 'short',
-    lang: 'en',
-    title: 'Two Words',
-    text: 'Aim. Execute.',
-    colorCode: '[b][FF3355]AIM [FFFFFF]· [00E5FF]EXECUTE',
-  },
-  {
-    id: 'bio-short-en-5',
-    category: 'short',
-    lang: 'en',
-    title: 'Calm & Ready',
-    text: 'Play clean. Respect the lobby.',
-    colorCode: '[b][00E5FF]PLAY CLEAN [FFFFFF]· [00FF87]GG',
-  },
-
-  // ESPORTS — ARABIC
-  {
-    id: 'bio-esp-ar-1',
-    category: 'esports',
-    lang: 'ar',
-    title: 'دور IGL',
-    text: 'قائد خطة (IGL) · قراءة خرائط · تنسيق تناوب السكواد في الرومات التنافسية.',
-    colorCode: '[b][00E5FF]IGL [FFFFFF]· قراءة خرائط · [00FF87]تواصل نظيف',
-  },
-  {
-    id: 'bio-esp-ar-2',
-    category: 'esports',
-    lang: 'ar',
-    title: 'جاهز للبطولات',
-    text: 'لاعب تنافسي متفرغ للسكريمز والتصفيات الرسمية — للتواصل عبر الخاص.',
-    colorCode: '[b][FFD700]ESPORTS [FFFFFF]· [00FF87]جاهز للسكريمز',
-  },
-  {
-    id: 'bio-esp-ar-3',
-    category: 'esports',
-    lang: 'ar',
-    title: 'صانع محتوى وتنافس',
-    text: 'تغطية بطولات · تدريبات يومية · مراجعة أخطاء الجولات لتحقيق الأفضل.',
-    colorCode: '[b][A855F7]COMPETITIVE [FFFFFF]· [00E5FF]تدريب يومي',
-  },
-
-  // ESPORTS — ENGLISH
-  {
-    id: 'bio-esp-en-1',
-    category: 'esports',
-    lang: 'en',
-    title: 'IGL Profile',
-    text: 'IGL & Shot-Caller | Zone rotations, comms discipline, calm late-game calls.',
-    colorCode: '[b][00E5FF]IGL [FFFFFF]| [00FF87]ROTATIONS [FFFFFF]| [FFD700]COMMS',
-  },
-  {
-    id: 'bio-esp-en-2',
-    category: 'esports',
-    lang: 'en',
-    title: 'Scrim Ready',
-    text: 'Entry Fragger · Daily scrims · Looking for an organized competitive roster.',
-    colorCode: '[b][FF3355]ENTRY [FFFFFF]· [00FF87]SCRIM READY',
-  },
-  {
-    id: 'bio-esp-en-3',
-    category: 'esports',
-    lang: 'en',
-    title: 'Support Role',
-    text: 'Utility & Cover Support | Trading kills, holding angles, securing revives.',
-    colorCode: '[b][38BDF8]SUPPORT [FFFFFF]| [00FF87]TEAM UTILITY',
-  },
-  {
-    id: 'bio-esp-en-4',
-    category: 'esports',
-    lang: 'en',
-    title: 'Tournament Grind',
-    text: 'Focused on custom rooms & regional qualifiers. Serious inquiries only.',
-    colorCode: '[b][FFD700]TOURNAMENTS [FFFFFF]· [00E5FF]FOCUSED',
-  },
-];
+// Local hardcoded BIO_LIBRARY_ITEMS have been removed completely.
 
 // ---------------------------------------------------------------------------
 // 7. SAFE CLIPBOARD COPY HELPER (WITH REAL SUCCESS / ERROR REPORTING)

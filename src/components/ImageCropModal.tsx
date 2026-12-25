@@ -268,7 +268,7 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
       aria-modal="true"
       aria-label={mode === 'avatar' ? 'Crop Avatar' : 'Crop Banner'}
     >
-      <div className="w-full max-w-md rounded-3xl border border-white/15 bg-[#0E1326] shadow-2xl overflow-hidden text-[#F8FAFC]">
+      <div className="w-full max-w-md rounded-3xl border border-white/10 bg-[#0E1326] shadow-2xl overflow-hidden text-[#F8FAFC]">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
           <div className="flex items-center gap-2.5">
@@ -417,7 +417,7 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
             type="button"
             disabled={isSaving || processing}
             onClick={onClose}
-            className="min-h-[42px] rounded-xl border border-white/15 px-4 py-2 text-xs font-semibold text-[#CBD5E1] hover:bg-white/5 cursor-pointer"
+            className="min-h-[42px] rounded-xl border border-white/10 px-4 py-2 text-xs font-semibold text-[#CBD5E1] hover:bg-white/5 cursor-pointer"
           >
             {isAr ? 'إلغاء' : isFr ? 'Annuler' : 'Cancel'}
           </button>
@@ -425,7 +425,7 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
             type="button"
             disabled={Boolean(error) || !naturalSize || isSaving || processing}
             onClick={handleApplyCrop}
-            className="min-h-[42px] inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#00E5FF] to-[#2563EB] px-5 py-2 text-xs font-bold text-[#080B16] shadow-lg shadow-[#00E5FF]/20 hover:opacity-95 disabled:opacity-50 cursor-pointer"
+            className="min-h-[42px] inline-flex items-center gap-2 rounded-xl bg-[#00E5FF] px-5 py-2 text-xs font-bold text-[#080B16] shadow-lg shadow-[#00E5FF]/20 hover:opacity-95 disabled:opacity-50 cursor-pointer"
           >
             {isSaving || processing ? (
               <Loader2 className="h-4 w-4 animate-spin" />

@@ -429,8 +429,8 @@ function drawCommonOuterShell(
 
   // Ambient cyan & gold/amber glows
   const glowA = ctx.createRadialGradient(220, 140, 24, 220, 140, 620);
-  glowA.addColorStop(0, 'rgba(0, 229, 255, 0.18)');
-  glowA.addColorStop(1, 'rgba(0, 229, 255, 0)');
+  glowA.addColorStop(0, 'rgba(0,229,255, 0.18)');
+  glowA.addColorStop(1, 'rgba(0,229,255, 0)');
   ctx.fillStyle = glowA;
   ctx.fillRect(0, 0, W, H);
 
@@ -522,7 +522,7 @@ async function drawFreeFireDnaCanvas(
   drawCutCornerPath(ctx, W - 420, 56, 356, 62, 14);
   ctx.fillStyle = 'rgba(14, 19, 38, 0.9)';
   ctx.fill();
-  ctx.strokeStyle = 'rgba(0, 229, 255, 0.55)';
+  ctx.strokeStyle = 'rgba(0,229,255, 0.55)';
   ctx.lineWidth = 1.6;
   ctx.stroke();
 
@@ -560,7 +560,7 @@ async function drawFreeFireDnaCanvas(
     drawCutCornerPath(ctx, 92, 180, 168, 168, 18);
     ctx.fillStyle = 'rgba(8, 11, 22, 0.9)';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(0, 229, 255, 0.4)';
+    ctx.strokeStyle = 'rgba(0,229,255, 0.4)';
     ctx.lineWidth = 2;
     ctx.stroke();
     drawCanvasEmblem(ctx, 176, 264, 72);
@@ -571,7 +571,7 @@ async function drawFreeFireDnaCanvas(
   ctx.font = 'bold 13px monospace';
   ctx.fillText('VERIFIED SURVIVOR IDENTITY', ix, 204);
 
-  ctx.fillStyle = '#FFFFFF';
+  ctx.fillStyle = '#F8FAFC';
   ctx.font = 'bold 42px system-ui, -apple-system, sans-serif';
   ctx.fillText((profile.nickname || `Player_${profile.uid}`).slice(0, 20), ix, 256);
 
@@ -684,7 +684,7 @@ async function drawFreeFireDnaCanvas(
     ctx.font = 'bold 12px monospace';
     ctx.fillText(st.label, x + 22, y + 54);
 
-    ctx.fillStyle = '#FFFFFF';
+    ctx.fillStyle = '#F8FAFC';
     ctx.font = 'bold 26px system-ui, -apple-system, sans-serif';
     ctx.fillText(st.value.slice(0, 16), x + 22, y + 104);
 
@@ -698,7 +698,7 @@ async function drawFreeFireDnaCanvas(
   drawCutCornerPath(ctx, 64, 598, 1272, 146, 16);
   ctx.fillStyle = 'rgba(8, 11, 22, 0.92)';
   ctx.fill();
-  ctx.strokeStyle = 'rgba(0, 229, 255, 0.25)';
+  ctx.strokeStyle = 'rgba(0,229,255, 0.25)';
   ctx.lineWidth = 1.2;
   ctx.stroke();
 
@@ -831,7 +831,7 @@ async function drawPubgDnaCanvas(
   ctx.font = 'bold 13px monospace';
   ctx.fillText('TACTICAL OPERATOR CALLSIGN', ix, 204);
 
-  ctx.fillStyle = '#FFFFFF';
+  ctx.fillStyle = '#F8FAFC';
   ctx.font = 'bold 42px system-ui, -apple-system, sans-serif';
   ctx.fillText((profile.nickname || `Player_${profile.uid}`).slice(0, 20), ix, 256);
 
@@ -847,7 +847,7 @@ async function drawPubgDnaCanvas(
   drawCutCornerPath(ctx, 902, 152, 434, 224, 20);
   ctx.fillStyle = 'rgba(14, 19, 38, 0.88)';
   ctx.fill();
-  ctx.strokeStyle = 'rgba(0, 229, 255, 0.35)';
+  ctx.strokeStyle = 'rgba(0,229,255, 0.35)';
   ctx.lineWidth = 1.4;
   ctx.stroke();
 
@@ -1264,7 +1264,7 @@ export const KryptonDnaCardModal: React.FC<KryptonDnaCardModalProps> = ({
           >
             {/* Outer Metallic Cut-Corner Bezel */}
             <div
-              className="relative p-[1.5px] shadow-[0_24px_64px_-16px_rgba(0,0,0,0.9),0_0_32px_-12px_rgba(0,229,255,0.3)]"
+              className="relative p-[1.5px]"
               style={{
                 clipPath:
                   'polygon(22px 0%, calc(100% - 22px) 0%, 100% 22px, 100% calc(100% - 22px), calc(100% - 22px) 100%, 22px 100%, 0% calc(100% - 22px), 0% 22px)',
@@ -1309,7 +1309,7 @@ export const KryptonDnaCardModal: React.FC<KryptonDnaCardModalProps> = ({
                 <div
                   className="pointer-events-none absolute inset-0 transition-opacity duration-300"
                   style={{
-                    background: `radial-gradient(circle at ${tilt.gx}% ${tilt.gy}%, rgba(0, 229, 255, 0.16) 0%, rgba(251, 191, 36, 0.06) 28%, transparent 62%)`,
+                    background: `radial-gradient(circle at ${tilt.gx}% ${tilt.gy}%, rgba(0,229,255, 0.16) 0%, rgba(251, 191, 36, 0.06) 28%, transparent 62%)`,
                   }}
                 />
 
@@ -1344,7 +1344,7 @@ export const KryptonDnaCardModal: React.FC<KryptonDnaCardModalProps> = ({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2 rounded-xl border border-white/15 bg-[#080B16]/85 px-3 py-1.5 backdrop-blur-md">
+                    <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-[#080B16]/85 px-3 py-1.5 backdrop-blur-md">
                       <ShieldCheck
                         className={`h-3.5 w-3.5 shrink-0 ${
                           claimedCard ? 'text-[#00FF87]' : 'text-[#00E5FF]'
@@ -1406,7 +1406,7 @@ export const KryptonDnaCardModal: React.FC<KryptonDnaCardModalProps> = ({
                             <span className="rounded-md border border-[#00E5FF]/35 bg-[#00E5FF]/10 px-2.5 py-0.5 font-bold text-[#00E5FF]">
                               UID {uid}
                             </span>
-                            <span className="rounded-md border border-white/15 bg-white/[0.04] px-2.5 py-0.5 text-[#E2E8F0]">
+                            <span className="rounded-md border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-[#E2E8F0]">
                               {copy.regionLabel}: {regionText}
                             </span>
                           </div>
@@ -1695,7 +1695,7 @@ export const KryptonDnaCardModal: React.FC<KryptonDnaCardModalProps> = ({
               <button
                 type="button"
                 onClick={onClose}
-                className="min-h-[44px] px-4 py-2 rounded-xl border border-white/15 bg-white/[0.03] text-xs sm:text-sm font-semibold text-[#CBD5E1] hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
+                className="min-h-[44px] px-4 py-2 rounded-xl border border-white/10 bg-white/[0.03] text-xs sm:text-sm font-semibold text-[#CBD5E1] hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
               >
                 {copy.closeBtn}
               </button>
@@ -1703,7 +1703,7 @@ export const KryptonDnaCardModal: React.FC<KryptonDnaCardModalProps> = ({
                 type="button"
                 onClick={() => void handleGenerateCard()}
                 disabled={submitting || downloading || !dnaEnabled}
-                className="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 sm:px-6 py-2.5 rounded-xl bg-gradient-to-r from-[#00E5FF] to-[#2563EB] hover:brightness-110 disabled:opacity-50 text-[#060913] font-extrabold text-xs sm:text-sm shadow-[0_10px_28px_-8px_rgba(0,229,255,0.55)] transition-all cursor-pointer"
+                className="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 sm:px-6 py-2.5 rounded-xl bg-[#00E5FF] hover:brightness-110 disabled:opacity-50 text-[#060913] font-extrabold text-xs sm:text-sm transition-all cursor-pointer"
               >
                 {submitting || downloading ? (
                   <Loader2 className="w-4 h-4 animate-spin" />

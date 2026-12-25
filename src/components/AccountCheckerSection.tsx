@@ -6,13 +6,15 @@ import {
   Clock,
   Globe,
   Heart,
+  History,
   Loader2,
   Search,
   Server,
+  Trash2,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { apiUrl, getAuthHeaders, getStoredAuthToken } from '../lib/api.ts';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { apiUrl, getAuthHeaders, getStoredAuthToken, readJsonSafe } from '../lib/api.ts';
 import {
   streamAccountCheck,
   streamFreeFireLikesOrder,
@@ -168,6 +170,71 @@ const LIKES_PACKAGES: Array<{
   { count: 100, arDesc: 'أقصى دفعة', enDesc: 'Max Pack', frDesc: 'Pack Max' },
 ];
 
+const CHECK_HISTORY_MAX_ITEMS = 20;
+
+function getCheckHistoryStorageKey(userId?: string | null): string {
+  return `krypton_ff_check_history_v1_${userId ? userId : 'guest'}`;
+}
+
+function readLocalCheckHistory(userId?: string | null): AccountCheckLog[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(getCheckHistoryStorageKey(userId));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is AccountCheckLog =>
+          Boolean(item) &&
+          typeof item.uid === 'string' &&
+          /^\d{6,12}$/.test(item.uid) &&
+          typeof item.checkedAt === 'string'
+      )
+      .slice(0, CHECK_HISTORY_MAX_ITEMS);
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalCheckHistory(
+  userId: string | null | undefined,
+  entries: AccountCheckLog[]
+): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      getCheckHistoryStorageKey(userId),
+      JSON.stringify(entries.slice(0, CHECK_HISTORY_MAX_ITEMS))
+    );
+  } catch {
+    // ignore quota errors
+  }
+}
+
+function mergeCheckHistory(
+  primary: AccountCheckLog[],
+  secondary: AccountCheckLog[]
+): AccountCheckLog[] {
+  const byUid = new Map<string, AccountCheckLog>();
+  const ordered = [...primary, ...secondary].sort(
+    (a, b) => new Date(b.checkedAt).getTime() - new Date(a.checkedAt).getTime()
+  );
+  for (const item of ordered) {
+    if (!item || !/^\d{6,12}$/.test(item.uid)) continue;
+    const existing = byUid.get(item.uid);
+    if (!existing) {
+      byUid.set(item.uid, item);
+      continue;
+    }
+    // Prefer a successful lookup over a failed lookup for the same UID
+    if (existing.success === false && item.success !== false) {
+      byUid.set(item.uid, item);
+    }
+  }
+  return Array.from(byUid.values()).slice(0, CHECK_HISTORY_MAX_ITEMS);
+}
+
 export function AccountCheckerSection({
   initialUid,
   apiConfigured,
@@ -209,7 +276,12 @@ export function AccountCheckerSection({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [profile, setProfile] = useState<FreeFireAccountProfile | null>(null);
-  const [recentChecks, setRecentChecks] = useState<AccountCheckLog[]>([]);
+  const [recentChecks, setRecentChecks] = useState<AccountCheckLog[]>(() =>
+    readLocalCheckHistory(currentUser?.id)
+  );
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historySearch, setHistorySearch] = useState('');
+  const [confirmClearHistory, setConfirmClearHistory] = useState(false);
   const [progress, setProgress] = useState<CheckProgressState>({ stage: 'idle', percent: 0 });
   const [charImgError, setCharImgError] = useState(false);
   const [bannerImgError, setBannerImgError] = useState(false);
@@ -241,6 +313,100 @@ export function AccountCheckerSection({
       likesAbortRef.current?.abort();
     };
   }, []);
+
+  // Load local check history immediately and sync with server history when signed in
+  useEffect(() => {
+    const userId = currentUser?.id ?? null;
+    const localItems = readLocalCheckHistory(userId);
+    setRecentChecks(localItems);
+    setConfirmClearHistory(false);
+
+    if (!userId) {
+      setHistoryLoading(false);
+      return;
+    }
+
+    let active = true;
+    setHistoryLoading(true);
+    void fetch(apiUrl('/api/freefire/check-history?limit=20'), {
+      credentials: 'include',
+      cache: 'no-store',
+      headers: getAuthHeaders(getStoredAuthToken()),
+    })
+      .then((res) => readJsonSafe<{ logs?: AccountCheckLog[] }>(res))
+      .then((parsed) => {
+        if (!active || !parsed.ok || !parsed.data || !Array.isArray(parsed.data.logs)) return;
+        const remoteValid = parsed.data.logs.filter(
+          (entry) => entry && entry.success !== false && /^\d{6,12}$/.test(entry.uid)
+        );
+        if (remoteValid.length === 0) return;
+        setRecentChecks((prev) => {
+          const merged = mergeCheckHistory(prev, remoteValid);
+          writeLocalCheckHistory(userId, merged);
+          return merged;
+        });
+      })
+      .catch(() => {
+        // Keep local history silently if network fails
+      })
+      .finally(() => {
+        if (active) setHistoryLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [currentUser?.id]);
+
+  const handleRemoveHistoryItem = useCallback(
+    (uidToRemove: string) => {
+      setRecentChecks((prev) => {
+        const next = prev.filter((item) => item.uid !== uidToRemove);
+        writeLocalCheckHistory(currentUser?.id ?? null, next);
+        return next;
+      });
+    },
+    [currentUser?.id]
+  );
+
+  const handleClearHistory = useCallback(() => {
+    setRecentChecks([]);
+    writeLocalCheckHistory(currentUser?.id ?? null, []);
+    setHistorySearch('');
+    setConfirmClearHistory(false);
+  }, [currentUser?.id]);
+
+  const filteredHistory = useMemo(() => {
+    const q = historySearch.trim().toLowerCase();
+    if (!q) return recentChecks;
+    return recentChecks.filter(
+      (item) =>
+        item.uid.toLowerCase().includes(q) ||
+        item.nickname.toLowerCase().includes(q) ||
+        String(item.region || '').toLowerCase().includes(q)
+    );
+  }, [recentChecks, historySearch]);
+
+  const formatHistoryTime = useCallback(
+    (iso: string) => {
+      const date = new Date(iso);
+      if (Number.isNaN(date.getTime())) return '';
+      try {
+        return date.toLocaleString(
+          lang === 'ar' ? 'ar-EG' : lang === 'fr' ? 'fr-FR' : 'en-US',
+          {
+            month: 'short',
+            day: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+          }
+        );
+      } catch {
+        return '';
+      }
+    },
+    [lang]
+  );
 
   const filteredActiveRegions = useMemo<ApiRegionCode[]>(() => {
     const q = regionSearch.trim().toLowerCase();
@@ -482,19 +648,21 @@ export function AccountCheckerSection({
           setLikesRegion('AUTO');
         }
 
-        setRecentChecks((prev) =>
-          [
-            {
-              id: `${fetchedProfile.uid}-${Date.now()}`,
-              uid: fetchedProfile.uid,
-              region: fetchedProfile.region,
-              nickname: fetchedProfile.nickname,
-              level: fetchedProfile.level ?? 0,
-              checkedAt: fetchedProfile.checkedAt,
-            },
-            ...prev.filter((item) => item.uid !== fetchedProfile.uid),
-          ].slice(0, 4)
-        );
+        setRecentChecks((prev) => {
+          const nextEntry: AccountCheckLog = {
+            id: `${fetchedProfile.uid}-${Date.now()}`,
+            userId: currentUser?.id ?? null,
+            uid: fetchedProfile.uid,
+            region: fetchedProfile.region,
+            nickname: fetchedProfile.nickname,
+            level: fetchedProfile.level ?? 0,
+            success: true,
+            checkedAt: fetchedProfile.checkedAt || new Date().toISOString(),
+          };
+          const next = mergeCheckHistory([nextEntry], prev);
+          writeLocalCheckHistory(currentUser?.id ?? null, next);
+          return next;
+        });
       }
     } catch {
       if (controller.signal.aborted) return;
@@ -824,7 +992,7 @@ export function AccountCheckerSection({
                         ? 'UID à 6–12 chiffres'
                         : 'Enter 6-12 digit UID'
                     }
-                    className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#080B16] px-4 py-2.5 text-sm font-mono-tabular text-[#F8FAFC] placeholder:text-[#94A3B8]/50 focus:border-[#00E5FF] focus:outline-none transition-colors"
+                    className="w-full min-h-[46px] rounded-xl border border-white/10 bg-[#080B16] px-4 py-2.5 text-sm font-mono-tabular text-[#F8FAFC] placeholder:text-[#94A3B8]/50 focus:border-[#00E5FF] focus:outline-none transition-colors"
                   />
                 </div>
 
@@ -851,7 +1019,7 @@ export function AccountCheckerSection({
                     className={`w-full min-h-[46px] flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2 text-sm text-[#F8FAFC] transition-all cursor-pointer ${
                       regionMenuOpen
                         ? 'border-[#00E5FF] bg-[#0B1122] ring-2 ring-[#00E5FF]/20 shadow-[0_0_20px_rgba(0,229,255,0.14)]'
-                        : 'border-white/15 bg-[#080B16] hover:border-[#00E5FF]/45 hover:bg-[#0B1122]'
+                        : 'border-white/10 bg-[#080B16] hover:border-[#00E5FF]/45 hover:bg-[#0B1122]'
                     }`}
                   >
                     <span className="flex items-center gap-2.5 min-w-0">
@@ -895,7 +1063,7 @@ export function AccountCheckerSection({
                           ? 'Choisir la région du serveur'
                           : 'Select server region'
                       }
-                      className="absolute start-0 end-0 sm:min-w-[290px] top-[calc(100%+0.5rem)] z-50 rounded-2xl border border-[#00E5FF]/35 bg-[#0A0F1E]/98 backdrop-blur-xl shadow-[0_24px_64px_rgba(0,0,0,0.82),0_0_28px_rgba(0,229,255,0.14)] overflow-hidden"
+                      className="absolute start-0 end-0 sm:min-w-[290px] top-[calc(100%+0.5rem)] z-50 rounded-2xl border border-[#00E5FF]/35 bg-[#0A0F1E]/98 backdrop-blur-xl overflow-hidden"
                     >
                       <div className="flex items-center justify-between gap-2 border-b border-white/10 bg-[#0E1529]/90 px-3.5 py-2.5">
                         <div className="flex items-center gap-2 min-w-0">
@@ -975,7 +1143,7 @@ export function AccountCheckerSection({
                                   selected
                                     ? 'border-[#00E5FF]/45 bg-[#00E5FF]/12 text-[#F8FAFC] shadow-[inset_0_0_0_1px_rgba(0,229,255,0.12)]'
                                     : highlighted
-                                    ? 'border-white/15 bg-white/[0.06] text-[#F8FAFC]'
+                                    ? 'border-white/10 bg-white/[0.06] text-[#F8FAFC]'
                                     : 'border-transparent bg-transparent text-[#CBD5E1] hover:border-white/10 hover:bg-white/[0.04]'
                                 }`}
                               >
@@ -1155,7 +1323,7 @@ export function AccountCheckerSection({
                                 className={`rounded-xl border p-2.5 text-center transition-all cursor-pointer active:scale-[0.98] ${
                                   selected
                                     ? 'border-[#00E5FF] bg-[#00E5FF]/15 text-[#F8FAFC] shadow-sm shadow-[#00E5FF]/20'
-                                    : 'border-white/15 bg-[#080B16] text-[#94A3B8] hover:border-white/30 hover:text-[#F8FAFC]'
+                                    : 'border-white/10 bg-[#080B16] text-[#94A3B8] hover:border-white/30 hover:text-[#F8FAFC]'
                                 }`}
                               >
                                 <div className="font-mono-tabular text-base font-extrabold text-[#00E5FF]">
@@ -1188,7 +1356,7 @@ export function AccountCheckerSection({
                           value={likesRegion}
                           disabled={likesLoading}
                           onChange={(e) => setLikesRegion(e.target.value as ApiRegionCode)}
-                          className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#080B16] px-3 py-2 text-xs text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
+                          className="w-full min-h-[46px] rounded-xl border border-white/10 bg-[#080B16] px-3 py-2 text-xs text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
                         >
                           {likesSupportedRegions.map((code) => (
                             <option key={code} value={code}>
@@ -1405,53 +1573,211 @@ export function AccountCheckerSection({
                 </div>
               </div>
             </div>
-
-            {recentChecks.length > 0 && (
-              <div className="rounded-2xl krypton-surface p-5 space-y-3">
-                <div className="text-xs font-semibold text-[#94A3B8]">
-                  {lang === 'ar'
-                    ? 'عمليات الفحص الموثّقة الأخيرة'
-                    : lang === 'fr'
-                    ? 'Vérifications récentes vérifiées'
-                    : 'Verified Recent Lookups'}
-                </div>
-                <div className="divide-y divide-white/10">
-                  {recentChecks.slice(0, 4).map((item) => {
-                    const normalizedItemRegion = String(item.region || '').toUpperCase() as ApiRegionCode;
-                    const resolvedRegion: ApiRegionCode = activeRegions.includes(
-                      normalizedItemRegion
-                    )
-                      ? normalizedItemRegion
-                      : 'AUTO';
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => {
-                          setUid(item.uid);
-                          setRegion(resolvedRegion);
-                          void runCheck(item.uid, resolvedRegion);
-                        }}
-                        className="w-full py-2.5 flex items-center justify-between gap-2 text-start hover:text-[#00E5FF] transition-colors cursor-pointer"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="text-sm font-medium text-[#F8FAFC] truncate">
-                            {item.nickname}
-                          </div>
-                          <div className="text-xs text-[#94A3B8] font-mono-tabular truncate">
-                            {item.uid} · {resolvedRegion}
-                          </div>
-                        </div>
-                        <span className="text-xs font-mono-tabular text-[#00E5FF] shrink-0">
-                          {item.level > 0 ? `Lv.${item.level}` : lang === 'ar' ? 'غير متاح' : 'N/A'}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
           </div>
+        </div>
+
+        {/* Dedicated Persistent Free Fire Check History */}
+        <div
+          id="ff-check-history"
+          className="mt-6 rounded-2xl krypton-surface p-5 sm:p-6 space-y-4"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/10 pb-4">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#00E5FF]/35 bg-[#00E5FF]/12 text-[#00E5FF]">
+                <History className="h-4 w-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="font-display text-sm sm:text-base font-bold text-[#F8FAFC]">
+                    {lang === 'ar'
+                      ? 'سجل فحوصات Free Fire'
+                      : lang === 'fr'
+                      ? 'Historique des vérifications'
+                      : 'Free Fire Check History'}
+                  </h3>
+                  <span className="font-mono-tabular text-[11px] font-bold text-[#00E5FF] rounded-md border border-[#00E5FF]/30 bg-[#00E5FF]/10 px-1.5 py-0.5">
+                    {recentChecks.length}
+                  </span>
+                </div>
+                <p className="text-[11px] text-[#94A3B8] truncate">
+                  {lang === 'ar'
+                    ? 'اضغط على أي حساب لإعادة فحصه فوراً.'
+                    : lang === 'fr'
+                    ? 'Cliquez sur un compte pour le revérifier instantanément.'
+                    : 'Click any saved account to re-check it instantly.'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {recentChecks.length > 3 && (
+                <div className="relative flex-1 sm:flex-none sm:w-52">
+                  <Search className="pointer-events-none h-3.5 w-3.5 text-[#64748B] absolute top-1/2 -translate-y-1/2 start-3" />
+                  <input
+                    type="search"
+                    value={historySearch}
+                    onChange={(e) => setHistorySearch(e.target.value)}
+                    placeholder={
+                      lang === 'ar'
+                        ? 'بحث بالـ UID أو الاسم...'
+                        : lang === 'fr'
+                        ? 'Filtrer UID ou pseudo...'
+                        : 'Filter UID or nickname...'
+                    }
+                    className="w-full rounded-xl border border-white/10 bg-[#080B16] ps-8 pe-7 py-2 text-xs text-[#F8FAFC] placeholder:text-[#64748B] focus:border-[#00E5FF]/60 focus:outline-none"
+                  />
+                  {historySearch && (
+                    <button
+                      type="button"
+                      onClick={() => setHistorySearch('')}
+                      aria-label="Clear filter"
+                      className="absolute end-2 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#F8FAFC] cursor-pointer"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {recentChecks.length > 0 && (
+                confirmClearHistory ? (
+                  <div className="inline-flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={handleClearHistory}
+                      className="inline-flex items-center gap-1 rounded-xl border border-rose-500/50 bg-rose-500/15 px-3 py-2 text-xs font-bold text-rose-200 hover:bg-rose-500/25 cursor-pointer"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                      <span>{lang === 'ar' ? 'تأكيد المسح' : lang === 'fr' ? 'Confirmer' : 'Confirm'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearHistory(false)}
+                      className="rounded-xl border border-white/10 bg-[#080B16] px-2.5 py-2 text-xs font-semibold text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
+                    >
+                      {lang === 'ar' ? 'إلغاء' : lang === 'fr' ? 'Annuler' : 'Cancel'}
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearHistory(true)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#080B16] px-3 py-2 text-xs font-semibold text-[#94A3B8] hover:border-rose-400/50 hover:text-rose-300 transition-colors cursor-pointer shrink-0"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>{lang === 'ar' ? 'مسح السجل' : lang === 'fr' ? 'Vider' : 'Clear'}</span>
+                  </button>
+                )
+              )}
+            </div>
+          </div>
+
+          {historyLoading && recentChecks.length === 0 ? (
+            <div className="py-8 flex items-center justify-center gap-2 text-xs text-[#94A3B8]">
+              <Loader2 className="h-4 w-4 animate-spin text-[#00E5FF]" />
+              <span>
+                {lang === 'ar'
+                  ? 'جاري تحميل سجل الفحوصات...'
+                  : lang === 'fr'
+                  ? 'Chargement de l’historique...'
+                  : 'Loading check history...'}
+              </span>
+            </div>
+          ) : filteredHistory.length > 0 ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+              {filteredHistory.map((item) => {
+                const normalizedItemRegion = String(item.region || '').toUpperCase() as ApiRegionCode;
+                const resolvedRegion: ApiRegionCode = activeRegions.includes(normalizedItemRegion)
+                  ? normalizedItemRegion
+                  : 'AUTO';
+                const formattedTime = formatHistoryTime(item.checkedAt);
+                return (
+                  <div
+                    key={item.uid}
+                    className="group relative rounded-xl border border-white/10 bg-[#080B16]/85 p-3.5 flex flex-col justify-between gap-2.5 hover:border-[#00E5FF]/45 transition-colors min-w-0"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveHistoryItem(item.uid)}
+                      aria-label={
+                        lang === 'ar'
+                          ? `حذف ${item.uid} من السجل`
+                          : `Remove ${item.uid} from history`
+                      }
+                      className="absolute top-2.5 end-2.5 rounded-lg p-1 text-[#64748B] hover:bg-rose-500/15 hover:text-rose-300 transition-colors cursor-pointer"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUid(item.uid);
+                        setRegion(resolvedRegion);
+                        void runCheck(item.uid, resolvedRegion);
+                        document
+                          .getElementById('checker')
+                          ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      }}
+                      className="text-start space-y-1.5 min-w-0 pe-6 cursor-pointer"
+                    >
+                      <div
+                        dir="auto"
+                        className="text-sm font-bold text-[#F8FAFC] group-hover:text-[#00E5FF] transition-colors truncate"
+                      >
+                        {item.nickname || item.uid}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono-tabular text-[#94A3B8]">
+                        <span dir="ltr">{item.uid}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="text-[#CBD5E1]">{resolvedRegion}</span>
+                      </div>
+                    </button>
+
+                    <div className="pt-2 border-t border-white/10 flex items-center justify-between gap-2 text-[11px]">
+                      <span className="font-mono-tabular font-bold text-[#00E5FF] shrink-0">
+                        {item.level > 0
+                          ? `Lv.${item.level}`
+                          : lang === 'ar'
+                          ? 'غير متاح'
+                          : 'N/A'}
+                      </span>
+                      <span className="text-[#64748B] truncate inline-flex items-center gap-1">
+                        <Clock className="h-3 w-3 shrink-0" />
+                        <span className="truncate">{formattedTime}</span>
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="rounded-xl border border-dashed border-white/10 bg-[#080B16]/50 px-4 py-8 text-center space-y-1.5">
+              <History className="h-6 w-6 mx-auto text-[#64748B]" />
+              <p className="text-xs sm:text-sm font-semibold text-[#CBD5E1]">
+                {historySearch.trim()
+                  ? lang === 'ar'
+                    ? 'لا توجد نتائج مطابقة للبحث في السجل.'
+                    : lang === 'fr'
+                    ? 'Aucun résultat correspondant dans l’historique.'
+                    : 'No matching checks in history.'
+                  : lang === 'ar'
+                  ? 'لا توجد فحوصات محفوظة بعد.'
+                  : lang === 'fr'
+                  ? 'Aucune vérification enregistrée pour le moment.'
+                  : 'No saved checks yet.'}
+              </p>
+              {!historySearch.trim() && (
+                <p className="text-[11px] text-[#64748B]">
+                  {lang === 'ar'
+                    ? 'سيُحفظ كل حساب Free Fire تفحصه تلقائياً هنا لسهولة الرجوع إليه.'
+                    : lang === 'fr'
+                    ? 'Chaque compte Free Fire vérifié sera automatiquement sauvegardé ici.'
+                    : 'Every Free Fire account you inspect will automatically appear here for quick access.'}
+                </p>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </section>

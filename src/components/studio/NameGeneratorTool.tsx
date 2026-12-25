@@ -4,7 +4,6 @@ import {
   CheckCircle2,
   Copy,
   RefreshCw,
-  ShieldCheck,
   Type,
   X,
 } from 'lucide-react';
@@ -49,7 +48,6 @@ export function NameGeneratorTool({ lang, theme }: NameGeneratorToolProps) {
   const [category, setCategory] = useState<NameStyleCategory>('all');
   const [scriptMode, setScriptMode] = useState<NameScriptMode>('auto');
   const [includeFrames, setIncludeFrames] = useState(true);
-  const [safeOnly, setSafeOnly] = useState(false);
   const [seed, setSeed] = useState(1);
 
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -66,11 +64,11 @@ export function NameGeneratorTool({ lang, theme }: NameGeneratorToolProps) {
         category,
         scriptMode,
         includeFrames,
-        safeOnly,
+        safeOnly: false,
         seed,
         limit: 24,
       }),
-    [rawName, clanTag, category, scriptMode, includeFrames, safeOnly, seed]
+    [rawName, clanTag, category, scriptMode, includeFrames, seed]
   );
 
   const handleCopy = useCallback(
@@ -114,7 +112,7 @@ export function NameGeneratorTool({ lang, theme }: NameGeneratorToolProps) {
     ? 'bg-[#0E1326] border-white/10 text-[#F8FAFC]'
     : 'bg-white border-slate-200 text-slate-900 shadow-sm';
   const inputCls = isDark
-    ? 'bg-[#080B16] border-white/15 text-[#F8FAFC] placeholder-[#64748B] focus:border-[#00E5FF]'
+    ? 'bg-[#080B16] border-white/10 text-[#F8FAFC] placeholder-[#64748B] focus:border-[#00E5FF]'
     : 'bg-slate-50 border-slate-300 text-slate-900 placeholder-slate-400 focus:border-sky-600';
   const mutedCls = isDark ? 'text-[#94A3B8]' : 'text-slate-600';
   const dividerCls = isDark ? 'border-white/10' : 'border-slate-200';
@@ -302,19 +300,6 @@ export function NameGeneratorTool({ lang, theme }: NameGeneratorToolProps) {
                 {isAr ? 'إضافة رموز وإطارات' : isFr ? 'Ajouter symboles' : 'Add symbols & frames'}
               </span>
             </label>
-
-            <label className="inline-flex items-center gap-2 cursor-pointer select-none min-h-[36px]">
-              <input
-                type="checkbox"
-                checked={safeOnly}
-                onChange={(e) => setSafeOnly(e.target.checked)}
-                className="h-4 w-4 accent-[#00E5FF]"
-              />
-              <span className="inline-flex items-center gap-1">
-                <ShieldCheck className={`h-3.5 w-3.5 ${isDark ? 'text-emerald-400' : 'text-emerald-600'}`} />
-                {isAr ? 'رموز آمنة التوافق فقط' : isFr ? 'Compatibilité élevée' : 'High-compatibility only'}
-              </span>
-            </label>
           </div>
         </div>
       </div>
@@ -387,18 +372,6 @@ export function NameGeneratorTool({ lang, theme }: NameGeneratorToolProps) {
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
           {results.map((item) => {
             const isCopied = copiedId === item.id;
-            const compatColor =
-              item.compatibility.level === 'high'
-                ? isDark
-                  ? 'text-emerald-400'
-                  : 'text-emerald-700'
-                : item.compatibility.level === 'medium'
-                ? isDark
-                  ? 'text-amber-300'
-                  : 'text-amber-700'
-                : isDark
-                ? 'text-rose-300'
-                : 'text-rose-700';
 
             return (
               <article
@@ -423,10 +396,6 @@ export function NameGeneratorTool({ lang, theme }: NameGeneratorToolProps) {
                       {item.charCount}{' '}
                       {isAr ? 'حرف' : isFr ? 'car.' : 'chars'}
                     </span>
-                    <span aria-hidden="true">·</span>
-                    <span className={`font-semibold ${compatColor}`} title={item.compatibility.note[lang]}>
-                      {item.compatibility.label[lang]}
-                    </span>
                   </div>
                 </div>
 
@@ -441,7 +410,7 @@ export function NameGeneratorTool({ lang, theme }: NameGeneratorToolProps) {
                       isCopied
                         ? 'bg-emerald-500 text-black'
                         : isDark
-                        ? 'bg-[#131A35] text-[#F8FAFC] border border-white/15 hover:border-[#00E5FF] hover:text-[#00E5FF]'
+                        ? 'bg-[#131A35] text-[#F8FAFC] border border-white/10 hover:border-[#00E5FF] hover:text-[#00E5FF]'
                         : 'bg-slate-900 text-white hover:bg-sky-700'
                     }`}
                   >
@@ -466,7 +435,7 @@ export function NameGeneratorTool({ lang, theme }: NameGeneratorToolProps) {
         <div
           className={`rounded-2xl border border-dashed p-10 text-center space-y-2 ${
             isDark
-              ? 'border-white/15 bg-[#0E1326]/60 text-[#94A3B8]'
+              ? 'border-white/10 bg-[#0E1326]/60 text-[#94A3B8]'
               : 'border-slate-300 bg-white text-slate-600'
           }`}
         >

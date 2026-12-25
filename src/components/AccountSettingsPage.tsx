@@ -689,7 +689,7 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
   // Unauthenticated view
   if (!currentUser) {
     return (
-      <div className="mx-auto max-w-3xl px-4 py-16">
+      <div className="mx-auto w-full min-w-0 max-w-3xl px-4 py-16">
         <div className="rounded-3xl border border-white/10 bg-[#0E1326]/90 backdrop-blur-xl p-8 sm:p-10 text-center space-y-5 shadow-2xl">
           <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-[#00E5FF]/15 text-[#00E5FF] border border-[#00E5FF]/30">
             <UserIcon className="h-8 w-8" />
@@ -708,14 +708,14 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
             <button
               type="button"
               onClick={() => onOpenAuth('login')}
-              className="min-h-[44px] rounded-xl bg-gradient-to-r from-[#00E5FF] to-[#2563EB] px-6 py-2.5 text-sm font-bold text-[#080B16] cursor-pointer"
+              className="min-h-[44px] rounded-xl bg-[#00E5FF] px-6 py-2.5 text-sm font-bold text-[#080B16] cursor-pointer"
             >
               {isAr ? 'تسجيل الدخول' : isFr ? 'Connexion' : 'Sign In'}
             </button>
             <button
               type="button"
               onClick={() => onOpenAuth('register')}
-              className="min-h-[44px] rounded-xl border border-white/15 bg-white/5 px-6 py-2.5 text-sm font-semibold text-[#F8FAFC] hover:bg-white/10 cursor-pointer"
+              className="min-h-[44px] rounded-xl border border-white/10 bg-white/5 px-6 py-2.5 text-sm font-semibold text-[#F8FAFC] hover:bg-white/10 cursor-pointer"
             >
               {isAr ? 'إنشاء حساب' : isFr ? 'Créer un compte' : 'Create Account'}
             </button>
@@ -755,7 +755,7 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
         <button
           type="button"
           onClick={onBackToHome}
-          className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-white/10 bg-[#0E1326]/80 px-4 py-2 text-xs font-semibold text-[#CBD5E1] hover:text-white hover:border-white/20 transition cursor-pointer shrink-0"
+          className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-white/10 bg-[#0E1326]/80 px-4 py-2 text-xs font-semibold text-[#CBD5E1] hover:text-white hover:border-white/10 transition cursor-pointer shrink-0"
         >
           <BackIcon className="h-4 w-4" />
           <span>{isAr ? 'العودة للرئيسية' : isFr ? 'Accueil' : 'Back Home'}</span>
@@ -820,7 +820,7 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
                 type="button"
                 disabled={revertingBanner}
                 onClick={() => void handleRevertMedia('banner')}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-white/20 bg-black/55 backdrop-blur-md px-3 py-1.5 text-xs font-semibold text-white hover:bg-black/75 cursor-pointer"
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-white/10 bg-black/55 backdrop-blur-md px-3 py-1.5 text-xs font-semibold text-white hover:bg-black/75 cursor-pointer"
                 title={isAr ? 'استعادة الغلاف السابق' : 'Revert banner'}
               >
                 <RotateCcw className="h-3.5 w-3.5" />
@@ -927,13 +927,13 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
             </div>
 
             {/* Action Cluster */}
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
               {currentUser.previousAvatarUrl && (
                 <button
                   type="button"
                   disabled={revertingAvatar}
                   onClick={() => void handleRevertMedia('avatar')}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-semibold text-[#CBD5E1] hover:text-white hover:bg-white/10 transition cursor-pointer"
+                  className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-semibold text-[#CBD5E1] hover:text-white hover:border-[#00E5FF]/50 hover:bg-white/10 transition cursor-pointer"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
                   <span>{isAr ? 'الصورة السابقة' : 'Revert Avatar'}</span>
@@ -942,10 +942,18 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
               <button
                 type="button"
                 onClick={() => setActiveTab('library')}
-                className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-gradient-to-r ${activeAccent.gradient} px-4 py-2 text-xs font-bold text-[#080B16] shadow-lg transition hover:opacity-95 cursor-pointer`}
+                className={`inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-gradient-to-r ${activeAccent.gradient} px-4 py-2 text-xs font-bold text-[#080B16] shadow-lg transition hover:brightness-110 cursor-pointer`}
               >
                 <ImageIcon className="h-4 w-4" />
                 <span>{isAr ? 'تغيير الصورة / الغلاف' : 'Change Look'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={onLogout}
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-red-500/35 bg-red-500/10 px-3.5 py-2 text-xs font-semibold text-red-300 hover:bg-red-500/20 hover:text-red-200 transition cursor-pointer"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span>{isAr ? 'تسجيل الخروج' : isFr ? 'Déconnexion' : 'Log Out'}</span>
               </button>
             </div>
           </div>
@@ -985,10 +993,10 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
         </div>
       </section>
 
-      {/* Navigation Tabs */}
+      {/* Navigation Tabs — Organized Pill Bar */}
       <nav
         aria-label="Profile sections"
-        className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar"
+        className="flex items-center gap-1.5 overflow-x-auto rounded-2xl border border-white/10 bg-[#0E1326]/90 p-1.5 backdrop-blur-md no-scrollbar"
       >
         {tabs.map((tab) => {
           const active = activeTab === tab.id;
@@ -1000,7 +1008,7 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
               className={`inline-flex shrink-0 min-h-[42px] items-center gap-2 rounded-xl border px-4 py-2 text-xs font-bold transition cursor-pointer ${
                 active
                   ? activeAccent.softBg
-                  : 'border-white/10 bg-[#0E1326]/70 text-[#94A3B8] hover:text-white hover:border-white/20'
+                  : 'border-transparent text-[#94A3B8] hover:text-white hover:bg-white/5'
               }`}
             >
               {tab.icon}
@@ -1110,7 +1118,7 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
                 <button
                   type="button"
                   onClick={() => bannerInputRef.current?.click()}
-                  className="w-full min-h-[44px] flex items-center gap-3 rounded-xl border border-white/15 bg-white/5 px-4 py-2.5 text-xs font-semibold text-[#F8FAFC] hover:bg-white/10 transition cursor-pointer"
+                  className="w-full min-h-[44px] flex items-center gap-3 rounded-xl border border-white/10 bg-white/5 px-4 py-2.5 text-xs font-semibold text-[#F8FAFC] hover:bg-white/10 transition cursor-pointer"
                 >
                   <Camera className="h-4 w-4 text-[#A855F7]" />
                   <span>{isAr ? 'رفع وقص غلاف الحساب' : 'Upload & Crop Banner'}</span>
@@ -1288,7 +1296,7 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
                         })
                       }
                       aria-label="Toggle favorite"
-                      className="absolute top-2 end-2 flex h-8 w-8 items-center justify-center rounded-lg bg-black/60 backdrop-blur-sm border border-white/15 text-white hover:scale-105 transition cursor-pointer"
+                      className="absolute top-2 end-2 flex h-8 w-8 items-center justify-center rounded-lg bg-black/60 backdrop-blur-sm border border-white/10 text-white hover:scale-105 transition cursor-pointer"
                     >
                       <Heart className={`h-3.5 w-3.5 ${fav ? 'fill-rose-500 text-rose-500' : ''}`} />
                     </button>
@@ -1353,7 +1361,7 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
                         })
                       }
                       aria-label="Toggle favorite"
-                      className="absolute top-2 end-2 flex h-8 w-8 items-center justify-center rounded-lg bg-black/60 backdrop-blur-sm border border-white/15 text-white cursor-pointer"
+                      className="absolute top-2 end-2 flex h-8 w-8 items-center justify-center rounded-lg bg-black/60 backdrop-blur-sm border border-white/10 text-white cursor-pointer"
                     >
                       <Heart className={`h-3.5 w-3.5 ${fav ? 'fill-rose-500 text-rose-500' : ''}`} />
                     </button>
@@ -1537,7 +1545,7 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
                   disabled={profileSettings?.allowUsernameChange === false}
                   onChange={(e) => setUsername(e.target.value)}
                   maxLength={24}
-                  className="w-full min-h-[42px] rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2 text-white disabled:opacity-60"
+                  className="w-full min-h-[42px] rounded-xl border border-white/10 bg-[#080B16] px-3.5 py-2 text-white disabled:opacity-60"
                 />
               </div>
               <div className="space-y-1.5">
@@ -1548,7 +1556,7 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
                   maxLength={60}
-                  className="w-full min-h-[42px] rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2 text-white"
+                  className="w-full min-h-[42px] rounded-xl border border-white/10 bg-[#080B16] px-3.5 py-2 text-white"
                 />
               </div>
               <div className="space-y-1.5 md:col-span-2">
@@ -1561,7 +1569,7 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
                   maxLength={240}
                   rows={3}
                   placeholder={isAr ? 'اكتب نبذة قصيرة عنك كلاعب...' : 'Tell players about your squad, rank, or style...'}
-                  className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2.5 text-white resize-none"
+                  className="w-full rounded-xl border border-white/10 bg-[#080B16] px-3.5 py-2.5 text-white resize-none"
                 />
                 <div className="text-end text-[10px] text-[#64748B] font-mono-tabular">{bio.length}/240</div>
               </div>
@@ -1573,7 +1581,7 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
                   value={favoriteUid}
                   onChange={(e) => setFavoriteUid(e.target.value.replace(/\D/g, '').slice(0, 12))}
                   placeholder="123456789"
-                  className="w-full min-h-[42px] rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2 font-mono-tabular text-white"
+                  className="w-full min-h-[42px] rounded-xl border border-white/10 bg-[#080B16] px-3.5 py-2 font-mono-tabular text-white"
                 />
               </div>
             </div>
@@ -1703,7 +1711,7 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
                 type="button"
                 disabled={resettingProfile}
                 onClick={() => void handleResetDefaults()}
-                className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-xs font-semibold text-[#CBD5E1] hover:text-white cursor-pointer"
+                className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-4 py-2 text-xs font-semibold text-[#CBD5E1] hover:text-white cursor-pointer"
               >
                 <RotateCcw className={`h-4 w-4 ${resettingProfile ? 'animate-spin' : ''}`} />
                 <span>{isAr ? 'إعادة الإعدادات الافتراضية' : 'Reset Defaults'}</span>
@@ -1728,7 +1736,7 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-md rounded-3xl border border-white/15 bg-[#0E1326] overflow-hidden shadow-2xl">
+          <div className="w-full max-w-md rounded-3xl border border-white/10 bg-[#0E1326] overflow-hidden shadow-2xl">
             <div className="flex items-center justify-between border-b border-white/10 px-5 py-3.5">
               <div>
                 <h3 className="font-display text-sm font-bold text-[#F8FAFC]">{previewItem.name}</h3>
@@ -1757,7 +1765,7 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
                 <button
                   type="button"
                   onClick={() => setPreviewItem(null)}
-                  className="min-h-[42px] rounded-xl border border-white/15 px-4 py-2 text-xs font-semibold text-[#CBD5E1] cursor-pointer"
+                  className="min-h-[42px] rounded-xl border border-white/10 px-4 py-2 text-xs font-semibold text-[#CBD5E1] cursor-pointer"
                 >
                   {isAr ? 'إلغاء' : 'Cancel'}
                 </button>
@@ -1767,7 +1775,7 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
                   onClick={() =>
                     void handleApplyPreset(previewItem.type, previewItem.url, previewItem.name)
                   }
-                  className="min-h-[42px] inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#00E5FF] to-[#2563EB] px-5 py-2 text-xs font-bold text-[#080B16] cursor-pointer"
+                  className="min-h-[42px] inline-flex items-center gap-2 rounded-xl bg-[#00E5FF] px-5 py-2 text-xs font-bold text-[#080B16] cursor-pointer"
                 >
                   {savingProfile ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
                   <span>

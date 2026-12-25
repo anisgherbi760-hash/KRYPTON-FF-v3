@@ -392,7 +392,7 @@ export function FreeFireLikesSection({
                     onChange={(e) => setUid(e.target.value.replace(/\D/g, '').slice(0, 12))}
                     disabled={loading}
                     placeholder="1234567890"
-                    className="w-full min-h-[52px] rounded-xl border border-white/15 bg-[#171717] px-3.5 sm:px-4 pe-20 sm:pe-24 text-base sm:text-lg font-mono-tabular font-bold tracking-wider text-white placeholder:text-white/25 focus:border-[#D4AF37] focus:outline-none disabled:opacity-60 transition-colors"
+                    className="w-full min-h-[52px] rounded-xl border border-white/10 bg-[#171717] px-3.5 sm:px-4 pe-20 sm:pe-24 text-base sm:text-lg font-mono-tabular font-bold tracking-wider text-white placeholder:text-white/25 focus:border-[#D4AF37] focus:outline-none disabled:opacity-60 transition-colors"
                   />
                   <div className="absolute end-2 flex items-center gap-1">
                     {cleanUid && !loading && (
@@ -446,7 +446,7 @@ export function FreeFireLikesSection({
                     value={region}
                     onChange={(e) => setRegion(e.target.value as ApiRegionCode)}
                     disabled={loading}
-                    className="w-full min-h-[52px] rounded-xl border border-white/15 bg-[#171717] ps-10 pe-4 text-sm font-medium text-white focus:border-[#D4AF37] focus:outline-none disabled:opacity-60 transition-colors cursor-pointer"
+                    className="w-full min-h-[52px] rounded-xl border border-white/10 bg-[#171717] ps-10 pe-4 text-sm font-medium text-white focus:border-[#D4AF37] focus:outline-none disabled:opacity-60 transition-colors cursor-pointer"
                   >
                     {supportedRegions.map((reg) => (
                       <option key={reg} value={reg}>

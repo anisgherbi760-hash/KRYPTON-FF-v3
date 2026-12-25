@@ -1702,7 +1702,7 @@ export function AuthModal({
           type="button"
           disabled={loading || oauthLoading !== null}
           onClick={() => void handleGoogleContinue()}
-          className="w-full min-h-[46px] rounded-xl border border-white/20 bg-white px-4 py-2.5 text-sm font-semibold text-[#1F1F1F] shadow-sm hover:bg-[#F1F5F9] active:scale-[0.99] transition-all disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-3 cursor-pointer"
+          className="w-full min-h-[46px] rounded-xl border border-white/10 bg-white px-4 py-2.5 text-sm font-semibold text-[#1F1F1F] shadow-sm hover:bg-[#F1F5F9] active:scale-[0.99] transition-all disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-3 cursor-pointer"
         >
           {oauthLoading === 'google' ? (
             <Loader2 className="h-4 w-4 animate-spin text-[#1F1F1F]" aria-hidden="true" />
@@ -1762,7 +1762,7 @@ export function AuthModal({
         <div className="absolute inset-0 bg-[radial-gradient(circle_at_top,rgba(0,229,255,0.14),transparent_58%)]" />
       </div>
 
-      <div className="relative z-10 w-full max-w-[496px] rounded-3xl border border-white/15 bg-[#0A0F1F]/92 backdrop-blur-xl shadow-[0_24px_80px_-16px_rgba(0,0,0,0.9),0_0_48px_-18px_rgba(0,229,255,0.28)] overflow-hidden my-auto max-h-[94dvh] flex flex-col">
+      <div className="relative z-10 w-full max-w-[496px] rounded-3xl border border-white/10 bg-[#0A0F1F]/92 backdrop-blur-xl overflow-hidden my-auto max-h-[94dvh] flex flex-col">
         {/* Top Modal Bar */}
         <div className="flex items-center justify-between gap-2 px-4 sm:px-6 py-3.5 border-b border-white/10 bg-[#080D1B]/90">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
@@ -1906,7 +1906,7 @@ export function AuthModal({
                       value={loginEmail}
                       onChange={(e) => setLoginEmail(e.target.value)}
                       placeholder="player@example.com"
-                      className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#070B16]/90 ps-10 pe-3.5 py-2.5 text-sm text-[#F8FAFC] placeholder:text-[#475569] focus:border-[#00E5FF] focus:ring-2 focus:ring-[#00E5FF]/20 focus:outline-none transition-all"
+                      className="w-full min-h-[46px] rounded-xl border border-white/10 bg-[#070B16]/90 ps-10 pe-3.5 py-2.5 text-sm text-[#F8FAFC] placeholder:text-[#475569] focus:border-[#00E5FF] focus:ring-2 focus:ring-[#00E5FF]/20 focus:outline-none transition-all"
                     />
                   </div>
                 </div>
@@ -1927,7 +1927,7 @@ export function AuthModal({
                       value={loginPassword}
                       onChange={(e) => setLoginPassword(e.target.value)}
                       placeholder="••••••••"
-                      className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#070B16]/90 ps-10 pe-12 py-2.5 text-sm text-[#F8FAFC] placeholder:text-[#475569] focus:border-[#00E5FF] focus:ring-2 focus:ring-[#00E5FF]/20 focus:outline-none transition-all"
+                      className="w-full min-h-[46px] rounded-xl border border-white/10 bg-[#070B16]/90 ps-10 pe-12 py-2.5 text-sm text-[#F8FAFC] placeholder:text-[#475569] focus:border-[#00E5FF] focus:ring-2 focus:ring-[#00E5FF]/20 focus:outline-none transition-all"
                     />
                     <button
                       type="button"
@@ -1961,7 +1961,7 @@ export function AuthModal({
                       type="checkbox"
                       checked={rememberMe}
                       onChange={(e) => setRememberMe(e.target.checked)}
-                      className="h-4 w-4 rounded border-white/20 bg-[#080B16] accent-[#00E5FF]"
+                      className="h-4 w-4 rounded border-white/10 bg-[#080B16] accent-[#00E5FF]"
                     />
                     <span>{c.rememberMe}</span>
                   </label>
@@ -2042,7 +2042,7 @@ export function AuthModal({
                       value={regFullName}
                       onChange={(e) => setRegFullName(e.target.value)}
                       placeholder="Mohamed Amine"
-                      className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#070B16]/90 ps-10 pe-3.5 py-2.5 text-sm text-[#F8FAFC] placeholder:text-[#475569] focus:border-[#00E5FF] focus:ring-2 focus:ring-[#00E5FF]/20 focus:outline-none transition-all"
+                      className="w-full min-h-[46px] rounded-xl border border-white/10 bg-[#070B16]/90 ps-10 pe-3.5 py-2.5 text-sm text-[#F8FAFC] placeholder:text-[#475569] focus:border-[#00E5FF] focus:ring-2 focus:ring-[#00E5FF]/20 focus:outline-none transition-all"
                     />
                   </div>
                 </div>
@@ -2063,7 +2063,7 @@ export function AuthModal({
                       value={regEmail}
                       onChange={(e) => setRegEmail(e.target.value)}
                       placeholder="player@example.com"
-                      className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#070B16]/90 ps-10 pe-3.5 py-2.5 text-sm text-[#F8FAFC] placeholder:text-[#475569] focus:border-[#00E5FF] focus:ring-2 focus:ring-[#00E5FF]/20 focus:outline-none transition-all"
+                      className="w-full min-h-[46px] rounded-xl border border-white/10 bg-[#070B16]/90 ps-10 pe-3.5 py-2.5 text-sm text-[#F8FAFC] placeholder:text-[#475569] focus:border-[#00E5FF] focus:ring-2 focus:ring-[#00E5FF]/20 focus:outline-none transition-all"
                     />
                   </div>
                 </div>
@@ -2086,7 +2086,7 @@ export function AuthModal({
                         value={regPassword}
                         onChange={(e) => setRegPassword(e.target.value)}
                         placeholder="••••••••"
-                        className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#070B16]/90 ps-10 pe-11 py-2.5 text-sm text-[#F8FAFC] placeholder:text-[#475569] focus:border-[#00E5FF] focus:ring-2 focus:ring-[#00E5FF]/20 focus:outline-none transition-all"
+                        className="w-full min-h-[46px] rounded-xl border border-white/10 bg-[#070B16]/90 ps-10 pe-11 py-2.5 text-sm text-[#F8FAFC] placeholder:text-[#475569] focus:border-[#00E5FF] focus:ring-2 focus:ring-[#00E5FF]/20 focus:outline-none transition-all"
                       />
                       <button
                         type="button"
@@ -2120,7 +2120,7 @@ export function AuthModal({
                         value={regConfirmPassword}
                         onChange={(e) => setRegConfirmPassword(e.target.value)}
                         placeholder="••••••••"
-                        className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#070B16]/90 ps-10 pe-11 py-2.5 text-sm text-[#F8FAFC] placeholder:text-[#475569] focus:border-[#00E5FF] focus:ring-2 focus:ring-[#00E5FF]/20 focus:outline-none transition-all"
+                        className="w-full min-h-[46px] rounded-xl border border-white/10 bg-[#070B16]/90 ps-10 pe-11 py-2.5 text-sm text-[#F8FAFC] placeholder:text-[#475569] focus:border-[#00E5FF] focus:ring-2 focus:ring-[#00E5FF]/20 focus:outline-none transition-all"
                       />
                       <button
                         type="button"
@@ -2170,7 +2170,7 @@ export function AuthModal({
                         value={regPhone}
                         onChange={(e) => setRegPhone(e.target.value)}
                         placeholder="0550123456"
-                        className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#070B16]/90 ps-10 pe-3.5 py-2.5 text-sm font-mono-tabular text-[#F8FAFC] placeholder:text-[#475569] focus:border-[#00E5FF] focus:ring-2 focus:ring-[#00E5FF]/20 focus:outline-none transition-all"
+                        className="w-full min-h-[46px] rounded-xl border border-white/10 bg-[#070B16]/90 ps-10 pe-3.5 py-2.5 text-sm font-mono-tabular text-[#F8FAFC] placeholder:text-[#475569] focus:border-[#00E5FF] focus:ring-2 focus:ring-[#00E5FF]/20 focus:outline-none transition-all"
                       />
                     </div>
                   </div>
@@ -2191,7 +2191,7 @@ export function AuthModal({
                           setRegUid(e.target.value.replace(/\D/g, '').slice(0, 12))
                         }
                         placeholder="1645791347"
-                        className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#070B16]/90 ps-10 pe-3.5 py-2.5 text-sm font-mono-tabular text-[#F8FAFC] placeholder:text-[#475569] focus:border-[#00E5FF] focus:ring-2 focus:ring-[#00E5FF]/20 focus:outline-none transition-all"
+                        className="w-full min-h-[46px] rounded-xl border border-white/10 bg-[#070B16]/90 ps-10 pe-3.5 py-2.5 text-sm font-mono-tabular text-[#F8FAFC] placeholder:text-[#475569] focus:border-[#00E5FF] focus:ring-2 focus:ring-[#00E5FF]/20 focus:outline-none transition-all"
                       />
                     </div>
                   </div>
@@ -2202,7 +2202,7 @@ export function AuthModal({
                     type="checkbox"
                     checked={acceptTerms}
                     onChange={(e) => setAcceptTerms(e.target.checked)}
-                    className="mt-0.5 h-4 w-4 rounded border-white/20 bg-[#080B16] accent-[#00E5FF]"
+                    className="mt-0.5 h-4 w-4 rounded border-white/10 bg-[#080B16] accent-[#00E5FF]"
                   />
                   <span className="leading-relaxed">{c.acceptTerms}</span>
                 </label>
@@ -2279,7 +2279,7 @@ export function AuthModal({
                     value={verifyEmailAddr || auth.currentUser?.email || ''}
                     onChange={(e) => setVerifyEmailAddr(e.target.value)}
                     placeholder="player@example.com"
-                    className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#070B16]/90 ps-10 pe-3.5 py-2.5 text-sm font-mono-tabular text-[#F8FAFC] focus:border-[#00E5FF] focus:ring-2 focus:ring-[#00E5FF]/20 focus:outline-none transition-all"
+                    className="w-full min-h-[46px] rounded-xl border border-white/10 bg-[#070B16]/90 ps-10 pe-3.5 py-2.5 text-sm font-mono-tabular text-[#F8FAFC] focus:border-[#00E5FF] focus:ring-2 focus:ring-[#00E5FF]/20 focus:outline-none transition-all"
                   />
                 </div>
               </div>
@@ -2311,7 +2311,7 @@ export function AuthModal({
                     resendCooldown > 0
                   }
                   onClick={() => void handleResendVerification()}
-                  className="min-h-[46px] rounded-xl border border-white/20 bg-[#0D1428] px-4 py-2.5 text-xs font-semibold text-[#F8FAFC] hover:border-[#00E5FF]/50 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 cursor-pointer"
+                  className="min-h-[46px] rounded-xl border border-white/10 bg-[#0D1428] px-4 py-2.5 text-xs font-semibold text-[#F8FAFC] hover:border-[#00E5FF]/50 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 cursor-pointer"
                 >
                   {resendingVerification && (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -2394,7 +2394,7 @@ export function AuthModal({
                         value={forgotEmail}
                         onChange={(e) => setForgotEmail(e.target.value)}
                         placeholder="player@example.com"
-                        className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#070B16]/90 ps-10 pe-3.5 py-2.5 text-sm text-[#F8FAFC] focus:border-[#00E5FF] focus:ring-2 focus:ring-[#00E5FF]/20 focus:outline-none transition-all"
+                        className="w-full min-h-[46px] rounded-xl border border-white/10 bg-[#070B16]/90 ps-10 pe-3.5 py-2.5 text-sm text-[#F8FAFC] focus:border-[#00E5FF] focus:ring-2 focus:ring-[#00E5FF]/20 focus:outline-none transition-all"
                       />
                     </div>
                   </div>
@@ -2439,7 +2439,7 @@ export function AuthModal({
                         readOnly={Boolean(firebaseResetOobCode)}
                         value={forgotEmail}
                         onChange={(e) => setForgotEmail(e.target.value)}
-                        className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#070B16]/90 ps-10 pe-3.5 py-2.5 text-sm text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
+                        className="w-full min-h-[46px] rounded-xl border border-white/10 bg-[#070B16]/90 ps-10 pe-3.5 py-2.5 text-sm text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
                       />
                     </div>
                   </div>
@@ -2453,7 +2453,7 @@ export function AuthModal({
                         required
                         value={resetCode}
                         onChange={(e) => setResetCode(e.target.value)}
-                        className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#070B16]/90 px-3.5 py-2.5 text-sm font-mono-tabular text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
+                        className="w-full min-h-[46px] rounded-xl border border-white/10 bg-[#070B16]/90 px-3.5 py-2.5 text-sm font-mono-tabular text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
                       />
                     </div>
                   )}
@@ -2477,7 +2477,7 @@ export function AuthModal({
                         value={resetNewPass}
                         onChange={(e) => setResetNewPass(e.target.value)}
                         placeholder="••••••••"
-                        className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#070B16]/90 ps-10 pe-11 py-2.5 text-sm text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
+                        className="w-full min-h-[46px] rounded-xl border border-white/10 bg-[#070B16]/90 ps-10 pe-11 py-2.5 text-sm text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
                       />
                       <button
                         type="button"
@@ -2510,7 +2510,7 @@ export function AuthModal({
                         value={resetConfirmPass}
                         onChange={(e) => setResetConfirmPass(e.target.value)}
                         placeholder="••••••••"
-                        className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#070B16]/90 ps-10 pe-11 py-2.5 text-sm text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
+                        className="w-full min-h-[46px] rounded-xl border border-white/10 bg-[#070B16]/90 ps-10 pe-11 py-2.5 text-sm text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
                       />
                       <button
                         type="button"
@@ -2657,7 +2657,7 @@ export function AuthModal({
                   <button
                     type="button"
                     onClick={onLogout}
-                    className="min-h-[40px] inline-flex items-center gap-1.5 rounded-lg border border-white/15 px-3 py-1.5 text-xs text-[#94A3B8] hover:text-red-300 cursor-pointer"
+                    className="min-h-[40px] inline-flex items-center gap-1.5 rounded-lg border border-white/10 px-3 py-1.5 text-xs text-[#94A3B8] hover:text-red-300 cursor-pointer"
                   >
                     <LogOut className="h-3.5 w-3.5" />
                     <span>

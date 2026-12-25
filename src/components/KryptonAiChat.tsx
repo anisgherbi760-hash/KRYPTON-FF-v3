@@ -42,7 +42,7 @@ function FacebookVerifiedBadge({ label }: { label: string }) {
       <circle cx="12" cy="12" r="10.5" fill="#1877F2" />
       <path
         d="M9.8 16.2L6.2 12.6a.9.9 0 0 1 1.28-1.27l2.33 2.33 6.11-6.11a.9.9 0 0 1 1.28 1.27l-6.76 6.76a.9.9 0 0 1-1.27 0z"
-        fill="#FFFFFF"
+        fill="#F8FAFC"
       />
     </svg>
   );
@@ -145,12 +145,12 @@ const DATA_SOURCE_META: Record<
       en: 'Live Diagnostic',
       fr: 'Diagnostic direct',
     },
-    className: 'border-[#9333EA]/40 bg-[#9333EA]/15 text-[#D8B4FE]',
+    className: 'border-[#00E5FF]/40 bg-[#00E5FF]/15 text-[#D8B4FE]',
     icon: 'diag',
   },
   external_llm: {
     labels: { ar: 'تحليل ذكي AI', en: 'AI Analysis', fr: 'Analyse IA' },
-    className: 'border-[#2563EB]/45 bg-[#2563EB]/15 text-[#93C5FD]',
+    className: 'border-[#00E5FF]/45 bg-[#00E5FF]/15 text-[#93C5FD]',
     icon: 'llm',
   },
   local_fallback: {
@@ -630,7 +630,7 @@ export function KryptonAiChat({
               ? 'Ouvrir l’assistant KRYPTON AI'
               : 'Open KRYPTON AI Assistant'
           }
-          className="min-h-[48px] inline-flex items-center gap-2.5 rounded-2xl border border-[#00E5FF]/45 bg-[#0E1326]/95 backdrop-blur-md px-4 py-3 text-sm font-bold text-[#F8FAFC] shadow-[0_10px_30px_rgba(0,0,0,0.45),0_0_24px_rgba(0,229,255,0.18)] hover:border-[#00E5FF] hover:bg-[#131A35] transition-colors cursor-pointer"
+          className="min-h-[48px] inline-flex items-center gap-2.5 rounded-2xl border border-[#00E5FF]/45 bg-[#0E1326]/95 backdrop-blur-md px-4 py-3 text-sm font-bold text-[#F8FAFC] hover:border-[#00E5FF] hover:bg-[#131A35] transition-colors cursor-pointer"
         >
           <span className="relative flex h-8 w-8 items-center justify-center overflow-hidden rounded-xl border border-[#00E5FF]/45 bg-[#080B16] shrink-0">
             <img
@@ -659,7 +659,7 @@ export function KryptonAiChat({
           className={`w-[calc(100vw-1.5rem)] max-w-[400px] rounded-2xl border bg-[#080B16]/98 backdrop-blur-xl shadow-[0_24px_64px_rgba(0,0,0,0.7)] overflow-hidden flex flex-col max-h-[min(82dvh,600px)] transition-colors ${
             isOfflineMode
               ? 'border-amber-400/35 shadow-[0_24px_64px_rgba(0,0,0,0.72),0_0_28px_rgba(245,158,11,0.08)]'
-              : 'border-[#00E5FF]/30 shadow-[0_24px_64px_rgba(0,0,0,0.7),0_0_30px_rgba(0,229,255,0.12)]'
+              : 'border-[#00E5FF]/30'
           }`}
         >
           {/* Header */}
@@ -843,7 +843,7 @@ export function KryptonAiChat({
             <>
               <div className="flex-1 overflow-y-auto p-3.5 space-y-3 min-h-[230px]">
                 {!isOfflineMode && clientContext?.lastFailedCode && (
-                  <div className="rounded-xl border border-[#9333EA]/35 bg-[#9333EA]/10 px-3 py-2 text-[11px] text-[#E9D5FF] flex items-center justify-between gap-2">
+                  <div className="rounded-xl border border-[#00E5FF]/35 bg-[#00E5FF]/10 px-3 py-2 text-[11px] text-[#00FF87] flex items-center justify-between gap-2">
                     <span className="truncate">
                       {isAr
                         ? 'تم رصد آخر خطأ فحص:'
@@ -900,7 +900,7 @@ export function KryptonAiChat({
                       key={idx}
                       className={`rounded-xl p-3 text-xs leading-relaxed space-y-2.5 ${
                         m.role === 'user'
-                          ? 'bg-gradient-to-l from-[#2563EB]/25 to-[#00E5FF]/15 border border-[#00E5FF]/35 text-[#F8FAFC] ms-6'
+                          ? 'bg-gradient-to-l from-[#00E5FF]/25 to-[#00E5FF]/15 border border-[#00E5FF]/35 text-[#F8FAFC] ms-6'
                           : 'bg-[#0E1326] border border-white/10 text-[#E2E8F0] me-3'
                       }`}
                     >
@@ -1073,7 +1073,7 @@ export function KryptonAiChat({
                       ? 'Posez votre question ou code...'
                       : 'Type your question or error code...'
                   }
-                  className="flex-1 min-w-0 min-h-[42px] rounded-xl border border-white/15 bg-[#0E1326] px-3 py-2 text-xs text-[#F8FAFC] placeholder:text-[#64748B] focus:border-[#00E5FF] focus:outline-none transition-colors"
+                  className="flex-1 min-w-0 min-h-[42px] rounded-xl border border-white/10 bg-[#0E1326] px-3 py-2 text-xs text-[#F8FAFC] placeholder:text-[#64748B] focus:border-[#00E5FF] focus:outline-none transition-colors"
                 />
                 <button
                   type="submit"
@@ -1085,7 +1085,7 @@ export function KryptonAiChat({
                       ? 'Envoyer le message'
                       : 'Send message'
                   }
-                  className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl bg-gradient-to-br from-[#00E5FF] to-[#2563EB] px-3.5 py-2 text-[#080B16] font-bold hover:brightness-110 disabled:opacity-50 cursor-pointer shrink-0 transition"
+                  className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl bg-[#00E5FF] px-3.5 py-2 text-[#080B16] font-bold hover:brightness-110 disabled:opacity-50 cursor-pointer shrink-0 transition"
                 >
                   <Send className="h-4 w-4" />
                 </button>

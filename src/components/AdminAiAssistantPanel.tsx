@@ -328,7 +328,7 @@ export function AdminAiAssistantPanel({ authToken, overview, lang }: AdminAiAssi
                 ? 'اسأل مساعد المشرف الذكي عن الأخطاء، السجلات، أو إصلاحات قاعدة البيانات...'
                 : 'Ask Admin AI about errors, logs, or database remediation...'
             }
-            className="flex-1 rounded-xl border border-white/15 bg-[#080B16] px-4 py-3 text-xs text-white placeholder-[#94A3B8] focus:border-[#00E5FF] focus:outline-none"
+            className="flex-1 rounded-xl border border-white/10 bg-[#080B16] px-4 py-3 text-xs text-white placeholder-[#94A3B8] focus:border-[#00E5FF] focus:outline-none"
           />
           <button
             type="submit"

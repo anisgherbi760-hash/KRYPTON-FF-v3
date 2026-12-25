@@ -5,10 +5,10 @@ const MOBILE_INTRO_VIDEO_SRC = '/assets/aistudio/krypton-intro.mp4';
 const DESKTOP_INTRO_VIDEO_SRC = '/assets/aistudio/krypton-intro-desktop.mp4';
 const FALLBACK_INTRO_VIDEO_SRC = '/assets/aistudio/Krypton_logo_reveal_animation_1d7df2b2_813b6628.mp4';
 const STATIC_FALLBACK_IMAGE_SRC = '/assets/aistudio/krypton-intro-poster.webp';
-const FADE_DURATION_MS = 600;
-const INITIAL_LOAD_TIMEOUT_MS = 9000;
-const MAX_INTRO_DURATION_MS = 16000;
-const BLOCKED_AUTOPLAY_GRACE_MS = 4500;
+const FADE_DURATION_MS = 320;
+const INITIAL_LOAD_TIMEOUT_MS = 5000;
+const MAX_INTRO_DURATION_MS = 12000;
+const BLOCKED_AUTOPLAY_GRACE_MS = 3500;
 const DESKTOP_MEDIA_QUERY = '(min-width: 640px) and (orientation: landscape)';
 
 function getInitialIsDesktop(): boolean {
@@ -60,8 +60,6 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
   }, [clearTimers, onEnterPlatform]);
 
   const enforceSilentInlineAttrs = useCallback((el: HTMLVideoElement) => {
-    // React does not reliably write the HTML `muted` attribute during hydration,
-    // which Android Chrome and iOS Safari inspect before permitting autoplay.
     el.muted = true;
     el.defaultMuted = true;
     el.volume = 0;
@@ -71,7 +69,6 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
     el.setAttribute('playsinline', '');
     el.setAttribute('webkit-playsinline', '');
     el.setAttribute('autoplay', '');
-    el.setAttribute('fetchpriority', 'high');
     el.removeAttribute('loop');
   }, []);
 
@@ -103,7 +100,6 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
                 ? String((err as { name?: unknown }).name)
                 : '';
 
-            // Do not abort while still buffering; wait for loadeddata/canplay retries
             if (errName === 'NotAllowedError' && (el.readyState >= 2 || fromUserGesture)) {
               setAutoplayBlocked(true);
               if (blockedTimerRef.current === null) {
@@ -118,7 +114,6 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
     [enforceSilentInlineAttrs, finishIntro]
   );
 
-  // Switch between desktop 16:9 and phone 9:16 video only when crossing the orientation threshold
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const mq = window.matchMedia(DESKTOP_MEDIA_QUERY);
@@ -137,7 +132,6 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
     return () => mq.removeListener(handleChange);
   }, []);
 
-  // Strictly lock scrolling, touch drag, wheel, and keyboard navigation while intro plays
   useEffect(() => {
     const html = document.documentElement;
     const body = document.body;
@@ -177,20 +171,21 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
     const preventMove = (e: Event) => {
       e.preventDefault();
     };
-    const blockedKeys = new Set([
-      'ArrowUp',
-      'ArrowDown',
-      'ArrowLeft',
-      'ArrowRight',
-      ' ',
-      'Spacebar',
-      'PageUp',
-      'PageDown',
-      'Home',
-      'End',
-    ]);
     const preventScrollKey = (e: KeyboardEvent) => {
-      if (blockedKeys.has(e.key)) {
+      if (e.key === 'Escape') {
+        finishIntro();
+        return;
+      }
+      if (
+        e.key === 'ArrowUp' ||
+        e.key === 'ArrowDown' ||
+        e.key === 'ArrowLeft' ||
+        e.key === 'ArrowRight' ||
+        e.key === ' ' ||
+        e.key === 'Spacebar' ||
+        e.key === 'PageUp' ||
+        e.key === 'PageDown'
+      ) {
         e.preventDefault();
       }
     };
@@ -205,7 +200,6 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
       attemptPlay(video);
     }
 
-    // Retry playback when the browser tab becomes visible again
     const handleVisibility = () => {
       if (document.visibilityState === 'visible' && !finishedRef.current) {
         attemptPlay(videoRef.current);
@@ -213,19 +207,16 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
     };
     document.addEventListener('visibilitychange', handleVisibility);
 
-    // Bail out only if no frame renders within the initial buffering window
     stallTimerRef.current = window.setTimeout(() => {
       if (!hasPlayedFrameRef.current && !finishedRef.current) {
         finishIntro();
       }
     }, INITIAL_LOAD_TIMEOUT_MS);
 
-    // Hard safety net so the user can never remain stuck on the intro screen
     const maxTimer = window.setTimeout(() => {
       finishIntro();
     }, MAX_INTRO_DURATION_MS);
 
-    // Watchdog in case playback stalls mid-stream on an unstable mobile network
     const watchdog = window.setInterval(() => {
       if (finishedRef.current) return;
       const el = videoRef.current;
@@ -235,7 +226,7 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
         return;
       }
       if (!el.paused && el.currentTime === lastTimeRef.current) {
-        if (Date.now() - lastProgressAtRef.current > 3500) {
+        if (Date.now() - lastProgressAtRef.current > 3000) {
           finishIntro();
         }
       }
@@ -268,7 +259,6 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
     };
   }, [attemptPlay, clearTimers, enforceSilentInlineAttrs, finishIntro]);
 
-  // Reload and play automatically whenever the video source changes
   const initialSrcRef = useRef(videoSrc);
   useEffect(() => {
     if (videoSrc === initialSrcRef.current) return;
@@ -315,7 +305,6 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
       lastTimeRef.current = el.currentTime;
       lastProgressAtRef.current = Date.now();
     }
-    // Some Android Chrome builds pause on the final frame without dispatching `ended`
     if (Number.isFinite(el.duration) && el.duration > 1 && el.currentTime >= el.duration - 0.1) {
       finishIntro();
     }
@@ -325,46 +314,29 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
     attemptPlay(videoRef.current, true);
   };
 
-  // Match object-fit to the active video orientation so phones and computers both fill cleanly
   const isPortraitFallbackOnDesktop = isDesktop && videoSrc !== DESKTOP_INTRO_VIDEO_SRC;
   const videoFitClass = isPortraitFallbackOnDesktop ? 'object-contain' : 'object-cover';
 
   return (
     <div
       aria-label="KRYPTON FF Intro"
-      className={`fixed inset-0 z-[100] h-[100dvh] w-screen overflow-hidden overscroll-none touch-none select-none bg-[#05080E] transition-opacity ease-out ${
+      className={`fixed inset-0 z-[100] h-[100dvh] w-screen overflow-hidden overscroll-none select-none bg-[#05080E] transition-opacity ease-out ${
         fadingOut ? 'opacity-0 pointer-events-none' : 'opacity-100'
       }`}
       style={{ transitionDuration: `${FADE_DURATION_MS}ms` }}
     >
-      {/* Static visual backdrop while video loads or if playback cannot start */}
+      {/* Crisp full-visibility poster immediately painted on frame 0 */}
       <img
         src={STATIC_FALLBACK_IMAGE_SRC}
-        alt=""
-        aria-hidden="true"
+        alt="KRYPTON FF"
         fetchPriority="high"
-        decoding="async"
-        className="pointer-events-none absolute inset-0 z-0 h-full w-full object-cover object-center opacity-50"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 z-[1] bg-gradient-to-b from-[#05080E]/80 via-[#05080E]/70 to-[#05080E]/90"
+        decoding="sync"
+        width={1280}
+        height={720}
+        className="pointer-events-none absolute inset-0 z-0 h-full w-full object-cover object-center opacity-100"
       />
 
-      {/* Minimal loading spinner shown only before the first frame paints */}
-      {!hasFrame && !autoplayBlocked && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-3"
-        >
-          <div className="h-10 w-10 rounded-full border-2 border-[#00E5FF]/25 border-t-[#00FF87] animate-spin" />
-          <span className="font-display text-xs tracking-[0.22em] text-[#CBD5E1]/90">
-            KRYPTON FF
-          </span>
-        </div>
-      )}
-
-      {/* Single silent H.264 MP4 video surface matched to device orientation */}
+      {/* Progressive silent H.264 MP4 intro matched to viewport orientation */}
       <video
         ref={videoRef}
         src={videoSrc}
@@ -372,8 +344,7 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
         autoPlay
         muted
         playsInline
-        preload="auto"
-        {...({ fetchpriority: 'high' } as Record<string, string>)}
+        preload="metadata"
         controls={false}
         draggable={false}
         disablePictureInPicture
@@ -396,12 +367,21 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
         onTimeUpdate={handleTimeUpdate}
         onEnded={finishIntro}
         onError={handleVideoError}
-        className={`pointer-events-none relative z-10 block h-full w-full select-none object-center transition-opacity duration-300 ${videoFitClass} ${
+        className={`pointer-events-none relative z-10 block h-full w-full select-none object-center transition-opacity duration-200 ${videoFitClass} ${
           hasFrame ? 'opacity-100 bg-[#05080E]' : 'opacity-0'
         }`}
       />
 
-      {/* Minimal tap-to-play overlay shown only if device policy strictly blocks muted autoplay */}
+      {/* Always-accessible skip control so users can enter immediately */}
+      <button
+        type="button"
+        onClick={finishIntro}
+        className="pointer-events-auto absolute top-[max(1rem,env(safe-area-inset-top))] end-4 z-40 inline-flex items-center gap-1.5 rounded-xl border border-[#00E5FF]/45 bg-[#080B16]/85 backdrop-blur-md px-3.5 py-2 text-xs font-bold text-[#F8FAFC] hover:border-[#00E5FF] hover:text-[#00E5FF] transition-colors cursor-pointer min-h-[38px]"
+      >
+        <span>تخطي · Skip</span>
+      </button>
+
+      {/* Tap-to-play overlay shown only if device policy strictly blocks muted autoplay */}
       {autoplayBlocked && !fadingOut && (
         <button
           type="button"
@@ -409,7 +389,7 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
           aria-label="Play intro video"
           className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-black/35 cursor-pointer"
         >
-          <span className="flex h-16 w-16 items-center justify-center rounded-full border border-[#00E5FF]/60 bg-[#05080E]/80 text-[#00FF87] shadow-[0_0_28px_rgba(0,229,255,0.45)]">
+          <span className="flex h-16 w-16 items-center justify-center rounded-full border border-[#00E5FF]/60 bg-[#05080E]/85 text-[#00FF87] shadow-[0_0_28px_rgba(0,229,255,0.45)]">
             <Play className="h-7 w-7 translate-x-0.5 fill-current" />
           </span>
         </button>

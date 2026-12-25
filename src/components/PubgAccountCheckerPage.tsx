@@ -302,7 +302,7 @@ export function PubgAccountCheckerPage({
             <button
               type="button"
               onClick={onBackToHome}
-              className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-[#0E1326]/90 px-4 py-2 min-h-[44px] text-xs sm:text-sm font-semibold text-[#F8FAFC] hover:border-amber-400/60 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-[#0E1326]/90 px-4 py-2 min-h-[44px] text-xs sm:text-sm font-semibold text-[#F8FAFC] hover:border-amber-400/60 transition-colors cursor-pointer"
             >
               <BackArrow className="h-4 w-4 shrink-0 text-amber-300" />
               <span>
@@ -427,7 +427,7 @@ export function PubgAccountCheckerPage({
                         ? 'أدخل معرّف اللاعب (5 إلى 15 رقماً)'
                         : 'Enter PUBG Player ID (5–15 digits)'
                     }
-                    className="w-full min-h-[48px] rounded-xl border border-white/15 bg-[#080B16] px-4 py-2.5 text-sm font-mono-tabular text-[#F8FAFC] placeholder:text-[#94A3B8]/50 focus:border-amber-400 focus:outline-none"
+                    className="w-full min-h-[48px] rounded-xl border border-white/10 bg-[#080B16] px-4 py-2.5 text-sm font-mono-tabular text-[#F8FAFC] placeholder:text-[#94A3B8]/50 focus:border-amber-400 focus:outline-none"
                   />
                 </div>
 
@@ -442,7 +442,7 @@ export function PubgAccountCheckerPage({
                     id="pubg-region-select"
                     value={region}
                     onChange={(e) => setRegion(e.target.value as PubgRegionCode)}
-                    className="w-full min-h-[48px] rounded-xl border border-white/15 bg-[#080B16] px-3 py-2.5 text-sm text-[#F8FAFC] focus:border-amber-400 focus:outline-none"
+                    className="w-full min-h-[48px] rounded-xl border border-white/10 bg-[#080B16] px-3 py-2.5 text-sm text-[#F8FAFC] focus:border-amber-400 focus:outline-none"
                   >
                     {supportedRegions.map((code) => (
                       <option key={code} value={code}>

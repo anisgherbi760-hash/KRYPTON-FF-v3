@@ -595,7 +595,7 @@ export function AdminPubgProvidersPanel({
             type="button"
             onClick={() => void loadManager()}
             disabled={loading}
-            className="min-h-[38px] rounded-lg border border-white/15 bg-[#0E1326] px-3 py-1.5 text-xs text-[#E2E8F0] hover:border-amber-400/60 inline-flex items-center gap-1.5 cursor-pointer"
+            className="min-h-[38px] rounded-lg border border-white/10 bg-[#0E1326] px-3 py-1.5 text-xs text-[#E2E8F0] hover:border-amber-400/60 inline-flex items-center gap-1.5 cursor-pointer"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
@@ -712,7 +712,7 @@ export function AdminPubgProvidersPanel({
             <button
               type="button"
               onClick={() => setEditorDraft(null)}
-              className="rounded-lg border border-white/15 px-3 py-1.5 text-xs text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
+              className="rounded-lg border border-white/10 px-3 py-1.5 text-xs text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
             >
               Cancel
             </button>
@@ -731,7 +731,7 @@ export function AdminPubgProvidersPanel({
                   setEditorDraft({ ...editorDraft, name: e.target.value })
                 }
                 placeholder="e.g. PUBG Official Stats API"
-                className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 text-xs text-[#F8FAFC]"
+                className="w-full min-h-[40px] rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 text-xs text-[#F8FAFC]"
               />
             </div>
 
@@ -747,7 +747,7 @@ export function AdminPubgProvidersPanel({
                   setEditorDraft({ ...editorDraft, baseUrl: e.target.value })
                 }
                 placeholder="https://api.example.com"
-                className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 text-xs font-mono text-[#F8FAFC]"
+                className="w-full min-h-[40px] rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 text-xs font-mono text-[#F8FAFC]"
               />
             </div>
 
@@ -762,7 +762,7 @@ export function AdminPubgProvidersPanel({
                   setEditorDraft({ ...editorDraft, endpoint: e.target.value })
                 }
                 placeholder="/v1/player/{uid}"
-                className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 text-xs font-mono text-[#F8FAFC]"
+                className="w-full min-h-[40px] rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 text-xs font-mono text-[#F8FAFC]"
               />
             </div>
           </div>
@@ -780,7 +780,7 @@ export function AdminPubgProvidersPanel({
                     httpMethod: e.target.value === 'POST' ? 'POST' : 'GET',
                   })
                 }
-                className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 text-xs text-[#F8FAFC]"
+                className="w-full min-h-[40px] rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 text-xs text-[#F8FAFC]"
               >
                 <option value="GET">GET</option>
                 <option value="POST">POST</option>
@@ -799,7 +799,7 @@ export function AdminPubgProvidersPanel({
                     authType: e.target.value as ApiAuthType,
                   })
                 }
-                className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 text-xs text-[#F8FAFC]"
+                className="w-full min-h-[40px] rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 text-xs text-[#F8FAFC]"
               >
                 <option value="none">None</option>
                 <option value="bearer">Bearer Token</option>
@@ -820,7 +820,7 @@ export function AdminPubgProvidersPanel({
                   setEditorDraft({ ...editorDraft, authParamName: e.target.value })
                 }
                 placeholder="X-API-Key"
-                className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 text-xs font-mono text-[#F8FAFC] disabled:opacity-50"
+                className="w-full min-h-[40px] rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 text-xs font-mono text-[#F8FAFC] disabled:opacity-50"
               />
             </div>
 
@@ -844,7 +844,7 @@ export function AdminPubgProvidersPanel({
                     ? `Stored (••••${editorDraft.existingKeyLast4 || '****'}) — leave blank to keep`
                     : 'Enter secret API key'
                 }
-                className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 text-xs font-mono text-[#F8FAFC]"
+                className="w-full min-h-[40px] rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 text-xs font-mono text-[#F8FAFC]"
               />
               {editorDraft.hasExistingKey && (
                 <label className="mt-1 inline-flex items-center gap-1.5 text-[11px] text-[#94A3B8] cursor-pointer">
@@ -877,7 +877,7 @@ export function AdminPubgProvidersPanel({
                   setEditorDraft({ ...editorDraft, uidParam: e.target.value })
                 }
                 placeholder="uid"
-                className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 text-xs font-mono text-[#F8FAFC]"
+                className="w-full min-h-[40px] rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 text-xs font-mono text-[#F8FAFC]"
               />
             </div>
 
@@ -892,7 +892,7 @@ export function AdminPubgProvidersPanel({
                   setEditorDraft({ ...editorDraft, regionParam: e.target.value })
                 }
                 placeholder="region (optional)"
-                className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 text-xs font-mono text-[#F8FAFC]"
+                className="w-full min-h-[40px] rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 text-xs font-mono text-[#F8FAFC]"
               />
             </div>
 
@@ -911,7 +911,7 @@ export function AdminPubgProvidersPanel({
                     timeoutMs: Number(e.target.value) || 8000,
                   })
                 }
-                className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 text-xs font-mono-tabular text-[#F8FAFC]"
+                className="w-full min-h-[40px] rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 text-xs font-mono-tabular text-[#F8FAFC]"
               />
             </div>
 
@@ -932,7 +932,7 @@ export function AdminPubgProvidersPanel({
                     })
                   }
                   title="Cache TTL Seconds"
-                  className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#080B16] px-2.5 py-2 text-xs font-mono-tabular text-[#F8FAFC]"
+                  className="w-full min-h-[40px] rounded-lg border border-white/10 bg-[#080B16] px-2.5 py-2 text-xs font-mono-tabular text-[#F8FAFC]"
                 />
                 <input
                   type="number"
@@ -946,7 +946,7 @@ export function AdminPubgProvidersPanel({
                     })
                   }
                   title="Rate Limit Per Minute"
-                  className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#080B16] px-2.5 py-2 text-xs font-mono-tabular text-[#F8FAFC]"
+                  className="w-full min-h-[40px] rounded-lg border border-white/10 bg-[#080B16] px-2.5 py-2 text-xs font-mono-tabular text-[#F8FAFC]"
                 />
               </div>
             </div>
@@ -963,7 +963,7 @@ export function AdminPubgProvidersPanel({
                 onChange={(e) =>
                   setEditorDraft({ ...editorDraft, headersJson: e.target.value })
                 }
-                className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 text-xs font-mono text-[#F8FAFC]"
+                className="w-full rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 text-xs font-mono text-[#F8FAFC]"
               />
             </div>
 
@@ -980,7 +980,7 @@ export function AdminPubgProvidersPanel({
                     extraParamsJson: e.target.value,
                   })
                 }
-                className="w-full rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 text-xs font-mono text-[#F8FAFC]"
+                className="w-full rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 text-xs font-mono text-[#F8FAFC]"
               />
             </div>
 
@@ -998,7 +998,7 @@ export function AdminPubgProvidersPanel({
                       testUid: e.target.value.replace(/[^\d]/g, '').slice(0, 15),
                     })
                   }
-                  className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 text-xs font-mono-tabular text-[#F8FAFC]"
+                  className="w-full min-h-[40px] rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 text-xs font-mono-tabular text-[#F8FAFC]"
                 />
               </div>
               <div>
@@ -1013,7 +1013,7 @@ export function AdminPubgProvidersPanel({
                       status: e.target.value === 'disabled' ? 'disabled' : 'active',
                     })
                   }
-                  className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 text-xs text-[#F8FAFC]"
+                  className="w-full min-h-[40px] rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 text-xs text-[#F8FAFC]"
                 >
                   <option value="active">Enabled</option>
                   <option value="disabled">Disabled</option>
@@ -1038,7 +1038,7 @@ export function AdminPubgProvidersPanel({
                     className={`rounded-lg border px-2.5 py-1 text-[11px] font-mono font-semibold cursor-pointer ${
                       selected
                         ? 'border-amber-400 bg-amber-400/20 text-amber-200'
-                        : 'border-white/15 bg-[#080B16] text-[#94A3B8]'
+                        : 'border-white/10 bg-[#080B16] text-[#94A3B8]'
                     }`}
                   >
                     {code}
@@ -1221,7 +1221,7 @@ export function AdminPubgProvidersPanel({
                       type="button"
                       disabled={isBusy}
                       onClick={() => void handleToggleStatus(p)}
-                      className="min-h-[36px] rounded-lg border border-white/15 bg-[#0E1326] px-2.5 py-1.5 text-xs text-[#E2E8F0] hover:border-white/30 inline-flex items-center gap-1 cursor-pointer"
+                      className="min-h-[36px] rounded-lg border border-white/10 bg-[#0E1326] px-2.5 py-1.5 text-xs text-[#E2E8F0] hover:border-white/30 inline-flex items-center gap-1 cursor-pointer"
                     >
                       <Power className="h-3.5 w-3.5" />
                       <span>{p.status === 'active' ? 'Disable' : 'Enable'}</span>
@@ -1230,7 +1230,7 @@ export function AdminPubgProvidersPanel({
                     <button
                       type="button"
                       onClick={() => setEditorDraft(draftFromPubgProvider(p))}
-                      className="min-h-[36px] rounded-lg border border-white/15 bg-[#0E1326] px-2.5 py-1.5 text-xs text-[#E2E8F0] hover:border-amber-400/60 inline-flex items-center gap-1 cursor-pointer"
+                      className="min-h-[36px] rounded-lg border border-white/10 bg-[#0E1326] px-2.5 py-1.5 text-xs text-[#E2E8F0] hover:border-amber-400/60 inline-flex items-center gap-1 cursor-pointer"
                     >
                       <Edit3 className="h-3.5 w-3.5" />
                       <span>Edit</span>
@@ -1248,7 +1248,7 @@ export function AdminPubgProvidersPanel({
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteId(null)}
-                          className="min-h-[36px] rounded-lg border border-white/15 px-2.5 py-1.5 text-xs text-[#94A3B8] cursor-pointer"
+                          className="min-h-[36px] rounded-lg border border-white/10 px-2.5 py-1.5 text-xs text-[#94A3B8] cursor-pointer"
                         >
                           Cancel
                         </button>
@@ -1297,7 +1297,7 @@ export function AdminPubgProvidersPanel({
               <select
                 value={selectedTestProviderId}
                 onChange={(e) => setSelectedTestProviderId(e.target.value)}
-                className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 text-xs text-[#F8FAFC]"
+                className="w-full min-h-[40px] rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 text-xs text-[#F8FAFC]"
               >
                 {(manager?.providers || []).map((p) => (
                   <option key={p.id} value={p.id}>
@@ -1319,7 +1319,7 @@ export function AdminPubgProvidersPanel({
                     e.target.value.replace(/[^\d]/g, '').slice(0, 15)
                   )
                 }
-                className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 text-xs font-mono-tabular text-[#F8FAFC]"
+                className="w-full min-h-[40px] rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 text-xs font-mono-tabular text-[#F8FAFC]"
               />
             </div>
 
@@ -1332,7 +1332,7 @@ export function AdminPubgProvidersPanel({
                 onChange={(e) =>
                   setAccountTestRegion(e.target.value as PubgRegionCode)
                 }
-                className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 text-xs text-[#F8FAFC]"
+                className="w-full min-h-[40px] rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 text-xs text-[#F8FAFC]"
               >
                 {PUBG_REGIONS.map((code) => (
                   <option key={code} value={code}>

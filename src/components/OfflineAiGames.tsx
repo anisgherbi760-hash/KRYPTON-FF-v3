@@ -637,8 +637,8 @@ export function OfflineAiGames({ lang, initialGame }: OfflineAiGamesProps) {
       },
       {
         id: 'guess',
-        icon: <Hash className="h-4 w-4 text-[#C084FC]" />,
-        accent: 'border-[#C084FC]/25 bg-[#9333EA]/15',
+        icon: <Hash className="h-4 w-4 text-[#00FF87]" />,
+        accent: 'border-[#00FF87]/25 bg-[#00E5FF]/15',
         title: isAr
           ? 'خمّن الرقم'
           : isFr
@@ -738,7 +738,7 @@ export function OfflineAiGames({ lang, initialGame }: OfflineAiGamesProps) {
                   stats.guessBestAttempts !== null
                     ? `${stats.guessBestAttempts}`
                     : '—',
-                color: 'text-[#C084FC]',
+                color: 'text-[#00FF87]',
               },
               {
                 label: isAr ? 'كويز' : 'Quiz',
@@ -843,7 +843,7 @@ export function OfflineAiGames({ lang, initialGame }: OfflineAiGamesProps) {
               }}
               className={`rounded-md px-2 py-1 text-[10px] font-bold transition-colors cursor-pointer ${
                 xoHard
-                  ? 'bg-[#9333EA]/30 text-[#E9D5FF]'
+                  ? 'bg-[#00E5FF]/30 text-[#00FF87]'
                   : 'text-[#64748B] hover:text-[#CBD5E1]'
               }`}
             >
@@ -1075,7 +1075,7 @@ export function OfflineAiGames({ lang, initialGame }: OfflineAiGamesProps) {
             <div className="space-y-1">
               <div className="relative h-2 rounded-full bg-[#080B16] overflow-hidden border border-white/10">
                 <div
-                  className="absolute top-0 bottom-0 rounded-full bg-gradient-to-r from-[#00E5FF] to-[#C084FC] transition-all duration-300"
+                  className="absolute top-0 bottom-0 rounded-full bg-[#00E5FF] transition-all duration-300"
                   style={{
                     left: `${((lowBound - 1) / 99) * 100}%`,
                     width: `${Math.max(4, ((highBound - lowBound + 1) / 100) * 100)}%`,
@@ -1101,7 +1101,7 @@ export function OfflineAiGames({ lang, initialGame }: OfflineAiGamesProps) {
               onChange={(e) => setGuessInput(e.target.value)}
               disabled={guessWon}
               placeholder={`${lowBound} – ${highBound}`}
-              className="flex-1 rounded-xl border border-white/15 bg-[#080B16] px-3 py-2 text-sm text-center font-mono-tabular text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
+              className="flex-1 rounded-xl border border-white/10 bg-[#080B16] px-3 py-2 text-sm text-center font-mono-tabular text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
             />
             <button
               type="submit"
@@ -1117,7 +1117,7 @@ export function OfflineAiGames({ lang, initialGame }: OfflineAiGamesProps) {
               className={`rounded-xl border p-2.5 text-xs text-center font-semibold ${
                 guessWon
                   ? 'border-[#00FF87]/40 bg-[#00FF87]/10 text-[#7EFFBE]'
-                  : 'border-[#C084FC]/35 bg-[#9333EA]/15 text-[#E9D5FF]'
+                  : 'border-[#00FF87]/35 bg-[#00E5FF]/15 text-[#00FF87]'
               }`}
             >
               {guessHint}
@@ -1135,7 +1135,7 @@ export function OfflineAiGames({ lang, initialGame }: OfflineAiGamesProps) {
                       : item.distance === 'hot'
                       ? 'border-amber-400/50 bg-amber-500/15 text-amber-200'
                       : item.distance === 'warm'
-                      ? 'border-[#C084FC]/40 bg-[#9333EA]/15 text-[#E9D5FF]'
+                      ? 'border-[#00FF87]/40 bg-[#00E5FF]/15 text-[#00FF87]'
                       : 'border-white/10 bg-[#0E1326] text-[#94A3B8]'
                   }`}
                 >
@@ -1229,7 +1229,7 @@ export function OfflineAiGames({ lang, initialGame }: OfflineAiGamesProps) {
                 </div>
                 <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
                   <div
-                    className="h-full rounded-full bg-gradient-to-r from-[#00E5FF] to-[#00FF87] transition-all duration-300"
+                    className="h-full rounded-full bg-[#00E5FF] transition-all duration-300"
                     style={{
                       width: `${((quizIdx + (quizPicked !== null ? 1 : 0)) / quizDeck.length) * 100}%`,
                     }}
@@ -1237,7 +1237,7 @@ export function OfflineAiGames({ lang, initialGame }: OfflineAiGamesProps) {
                 </div>
               </div>
 
-              <div className="rounded-xl border border-white/15 bg-[#0E1326] p-3 text-xs font-bold text-[#F8FAFC] leading-relaxed">
+              <div className="rounded-xl border border-white/10 bg-[#0E1326] p-3 text-xs font-bold text-[#F8FAFC] leading-relaxed">
                 {quizDeck[quizIdx].q[lang]}
               </div>
 

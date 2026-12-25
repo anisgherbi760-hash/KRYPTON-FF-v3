@@ -1,11 +1,11 @@
 import { AlertTriangle, Loader2, RefreshCw, ShieldCheck, Sparkles, WifiOff } from 'lucide-react';
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { AccountCheckerSection } from './components/AccountCheckerSection.tsx';
-import {
-  AuthModal,
-  type AuthDeepLinkPayload,
-  type PublicAuthTab,
+import type {
+  AuthDeepLinkPayload,
+  PublicAuthTab,
 } from './components/AuthModal.tsx';
+import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { FeatureUnavailableModal } from './components/FeatureUnavailableModal.tsx';
 import { FeaturesAndFaqSection } from './components/FeaturesAndFaqSection.tsx';
 import { GameSelectionSection } from './components/GameSelectionSection.tsx';
@@ -14,6 +14,7 @@ import { KryptonAiChat } from './components/KryptonAiChat.tsx';
 import { Navbar, type ActiveAppView } from './components/Navbar.tsx';
 import { PwaInstallBanner } from './components/PwaInstallBanner.tsx';
 import { PwaManager } from './components/PwaManager.tsx';
+import { ViewCardSkeleton } from './components/Skeletons.tsx';
 import { VpnBlockedScreen } from './components/VpnBlockedScreen.tsx';
 import { WelcomeGate } from './components/WelcomeGate.tsx';
 import {
@@ -110,35 +111,17 @@ const KryptonDnaCardModal = lazyWithRetry(
   () => import('./components/KryptonDnaCardModal.tsx'),
   'KryptonDnaCardModal'
 );
+const AuthModal = lazyWithRetry(
+  () => import('./components/AuthModal.tsx'),
+  'AuthModal'
+);
 const DnaBackground3D = lazyWithRetry(
   () => import('./components/DnaBackground3D.tsx'),
   'DnaBackground3D',
   { optional: true }
 );
-
-const ViewCardSkeleton = lazyWithRetry(
-  () => import('./components/Skeletons.tsx'),
-  'ViewCardSkeleton',
-  { optional: true }
-);
-
 function ViewLoadingFallback() {
-  return (
-    <Suspense
-      fallback={
-        <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 py-10 space-y-6 animate-pulse">
-          <div className="h-44 w-full rounded-3xl bg-[#0E1326]/90 border border-white/10" />
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="h-24 rounded-2xl bg-[#0E1326]/80 border border-white/10" />
-            <div className="h-24 rounded-2xl bg-[#0E1326]/80 border border-white/10" />
-            <div className="h-24 rounded-2xl bg-[#0E1326]/80 border border-white/10" />
-          </div>
-        </div>
-      }
-    >
-      <ViewCardSkeleton />
-    </Suspense>
-  );
+  return <ViewCardSkeleton />;
 }
 
 const ENTERED_PLATFORM_STORAGE_KEY = 'krypton_entered';
@@ -803,7 +786,7 @@ function KryptonApp() {
     setEnteredPlatform(true);
     setActiveView(view);
     try {
-      const targetPath = view === 'studio' ? '/studio' : '/';
+      const targetPath = view === 'studio' ? '/names' : view === 'pubg' ? '/pubg' : '/';
       if (window.location.pathname !== targetPath) {
         window.history.pushState(null, '', targetPath);
       }
@@ -1065,6 +1048,7 @@ function KryptonApp() {
         )}
 
         <main className="flex-1 flex flex-col w-full min-w-0">
+          <ErrorBoundary>
           {activeView === 'home' && (
             <>
               <HeroSection
@@ -1072,6 +1056,7 @@ function KryptonApp() {
                 publicConfig={publicConfig}
                 onGoToChecker={() => navigateView('checker')}
                 onGoToPubg={() => navigateView('pubg')}
+                onGoToStudio={() => navigateView('studio')}
               />
 
               <GameSelectionSection
@@ -1082,8 +1067,8 @@ function KryptonApp() {
 
               <section className="relative z-10 py-3 sm:py-5">
                 <div className="mx-auto max-w-7xl px-4 sm:px-6">
-                  <div className="rounded-2xl border border-[#00E5FF]/25 bg-[#0E1326] p-5 sm:p-7 flex flex-col md:flex-row md:items-center justify-between gap-4">
-                    <div className="space-y-1.5 max-w-2xl">
+                  <div className="rounded-2xl krypton-surface-elevated border border-[#00E5FF]/30 p-5 sm:p-7 flex flex-col md:flex-row md:items-center justify-between gap-5">
+                    <div className="space-y-2 max-w-2xl">
                       <p className="text-xs font-semibold tracking-wider uppercase text-[#00E5FF]">
                         KRYPTON STUDIO · {lang === 'ar' ? 'مجاني بدون تسجيل دخول' : lang === 'fr' ? 'Gratuit sans connexion' : 'Free · No Sign-In'}
                       </p>
@@ -1096,16 +1081,16 @@ function KryptonApp() {
                       </h2>
                       <p className="text-xs sm:text-sm text-[#94A3B8] leading-relaxed">
                         {lang === 'ar'
-                          ? 'زخارف Unicode عربية وإنجليزية، محرر أكواد بايو ملونة مع فحص الصيغة ومعاينة فورية، ومكتبة بايوهات جاهزة للمحترفين والكلانات.'
+                          ? 'زخارف Unicode عربية وإنجليزية، محرر أكواد بايو ملونة مع فحص الصيغة ومعاينة فورية، ومكتبة بايوهات مباشرة من مصادر خارجية.'
                           : lang === 'fr'
-                          ? 'Générez des pseudos Unicode uniques, éditez vos bios colorées avec vérification syntaxique et parcourez des bios pro et clans.'
-                          : 'Generate unique Arabic & English Unicode names, validate colorful Free Fire bio codes live, and browse editable pro & clan bios.'}
+                          ? 'Générez des pseudos Unicode uniques, éditez vos bios colorées avec vérification syntaxique et parcourez des bios externes.'
+                          : 'Generate Arabic & English Unicode names, validate colorful Free Fire bio codes live, and browse external pro & clan bios.'}
                       </p>
                     </div>
                     <button
                       type="button"
                       onClick={() => navigateView('studio')}
-                      className="krypton-btn-neon inline-flex items-center justify-center gap-2 rounded-xl px-5 py-3 min-h-[44px] text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 cursor-pointer"
+                      className="krypton-btn-neon inline-flex items-center justify-center gap-2 rounded-xl px-6 py-3.5 min-h-[48px] text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       <span>
                         {lang === 'ar'
@@ -1231,6 +1216,7 @@ function KryptonApp() {
               />
             </Suspense>
           )}
+          </ErrorBoundary>
         </main>
       </div>
 
@@ -1274,33 +1260,41 @@ function KryptonApp() {
       )}
 
       {authModalOpen && (
-        <AuthModal
-          open={authModalOpen}
-          initialTab={authModalTab}
-          deepLink={authDeepLink}
-          onDeepLinkConsumed={() => setAuthDeepLink(null)}
-          publicConfig={publicConfig}
-          verificationSettings={publicContent?.verification}
-          currentUser={currentUser}
-          authToken={authToken}
-          onClose={() => setAuthModalOpen(false)}
-          onAuthSuccess={(user, token) => {
-            setCurrentUser(user);
-            if (user.preferredLanguage) {
-              setLang(user.preferredLanguage);
-            }
-            setAuthToken(token);
-            if (token) {
-              setStoredAuthToken(token);
-            }
-            void hydrateSession(token);
-          }}
-          onLogout={() => void handleLogout()}
-          onQuickCheckUid={handleQuickCheckUid}
-          onOpenComplaints={() => navigateView('complaints')}
-          onOpenAdminDashboard={openAdminDashboardRoute}
-          onOpenSettings={() => navigateView('account')}
-        />
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70">
+              <Loader2 className="h-6 w-6 animate-spin text-[#00E5FF]" />
+            </div>
+          }
+        >
+          <AuthModal
+            open={authModalOpen}
+            initialTab={authModalTab}
+            deepLink={authDeepLink}
+            onDeepLinkConsumed={() => setAuthDeepLink(null)}
+            publicConfig={publicConfig}
+            verificationSettings={publicContent?.verification}
+            currentUser={currentUser}
+            authToken={authToken}
+            onClose={() => setAuthModalOpen(false)}
+            onAuthSuccess={(user, token) => {
+              setCurrentUser(user);
+              if (user.preferredLanguage) {
+                setLang(user.preferredLanguage);
+              }
+              setAuthToken(token);
+              if (token) {
+                setStoredAuthToken(token);
+              }
+              void hydrateSession(token);
+            }}
+            onLogout={() => void handleLogout()}
+            onQuickCheckUid={handleQuickCheckUid}
+            onOpenComplaints={() => navigateView('complaints')}
+            onOpenAdminDashboard={openAdminDashboardRoute}
+            onOpenSettings={() => navigateView('account')}
+          />
+        </Suspense>
       )}
 
       <FeatureUnavailableModal
