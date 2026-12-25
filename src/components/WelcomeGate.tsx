@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 const MOBILE_INTRO_VIDEO_SRC = '/assets/aistudio/krypton-intro.mp4';
 const DESKTOP_INTRO_VIDEO_SRC = '/assets/aistudio/krypton-intro-desktop.mp4';
 const FALLBACK_INTRO_VIDEO_SRC = '/assets/aistudio/Krypton_logo_reveal_animation_1d7df2b2_813b6628.mp4';
+const STATIC_FALLBACK_IMAGE_SRC = '/assets/aistudio/1797592627903_d8ac7841.jpg';
 const FADE_DURATION_MS = 600;
 const INITIAL_LOAD_TIMEOUT_MS = 9000;
 const MAX_INTRO_DURATION_MS = 16000;
@@ -335,13 +336,28 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
       }`}
       style={{ transitionDuration: `${FADE_DURATION_MS}ms` }}
     >
+      {/* Static visual backdrop while video loads or if playback cannot start */}
+      <img
+        src={STATIC_FALLBACK_IMAGE_SRC}
+        alt=""
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-0 h-full w-full object-cover object-center opacity-35 blur-[1px]"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-[1] bg-gradient-to-b from-[#05080E]/80 via-[#05080E]/70 to-[#05080E]/90"
+      />
+
       {/* Minimal loading spinner shown only before the first frame paints */}
       {!hasFrame && !autoplayBlocked && (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-[#05080E]"
+          className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-3"
         >
-          <div className="h-10 w-10 rounded-full border-2 border-[#00E5FF]/20 border-t-[#00FF87] animate-spin" />
+          <div className="h-10 w-10 rounded-full border-2 border-[#00E5FF]/25 border-t-[#00FF87] animate-spin" />
+          <span className="font-display text-xs tracking-[0.22em] text-[#CBD5E1]/90">
+            KRYPTON FF
+          </span>
         </div>
       )}
 
@@ -349,6 +365,7 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
       <video
         ref={videoRef}
         src={videoSrc}
+        poster={STATIC_FALLBACK_IMAGE_SRC}
         autoPlay
         muted
         playsInline
@@ -375,7 +392,9 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
         onTimeUpdate={handleTimeUpdate}
         onEnded={finishIntro}
         onError={handleVideoError}
-        className={`pointer-events-none relative z-10 block h-full w-full select-none bg-[#05080E] object-center ${videoFitClass}`}
+        className={`pointer-events-none relative z-10 block h-full w-full select-none object-center transition-opacity duration-300 ${videoFitClass} ${
+          hasFrame ? 'opacity-100 bg-[#05080E]' : 'opacity-0'
+        }`}
       />
 
       {/* Minimal tap-to-play overlay shown only if device policy strictly blocks muted autoplay */}

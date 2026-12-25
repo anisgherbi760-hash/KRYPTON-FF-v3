@@ -31,10 +31,12 @@ import {
   RefreshCw,
   ShieldAlert,
   UserCheck,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiUrl, getApiBaseUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
+import { probeServerReachability, useServerConnectivity } from '../lib/connectivity.ts';
 import { useI18n } from '../lib/i18n.ts';
 import {
   auth,
@@ -599,8 +601,10 @@ export function AuthModal({
 
   const wasOpenRef = useRef(false);
   const consumedDeepLinkRef = useRef<string | null>(null);
+  const submitLockRef = useRef(false);
   const resendLockRef = useRef(false);
   const checkLockRef = useRef(false);
+  const { isOnline: serverOnline, checkNow: recheckConnectivity } = useServerConnectivity();
 
   const c = COPY[lang];
   const isRtl = lang === 'ar';
@@ -1010,8 +1014,22 @@ export function AuthModal({
   if (!open) return null;
 
   const startOAuth = async (provider: 'google' | 'tiktok') => {
+    if (submitLockRef.current || oauthLoading) return;
     setError(null);
     setNotice(null);
+    if (!serverOnline) {
+      const ok = await recheckConnectivity();
+      if (!ok) {
+        setError(
+          lang === 'ar'
+            ? 'تسجيل الدخول يتطلب اتصالاً بالإنترنت. تحقق من الشبكة ثم أعد المحاولة.'
+            : lang === 'fr'
+            ? 'La connexion nécessite un accès Internet. Réessayez une fois connecté.'
+            : 'Sign-in requires an internet connection. Reconnect and try again.'
+        );
+        return;
+      }
+    }
     setOauthLoading(provider);
     try {
       const res = await fetch(apiUrl(`/api/auth/oauth/${provider}/url`), {
@@ -1020,7 +1038,14 @@ export function AuthModal({
       const parsed = await readJsonSafe<{ url?: string; error?: string }>(res);
       if (!parsed.ok || !parsed.data?.url) {
         setOauthLoading(null);
-        setError(parsed.error || `تعذّر بدء تسجيل الدخول عبر ${provider}.`);
+        setError(
+          parsed.error ||
+            (lang === 'ar'
+              ? `تعذّر بدء تسجيل الدخول عبر ${provider}.`
+              : lang === 'fr'
+              ? `Impossible de démarrer la connexion via ${provider}.`
+              : `Could not start ${provider} sign-in.`)
+        );
         return;
       }
       const w = 520;
@@ -1034,19 +1059,47 @@ export function AuthModal({
       );
       if (!popup) {
         setOauthLoading(null);
-        setError('يرجى السماح بالنوافذ المنبثقة (Popups) لإتمام تسجيل الدخول.');
+        setError(
+          lang === 'ar'
+            ? 'يرجى السماح بالنوافذ المنبثقة (Popups) لإتمام تسجيل الدخول.'
+            : lang === 'fr'
+            ? 'Veuillez autoriser les fenêtres contextuelles (pop-ups) pour finaliser la connexion.'
+            : 'Please allow browser pop-ups to complete sign-in.'
+        );
       }
     } catch {
       setOauthLoading(null);
-      setError('تعذّر الاتصال بخادم OAuth.');
+      setError(
+        lang === 'ar'
+          ? 'تعذّر الاتصال بخادم OAuth.'
+          : lang === 'fr'
+          ? 'Impossible de contacter le serveur OAuth.'
+          : 'Could not reach the OAuth server.'
+      );
     }
   };
 
+  const getOfflineAuthMessage = () =>
+    lang === 'ar'
+      ? 'تسجيل الدخول وإنشاء الحساب واستعادة كلمة المرور تتطلب اتصالاً بالإنترنت. يمكنك متابعة استخدام الموقع والذكاء الاصطناعي أوفلاين.'
+      : lang === 'fr'
+      ? 'La connexion, l’inscription et la récupération nécessitent Internet. Vous pouvez continuer à utiliser le site et l’IA hors ligne.'
+      : 'Sign-in, registration, and password recovery require an internet connection. Offline site features and AI remain available.';
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (loading) return;
+    if (submitLockRef.current || loading) return;
     setError(null);
     setNotice(null);
+
+    if (!serverOnline) {
+      const ok = await recheckConnectivity();
+      if (!ok) {
+        setError(getOfflineAuthMessage());
+        return;
+      }
+    }
+
     if (
       requireLoginCaptcha &&
       !(captcha.turnstileToken || captcha.challengeProof)
@@ -1056,6 +1109,7 @@ export function AuthModal({
     }
 
     const emailTrimmed = loginEmail.trim().toLowerCase();
+    submitLockRef.current = true;
     setLoading(true);
     try {
       const precheckRes = await fetch(apiUrl('/api/auth/firebase/precheck'), {
@@ -1077,7 +1131,14 @@ export function AuthModal({
       if (!precheckRes.ok || !precheckParsed.ok) {
         setCaptcha({});
         setCaptchaRefresh((n) => n + 1);
-        setError(precheckParsed.error || 'تعذّر التحقق الأمني قبل تسجيل الدخول.');
+        setError(
+          precheckParsed.error ||
+            (lang === 'ar'
+              ? 'تعذّر التحقق الأمني قبل تسجيل الدخول.'
+              : lang === 'fr'
+              ? 'Échec du contrôle de sécurité avant connexion.'
+              : 'Security verification check failed before sign-in.')
+        );
         return;
       }
       const precheckToken = precheckParsed.data?.precheckToken;
@@ -1175,17 +1236,35 @@ export function AuthModal({
           : 'Signed in successfully.'
       );
     } catch {
-      setError('تعذّر الاتصال بخادم المصادقة.');
+      const reachable = await probeServerReachability({ force: true });
+      setError(
+        !reachable
+          ? getOfflineAuthMessage()
+          : lang === 'ar'
+          ? 'تعذّر الاتصال بخادم المصادقة.'
+          : lang === 'fr'
+          ? 'Impossible de joindre le serveur d’authentification.'
+          : 'Could not connect to authentication server.'
+      );
     } finally {
+      submitLockRef.current = false;
       setLoading(false);
     }
   };
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (loading) return;
+    if (submitLockRef.current || loading) return;
     setError(null);
     setNotice(null);
+
+    if (!serverOnline) {
+      const ok = await recheckConnectivity();
+      if (!ok) {
+        setError(getOfflineAuthMessage());
+        return;
+      }
+    }
 
     if (regPassword !== regConfirmPassword) {
       setError(c.passwordMismatch);
@@ -1206,6 +1285,7 @@ export function AuthModal({
     const emailTrimmed = regEmail.trim().toLowerCase();
     const fullNameTrimmed = regFullName.trim();
 
+    submitLockRef.current = true;
     setLoading(true);
     try {
       const precheckRes = await fetch(apiUrl('/api/auth/firebase/precheck'), {
@@ -1227,7 +1307,14 @@ export function AuthModal({
       if (!precheckRes.ok || !precheckParsed.ok) {
         setCaptcha({});
         setCaptchaRefresh((n) => n + 1);
-        setError(precheckParsed.error || 'تعذّر إنشاء الحساب.');
+        setError(
+          precheckParsed.error ||
+            (lang === 'ar'
+              ? 'تعذّر إنشاء الحساب.'
+              : lang === 'fr'
+              ? 'Impossible de créer le compte.'
+              : 'Could not create account.')
+        );
         return;
       }
 
@@ -1269,6 +1356,7 @@ export function AuthModal({
       setCaptchaRefresh((n) => n + 1);
       setError(mapFirebaseAuthError(err, lang));
     } finally {
+      submitLockRef.current = false;
       setLoading(false);
     }
   };
@@ -1339,9 +1427,18 @@ export function AuthModal({
 
   const handleForgotRequest = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (loading) return;
+    if (submitLockRef.current || loading) return;
     setError(null);
     setNotice(null);
+
+    if (!serverOnline) {
+      const ok = await recheckConnectivity();
+      if (!ok) {
+        setError(getOfflineAuthMessage());
+        return;
+      }
+    }
+
     if (
       requireForgotCaptcha &&
       !(captcha.turnstileToken || captcha.challengeProof)
@@ -1351,6 +1448,7 @@ export function AuthModal({
     }
 
     const emailTrimmed = forgotEmail.trim().toLowerCase();
+    submitLockRef.current = true;
     setLoading(true);
     try {
       const precheckRes = await fetch(apiUrl('/api/auth/firebase/precheck'), {
@@ -1371,7 +1469,12 @@ export function AuthModal({
         setCaptcha({});
         setCaptchaRefresh((n) => n + 1);
         setError(
-          precheckParsed.error || 'فشل التحقق الأمني. يرجى المحاولة مجدداً.'
+          precheckParsed.error ||
+            (lang === 'ar'
+              ? 'فشل التحقق الأمني. يرجى المحاولة مجدداً.'
+              : lang === 'fr'
+              ? 'Échec de la vérification de sécurité. Veuillez réessayer.'
+              : 'Security check failed. Please try again.')
         );
         return;
       }
@@ -1389,19 +1492,30 @@ export function AuthModal({
       setCaptchaRefresh((n) => n + 1);
       setError(mapFirebaseAuthError(err, lang));
     } finally {
+      submitLockRef.current = false;
       setLoading(false);
     }
   };
 
   const handleResetConfirm = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (loading) return;
+    if (submitLockRef.current || loading) return;
     setError(null);
     setNotice(null);
+
+    if (!serverOnline) {
+      const ok = await recheckConnectivity();
+      if (!ok) {
+        setError(getOfflineAuthMessage());
+        return;
+      }
+    }
+
     if (resetNewPass !== resetConfirmPass) {
       setError(c.passwordMismatch);
       return;
     }
+    submitLockRef.current = true;
     setLoading(true);
     try {
       if (firebaseResetOobCode) {
@@ -1434,10 +1548,24 @@ export function AuthModal({
       });
       const parsed = await readJsonSafe<{ message?: string; error?: string }>(res);
       if (!parsed.ok) {
-        setError(parsed.error || 'تعذّر إعادة تعيين كلمة المرور.');
+        setError(
+          parsed.error ||
+            (lang === 'ar'
+              ? 'تعذّر إعادة تعيين كلمة المرور.'
+              : lang === 'fr'
+              ? 'Impossible de réinitialiser le mot de passe.'
+              : 'Could not reset password.')
+        );
         return;
       }
-      setNotice(parsed.data?.message || 'تم تحديث كلمة المرور بنجاح.');
+      setNotice(
+        parsed.data?.message ||
+          (lang === 'ar'
+            ? 'تم تحديث كلمة المرور بنجاح.'
+            : lang === 'fr'
+            ? 'Mot de passe mis à jour.'
+            : 'Password updated successfully.')
+      );
       setResetNewPass('');
       setResetConfirmPass('');
       setResetCode('');
@@ -1446,6 +1574,7 @@ export function AuthModal({
     } catch (err) {
       setError(mapFirebaseAuthError(err, lang));
     } finally {
+      submitLockRef.current = false;
       setLoading(false);
     }
   };
@@ -1548,6 +1677,21 @@ export function AuthModal({
         </div>
 
         <div className="p-4 sm:p-6 overflow-y-auto overscroll-contain space-y-4">
+          {!serverOnline && !currentUser && (
+            <div className="rounded-xl border border-amber-400/35 bg-amber-500/10 px-4 py-3 text-xs text-amber-100 flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2 min-w-0">
+                <WifiOff className="h-4 w-4 shrink-0 mt-0.5 text-amber-300" />
+                <span>{getOfflineAuthMessage()}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => void recheckConnectivity()}
+                className="shrink-0 rounded-lg border border-amber-400/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-bold text-amber-200 hover:bg-amber-500/25 cursor-pointer"
+              >
+                {lang === 'ar' ? 'تحديث' : lang === 'fr' ? 'Réessayer' : 'Retry'}
+              </button>
+            </div>
+          )}
           {error && (
             <div className="rounded-xl border border-red-400/35 bg-red-500/10 px-4 py-3 text-xs text-red-200 flex items-start gap-2">
               <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5" />
@@ -2257,7 +2401,13 @@ export function AuthModal({
                       className="min-h-[40px] inline-flex items-center gap-1.5 rounded-lg border border-[#00E5FF]/40 bg-[#00E5FF]/10 px-3 py-1.5 text-xs font-semibold text-[#00E5FF] hover:bg-[#00E5FF]/20 cursor-pointer"
                     >
                       <UserCheck className="h-3.5 w-3.5" />
-                      <span>الملف الشخصي والإعدادات</span>
+                      <span>
+                        {lang === 'ar'
+                          ? 'الملف الشخصي والإعدادات'
+                          : lang === 'fr'
+                          ? 'Profil & Paramètres'
+                          : 'Profile & Settings'}
+                      </span>
                     </button>
                   )}
                   {currentUser.role === 'admin' && onOpenAdminDashboard && (
@@ -2282,7 +2432,11 @@ export function AuthModal({
                       }}
                       className="min-h-[40px] rounded-lg border border-[#00E5FF]/40 px-3 py-1.5 text-xs font-semibold text-[#00E5FF] cursor-pointer"
                     >
-                      فحص UID
+                      {lang === 'ar'
+                        ? 'فحص UID'
+                        : lang === 'fr'
+                        ? 'Vérifier UID'
+                        : 'Check UID'}
                     </button>
                   )}
                   {onOpenComplaints && (
@@ -2295,7 +2449,13 @@ export function AuthModal({
                       className="min-h-[40px] inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0]/40 px-3 py-1.5 text-xs font-semibold text-[#E2E8F0] cursor-pointer"
                     >
                       <MessageSquare className="h-3.5 w-3.5" />
-                      <span>الشكاوى</span>
+                      <span>
+                        {lang === 'ar'
+                          ? 'الشكاوى'
+                          : lang === 'fr'
+                          ? 'Support'
+                          : 'Support'}
+                      </span>
                     </button>
                   )}
                   <button
@@ -2304,7 +2464,13 @@ export function AuthModal({
                     className="min-h-[40px] inline-flex items-center gap-1.5 rounded-lg border border-white/15 px-3 py-1.5 text-xs text-[#94A3B8] hover:text-red-300 cursor-pointer"
                   >
                     <LogOut className="h-3.5 w-3.5" />
-                    <span>خروج</span>
+                    <span>
+                      {lang === 'ar'
+                        ? 'خروج'
+                        : lang === 'fr'
+                        ? 'Déconnexion'
+                        : 'Sign Out'}
+                    </span>
                   </button>
                 </div>
               </div>
@@ -2371,7 +2537,19 @@ export function AuthModal({
                       className="inline-flex items-center gap-1 rounded-lg bg-[#E2E8F0]/15 border border-[#E2E8F0]/35 px-3 py-1.5 text-[11px] font-semibold text-[#E2E8F0] hover:bg-[#E2E8F0]/25 cursor-pointer"
                     >
                       {copiedRef ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                      <span>{copiedRef ? 'تم النسخ' : 'نسخ'}</span>
+                      <span>
+                        {copiedRef
+                          ? lang === 'ar'
+                            ? 'تم النسخ'
+                            : lang === 'fr'
+                            ? 'Copié'
+                            : 'Copied'
+                          : lang === 'ar'
+                          ? 'نسخ'
+                          : lang === 'fr'
+                          ? 'Copier'
+                          : 'Copy'}
+                      </span>
                     </button>
                   </div>
 
@@ -2380,6 +2558,8 @@ export function AuthModal({
                       <div className="text-[11px] text-[#94A3B8]">
                         {lang === 'ar'
                           ? 'تفعيل كود دعوة (مرة واحدة لكل حساب):'
+                          : lang === 'fr'
+                          ? 'Activer un code d’invitation (une fois par compte) :'
                           : 'Redeem an invite code (once per account):'}
                       </div>
                       <div className="flex flex-wrap gap-2">
@@ -2429,7 +2609,14 @@ export function AuthModal({
                                 error?: string;
                               }>(res);
                               if (!parsed.ok) {
-                                setError(parsed.error || 'تعذّر تفعيل رمز الإحالة.');
+                                setError(
+                                  parsed.error ||
+                                    (lang === 'ar'
+                                      ? 'تعذّر تفعيل رمز الإحالة.'
+                                      : lang === 'fr'
+                                      ? 'Impossible d’activer le code de parrainage.'
+                                      : 'Could not redeem referral code.')
+                                );
                               } else {
                                 onReferralConsumed?.();
                                 onAuthSuccess(
@@ -2442,16 +2629,30 @@ export function AuthModal({
                                   },
                                   authToken
                                 );
-                                setNotice('تم تفعيل رمز الإحالة وإضافة النقاط إلى محفظتك!');
+                                setNotice(
+                                  lang === 'ar'
+                                    ? 'تم تفعيل رمز الإحالة وإضافة النقاط إلى محفظتك!'
+                                    : lang === 'fr'
+                                    ? 'Code activé et points ajoutés à votre portefeuille !'
+                                    : 'Referral code redeemed and points added to your wallet!'
+                                );
                                 void loadWalletOverview();
                               }
+                            } catch {
+                              setError(getOfflineAuthMessage());
                             } finally {
                               setRedeemBusy(false);
                             }
                           }}
                           className="rounded-lg bg-[#00E5FF] px-3 py-1.5 text-xs font-bold text-[#080B16] hover:bg-[#38EEFF] disabled:opacity-50 cursor-pointer"
                         >
-                          {redeemBusy ? '...' : 'تفعيل'}
+                          {redeemBusy
+                            ? '...'
+                            : lang === 'ar'
+                            ? 'تفعيل'
+                            : lang === 'fr'
+                            ? 'Activer'
+                            : 'Redeem'}
                         </button>
                       </div>
                     </div>

@@ -277,7 +277,7 @@ export function FreeFireLikesSection({
     <section id="likes-service" className="relative z-10 py-6 sm:py-10">
       <div className="mx-auto max-w-5xl px-4 sm:px-6 space-y-8">
         {/* Main Likes Ordering Card */}
-        <div className="rounded-2xl krypton-surface-elevated p-5 sm:p-8 lg:p-10 space-y-6">
+        <div className="rounded-2xl krypton-surface-elevated p-4 sm:p-8 lg:p-10 space-y-6">
           {/* Header Row */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/10 pb-5">
             <div className="space-y-1">
@@ -392,7 +392,7 @@ export function FreeFireLikesSection({
                     onChange={(e) => setUid(e.target.value.replace(/\D/g, '').slice(0, 12))}
                     disabled={loading}
                     placeholder="1234567890"
-                    className="w-full min-h-[52px] rounded-xl border border-white/15 bg-[#171717] px-4 pe-24 text-base sm:text-lg font-mono-tabular font-bold tracking-wider text-white placeholder:text-white/25 focus:border-[#D4AF37] focus:outline-none disabled:opacity-60 transition-colors"
+                    className="w-full min-h-[52px] rounded-xl border border-white/15 bg-[#171717] px-3.5 sm:px-4 pe-20 sm:pe-24 text-base sm:text-lg font-mono-tabular font-bold tracking-wider text-white placeholder:text-white/25 focus:border-[#D4AF37] focus:outline-none disabled:opacity-60 transition-colors"
                   />
                   <div className="absolute end-2 flex items-center gap-1">
                     {cleanUid && !loading && (
@@ -473,7 +473,7 @@ export function FreeFireLikesSection({
                 </span>
               </div>
 
-              <div className="grid grid-cols-3 gap-3 sm:gap-4" role="radiogroup" aria-label="Likes Count">
+              <div className="grid grid-cols-3 gap-2 sm:gap-4" role="radiogroup" aria-label="Likes Count">
                 {LIKES_PACKAGES.map((pkg) => {
                   const isSelected = selectedCount === pkg.count;
                   const subLabel =
@@ -490,32 +490,32 @@ export function FreeFireLikesSection({
                       aria-checked={isSelected}
                       disabled={loading}
                       onClick={() => setSelectedCount(pkg.count)}
-                      className={`group relative rounded-xl border p-3.5 sm:p-5 text-center transition-all duration-150 active:scale-[0.98] cursor-pointer disabled:opacity-60 ${
+                      className={`group relative min-w-0 rounded-xl border p-2.5 sm:p-5 text-center transition-all duration-150 active:scale-[0.98] cursor-pointer disabled:opacity-60 ${
                         isSelected
                           ? 'border-[#D4AF37] bg-[#D4AF37]/15 ring-2 ring-[#D4AF37]/35 shadow-lg shadow-[#D4AF37]/10'
                           : 'border-white/12 bg-[#171717] hover:border-[#D4AF37]/50 hover:bg-[#1F1F1F]'
                       }`}
                     >
-                      <div className="flex items-center justify-center gap-1.5">
+                      <div className="flex items-center justify-center gap-1 sm:gap-1.5">
                         <Heart
-                          className={`h-4 w-4 sm:h-5 sm:w-5 transition-transform duration-150 ${
+                          className={`h-3.5 w-3.5 sm:h-5 sm:w-5 shrink-0 transition-transform duration-150 ${
                             isSelected
                               ? 'text-[#D4AF37] fill-[#D4AF37] scale-110'
                               : 'text-[#94A3B8] group-hover:text-[#D4AF37]'
                           }`}
                         />
                         <span
-                          className={`font-mono-tabular text-xl sm:text-3xl font-black ${
+                          className={`font-mono-tabular text-lg sm:text-3xl font-black ${
                             isSelected ? 'text-[#D4AF37]' : 'text-[#F8FAFC]'
                           }`}
                         >
                           +{pkg.count}
                         </span>
                       </div>
-                      <div className="mt-1.5 text-[11px] sm:text-xs font-semibold text-[#F5F1E6]/90">
+                      <div className="mt-1 sm:mt-1.5 text-[11px] sm:text-xs font-semibold text-[#F5F1E6]/90 truncate">
                         {lang === 'ar' ? 'إعجاب' : 'Likes'}
                       </div>
-                      <div className="mt-0.5 text-[10px] text-[#94A3B8]">{subLabel}</div>
+                      <div className="mt-0.5 text-[10px] text-[#94A3B8] truncate">{subLabel}</div>
                     </button>
                   );
                 })}
@@ -690,9 +690,9 @@ export function FreeFireLikesSection({
                 {sessionHistory.map((item) => (
                   <div
                     key={item.id}
-                    className="rounded-xl border border-white/10 bg-[#171717]/80 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                    className="rounded-xl border border-white/10 bg-[#171717]/80 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs min-w-0"
                   >
-                    <div className="flex items-center gap-2.5">
+                    <div className="flex items-center gap-2 min-w-0 flex-wrap">
                       <span
                         className={`h-2 w-2 rounded-full shrink-0 ${
                           item.ok ? 'bg-[#D4AF37]' : 'bg-red-400'
@@ -706,11 +706,11 @@ export function FreeFireLikesSection({
                         +{item.count}
                       </span>
                     </div>
-                    <div className="flex items-center gap-3 text-[11px]">
-                      <span className={item.ok ? 'text-[#F5F1E6]' : 'text-red-300'}>
+                    <div className="flex items-center gap-3 text-[11px] min-w-0 max-w-full">
+                      <span className={`break-words ${item.ok ? 'text-[#F5F1E6]' : 'text-red-300'}`}>
                         {item.summary}
                       </span>
-                      <span className="font-mono-tabular text-[#94A3B8]">{item.time}</span>
+                      <span className="font-mono-tabular text-[#94A3B8] shrink-0">{item.time}</span>
                     </div>
                   </div>
                 ))}

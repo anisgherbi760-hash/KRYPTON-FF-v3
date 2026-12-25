@@ -36,6 +36,12 @@ import {
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
 import {
+  getNetworkOfflineMessage,
+  getServiceUnavailableMessage,
+  markServerOnline,
+  probeServerReachability,
+} from '../lib/connectivity.ts';
+import {
   useI18n,
   type SupportedLanguage,
 } from '../lib/i18n.ts';
@@ -380,6 +386,7 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
           return;
         }
         loadedEconomyForUserRef.current = currentUserId;
+        markServerOnline();
         const nextTxs = Array.isArray(parsed.data.transactions)
           ? parsed.data.transactions
           : [];
@@ -407,8 +414,11 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
         }
       } catch (err) {
         if ((err as { name?: string })?.name === 'AbortError') return;
+        const reachable = await probeServerReachability({ force: true });
         setEconomyError(
-          isAr ? 'خطأ في الاتصال أثناء تحميل بيانات المحفظة.' : 'Network error loading wallet data.'
+          reachable
+            ? getServiceUnavailableMessage('wallets', lang)
+            : getNetworkOfflineMessage('wallets', lang)
         );
       } finally {
         if (economyAbortRef.current === controller) {
@@ -417,7 +427,7 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
         }
       }
     },
-    [currentUserId, authToken, onUserWalletUpdated, isAr]
+    [currentUserId, authToken, onUserWalletUpdated, isAr, lang]
   );
 
   useEffect(() => {
@@ -1042,39 +1052,39 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
           {/* Activity KPI Strip */}
           {privacy.showActivity && (
             <div className="mt-6 grid grid-cols-2 sm:grid-cols-4 gap-3 pt-5 border-t border-white/10">
-              <div className="rounded-2xl border border-white/10 bg-[#080B16]/55 p-3.5">
-                <div className="flex items-center justify-between text-[11px] text-[#94A3B8]">
-                  <span>{isAr ? 'نقاط Free Fire' : 'Free Fire Pts'}</span>
-                  <Flame className="h-3.5 w-3.5 text-[#00E5FF]" />
+              <div className="min-w-0 rounded-2xl border border-white/10 bg-[#080B16]/55 p-3 sm:p-3.5">
+                <div className="flex items-center justify-between gap-1 text-[11px] text-[#94A3B8]">
+                  <span className="truncate">{isAr ? 'نقاط Free Fire' : 'Free Fire Pts'}</span>
+                  <Flame className="h-3.5 w-3.5 text-[#00E5FF] shrink-0" />
                 </div>
-                <div className="mt-1 font-mono-tabular text-xl font-bold text-[#F8FAFC]">
+                <div className="mt-1 font-mono-tabular text-lg sm:text-xl font-bold text-[#F8FAFC] truncate">
                   {privacy.showWallets ? currentUser.ffPoints : '•••'}
                 </div>
               </div>
-              <div className="rounded-2xl border border-white/10 bg-[#080B16]/55 p-3.5">
-                <div className="flex items-center justify-between text-[11px] text-[#94A3B8]">
-                  <span>{isAr ? 'نقاط PUBG' : 'PUBG Pts'}</span>
-                  <Trophy className="h-3.5 w-3.5 text-[#FBBF24]" />
+              <div className="min-w-0 rounded-2xl border border-white/10 bg-[#080B16]/55 p-3 sm:p-3.5">
+                <div className="flex items-center justify-between gap-1 text-[11px] text-[#94A3B8]">
+                  <span className="truncate">{isAr ? 'نقاط PUBG' : 'PUBG Pts'}</span>
+                  <Trophy className="h-3.5 w-3.5 text-[#FBBF24] shrink-0" />
                 </div>
-                <div className="mt-1 font-mono-tabular text-xl font-bold text-[#F8FAFC]">
+                <div className="mt-1 font-mono-tabular text-lg sm:text-xl font-bold text-[#F8FAFC] truncate">
                   {privacy.showWallets ? currentUser.pubgPoints : '•••'}
                 </div>
               </div>
-              <div className="rounded-2xl border border-white/10 bg-[#080B16]/55 p-3.5">
-                <div className="flex items-center justify-between text-[11px] text-[#94A3B8]">
-                  <span>{isAr ? 'عمليات الفحص' : 'Total Checks'}</span>
-                  <Layers className="h-3.5 w-3.5 text-[#A855F7]" />
+              <div className="min-w-0 rounded-2xl border border-white/10 bg-[#080B16]/55 p-3 sm:p-3.5">
+                <div className="flex items-center justify-between gap-1 text-[11px] text-[#94A3B8]">
+                  <span className="truncate">{isAr ? 'عمليات الفحص' : 'Total Checks'}</span>
+                  <Layers className="h-3.5 w-3.5 text-[#A855F7] shrink-0" />
                 </div>
-                <div className="mt-1 font-mono-tabular text-xl font-bold text-[#F8FAFC]">
+                <div className="mt-1 font-mono-tabular text-lg sm:text-xl font-bold text-[#F8FAFC] truncate">
                   {stats?.totalChecks ?? 0}
                 </div>
               </div>
-              <div className="rounded-2xl border border-white/10 bg-[#080B16]/55 p-3.5">
-                <div className="flex items-center justify-between text-[11px] text-[#94A3B8]">
-                  <span>{isAr ? 'بطاقات DNA' : 'DNA Cards'}</span>
-                  <Dna className="h-3.5 w-3.5 text-[#00FF87]" />
+              <div className="min-w-0 rounded-2xl border border-white/10 bg-[#080B16]/55 p-3 sm:p-3.5">
+                <div className="flex items-center justify-between gap-1 text-[11px] text-[#94A3B8]">
+                  <span className="truncate">{isAr ? 'بطاقات DNA' : 'DNA Cards'}</span>
+                  <Dna className="h-3.5 w-3.5 text-[#00FF87] shrink-0" />
                 </div>
-                <div className="mt-1 font-mono-tabular text-xl font-bold text-[#F8FAFC]">
+                <div className="mt-1 font-mono-tabular text-lg sm:text-xl font-bold text-[#F8FAFC] truncate">
                   {stats?.dnaCardsCount ?? dnaCards.length}
                 </div>
               </div>
@@ -1118,18 +1128,18 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
                 {isAr ? 'معلومات اللاعب' : isFr ? 'Informations Joueur' : 'Player Information'}
               </h2>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                <div className="rounded-xl border border-white/10 bg-[#080B16]/60 p-3.5">
+                <div className="min-w-0 rounded-xl border border-white/10 bg-[#080B16]/60 p-3.5">
                   <div className="text-[#94A3B8]">{isAr ? 'البريد الإلكتروني' : 'Email'}</div>
                   <div className="mt-1 font-mono-tabular text-[#F8FAFC] truncate">{currentUser.email}</div>
                 </div>
-                <div className="rounded-xl border border-white/10 bg-[#080B16]/60 p-3.5">
+                <div className="min-w-0 rounded-xl border border-white/10 bg-[#080B16]/60 p-3.5">
                   <div className="text-[#94A3B8]">{isAr ? 'رمز الإحالة الخاص بك' : 'Referral Code'}</div>
-                  <div className="mt-1 flex items-center justify-between gap-2">
-                    <span className="font-mono-tabular font-bold text-[#00E5FF]">{currentUser.referralCode}</span>
+                  <div className="mt-1 flex items-center justify-between gap-2 min-w-0">
+                    <span className="font-mono-tabular font-bold text-[#00E5FF] truncate">{currentUser.referralCode}</span>
                     <button
                       type="button"
                       onClick={() => copyText(referralUrl, 'ref')}
-                      className="inline-flex items-center gap-1 rounded-lg border border-white/10 px-2 py-1 text-[11px] text-[#CBD5E1] hover:text-white cursor-pointer"
+                      className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-white/10 px-2 py-1 text-[11px] text-[#CBD5E1] hover:text-white cursor-pointer"
                     >
                       {copiedId === 'ref' ? <Check className="h-3 w-3 text-[#00FF87]" /> : <Copy className="h-3 w-3" />}
                       <span>{isAr ? 'نسخ الرابط' : 'Copy'}</span>
@@ -1137,17 +1147,17 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
                   </div>
                 </div>
                 {privacy.showUid && (
-                  <div className="rounded-xl border border-white/10 bg-[#080B16]/60 p-3.5">
+                  <div className="min-w-0 rounded-xl border border-white/10 bg-[#080B16]/60 p-3.5">
                     <div className="text-[#94A3B8]">{isAr ? 'UID المفضّل (Free Fire)' : 'Favorite Free Fire UID'}</div>
-                    <div className="mt-1 flex items-center justify-between gap-2">
-                      <span className="font-mono-tabular text-[#F8FAFC]">
+                    <div className="mt-1 flex items-center justify-between gap-2 min-w-0">
+                      <span className="font-mono-tabular text-[#F8FAFC] truncate">
                         {currentUser.favoriteUid || (isAr ? 'غير محدد' : 'Not set')}
                       </span>
                       {currentUser.favoriteUid && onQuickCheckUid && (
                         <button
                           type="button"
                           onClick={() => onQuickCheckUid(currentUser.favoriteUid!)}
-                          className="rounded-lg bg-[#00E5FF]/15 border border-[#00E5FF]/35 px-2.5 py-1 text-[11px] font-bold text-[#00E5FF] cursor-pointer"
+                          className="shrink-0 rounded-lg bg-[#00E5FF]/15 border border-[#00E5FF]/35 px-2.5 py-1 text-[11px] font-bold text-[#00E5FF] cursor-pointer"
                         >
                           {isAr ? 'فحص سريع' : 'Quick Check'}
                         </button>
@@ -1155,7 +1165,7 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
                     </div>
                   </div>
                 )}
-                <div className="rounded-xl border border-white/10 bg-[#080B16]/60 p-3.5">
+                <div className="min-w-0 rounded-xl border border-white/10 bg-[#080B16]/60 p-3.5">
                   <div className="text-[#94A3B8]">{isAr ? 'الدعوات الناجحة' : 'Referrals'}</div>
                   <div className="mt-1 font-mono-tabular font-bold text-[#00FF87]">
                     {stats?.referralsCount ?? currentUser.referredCount ?? 0}
@@ -1494,23 +1504,23 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
       {activeTab === 'wallets' && (
         <div className="space-y-5">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="rounded-2xl border border-[#00E5FF]/25 bg-[#0E1326]/90 p-5 flex items-center justify-between">
-              <div>
-                <div className="text-xs text-[#94A3B8]">{isAr ? 'محفظة Free Fire' : 'Free Fire Wallet'}</div>
-                <div className="font-mono-tabular text-3xl font-extrabold text-[#00E5FF] mt-1">
+            <div className="min-w-0 rounded-2xl border border-[#00E5FF]/25 bg-[#0E1326]/90 p-5 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-xs text-[#94A3B8] truncate">{isAr ? 'محفظة Free Fire' : 'Free Fire Wallet'}</div>
+                <div className="font-mono-tabular text-2xl sm:text-3xl font-extrabold text-[#00E5FF] mt-1 truncate">
                   {currentUser.ffPoints}
                 </div>
               </div>
-              <Flame className="h-10 w-10 text-[#00E5FF]/70" />
+              <Flame className="h-9 w-9 sm:h-10 sm:w-10 text-[#00E5FF]/70 shrink-0" />
             </div>
-            <div className="rounded-2xl border border-[#FBBF24]/25 bg-[#0E1326]/90 p-5 flex items-center justify-between">
-              <div>
-                <div className="text-xs text-[#94A3B8]">{isAr ? 'محفظة PUBG Mobile' : 'PUBG Mobile Wallet'}</div>
-                <div className="font-mono-tabular text-3xl font-extrabold text-[#FBBF24] mt-1">
+            <div className="min-w-0 rounded-2xl border border-[#FBBF24]/25 bg-[#0E1326]/90 p-5 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-xs text-[#94A3B8] truncate">{isAr ? 'محفظة PUBG Mobile' : 'PUBG Mobile Wallet'}</div>
+                <div className="font-mono-tabular text-2xl sm:text-3xl font-extrabold text-[#FBBF24] mt-1 truncate">
                   {currentUser.pubgPoints}
                 </div>
               </div>
-              <Trophy className="h-10 w-10 text-[#FBBF24]/70" />
+              <Trophy className="h-9 w-9 sm:h-10 sm:w-10 text-[#FBBF24]/70 shrink-0" />
             </div>
           </div>
 

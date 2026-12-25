@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
 import { ShieldAlert, X } from 'lucide-react';
+import { useI18n } from '../lib/i18n.ts';
 
 interface FeatureUnavailableModalProps {
   open: boolean;
@@ -11,11 +12,13 @@ interface FeatureUnavailableModalProps {
 
 export const FeatureUnavailableModal: React.FC<FeatureUnavailableModalProps> = ({
   open,
-  title = 'غير متوفر حالياً',
-  message = 'هذه الخدمة غير متوفرة حالياً، يرجى المحاولة لاحقاً.',
+  title,
+  message,
   featureLabel,
   onClose,
 }) => {
+  const { lang, dir } = useI18n();
+
   useEffect(() => {
     if (!open) return;
     const handleKey = (e: KeyboardEvent) => {
@@ -27,10 +30,24 @@ export const FeatureUnavailableModal: React.FC<FeatureUnavailableModalProps> = (
 
   if (!open) return null;
 
+  const fallbackTitle =
+    lang === 'fr'
+      ? 'Indisponible pour le moment'
+      : lang === 'en'
+      ? 'Currently Unavailable'
+      : 'غير متوفر حالياً';
+  const fallbackMessage =
+    lang === 'fr'
+      ? 'Ce service est actuellement indisponible. Veuillez réessayer plus tard.'
+      : lang === 'en'
+      ? 'This service is currently unavailable. Please try again later.'
+      : 'هذه الخدمة غير متوفرة حالياً، يرجى المحاولة لاحقاً.';
+  const closeLabel = lang === 'fr' ? 'Fermer' : lang === 'en' ? 'Close' : 'إغلاق';
+
   return (
     <div
       className="fixed inset-0 z-[120] flex items-center justify-center bg-black/75 p-4 backdrop-blur-md animate-in fade-in duration-200"
-      dir="rtl"
+      dir={dir}
       role="alertdialog"
       aria-modal="true"
       aria-labelledby="feature-unavailable-title"
@@ -49,8 +66,8 @@ export const FeatureUnavailableModal: React.FC<FeatureUnavailableModalProps> = (
         <button
           type="button"
           onClick={onClose}
-          aria-label="إغلاق النافذة"
-          className="absolute top-4 left-4 flex h-9 w-9 items-center justify-center rounded-xl border border-red-500/25 bg-red-500/10 text-red-200/80 transition hover:border-red-400/60 hover:bg-red-500/20 hover:text-white cursor-pointer"
+          aria-label={closeLabel}
+          className="absolute top-4 end-4 flex h-9 w-9 items-center justify-center rounded-xl border border-red-500/25 bg-red-500/10 text-red-200/80 transition hover:border-red-400/60 hover:bg-red-500/20 hover:text-white cursor-pointer"
         >
           <X className="h-4 w-4" />
         </button>
@@ -69,16 +86,16 @@ export const FeatureUnavailableModal: React.FC<FeatureUnavailableModalProps> = (
 
         <h3
           id="feature-unavailable-title"
-          className="mb-3 text-2xl font-black tracking-tight text-white"
+          className="mb-3 text-xl sm:text-2xl font-black tracking-tight text-white"
         >
-          {title || 'غير متوفر حالياً'}
+          {title || fallbackTitle}
         </h3>
 
         <p
           id="feature-unavailable-desc"
-          className="mb-7 text-sm sm:text-base leading-relaxed text-red-100/80 whitespace-pre-line"
+          className="mb-7 text-sm sm:text-base leading-relaxed text-red-100/80 whitespace-pre-line break-words"
         >
-          {message || 'هذه الخدمة غير متوفرة حالياً، يرجى المحاولة لاحقاً.'}
+          {message || fallbackMessage}
         </p>
 
         <button
@@ -86,7 +103,7 @@ export const FeatureUnavailableModal: React.FC<FeatureUnavailableModalProps> = (
           onClick={onClose}
           className="w-full rounded-xl border border-red-400/50 bg-gradient-to-l from-red-600 to-rose-600 px-6 py-3 text-sm font-black text-white shadow-lg shadow-red-900/40 transition hover:from-red-500 hover:to-rose-500 active:scale-[0.99] cursor-pointer"
         >
-          إغلاق
+          {closeLabel}
         </button>
       </div>
     </div>

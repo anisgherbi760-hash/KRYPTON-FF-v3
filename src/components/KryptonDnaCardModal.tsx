@@ -18,6 +18,12 @@ import type {
   PubgAccountProfile,
 } from '../types/krypton';
 import { apiUrl, getAuthHeaders, getStoredAuthToken, readJsonSafe } from '../lib/api.ts';
+import {
+  getNetworkOfflineMessage,
+  getServiceUnavailableMessage,
+  markServerOnline,
+  probeServerReachability,
+} from '../lib/connectivity.ts';
 import type { SupportedLanguage } from '../lib/i18n.ts';
 
 interface KryptonDnaCardModalProps {
@@ -862,6 +868,7 @@ export const KryptonDnaCardModal: React.FC<KryptonDnaCardModalProps> = ({
       if (typeof data.ffPoints === 'number' && typeof data.pubgPoints === 'number') {
         onUserWalletUpdated(data.ffPoints, data.pubgPoints);
       }
+      markServerOnline();
 
       // 3. Render final PNG stamped with the verified server certificate code and download
       const finalCanvas = document.createElement('canvas');
@@ -902,11 +909,20 @@ export const KryptonDnaCardModal: React.FC<KryptonDnaCardModalProps> = ({
           : `Issued & downloaded DNA card (${issuedCard.certificateCode}). ${dnaCardCost} pts deducted.`
       );
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : 'حدث خطأ أثناء إنشاء بطاقة KRYPTON DNA.'
-      );
+      if (err instanceof TypeError) {
+        const reachable = await probeServerReachability({ force: true });
+        setErrorMsg(
+          reachable
+            ? getServiceUnavailableMessage('dna', lang)
+            : getNetworkOfflineMessage('dna', lang)
+        );
+      } else {
+        setErrorMsg(
+          err instanceof Error
+            ? err.message
+            : 'حدث خطأ أثناء إنشاء بطاقة KRYPTON DNA.'
+        );
+      }
     } finally {
       setSubmitting(false);
     }
@@ -914,22 +930,22 @@ export const KryptonDnaCardModal: React.FC<KryptonDnaCardModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-sm overflow-y-auto"
       role="dialog"
       aria-modal="true"
     >
-      <div className="relative w-full max-w-3xl rounded-2xl border border-amber-500/30 bg-[#0B0F17] text-slate-100 shadow-2xl overflow-hidden">
+      <div className="relative my-auto w-full max-w-3xl rounded-2xl border border-amber-500/30 bg-[#0B0F17] text-slate-100 shadow-2xl overflow-hidden">
         {/* Top bar */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-white/10 bg-[#0E1420]">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/35 flex items-center justify-center text-amber-400">
+        <div className="flex items-center justify-between gap-3 px-4 py-3 sm:px-6 sm:py-4 border-b border-white/10 bg-[#0E1420]">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-amber-500/15 border border-amber-500/35 flex items-center justify-center text-amber-400 shrink-0">
               <Dna className="w-5 h-5" />
             </div>
-            <div>
-              <h3 className="text-base font-bold text-white">
+            <div className="min-w-0">
+              <h3 className="text-sm sm:text-base font-bold text-white truncate">
                 {isAr ? 'مولّد بطاقة KRYPTON DNA' : 'KRYPTON DNA Card Generator'}
               </h3>
-              <p className="text-xs text-slate-400 font-mono">
+              <p className="text-xs text-slate-400 font-mono truncate">
                 {game === 'pubg' ? 'PUBG MOBILE' : 'FREE FIRE'} • ID {uid}
               </p>
             </div>
@@ -938,7 +954,7 @@ export const KryptonDnaCardModal: React.FC<KryptonDnaCardModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors"
+            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors shrink-0 cursor-pointer"
             aria-label="Close"
           >
             <X className="w-5 h-5" />
@@ -946,7 +962,7 @@ export const KryptonDnaCardModal: React.FC<KryptonDnaCardModalProps> = ({
         </div>
 
         {/* Body */}
-        <div className="p-6 space-y-5 max-h-[82vh] overflow-y-auto">
+        <div className="p-4 sm:p-6 space-y-4 sm:space-y-5 max-h-[82vh] overflow-y-auto">
           {/* Wallet & Cost strip */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3">
@@ -1021,11 +1037,11 @@ export const KryptonDnaCardModal: React.FC<KryptonDnaCardModalProps> = ({
               </span>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center justify-end gap-2 w-full sm:w-auto">
               <button
                 type="button"
                 onClick={onClose}
-                className="px-4 py-2.5 rounded-xl border border-white/10 text-sm text-slate-300 hover:bg-white/5 transition-colors"
+                className="px-4 py-2.5 rounded-xl border border-white/10 text-sm text-slate-300 hover:bg-white/5 transition-colors cursor-pointer"
               >
                 {isAr ? 'إغلاق' : 'Close'}
               </button>
@@ -1033,7 +1049,7 @@ export const KryptonDnaCardModal: React.FC<KryptonDnaCardModalProps> = ({
                 type="button"
                 onClick={handleGenerateAndDownload}
                 disabled={submitting || !dnaEnabled}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 font-bold text-sm transition-colors cursor-pointer"
+                className="inline-flex items-center justify-center gap-2 px-4 sm:px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 font-bold text-sm transition-colors cursor-pointer"
               >
                 {submitting ? (
                   <Loader2 className="w-4 h-4 animate-spin" />

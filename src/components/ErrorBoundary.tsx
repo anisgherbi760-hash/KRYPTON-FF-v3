@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { getLastKnownOnlineStatus, probeServerReachability } from '../lib/connectivity.ts';
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -33,6 +34,8 @@ const ERROR_COPY = {
     body: 'حدث خطأ غير متوقع في عرض الواجهة. يمكنك إعادة تحميل الصفحة أو العودة للرئيسية للمتابعة.',
     chunkBody:
       'تم نشر تحديث جديد للموقع وتحتاج الصفحة إلى تحديث الملفات المؤقتة. اضغط إعادة التحميل للمتابعة بسلاسة.',
+    offlineChunkBody:
+      'تعذّر فتح هذه الصفحة أثناء عدم الاتصال بالإنترنت لأنها لم تُحفظ مسبقاً في الذاكرة المحلية. يمكنك العودة للرئيسية أو إعادة المحاولة فور توفر الإنترنت.',
     reload: 'إعادة التحميل',
     home: 'العودة للرئيسية',
   },
@@ -41,6 +44,8 @@ const ERROR_COPY = {
     body: 'An unexpected display error occurred. Reload the page or return home to continue.',
     chunkBody:
       'A newer version of the site was deployed and cached files need refreshing. Click Reload to continue smoothly.',
+    offlineChunkBody:
+      'This section could not be opened offline because it has not been cached locally yet. Return home or retry once your internet connection returns.',
     reload: 'Reload',
     home: 'Back to Home',
   },
@@ -49,6 +54,8 @@ const ERROR_COPY = {
     body: 'Une erreur d’affichage inattendue est survenue. Rechargez la page ou retournez à l’accueil.',
     chunkBody:
       'Une nouvelle version du site a été déployée et le cache doit être actualisé. Cliquez sur Recharger pour continuer.',
+    offlineChunkBody:
+      'Cette section est indisponible hors ligne car elle n’a pas encore été mise en cache. Retournez à l’accueil ou réessayez une fois connecté.',
     reload: 'Recharger',
     home: 'Retour à l’accueil',
   },
@@ -76,7 +83,8 @@ export class ErrorBoundary extends Component<
 
   private clearCachesThen = async (navigate: () => void) => {
     try {
-      if (typeof window !== 'undefined' && 'caches' in window) {
+      const online = await probeServerReachability({ force: true, timeoutMs: 2500 });
+      if (online && typeof window !== 'undefined' && 'caches' in window) {
         const keys = await window.caches.keys();
         await Promise.all(
           keys
@@ -84,12 +92,12 @@ export class ErrorBoundary extends Component<
             .map((key) => window.caches.delete(key))
         );
       }
-      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      if (online && typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
         const regs = await navigator.serviceWorker.getRegistrations();
         await Promise.all(regs.map((reg) => reg.update()));
       }
     } catch {
-      // proceed to reload anyway
+      // proceed without clearing offline cache when disconnected
     }
     navigate();
   };
@@ -104,6 +112,12 @@ export class ErrorBoundary extends Component<
 
   private handleResetHome = () => {
     this.setState({ hasError: false, errorMessage: null });
+    if (!getLastKnownOnlineStatus()) {
+      if (typeof window !== 'undefined') {
+        window.history.replaceState(null, '', '/');
+      }
+      return;
+    }
     void this.clearCachesThen(() => {
       if (typeof window !== 'undefined') {
         window.location.assign('/');
@@ -116,6 +130,9 @@ export class ErrorBoundary extends Component<
       const lang = getStoredLang();
       const copy = ERROR_COPY[lang];
       const chunkError = isChunkLoadError(this.state.errorMessage);
+      const isOffline =
+        !getLastKnownOnlineStatus() ||
+        (typeof navigator !== 'undefined' && navigator.onLine === false);
       return (
         <div
           dir={copy.dir}
@@ -126,7 +143,11 @@ export class ErrorBoundary extends Component<
               KRYPTON FF
             </h1>
             <p className="text-sm text-[#94A3B8]">
-              {chunkError ? copy.chunkBody : copy.body}
+              {chunkError && isOffline
+                ? copy.offlineChunkBody
+                : chunkError
+                ? copy.chunkBody
+                : copy.body}
             </p>
             {this.state.errorMessage && !chunkError && (
               <p className="text-xs font-mono-tabular text-red-300 break-words rounded-lg border border-red-500/25 bg-red-500/10 p-2.5">

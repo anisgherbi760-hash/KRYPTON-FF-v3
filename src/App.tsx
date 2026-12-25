@@ -1,4 +1,4 @@
-import { AlertTriangle, Loader2 } from 'lucide-react';
+import { AlertTriangle, Loader2, RefreshCw, Sparkles, WifiOff } from 'lucide-react';
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { AccountCheckerSection } from './components/AccountCheckerSection.tsx';
 import type { AuthDeepLinkPayload, PublicAuthTab } from './components/AuthModal.tsx';
@@ -194,7 +194,10 @@ function KryptonApp() {
     if (typeof window === 'undefined') return null;
     try {
       const raw = window.localStorage.getItem('krypton_offline_public_config_v1');
-      return raw ? (JSON.parse(raw) as PublicAppConfig) : null;
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as PublicAppConfig;
+      // Never show maintenance mode from stale offline cache before live server confirms it
+      return { ...parsed, maintenanceMode: false };
     } catch {
       return null;
     }
@@ -203,13 +206,27 @@ function KryptonApp() {
     if (typeof window === 'undefined') return null;
     try {
       const raw = window.localStorage.getItem('krypton_offline_public_content_v1');
-      return raw ? (JSON.parse(raw) as PublicContentPayload) : null;
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as PublicContentPayload;
+      // Never show scheduled maintenance banner from stale localStorage cache
+      return parsed.system
+        ? {
+            ...parsed,
+            system: {
+              ...parsed.system,
+              maintenanceMode: false,
+            },
+          }
+        : parsed;
     } catch {
       return null;
     }
   });
   const [configAttempted, setConfigAttempted] = useState<boolean>(false);
-  const { isOnline: serverOnline } = useServerConnectivity();
+  const [liveConfigConfirmed, setLiveConfigConfirmed] = useState<boolean>(false);
+  const [liveContentConfirmed, setLiveContentConfirmed] = useState<boolean>(false);
+  const [checkingConnection, setCheckingConnection] = useState<boolean>(false);
+  const { isOnline: serverOnline, checkNow: recheckConnectivity } = useServerConnectivity();
   const prevServerOnlineRef = useRef<boolean>(serverOnline);
   const [openOfflineAiSignal, setOpenOfflineAiSignal] = useState(0);
   const [quickCheckUid, setQuickCheckUid] = useState<string | undefined>(() => {
@@ -418,6 +435,7 @@ function KryptonApp() {
       }).then((cfg) => {
         if (!controller.signal.aborted && cfg && typeof cfg === 'object') {
           markServerOnline();
+          setLiveConfigConfirmed(true);
           setPublicConfig(cfg);
           try {
             window.localStorage.setItem('krypton_offline_public_config_v1', JSON.stringify(cfg));
@@ -432,6 +450,7 @@ function KryptonApp() {
         cache: 'no-store',
       }).then((data) => {
         if (!controller.signal.aborted && data) {
+          setLiveContentConfirmed(true);
           setPublicContent(data);
           try {
             window.localStorage.setItem('krypton_offline_public_content_v1', JSON.stringify(data));
@@ -913,7 +932,84 @@ function KryptonApp() {
           onOpenAdminDashboard={openAdminDashboardRoute}
         />
 
-        {publicContent?.system?.maintenanceMode === true && (
+        {!serverOnline && (
+          <div
+            role="status"
+            aria-live="polite"
+            dir={lang === 'ar' ? 'rtl' : 'ltr'}
+            className="border-b border-amber-400/35 bg-[#12101A]/95 px-3 sm:px-4 py-2.5 text-xs text-amber-100"
+          >
+            <div className="mx-auto max-w-7xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="flex items-start sm:items-center gap-2 min-w-0">
+                <WifiOff className="h-4 w-4 shrink-0 text-amber-300 mt-0.5 sm:mt-0" />
+                <div className="min-w-0 space-y-0.5">
+                  <div className="font-bold text-amber-200">
+                    {lang === 'ar'
+                      ? 'أنت الآن في وضع عدم الاتصال (Offline)'
+                      : lang === 'fr'
+                      ? 'Vous êtes actuellement hors ligne'
+                      : 'You are currently offline'}
+                  </div>
+                  <p className="text-[11px] text-amber-100/80 leading-relaxed">
+                    {lang === 'ar'
+                      ? 'متاح أوفلاين: التصفح، المساعد الذكي أوفلاين والألعاب (XO وRPS وتخمين الرقم). يتطلب إنترنت: تسجيل الدخول، فحص UID، الإعجابات، بطاقات DNA والشكاوى.'
+                      : lang === 'fr'
+                      ? 'Disponible hors ligne : navigation, assistant IA hors ligne & 4 jeux. Internet requis : connexion, vérification UID, Likes, cartes DNA et support.'
+                      : 'Available offline: browsing, Offline AI Chat & 4 mini-games. Requires internet: sign-in, UID checking, Likes, DNA cards & support.'}
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setOpenOfflineAiSignal((n) => n + 1)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#00E5FF]/40 bg-[#00E5FF]/12 px-2.5 py-1.5 text-[11px] font-bold text-[#00E5FF] hover:bg-[#00E5FF]/20 cursor-pointer"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>
+                    {lang === 'ar'
+                      ? 'AI وألعاب أوفلاين'
+                      : lang === 'fr'
+                      ? 'IA & Jeux hors ligne'
+                      : 'Offline AI & Games'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  disabled={checkingConnection}
+                  onClick={async () => {
+                    setCheckingConnection(true);
+                    try {
+                      const ok = await recheckConnectivity();
+                      if (ok) {
+                        invalidateApiCache('/api/config/public');
+                        await loadConfigAndContent({ force: true });
+                        await hydrateSession();
+                      }
+                    } finally {
+                      setCheckingConnection(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-bold text-amber-200 hover:bg-amber-500/25 disabled:opacity-60 cursor-pointer"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${checkingConnection ? 'animate-spin' : ''}`} />
+                  <span>
+                    {lang === 'ar'
+                      ? 'إعادة الفحص'
+                      : lang === 'fr'
+                      ? 'Réessayer'
+                      : 'Retry'}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {serverOnline &&
+          liveContentConfirmed &&
+          publicContent?.system?.maintenanceMode === true &&
+          (liveConfigConfirmed ? publicConfig?.maintenanceMode === true : true) && (
           <div className="border-b border-amber-400/35 bg-amber-500/10 px-4 py-2.5 text-center text-xs text-amber-200 flex items-center justify-center gap-2">
             <AlertTriangle className="h-4 w-4 shrink-0" />
             <span>

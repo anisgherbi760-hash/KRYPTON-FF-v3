@@ -1,6 +1,6 @@
 const CACHE_PREFIX = 'krypton-ff-';
-const SHELL_CACHE = 'krypton-ff-shell-v7';
-const ASSET_CACHE = 'krypton-ff-assets-v7';
+const SHELL_CACHE = 'krypton-ff-shell-v8';
+const ASSET_CACHE = 'krypton-ff-assets-v8';
 
 const CORE_SHELL_ASSETS = [
   '/',
@@ -11,6 +11,8 @@ const CORE_SHELL_ASSETS = [
   '/apple-touch-icon.png',
   '/assets/aistudio/1797592627903_d8ac7841.jpg',
   '/assets/aistudio/726f6f6b-63d7-4b59-81b8-774853ccdad1_cc4d1e38.jpeg',
+  '/assets/freefire/ff_app_icon.png',
+  '/assets/pubg/pubg_app_icon.png',
 ];
 
 function isPrivateOrApiPath(pathname) {

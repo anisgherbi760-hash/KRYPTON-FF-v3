@@ -317,24 +317,32 @@ export function PubgAccountCheckerPage({
               </span>
             </button>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex items-center gap-2 rounded-lg border border-amber-400/35 bg-amber-500/10 px-3 py-1.5 text-xs font-mono-tabular text-amber-200">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <div className="inline-flex items-center gap-2 rounded-lg border border-amber-400/35 bg-amber-500/10 px-3 py-1.5 text-xs font-mono-tabular text-amber-200 max-w-full">
                 <Coins className="h-3.5 w-3.5 text-amber-300 shrink-0" />
-                <span>
-                  {lang === 'ar' ? 'محفظة PUBG:' : 'PUBG Wallet:'}{' '}
+                <span className="truncate">
+                  {lang === 'ar' ? 'محفظة PUBG:' : lang === 'fr' ? 'Portefeuille PUBG :' : 'PUBG Wallet:'}{' '}
                   <strong>
-                    {currentUser ? `${currentUser.pubgPoints ?? 0} pts` : lang === 'ar' ? 'سجّل الدخول' : 'Sign in'}
+                    {currentUser
+                      ? `${currentUser.pubgPoints ?? 0} ${lang === 'ar' ? 'نقطة' : 'pts'}`
+                      : lang === 'ar'
+                      ? 'سجّل الدخول'
+                      : lang === 'fr'
+                      ? 'Connexion'
+                      : 'Sign in'}
                   </strong>
                 </span>
               </div>
 
-              <div className="inline-flex items-center gap-2 rounded-lg border border-amber-400/35 bg-amber-500/10 px-3 py-1.5 text-xs font-mono-tabular text-amber-200">
+              <div className="inline-flex items-center gap-2 rounded-lg border border-amber-400/35 bg-amber-500/10 px-3 py-1.5 text-xs font-mono-tabular text-amber-200 max-w-full">
                 <Crosshair className="h-3.5 w-3.5 text-amber-300 shrink-0" />
-                <span>
+                <span className="truncate">
                   {isAdmin && activeProviderLabel
                     ? `API: ${activeProviderLabel}`
                     : lang === 'ar'
                     ? 'فحص مباشر: PUBG MOBILE'
+                    : lang === 'fr'
+                    ? 'VÉRIFICATION DIRECTE : PUBG MOBILE'
                     : 'LIVE CHECKER: PUBG MOBILE'}
                 </span>
               </div>
@@ -483,7 +491,13 @@ export function PubgAccountCheckerPage({
                 ) : (
                   <>
                     <Search className="h-4 w-4" />
-                    <span>CHECK ACCOUNT</span>
+                    <span>
+                      {lang === 'ar'
+                        ? 'فحص الحساب'
+                        : lang === 'fr'
+                        ? 'VÉRIFIER LE COMPTE'
+                        : 'CHECK ACCOUNT'}
+                    </span>
                   </>
                 )}
               </button>
@@ -523,10 +537,10 @@ export function PubgAccountCheckerPage({
                         setPlayerId(item.uid);
                         void runPubgCheck(item.uid, region);
                       }}
-                      className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-[#080B16] px-3 py-1.5 min-h-[38px] text-xs text-[#E2E8F0] hover:border-amber-400/60 transition-colors cursor-pointer"
+                      className="max-w-full inline-flex items-center gap-2 rounded-lg border border-white/10 bg-[#080B16] px-3 py-1.5 min-h-[38px] text-xs text-[#E2E8F0] hover:border-amber-400/60 transition-colors cursor-pointer"
                     >
-                      <span className="font-semibold">{item.nickname}</span>
-                      <span className="font-mono-tabular text-[#94A3B8]">
+                      <span className="font-semibold truncate">{item.nickname}</span>
+                      <span className="font-mono-tabular text-[#94A3B8] shrink-0">
                         #{item.uid}
                       </span>
                     </button>
@@ -630,51 +644,55 @@ export function PubgAccountCheckerPage({
 
                 {/* Core Profile Fields (Only shown when returned or marked unavailable cleanly) */}
                 <div className="grid grid-cols-2 gap-3">
-                  <div className="rounded-xl border border-white/10 bg-[#080B16] p-3">
-                    <div className="text-[11px] text-[#94A3B8]">
-                      {lang === 'ar' ? 'المستوى (Level)' : 'Level'}
+                  <div className="min-w-0 rounded-xl border border-white/10 bg-[#080B16] p-3">
+                    <div className="text-[11px] text-[#94A3B8] truncate">
+                      {lang === 'ar' ? 'المستوى (Level)' : lang === 'fr' ? 'Niveau' : 'Level'}
                     </div>
-                    <div className="mt-1 font-mono-tabular text-base font-bold text-[#F8FAFC]">
+                    <div className="mt-1 font-mono-tabular text-base font-bold text-[#F8FAFC] break-words">
                       {profile.level !== undefined
                         ? profile.level
                         : lang === 'ar'
                         ? 'غير متاح'
+                        : lang === 'fr'
+                        ? 'Indisponible'
                         : 'Unavailable'}
                     </div>
                   </div>
 
-                  <div className="rounded-xl border border-white/10 bg-[#080B16] p-3">
+                  <div className="min-w-0 rounded-xl border border-white/10 bg-[#080B16] p-3">
                     <div className="text-[11px] text-[#94A3B8] flex items-center gap-1">
-                      <Globe className="h-3 w-3 text-cyan-400" />
-                      <span>{lang === 'ar' ? 'المنطقة (Region)' : 'Region'}</span>
+                      <Globe className="h-3 w-3 text-cyan-400 shrink-0" />
+                      <span className="truncate">{lang === 'ar' ? 'المنطقة (Region)' : lang === 'fr' ? 'Région' : 'Region'}</span>
                     </div>
-                    <div className="mt-1 font-mono-tabular text-base font-bold text-[#F8FAFC]">
-                      {profile.region || (lang === 'ar' ? 'غير متاح' : 'Unavailable')}
+                    <div className="mt-1 font-mono-tabular text-base font-bold text-[#F8FAFC] truncate">
+                      {profile.region || (lang === 'ar' ? 'غير متاح' : lang === 'fr' ? 'Indisponible' : 'Unavailable')}
                     </div>
                   </div>
 
-                  <div className="rounded-xl border border-white/10 bg-[#080B16] p-3">
+                  <div className="min-w-0 rounded-xl border border-white/10 bg-[#080B16] p-3">
                     <div className="text-[11px] text-[#94A3B8] flex items-center gap-1">
-                      <Trophy className="h-3 w-3 text-amber-300" />
-                      <span>{lang === 'ar' ? 'الرتبة (Rank)' : 'Rank'}</span>
+                      <Trophy className="h-3 w-3 text-amber-300 shrink-0" />
+                      <span className="truncate">{lang === 'ar' ? 'الرتبة (Rank)' : lang === 'fr' ? 'Rang' : 'Rank'}</span>
                     </div>
                     <div className="mt-1 text-sm font-bold text-amber-300 truncate">
-                      {profile.rank || (lang === 'ar' ? 'غير متاح' : 'Unavailable')}
+                      {profile.rank || (lang === 'ar' ? 'غير متاح' : lang === 'fr' ? 'Indisponible' : 'Unavailable')}
                     </div>
                   </div>
 
-                  <div className="rounded-xl border border-white/10 bg-[#080B16] p-3">
+                  <div className="min-w-0 rounded-xl border border-white/10 bg-[#080B16] p-3">
                     <div className="text-[11px] text-[#94A3B8] flex items-center gap-1">
-                      <Award className="h-3 w-3 text-[#00E5FF]" />
-                      <span>
-                        {lang === 'ar' ? 'نقاط التصنيف (Points)' : 'Ranking Points'}
+                      <Award className="h-3 w-3 text-[#00E5FF] shrink-0" />
+                      <span className="truncate">
+                        {lang === 'ar' ? 'نقاط التصنيف (Points)' : lang === 'fr' ? 'Points de rang' : 'Ranking Points'}
                       </span>
                     </div>
-                    <div className="mt-1 font-mono-tabular text-base font-bold text-[#F8FAFC]">
+                    <div className="mt-1 font-mono-tabular text-base font-bold text-[#F8FAFC] break-words">
                       {profile.rankingPoints !== undefined
                         ? profile.rankingPoints.toLocaleString()
                         : lang === 'ar'
                         ? 'غير متاح'
+                        : lang === 'fr'
+                        ? 'Indisponible'
                         : 'Unavailable'}
                     </div>
                   </div>
@@ -715,10 +733,10 @@ export function PubgAccountCheckerPage({
                       {statEntries.map((stat) => (
                         <div
                           key={stat.label}
-                          className="rounded-lg border border-white/5 bg-[#0D1219] p-2.5"
+                          className="min-w-0 rounded-lg border border-white/5 bg-[#0D1219] p-2.5"
                         >
-                          <div className="text-[10px] text-[#94A3B8]">{stat.label}</div>
-                          <div className="mt-0.5 font-mono-tabular text-sm font-bold text-[#F8FAFC]">
+                          <div className="text-[10px] text-[#94A3B8] truncate">{stat.label}</div>
+                          <div className="mt-0.5 font-mono-tabular text-sm font-bold text-[#F8FAFC] break-words">
                             {typeof stat.value === 'number'
                               ? stat.value.toLocaleString()
                               : String(stat.value)}
@@ -735,7 +753,7 @@ export function PubgAccountCheckerPage({
                     onClick={() => onOpenDnaCard(profile)}
                     className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-amber-400/50 bg-amber-500/15 px-4 py-2.5 text-xs sm:text-sm font-bold text-amber-300 hover:bg-amber-400 hover:text-[#080B16] transition-colors cursor-pointer"
                   >
-                    <Dna className="h-4 w-4" />
+                    <Dna className="h-4 w-4 shrink-0" />
                     <span>
                       {lang === 'ar'
                         ? `إنشاء بطاقة KRYPTON DNA (${dnaCardCost} نقاط)`
@@ -747,7 +765,7 @@ export function PubgAccountCheckerPage({
                 )}
 
                 {/* Integrity Footer */}
-                <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/10 text-[11px] text-[#94A3B8]">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10 text-[11px] text-[#94A3B8]">
                   <span className="inline-flex items-center gap-1.5">
                     <Shield className="h-3.5 w-3.5 text-[#00E5FF]" />
                     <span>

@@ -3,7 +3,7 @@ import { apiUrl } from './api.ts';
 import type { SupportedLanguage } from './i18n.ts';
 
 export type ConnectivityStatus = 'online' | 'offline';
-export type ServiceKey = 'freefire' | 'pubg' | 'likes' | 'complaints' | 'ai';
+export type ServiceKey = 'freefire' | 'pubg' | 'likes' | 'complaints' | 'ai' | 'dna' | 'wallets';
 
 const HEALTH_CACHE_OK_MS = 10_000;
 const HEALTH_TIMEOUT_MS = 4_000;
@@ -201,6 +201,16 @@ const SERVICE_NAMES: Record<ServiceKey, Record<SupportedLanguage, string>> = {
     ar: 'خدمة KRYPTON AI المباشرة',
     en: 'KRYPTON AI live service',
     fr: 'Le service en direct KRYPTON AI',
+  },
+  dna: {
+    ar: 'خدمة بطاقات KRYPTON DNA',
+    en: 'KRYPTON DNA Card service',
+    fr: 'Le service de carte KRYPTON DNA',
+  },
+  wallets: {
+    ar: 'خدمة المحافظ وسجل النقاط',
+    en: 'Wallets & Points service',
+    fr: 'Le service Portefeuilles & Points',
   },
 };
 

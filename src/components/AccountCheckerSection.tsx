@@ -700,24 +700,67 @@ export function AccountCheckerSection({
     <section id="checker" className="relative z-10 py-14 sm:py-20">
       <div className="mx-auto max-w-7xl px-4 sm:px-6">
         <div className="mb-8 flex flex-col md:flex-row md:items-end justify-between gap-4">
-          <div>
+          <div className="min-w-0">
             <p className="text-xs font-semibold tracking-wider text-[#00E5FF]">
-              01. LIVE ACCOUNT CHECKER {isAdmin && activeProviderLabel ? `· ${activeProviderLabel.toUpperCase()}` : ''}
+              {lang === 'ar'
+                ? '01. فحص الحساب المباشر'
+                : lang === 'fr'
+                ? '01. VÉRIFICATEUR EN DIRECT'
+                : '01. LIVE ACCOUNT CHECKER'}
+              {isAdmin && activeProviderLabel ? ` · ${activeProviderLabel.toUpperCase()}` : ''}
             </p>
-            <h2 className="mt-1 font-display text-2xl sm:text-4xl font-bold text-[#F8FAFC] text-balance">
-              Free Fire Account Information Checker
+            <h2 className="mt-1 font-display text-2xl sm:text-4xl font-bold text-[#F8FAFC] text-balance break-words">
+              {lang === 'ar'
+                ? 'فحص معلومات حساب Free Fire'
+                : lang === 'fr'
+                ? 'Vérificateur de compte Free Fire'
+                : 'Free Fire Account Information Checker'}
             </h2>
           </div>
-          <div className="flex flex-col items-start md:items-end gap-2">
+          <div className="flex flex-col items-start md:items-end gap-2 min-w-0">
             <p className="max-w-md text-sm text-[#94A3B8]">
-              Connected via <span className="text-[#F8FAFC] font-semibold">{isAdmin && activeProviderLabel ? activeProviderLabel : 'KRYPTON Secure Engine'}</span> on our secure backend with intelligent caching. No password or OTP is required, and no data is ever fabricated.
+              {lang === 'ar' ? (
+                <>
+                  متصل عبر{' '}
+                  <span className="text-[#F8FAFC] font-semibold">
+                    {isAdmin && activeProviderLabel ? activeProviderLabel : 'محرك KRYPTON الآمن'}
+                  </span>{' '}
+                  من الخادم مباشرة دون كلمة مرور أو رمز تحقق ودون أي بيانات وهمية.
+                </>
+              ) : lang === 'fr' ? (
+                <>
+                  Connecté via{' '}
+                  <span className="text-[#F8FAFC] font-semibold">
+                    {isAdmin && activeProviderLabel ? activeProviderLabel : 'KRYPTON Secure Engine'}
+                  </span>{' '}
+                  avec mise en cache intelligente. Aucun mot de passe ni OTP requis, aucune donnée inventée.
+                </>
+              ) : (
+                <>
+                  Connected via{' '}
+                  <span className="text-[#F8FAFC] font-semibold">
+                    {isAdmin && activeProviderLabel ? activeProviderLabel : 'KRYPTON Secure Engine'}
+                  </span>{' '}
+                  on our secure backend with intelligent caching. No password or OTP is required, and no data is ever fabricated.
+                </>
+              )}
             </p>
-            <div className="inline-flex items-center gap-2 rounded-xl border border-[#00E5FF]/35 bg-[#00E5FF]/10 px-3.5 py-2 text-xs font-mono-tabular text-[#00E5FF]">
+            <div className="inline-flex items-center gap-2 rounded-xl border border-[#00E5FF]/35 bg-[#00E5FF]/10 px-3.5 py-2 text-xs font-mono-tabular text-[#00E5FF] max-w-full">
               <Coins className="h-3.5 w-3.5 shrink-0" />
-              <span>
-                Free Fire Wallet:{' '}
+              <span className="truncate">
+                {lang === 'ar'
+                  ? 'محفظة Free Fire:'
+                  : lang === 'fr'
+                  ? 'Portefeuille Free Fire :'
+                  : 'Free Fire Wallet:'}{' '}
                 <strong>
-                  {currentUser ? `${currentUser.ffPoints ?? 0} pts` : 'Sign in'}
+                  {currentUser
+                    ? `${currentUser.ffPoints ?? 0} ${lang === 'ar' ? 'نقطة' : 'pts'}`
+                    : lang === 'ar'
+                    ? 'سجّل الدخول'
+                    : lang === 'fr'
+                    ? 'Connexion'
+                    : 'Sign in'}
                 </strong>
               </span>
             </div>
@@ -729,12 +772,20 @@ export function AccountCheckerSection({
             {sectionDisabled && (
               <div className="rounded-xl border border-amber-400/35 bg-amber-500/10 p-4 text-xs text-amber-100 flex items-start gap-3">
                 <AlertTriangle className="h-4 w-4 text-amber-300 shrink-0 mt-0.5" />
-                <div className="space-y-1">
+                <div className="space-y-1 min-w-0">
                   <div className="font-bold">
-                    قسم فحص Free Fire متوقف مؤقتاً من الإدارة
+                    {lang === 'ar'
+                      ? 'قسم فحص Free Fire متوقف مؤقتاً من الإدارة'
+                      : lang === 'fr'
+                      ? 'Vérificateur Free Fire temporairement suspendu'
+                      : 'Free Fire Checker Temporarily Paused'}
                   </div>
                   <p className="text-amber-100/85">
-                    تم إيقاف هذا القسم مؤقتاً من إعدادات المشرف.
+                    {lang === 'ar'
+                      ? 'تم إيقاف هذا القسم مؤقتاً من إعدادات المشرف.'
+                      : lang === 'fr'
+                      ? 'Cette section a été temporairement désactivée par l’administrateur.'
+                      : 'This section has been temporarily paused in Admin settings.'}
                   </p>
                 </div>
               </div>
@@ -743,12 +794,20 @@ export function AccountCheckerSection({
             {!apiConfigured && !sectionDisabled && (
               <div className="rounded-xl border border-amber-400/35 bg-amber-500/10 p-4 text-xs text-amber-100 flex items-start gap-3">
                 <AlertTriangle className="h-4 w-4 text-amber-300 shrink-0 mt-0.5" />
-                <div className="space-y-1">
+                <div className="space-y-1 min-w-0">
                   <div className="font-bold">
-                    خدمة فحص Free Fire متوقفة مؤقتاً من الإدارة
+                    {lang === 'ar'
+                      ? 'خدمة فحص Free Fire غير متوفرة مؤقتاً'
+                      : lang === 'fr'
+                      ? 'Service Free Fire temporairement indisponible'
+                      : 'Free Fire Checker Temporarily Unavailable'}
                   </div>
                   <p className="text-amber-100/85">
-                    لا يعرض النظام أي نتائج وهمية عند إيقاف المزوّد. يرجى المحاولة لاحقاً.
+                    {lang === 'ar'
+                      ? 'لا يعرض النظام أي نتائج وهمية عند تعذّر الاتصال بالمزوّد. يرجى المحاولة لاحقاً.'
+                      : lang === 'fr'
+                      ? 'Le système n’affiche jamais de faux résultats lorsque le fournisseur est indisponible. Réessayez plus tard.'
+                      : 'Zero fake results are ever shown when the upstream provider is unavailable. Please try again later.'}
                   </p>
                 </div>
               </div>
@@ -767,15 +826,26 @@ export function AccountCheckerSection({
                     htmlFor="ff-uid-input"
                     className="block text-xs font-medium text-[#94A3B8] mb-1.5"
                   >
-                    Free Fire Player UID
+                    {lang === 'ar'
+                      ? 'معرّف اللاعب في Free Fire (UID)'
+                      : lang === 'fr'
+                      ? 'Identifiant joueur Free Fire (UID)'
+                      : 'Free Fire Player UID'}
                   </label>
                   <input
                     id="ff-uid-input"
                     type="text"
                     inputMode="numeric"
+                    dir="ltr"
                     value={uid}
                     onChange={(e) => setUid(e.target.value.replace(/[^\d]/g, ''))}
-                    placeholder="Enter 6-12 digit UID"
+                    placeholder={
+                      lang === 'ar'
+                        ? 'أدخل 6 إلى 12 رقماً'
+                        : lang === 'fr'
+                        ? 'UID à 6–12 chiffres'
+                        : 'Enter 6-12 digit UID'
+                    }
                     className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#080B16] px-4 py-2.5 text-sm font-mono-tabular text-[#F8FAFC] placeholder:text-[#94A3B8]/50 focus:border-[#00E5FF] focus:outline-none transition-colors"
                   />
                 </div>
@@ -785,7 +855,11 @@ export function AccountCheckerSection({
                     htmlFor="ff-region-select"
                     className="block text-xs font-medium text-[#94A3B8] mb-1.5"
                   >
-                    Supported Region
+                    {lang === 'ar'
+                      ? 'السيرفر / المنطقة'
+                      : lang === 'fr'
+                      ? 'Région du serveur'
+                      : 'Supported Region'}
                   </label>
                   <button
                     id="ff-region-select"
@@ -986,7 +1060,19 @@ export function AccountCheckerSection({
                     ) : (
                       <Search className="h-4 w-4" />
                     )}
-                    <span>{loading ? 'Checking' : 'Inspect UID'}</span>
+                    <span>
+                      {loading
+                        ? lang === 'ar'
+                          ? 'جاري الفحص...'
+                          : lang === 'fr'
+                          ? 'Vérification...'
+                          : 'Checking'
+                        : lang === 'ar'
+                        ? 'فحص الحساب'
+                        : lang === 'fr'
+                        ? 'Inspecter UID'
+                        : 'Inspect UID'}
+                    </span>
                   </button>
                 </div>
               </div>
@@ -1260,18 +1346,43 @@ export function AccountCheckerSection({
               </div>
             ) : (
               <div className="rounded-xl border border-white/10 bg-[#080B16]/70 p-6 text-xs sm:text-sm text-[#94A3B8] text-center">
-                أدخل معرف حساب Free Fire واضغط على{' '}
-                <strong className="text-[#F8FAFC]">Inspect UID</strong> لجلب
-                البيانات الحقيقية والصور مباشرة من{' '}
-                <strong className="text-[#00E5FF]">
-                  {isAdmin && activeProviderLabel ? activeProviderLabel : 'خوادم اللعبة الرسمية'}
-                </strong>.
+                {lang === 'ar' ? (
+                  <>
+                    أدخل معرف حساب Free Fire واضغط على{' '}
+                    <strong className="text-[#F8FAFC]">فحص الحساب</strong> لجلب
+                    البيانات الحقيقية والصور مباشرة من{' '}
+                    <strong className="text-[#00E5FF]">
+                      {isAdmin && activeProviderLabel ? activeProviderLabel : 'خوادم اللعبة الرسمية'}
+                    </strong>
+                    .
+                  </>
+                ) : lang === 'fr' ? (
+                  <>
+                    Saisissez un UID Free Fire et cliquez sur{' '}
+                    <strong className="text-[#F8FAFC]">Inspecter UID</strong> pour récupérer
+                    les données et visuels réels depuis{' '}
+                    <strong className="text-[#00E5FF]">
+                      {isAdmin && activeProviderLabel ? activeProviderLabel : 'les serveurs officiels'}
+                    </strong>
+                    .
+                  </>
+                ) : (
+                  <>
+                    Enter a Free Fire UID and click{' '}
+                    <strong className="text-[#F8FAFC]">Inspect UID</strong> to fetch live
+                    account details and artwork from{' '}
+                    <strong className="text-[#00E5FF]">
+                      {isAdmin && activeProviderLabel ? activeProviderLabel : 'official game servers'}
+                    </strong>
+                    .
+                  </>
+                )}
               </div>
             )}
           </div>
 
           {/* Right: Official Free Fire Character Artwork + Real Recent Lookups */}
-          <div className="lg:col-span-4 flex flex-col gap-6 pt-3 sm:pt-4">
+          <div className="lg:col-span-4 min-w-0 flex flex-col gap-6 pt-3 sm:pt-4">
             <div className="relative rounded-2xl overflow-hidden border border-white/10 bg-[#0E1326] min-h-[320px] lg:flex-1">
               {!charImgError ? (
                 <div className="relative h-full w-full min-h-[320px] flex items-end justify-center bg-[#080B16] overflow-hidden">
@@ -1299,11 +1410,20 @@ export function AccountCheckerSection({
                   className="h-11 w-11 rounded-xl border border-[#00E5FF]/45 object-cover shrink-0 shadow-lg"
                 />
                 <div className="min-w-0">
-                  <div className="text-xs text-[#E2E8F0]">
-                    {isAdmin && activeProviderLabel ? `${activeProviderLabel.toUpperCase()} · ` : 'KRYPTON · '}REAL-TIME DIAGNOSTICS
+                  <div className="text-xs text-[#E2E8F0] truncate">
+                    {isAdmin && activeProviderLabel ? `${activeProviderLabel.toUpperCase()} · ` : 'KRYPTON · '}
+                    {lang === 'ar'
+                      ? 'تحليل فوري مباشر'
+                      : lang === 'fr'
+                      ? 'DIAGNOSTIC EN TEMPS RÉEL'
+                      : 'REAL-TIME DIAGNOSTICS'}
                   </div>
                   <div className="mt-0.5 text-base font-bold text-[#F8FAFC] truncate">
-                    Live Keyless UID Verification
+                    {lang === 'ar'
+                      ? 'فحص مباشر بالمعرّف بدون كلمة مرور'
+                      : lang === 'fr'
+                      ? 'Vérification UID en direct sans mot de passe'
+                      : 'Live Keyless UID Verification'}
                   </div>
                 </div>
               </div>
@@ -1312,7 +1432,11 @@ export function AccountCheckerSection({
             {recentChecks.length > 0 && (
               <div className="rounded-2xl krypton-surface p-5 space-y-3">
                 <div className="text-xs font-semibold text-[#94A3B8]">
-                  Verified Recent Lookups
+                  {lang === 'ar'
+                    ? 'عمليات الفحص الموثّقة الأخيرة'
+                    : lang === 'fr'
+                    ? 'Vérifications récentes vérifiées'
+                    : 'Verified Recent Lookups'}
                 </div>
                 <div className="divide-y divide-white/10">
                   {recentChecks.slice(0, 4).map((item) => {
@@ -1331,18 +1455,18 @@ export function AccountCheckerSection({
                           setRegion(resolvedRegion);
                           void runCheck(item.uid, resolvedRegion);
                         }}
-                        className="w-full py-2.5 flex items-center justify-between text-left hover:text-[#00E5FF] transition-colors cursor-pointer"
+                        className="w-full py-2.5 flex items-center justify-between gap-2 text-start hover:text-[#00E5FF] transition-colors cursor-pointer"
                       >
-                        <div>
-                          <div className="text-sm font-medium text-[#F8FAFC]">
+                        <div className="min-w-0 flex-1">
+                          <div className="text-sm font-medium text-[#F8FAFC] truncate">
                             {item.nickname}
                           </div>
-                          <div className="text-xs text-[#94A3B8] font-mono-tabular">
+                          <div className="text-xs text-[#94A3B8] font-mono-tabular truncate">
                             {item.uid} · {resolvedRegion}
                           </div>
                         </div>
-                        <span className="text-xs font-mono-tabular text-[#00E5FF]">
-                          {item.level > 0 ? `Lv.${item.level}` : 'غير متاح'}
+                        <span className="text-xs font-mono-tabular text-[#00E5FF] shrink-0">
+                          {item.level > 0 ? `Lv.${item.level}` : lang === 'ar' ? 'غير متاح' : 'N/A'}
                         </span>
                       </button>
                     );
