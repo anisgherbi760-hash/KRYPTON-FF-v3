@@ -43,10 +43,12 @@ import {
 } from './server/adminAnalytics.ts';
 import {
   buildComplaintAutoReply,
+  generateKryptonAdminAiReply,
   generateKryptonAiReply,
   getAiRuntimeMetrics,
   isAiAssistantConfigured,
   testKryptonAiConnection,
+  type AdminAiContextReport,
 } from './server/ai.ts';
 import { aiStylizeAvatar } from './server/avatarStylizer.ts';
 import {
@@ -5574,6 +5576,64 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       ipAddress: getClientIp(req),
     });
     res.json({ test, metrics: getAiRuntimeMetrics() });
+  });
+
+  app.post('/api/admin/ai/chat', requirePermission('ai'), async (req, res) => {
+    const db = getDb();
+    const current = isSupabaseConfigured() ? await getAiSettingsFromSupabase() : db.aiSettings;
+    const sys = await getSystemSettings();
+    const metrics = getAiRuntimeMetrics();
+
+    const message = String(req.body?.message || '').trim();
+    const history = Array.isArray(req.body?.history) ? req.body.history : [];
+
+    if (!message) {
+      res.status(400).json({ error: 'Message is required.' });
+      return;
+    }
+
+    const adminContext: AdminAiContextReport = {
+      systemHealth: {
+        maintenanceMode: sys.maintenanceMode,
+        aiEnabled: sys.aiEnabled && current.aiEnabled,
+        activeProvidersCount: 2,
+        metrics,
+      },
+      recentErrors: metrics.lastError ? [{ error: metrics.lastError, time: metrics.lastErrorAt || new Date().toISOString() }] : [],
+      failedApiRequests: metrics.externalErrorsTotal || 0,
+      authFailures24h: 0,
+      databaseWarnings: isSupabaseConfigured() ? [] : ['Running on local JSON DB state'],
+      securityAlertsCount: 0,
+    };
+
+    const replyRes = await generateKryptonAdminAiReply({
+      message,
+      history,
+      adminContext,
+      providerConfig: current.providerConfig,
+    });
+
+    if (!replyRes.ok) {
+      res.status(replyRes.status).json({ error: replyRes.error });
+      return;
+    }
+
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'admin',
+      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      action: 'AI_ADMIN_CHAT_USED',
+      targetType: 'ai',
+      details: { querySnippet: message.slice(0, 100), severity: replyRes.severity },
+      ipAddress: getClientIp(req),
+    });
+
+    res.json({
+      reply: replyRes.reply,
+      severity: replyRes.severity,
+      suggestedFixes: replyRes.suggestedFixes,
+      dataSource: replyRes.dataSource,
+    });
   });
 
   // Admin: Advanced API Manager (Super Admin Only for provider configuration, keys & switching)

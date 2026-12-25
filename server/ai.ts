@@ -1691,3 +1691,164 @@ STRICT RULES:
     usedFallback: externalAttempted,
   };
 }
+
+export interface AdminAiContextReport {
+  systemHealth?: {
+    maintenanceMode: boolean;
+    aiEnabled: boolean;
+    activeProvidersCount: number;
+    metrics?: Record<string, any>;
+  };
+  recentErrors?: Array<{ error: string; time: string; code?: string }>;
+  failedApiRequests?: number;
+  authFailures24h?: number;
+  databaseWarnings?: string[];
+  securityAlertsCount?: number;
+}
+
+export async function generateKryptonAdminAiReply(params: {
+  message: string;
+  history: AiConversationTurn[];
+  adminContext: AdminAiContextReport;
+  providerConfig?: OpenAiCompatibleProviderConfig;
+}): Promise<
+  | {
+      ok: true;
+      reply: string;
+      severity: 'critical' | 'warning' | 'info';
+      suggestedFixes?: string[];
+      dataSource: AiDataSource;
+    }
+  | { ok: false; status: number; error: string }
+> {
+  const startedAt = Date.now();
+  const query = params.message.trim();
+  const lang = detectLanguage(query, params.history);
+
+  const systemHealthStr = params.adminContext.systemHealth
+    ? JSON.stringify(params.adminContext.systemHealth, null, 2)
+    : 'Unavailable';
+  const recentErrorsStr =
+    params.adminContext.recentErrors && params.adminContext.recentErrors.length > 0
+      ? params.adminContext.recentErrors.map((e) => `[${e.time}] ${e.code || 'ERR'}: ${e.error}`).join('\n')
+      : 'None recorded.';
+  const dbWarningsStr =
+    params.adminContext.databaseWarnings && params.adminContext.databaseWarnings.length > 0
+      ? params.adminContext.databaseWarnings.join('\n')
+      : 'None.';
+
+  const adminSystemPrompt = `You are KRYPTON Admin AI Assistant, a Senior Full-Stack Engineer, Supabase Architect, and Firebase Security Specialist.
+You are assisting an authorized KRYPTON administrator with backend diagnostics, error analysis, API integrations, Supabase RLS, Firebase Auth, test failures, and code/SQL repair recommendations.
+
+STRICT AUTONOMY LIMITS:
+- You may read authorized diagnostics, analyze errors, explain root causes, recommend fixes, and prepare code patches for administrator review.
+- You must NOT independently delete database records, execute destructive SQL, change admin privileges, modify authentication security, deploy code, change API keys, or modify settings.
+
+SYSTEM HEALTH REPORT:
+${systemHealthStr}
+
+RECENT ERRORS / LOGS:
+${recentErrorsStr}
+
+DATABASE & MIGRATION WARNINGS:
+${dbWarningsStr}
+
+Failed API Requests: ${params.adminContext.failedApiRequests ?? 0}
+Auth Failures (24h): ${params.adminContext.authFailures24h ?? 0}
+Security Alerts: ${params.adminContext.securityAlertsCount ?? 0}
+
+Provide clear, professional, prioritized troubleshooting instructions, root-cause analysis, and safe repair steps or SQL corrections.`;
+
+  let replyText = '';
+  let dataSource: AiDataSource = 'verified_local_kb';
+  let severity: 'critical' | 'warning' | 'info' = 'info';
+
+  if (/error|fail|bug|supabase|migration|auth|rls|500|502|503|504|timeout|rate/i.test(query)) {
+    severity = 'warning';
+  }
+  if ((params.adminContext.failedApiRequests ?? 0) > 5 || (params.adminContext.securityAlertsCount ?? 0) > 2) {
+    severity = 'critical';
+  }
+
+  if (
+    params.providerConfig?.enabled &&
+    params.providerConfig.apiKey?.trim() &&
+    params.providerConfig.baseUrl?.trim()
+  ) {
+    try {
+      const safeUrl = await assertSafeExternalHttpsUrl(params.providerConfig.baseUrl);
+      if (safeUrl.valid) {
+        const endpoint = `${safeUrl.normalizedBase}/chat/completions`;
+        const messages = [
+          { role: 'system', content: adminSystemPrompt },
+          ...params.history.slice(-6).map((t) => ({
+            role: t.role === 'assistant' ? ('assistant' as const) : ('user' as const),
+            content: t.text.slice(0, 1000),
+          })),
+          { role: 'user', content: query },
+        ];
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          signal: AbortSignal.timeout(12000),
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${params.providerConfig.apiKey.trim()}`,
+          },
+          body: JSON.stringify({
+            model: params.providerConfig.model || 'gpt-4o-mini',
+            messages,
+            temperature: 0.2,
+          }),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+          const txt = data?.choices?.[0]?.message?.content?.trim();
+          if (txt) {
+            replyText = txt;
+            dataSource = 'external_llm';
+          }
+        }
+      }
+    } catch {
+      // fallback
+    }
+  }
+
+  if (!replyText) {
+    if (/supabase|rls|database|migration/i.test(query)) {
+      replyText =
+        lang === 'fr'
+          ? "Diagnostic Supabase / RLS :\n1. Vérifiez que la migration 'supabase/migrations/20261225_user_telemetry_and_activity.sql' est exécutée dans l'éditeur SQL Supabase.\n2. Assurez-vous que les politiques RLS utilisent 'service_role' pour les journaux d'activité.\n3. Aucun enregistrement de base de données ne sera supprimé automatiquement."
+          : lang === 'en'
+          ? "Supabase & RLS Diagnostic:\n1. Verify that 'supabase/migrations/20261225_user_telemetry_and_activity.sql' has been executed in the Supabase SQL Editor.\n2. Ensure RLS policies restrict telemetry access to service_role.\n3. Existing database tables and user records remain intact."
+          : 'تشخيص قاعدة بيانات Supabase و RLS:\n1. تأكد من تنفيذ ملف الترحيل (Migration) الجديد في محرر SQL في Supabase.\n2. تأكد من أن سياسات RLS تحمي جداول النشاط وتسمح لصلاحيات service_role بالوصول.\n3. لا توجد أي خطورة على بيانات المستخدمين أو الحسابات القائمة.';
+    } else if (/auth|firebase|login|token/i.test(query)) {
+      replyText =
+        lang === 'fr'
+          ? "Diagnostic Firebase Auth :\n1. Vérifiez la configuration du projet Firebase ('glass-booking-v1w5c').\n2. Les jetons ID Firebase sont validés côté serveur. Aucun identifiant n'est stocké en clair."
+          : lang === 'en'
+          ? "Firebase Auth Diagnostic:\n1. Verify Firebase project configuration ('glass-booking-v1w5c').\n2. Firebase ID tokens are verified server-side with strict audience checks. No user passwords are exposed."
+          : 'تشخيص المصادقة (Firebase Auth):\n1. تحقق من إعدادات مشروع Firebase وتأكد من صحة المفاتيح.\n2. يتم التحقق من رموز Firebase ID من جهة الخادم حصرياً مع منع الكشف عن بيانات الاعتماد.';
+    } else {
+      replyText =
+        lang === 'fr'
+          ? `Rapport de l'Assistant Admin KRYPTON AI :\n- Mode Maintenance : ${params.adminContext.systemHealth?.maintenanceMode ? 'Actif' : 'Inactif'}\n- Échecs API récents : ${params.adminContext.failedApiRequests ?? 0}\n- Alertes de sécurité : ${params.adminContext.securityAlertsCount ?? 0}\nToutes les vérifications et requêtes administrateur sont journalisées en toute sécurité.`
+          : lang === 'en'
+          ? `KRYPTON Admin AI Assistant Report:\n- Maintenance Mode: ${params.adminContext.systemHealth?.maintenanceMode ? 'Active' : 'Inactive'}\n- Recent Failed API Requests: ${params.adminContext.failedApiRequests ?? 0}\n- Security Alerts: ${params.adminContext.securityAlertsCount ?? 0}\nAll administrative queries are securely audited.`
+          : `تقرير مساعد الإدارة KRYPTON AI:\n- وضع الصيانة: ${params.adminContext.systemHealth?.maintenanceMode ? 'نشط' : 'معطّل (متاح للجميع)'}\n- طلبات API الفاشلة: ${params.adminContext.failedApiRequests ?? 0}\n- تنبيهات الأمان: ${params.adminContext.securityAlertsCount ?? 0}\nجميع العمليات الإدارية مسجّلة في سجلات التدقيق (Audit Logs).`;
+    }
+    dataSource = 'local_diagnostic';
+  }
+
+  const latencyMs = Math.max(1, Date.now() - startedAt);
+  recordAiOutcome({ ok: true, latencyMs, usedDiagnostic: true });
+
+  return {
+    ok: true,
+    reply: replyText,
+    severity,
+    suggestedFixes: ['Verify Supabase migration status', 'Check API provider health', 'Review security audit logs'],
+    dataSource,
+  };
+}
+

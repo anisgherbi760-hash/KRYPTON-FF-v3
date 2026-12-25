@@ -65,6 +65,7 @@ import type {
 } from '../types/krypton.ts';
 import { NFTOKEN_SUPPORTED_REGIONS } from '../types/krypton.ts';
 import { AdminAdminsManager } from './AdminAdminsManager.tsx';
+import { AdminAiAssistantPanel } from './AdminAiAssistantPanel.tsx';
 import { AdminApiManagerPanel } from './AdminApiManagerPanel.tsx';
 import { AdminCharts } from './AdminCharts.tsx';
 import { AdminFeatureManagerPanel } from './AdminFeatureManagerPanel.tsx';
@@ -2200,6 +2201,7 @@ export function AdminDashboardPage({
           {/* 7. AI MANAGEMENT */}
           {activeSection === 'ai' && overview && (
             <div className="space-y-6 text-xs">
+              <AdminAiAssistantPanel authToken={authToken} overview={overview} lang={lang} />
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 font-mono-tabular">
                 <div className="rounded-xl border border-white/10 bg-[#0E1326] p-4">
                   <div className="text-[#94A3B8]">KRYPTON AI Engine</div>
