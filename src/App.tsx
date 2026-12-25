@@ -98,6 +98,10 @@ const PubgAccountCheckerPage = lazyWithRetry(
   () => import('./components/PubgAccountCheckerPage.tsx'),
   'PubgAccountCheckerPage'
 );
+const KryptonStudioPage = lazyWithRetry(
+  () => import('./components/KryptonStudioPage.tsx'),
+  'KryptonStudioPage'
+);
 const ComplaintsSection = lazyWithRetry(
   () => import('./components/ComplaintsSection.tsx'),
   'ComplaintsSection'
@@ -149,9 +153,15 @@ function checkIsPubgPath(): boolean {
   return window.location.pathname.toLowerCase().startsWith('/pubg');
 }
 
+function checkIsStudioPath(): boolean {
+  if (typeof window === 'undefined') return false;
+  const p = window.location.pathname.toLowerCase();
+  return p.startsWith('/studio') || p.startsWith('/names');
+}
+
 function shouldBypassWelcomeGate(): boolean {
   if (typeof window === 'undefined') return true;
-  if (checkIsAdminPath() || checkIsPubgPath()) return true;
+  if (checkIsAdminPath() || checkIsPubgPath() || checkIsStudioPath()) return true;
   const params = new URLSearchParams(window.location.search);
   if (
     params.has('mode') ||
@@ -179,7 +189,7 @@ function KryptonApp() {
   const [enteredPlatform, setEnteredPlatform] = useState<boolean>(() => shouldBypassWelcomeGate());
   const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() => checkIsAdminPath());
   const [activeView, setActiveView] = useState<ActiveAppView>(() =>
-    checkIsPubgPath() ? 'pubg' : 'home'
+    checkIsPubgPath() ? 'pubg' : checkIsStudioPath() ? 'studio' : 'home'
   );
 
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
@@ -355,6 +365,7 @@ function KryptonApp() {
     const onPopState = () => {
       const adminPath = checkIsAdminPath();
       const pubgPath = checkIsPubgPath();
+      const studioPath = checkIsStudioPath();
       setIsAdminRoute(adminPath);
       if (pubgPath) {
         setEnteredPlatform(true);
@@ -379,8 +390,11 @@ function KryptonApp() {
           return;
         }
         setActiveView('pubg');
+      } else if (studioPath) {
+        setEnteredPlatform(true);
+        setActiveView('studio');
       } else if (!adminPath) {
-        setActiveView((prev) => (prev === 'pubg' ? 'home' : prev));
+        setActiveView((prev) => (prev === 'pubg' || prev === 'studio' ? 'home' : prev));
       }
     };
     window.addEventListener('popstate', onPopState);
@@ -789,8 +803,9 @@ function KryptonApp() {
     setEnteredPlatform(true);
     setActiveView(view);
     try {
-      if (window.location.pathname !== '/') {
-        window.history.pushState(null, '', '/');
+      const targetPath = view === 'studio' ? '/studio' : '/';
+      if (window.location.pathname !== targetPath) {
+        window.history.pushState(null, '', targetPath);
       }
     } catch {
       // ignore history error
@@ -1065,6 +1080,45 @@ function KryptonApp() {
                 onSelectPubg={() => navigateView('pubg')}
               />
 
+              <section className="relative z-10 py-3 sm:py-5">
+                <div className="mx-auto max-w-7xl px-4 sm:px-6">
+                  <div className="rounded-2xl border border-[#00E5FF]/25 bg-[#0E1326] p-5 sm:p-7 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                    <div className="space-y-1.5 max-w-2xl">
+                      <p className="text-xs font-semibold tracking-wider uppercase text-[#00E5FF]">
+                        KRYPTON STUDIO · {lang === 'ar' ? 'مجاني بدون تسجيل دخول' : lang === 'fr' ? 'Gratuit sans connexion' : 'Free · No Sign-In'}
+                      </p>
+                      <h2 className="font-display text-lg sm:text-2xl font-bold text-[#F8FAFC]">
+                        {lang === 'ar'
+                          ? 'مولّد الأسماء المزخرفة وبايو Free Fire الملوّن'
+                          : lang === 'fr'
+                          ? 'Studio Pseudos Unicode & Bios Free Fire Colorées'
+                          : 'Name & Colorful Free Fire Bio Generator'}
+                      </h2>
+                      <p className="text-xs sm:text-sm text-[#94A3B8] leading-relaxed">
+                        {lang === 'ar'
+                          ? 'زخارف Unicode عربية وإنجليزية، محرر أكواد بايو ملونة مع فحص الصيغة ومعاينة فورية، ومكتبة بايوهات جاهزة للمحترفين والكلانات.'
+                          : lang === 'fr'
+                          ? 'Générez des pseudos Unicode uniques, éditez vos bios colorées avec vérification syntaxique et parcourez des bios pro et clans.'
+                          : 'Generate unique Arabic & English Unicode names, validate colorful Free Fire bio codes live, and browse editable pro & clan bios.'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => navigateView('studio')}
+                      className="krypton-btn-neon inline-flex items-center justify-center gap-2 rounded-xl px-5 py-3 min-h-[44px] text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <span>
+                        {lang === 'ar'
+                          ? 'فتح KRYPTON STUDIO'
+                          : lang === 'fr'
+                          ? 'Ouvrir KRYPTON STUDIO'
+                          : 'Open KRYPTON STUDIO'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              </section>
+
               <FeaturesAndFaqSection
                 showMainFeatures={true}
                 faqs={publicContent?.faqs}
@@ -1121,6 +1175,12 @@ function KryptonApp() {
                 />
               </>
             )
+          )}
+
+          {activeView === 'studio' && (
+            <Suspense fallback={<ViewLoadingFallback />}>
+              <KryptonStudioPage onBackToHome={() => navigateView('home')} />
+            </Suspense>
           )}
 
           {activeView === 'complaints' && (
