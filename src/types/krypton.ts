@@ -1124,6 +1124,10 @@ export interface VpnCheckResult {
   org?: string | null;
   cached: boolean;
   failOpen?: boolean;
+  verified?: boolean;
+  uncertain?: boolean;
+  trustLevel?: 'verified' | 'unconfirmed' | 'blocked';
+  recheckAfterMs?: number;
   checkedAt: string;
 }
 

@@ -925,6 +925,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         path: req.originalUrl,
         method: req.method,
       });
+      (req as Request & { __vpnVerdict?: typeof verdict }).__vpnVerdict = verdict;
 
       if (verdict.blocked) {
         void recordSecurityEvent({
@@ -948,14 +949,15 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
           res.status(403).json({
             ok: false,
             errorCode: 'VPN_OR_PROXY_DETECTED',
-            title: 'ACCESS DENIED',
-            message: 'VPN OR PROXY DETECTED',
-            description: 'Disable your VPN or Proxy connection to access KRYPTON FF.',
+            title: 'VPN DETECTED',
+            message: 'يرجى إيقاف تشغيل VPN للتمكن من الدخول إلى KRYPTON FF.',
+            description: 'Please disable your VPN or Proxy connection to access KRYPTON FF.',
             reason: verdict.reason,
             detail: verdict.detail,
             ipMasked: maskIpAddress(verdict.ip),
             blocked: true,
-            error: 'VPN OR PROXY DETECTED. Disable your VPN or Proxy connection to access KRYPTON FF.',
+            verified: true,
+            error: 'يرجى إيقاف تشغيل VPN للتمكن من الدخول إلى KRYPTON FF.',
           });
           return;
         }
@@ -1005,6 +1007,36 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, service: 'krypton-ff', timestamp: new Date().toISOString() });
+  });
+
+  app.get('/api/security/access-check', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+
+    const cachedVerdict = (
+      req as Request & {
+        __vpnVerdict?: Awaited<ReturnType<typeof evaluateIpAccess>>;
+      }
+    ).__vpnVerdict;
+    const verdict =
+      cachedVerdict ??
+      (await evaluateIpAccess({
+        ip: resolveTrustedClientIp(req),
+        path: req.originalUrl,
+        method: req.method,
+      }));
+
+    res.json({
+      ok: true,
+      allowed: !verdict.blocked,
+      blocked: Boolean(verdict.blocked),
+      verified: verdict.verified !== false && !verdict.failOpen && !verdict.uncertain,
+      trustLevel: verdict.trustLevel || (verdict.failOpen || verdict.uncertain ? 'unconfirmed' : 'verified'),
+      reason: verdict.reason,
+      ipMasked: maskIpAddress(verdict.ip),
+      recheckAfterMs: verdict.recheckAfterMs ?? (verdict.failOpen ? 15_000 : 300_000),
+    });
   });
 
   app.use('/api', (req, res, next) => {
@@ -7593,6 +7625,14 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   // Frontend Vite Dev Middleware or Static Dist
   const enableFrontend = options.enableFrontend ?? (!process.env.VERCEL && !process.env.NETLIFY);
   if (enableFrontend) {
+    app.use('/assets/aistudio', (req, res, next) => {
+      if (/\.(?:mp4|webm|webp)$/i.test(req.path)) {
+        res.setHeader('Accept-Ranges', 'bytes');
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      }
+      next();
+    });
+
     const distDir = path.resolve(process.cwd(), 'dist');
     const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(distDir);
 

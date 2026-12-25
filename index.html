@@ -39,7 +39,22 @@
     <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
     <link rel="icon" type="image/png" sizes="512x512" href="/pwa-512x512.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-    <link rel="preload" as="image" href="/assets/aistudio/1797592627903_d8ac7841.jpg" />
+    <link rel="preload" as="image" href="/assets/aistudio/krypton-intro-poster.webp" type="image/webp" fetchpriority="high" />
+    <script>
+      (function() {
+        try {
+          if (typeof fetch === 'function') {
+            window.__KRYPTON_ACCESS_PROMISE__ = fetch('/api/security/access-check', {
+              method: 'GET',
+              cache: 'no-store',
+              credentials: 'same-origin',
+              headers: { Accept: 'application/json', 'Cache-Control': 'no-cache' }
+            });
+            window.__KRYPTON_ACCESS_PROMISE__.catch(function() {});
+          }
+        } catch (e) {}
+      })();
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link

@@ -1,3 +1,5 @@
+import { notifyVpnBlocked } from './vpnGate.ts';
+
 const rawApiBase = (
   import.meta.env.VITE_API_BASE_URL as string | undefined
 )
@@ -137,7 +139,23 @@ export async function readJsonSafe<T>(res: Response): Promise<{
     };
   }
   try {
-    const parsed = JSON.parse(text) as T & { error?: string };
+    const parsed = JSON.parse(text) as T & {
+      error?: string;
+      errorCode?: string;
+      reason?: string;
+      detail?: string;
+      ipMasked?: string;
+    };
+    if (
+      res.status === 403 &&
+      parsed?.errorCode === 'VPN_OR_PROXY_DETECTED'
+    ) {
+      notifyVpnBlocked({
+        reason: parsed.reason,
+        detail: parsed.detail,
+        ipMasked: parsed.ipMasked,
+      });
+    }
     return {
       ok: res.ok,
       status: res.status,
@@ -220,6 +238,16 @@ export async function apiJson<T = any>(
       throw new Error(localizedServerErr(res.status, 'nonJson', type));
     }
     const data = await res.json();
+    if (
+      res.status === 403 &&
+      data?.errorCode === 'VPN_OR_PROXY_DETECTED'
+    ) {
+      notifyVpnBlocked({
+        reason: data.reason,
+        detail: data.detail,
+        ipMasked: data.ipMasked,
+      });
+    }
     if (!res.ok) throw new Error(data?.error || localizedServerErr(res.status, 'generic'));
     return data as T;
   })();

@@ -1,4 +1,4 @@
-import { AlertTriangle, Loader2, RefreshCw, Sparkles, WifiOff } from 'lucide-react';
+import { AlertTriangle, Loader2, RefreshCw, ShieldCheck, Sparkles, WifiOff } from 'lucide-react';
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { AccountCheckerSection } from './components/AccountCheckerSection.tsx';
 import {
@@ -14,7 +14,13 @@ import { KryptonAiChat } from './components/KryptonAiChat.tsx';
 import { Navbar, type ActiveAppView } from './components/Navbar.tsx';
 import { PwaInstallBanner } from './components/PwaInstallBanner.tsx';
 import { PwaManager } from './components/PwaManager.tsx';
+import { VpnBlockedScreen } from './components/VpnBlockedScreen.tsx';
 import { WelcomeGate } from './components/WelcomeGate.tsx';
+import {
+  checkBackendVpnAccess,
+  subscribeVpnBlocked,
+  type VpnGateState,
+} from './lib/vpnGate.ts';
 import {
   apiJsonCached,
   apiUrl,
@@ -165,6 +171,11 @@ function shouldBypassWelcomeGate(): boolean {
 function KryptonApp() {
   const { lang, setLang } = useI18n();
 
+  const [vpnGate, setVpnGate] = useState<VpnGateState>({
+    status: 'checking',
+    verified: false,
+    trustLevel: 'unconfirmed',
+  });
   const [enteredPlatform, setEnteredPlatform] = useState<boolean>(() => shouldBypassWelcomeGate());
   const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() => checkIsAdminPath());
   const [activeView, setActiveView] = useState<ActiveAppView>(() =>
@@ -268,9 +279,52 @@ function KryptonApp() {
     }));
   }, [activeView, isAdminRoute]);
 
-  // Quietly preload Profile & Complaints lazy chunks after initial render to eliminate navigation delay
+  // Initial pre-render VPN/Proxy/Tor access verification + global 403 listener
   useEffect(() => {
-    if (typeof window === 'undefined') return;
+    let active = true;
+    void checkBackendVpnAccess().then((result) => {
+      if (!active) return;
+      setVpnGate(result);
+    });
+    const unsubscribe = subscribeVpnBlocked((detail) => {
+      if (!active) return;
+      setVpnGate({
+        status: 'blocked',
+        verified: true,
+        trustLevel: 'blocked',
+        reason: detail.reason || 'VPN',
+        detail: detail.detail,
+        ipMasked: detail.ipMasked,
+      });
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
+
+  // Re-verify unconfirmed connections in the background (never assume clean on upstream outage)
+  useEffect(() => {
+    if (vpnGate.status !== 'allowed' || vpnGate.trustLevel !== 'unconfirmed') return;
+    if (vpnGate.reason === 'ALLOWED') return; // explicitly disabled by admin
+    const delayMs = Math.min(Math.max(vpnGate.recheckAfterMs ?? 20_000, 10_000), 120_000);
+    const timer = window.setTimeout(() => {
+      void checkBackendVpnAccess({ fresh: true }).then((next) => {
+        setVpnGate(next);
+      });
+    }, delayMs);
+    return () => window.clearTimeout(timer);
+  }, [vpnGate]);
+
+  const handleRetryVpnCheck = useCallback(async (): Promise<boolean> => {
+    const next = await checkBackendVpnAccess({ fresh: true });
+    setVpnGate(next);
+    return next.status === 'allowed';
+  }, []);
+
+  // Quietly preload Profile & Complaints lazy chunks only after access is allowed & intro entered
+  useEffect(() => {
+    if (typeof window === 'undefined' || vpnGate.status !== 'allowed' || !enteredPlatform) return;
     const preload = () => {
       void import('./components/PubgAccountCheckerPage.tsx').catch(() => {});
       void import('./components/AccountSettingsPage.tsx').catch(() => {});
@@ -288,7 +342,7 @@ function KryptonApp() {
     }
     const timerId = window.setTimeout(preload, 1200);
     return () => window.clearTimeout(timerId);
-  }, []);
+  }, [vpnGate.status, enteredPlatform]);
 
   const handleDiagnosticChange = useCallback((ctx: Partial<AiClientContext>) => {
     setAiClientContext((prev) => ({
@@ -543,6 +597,7 @@ function KryptonApp() {
   );
 
   useEffect(() => {
+    if (vpnGate.status !== 'allowed') return;
     if (bootstrapStartedRef.current) return;
     bootstrapStartedRef.current = true;
     void loadConfigAndContent();
@@ -550,11 +605,11 @@ function KryptonApp() {
     return () => {
       configAbortRef.current?.abort();
     };
-  }, [loadConfigAndContent, hydrateSession]);
+  }, [vpnGate.status, loadConfigAndContent, hydrateSession]);
 
   // Keep feature flags synced on focus and automatically resync session/data when real connectivity returns
   useEffect(() => {
-    if (typeof window === 'undefined' || isAdminRoute) return;
+    if (typeof window === 'undefined' || isAdminRoute || vpnGate.status !== 'allowed') return;
     let lastRefreshAt = 0;
     const refreshFlags = () => {
       const now = Date.now();
@@ -579,7 +634,7 @@ function KryptonApp() {
       window.removeEventListener('online', onOnline);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [isAdminRoute, loadConfigAndContent, hydrateSession]);
+  }, [isAdminRoute, vpnGate.status, loadConfigAndContent, hydrateSession]);
 
   useEffect(() => {
     if (!prevServerOnlineRef.current && serverOnline && !isAdminRoute) {
@@ -804,6 +859,48 @@ function KryptonApp() {
       exitAdminDashboardRoute();
     }
   };
+
+  if (vpnGate.status === 'checking') {
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        dir={lang === 'ar' ? 'rtl' : 'ltr'}
+        className="min-h-dvh w-full bg-[#080B16] text-[#F8FAFC] flex flex-col items-center justify-center gap-4 px-4"
+      >
+        <div className="relative flex h-16 w-16 items-center justify-center rounded-2xl border border-[#00E5FF]/35 bg-[#0E1326]/90 shadow-[0_0_32px_rgba(0,229,255,0.22)]">
+          <ShieldCheck className="h-8 w-8 text-[#00E5FF]" />
+          <span
+            aria-hidden="true"
+            className="absolute -inset-1.5 rounded-[18px] border-2 border-transparent border-t-[#00FF87] animate-spin"
+          />
+        </div>
+        <div className="text-center space-y-1">
+          <div className="font-display text-xs font-extrabold tracking-[0.24em] text-[#00E5FF]">
+            KRYPTON FF
+          </div>
+          <p className="text-xs text-[#94A3B8]">
+            {lang === 'ar'
+              ? 'جاري التحقق من أمان الاتصال...'
+              : lang === 'fr'
+              ? 'Vérification de la sécurité de la connexion...'
+              : 'Verifying connection security...'}
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (vpnGate.status === 'blocked') {
+    return (
+      <VpnBlockedScreen
+        reason={vpnGate.reason}
+        detail={vpnGate.detail}
+        ipMasked={vpnGate.ipMasked}
+        onRetry={handleRetryVpnCheck}
+      />
+    );
+  }
 
   if (isAdminRoute) {
     if (!authChecked) {

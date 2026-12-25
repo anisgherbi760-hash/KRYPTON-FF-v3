@@ -1739,7 +1739,7 @@ export function AuthModal({
         className="pointer-events-none fixed inset-0 overflow-hidden select-none"
       >
         <img
-          src="/assets/aistudio/1797592627903_d8ac7841.jpg"
+          src="/assets/aistudio/krypton-intro-poster.webp"
           alt=""
           className="absolute inset-0 h-full w-full object-cover opacity-35"
         />
@@ -1747,7 +1747,9 @@ export function AuthModal({
           <video
             key={backdropVideoSrc}
             src={backdropVideoSrc}
-            poster="/assets/aistudio/1797592627903_d8ac7841.jpg"
+            poster="/assets/aistudio/krypton-intro-poster.webp"
+            preload="auto"
+            {...({ fetchpriority: 'low' } as Record<string, string>)}
             autoPlay
             muted
             loop

@@ -34,6 +34,7 @@ export default defineConfig(async () => {
         pwaModule.VitePWA({
           registerType: 'autoUpdate',
           includeAssets: [
+            'assets/aistudio/krypton-intro-poster.webp',
             'assets/aistudio/1797592627903_d8ac7841.jpg',
             'assets/aistudio/726f6f6b-63d7-4b59-81b8-774853ccdad1_cc4d1e38.jpeg',
           ],

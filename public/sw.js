@@ -1,6 +1,6 @@
 const CACHE_PREFIX = 'krypton-ff-';
-const SHELL_CACHE = 'krypton-ff-shell-v9';
-const ASSET_CACHE = 'krypton-ff-assets-v9';
+const SHELL_CACHE = 'krypton-ff-shell-v10';
+const ASSET_CACHE = 'krypton-ff-assets-v10';
 
 const CORE_SHELL_ASSETS = [
   '/',
@@ -9,6 +9,7 @@ const CORE_SHELL_ASSETS = [
   '/pwa-192x192.png',
   '/pwa-512x512.png',
   '/apple-touch-icon.png',
+  '/assets/aistudio/krypton-intro-poster.webp',
   '/assets/aistudio/1797592627903_d8ac7841.jpg',
   '/assets/aistudio/726f6f6b-63d7-4b59-81b8-774853ccdad1_cc4d1e38.jpeg',
   '/assets/freefire/ff_app_icon.png',

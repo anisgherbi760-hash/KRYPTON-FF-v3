@@ -241,7 +241,7 @@ test('allows clean residential IP and caches verdict to avoid duplicate fetch ca
   assert.equal(state.stats.cacheHits, 1);
 });
 
-test('fails open on API timeout, HTTP 500, and missing API key', async () => {
+test('marks API timeout, HTTP 500, and missing API key as unconfirmed (never blocks or marks verified)', async () => {
   const state = makeState({ provider: 'vpnapi' });
 
   const abortErr = new Error('The operation was aborted');
@@ -256,6 +256,9 @@ test('fails open on API timeout, HTTP 500, and missing API key', async () => {
   assert.equal(timeoutRes.blocked, false);
   assert.equal(timeoutRes.reason, 'ERROR_FAIL_OPEN');
   assert.equal(timeoutRes.failOpen, true);
+  assert.equal(timeoutRes.verified, false);
+  assert.equal(timeoutRes.uncertain, true);
+  assert.equal(timeoutRes.trustLevel, 'unconfirmed');
 
   const errRes = await evaluateIpAccess({
     ip: '105.158.10.31',
@@ -265,6 +268,8 @@ test('fails open on API timeout, HTTP 500, and missing API key', async () => {
   assert.equal(errRes.blocked, false);
   assert.equal(errRes.reason, 'ERROR_FAIL_OPEN');
   assert.equal(errRes.failOpen, true);
+  assert.equal(errRes.verified, false);
+  assert.equal(errRes.trustLevel, 'unconfirmed');
 
   const noKeyState = makeState({ encryptedApiKey: null, apiKeyLast4: null });
   const noKeyRes = await evaluateIpAccess({
@@ -274,6 +279,104 @@ test('fails open on API timeout, HTTP 500, and missing API key', async () => {
   assert.equal(noKeyRes.blocked, false);
   assert.equal(noKeyRes.reason, 'ERROR_FAIL_OPEN');
   assert.equal(noKeyRes.failOpen, true);
+  assert.equal(noKeyRes.verified, false);
+  assert.equal(noKeyRes.trustLevel, 'unconfirmed');
+});
+
+test('never blocks uncertain IPHub block=2 result and treats malformed HTTP 200 provider payloads as unconfirmed', async () => {
+  const iphubState = makeState({ provider: 'iphub' });
+  const uncertainRes = await evaluateIpAccess({
+    ip: '105.158.10.40',
+    stateOverride: iphubState,
+    fetchFn: mockJsonFetch({
+      block: 2,
+      countryCode: 'DZ',
+      asn: 36947,
+      isp: 'Telecom Algeria',
+    }),
+  });
+  assert.equal(uncertainRes.blocked, false);
+  assert.equal(uncertainRes.uncertain, true);
+  assert.equal(uncertainRes.verified, false);
+  assert.equal(uncertainRes.trustLevel, 'unconfirmed');
+
+  const pcState = makeState({ provider: 'proxycheck' });
+  const pcErrorRes = await evaluateIpAccess({
+    ip: '105.158.10.41',
+    stateOverride: pcState,
+    fetchFn: mockJsonFetch({
+      status: 'denied',
+      message: 'API key invalid or quota exceeded',
+    }),
+  });
+  assert.equal(pcErrorRes.blocked, false);
+  assert.equal(pcErrorRes.reason, 'ERROR_FAIL_OPEN');
+  assert.equal(pcErrorRes.verified, false);
+  assert.equal(pcErrorRes.trustLevel, 'unconfirmed');
+});
+
+test('retains confirmed VPN block during temporary upstream outage and supports secondary fallback provider', async () => {
+  const state = makeState({ provider: 'vpnapi' });
+
+  // First confirm VPN verdict
+  const confirmed = await evaluateIpAccess({
+    ip: '104.16.132.99',
+    stateOverride: state,
+    fetchFn: mockJsonFetch({
+      security: { vpn: true, proxy: false, tor: false, relay: false },
+      location: { country_code: 'DE' },
+      network: { autonomous_system_number: 'AS12345', autonomous_system_organization: 'VPN Corp' },
+    }),
+  });
+  assert.equal(confirmed.blocked, true);
+
+  // Bypass fresh cache to simulate upstream outage after TTL expiry
+  const duringOutage = await evaluateIpAccess({
+    ip: '104.16.132.99',
+    stateOverride: state,
+    bypassCache: true,
+    fetchFn: mockJsonFetch({ error: 'outage' }, 503),
+  });
+  assert.equal(duringOutage.blocked, true);
+  assert.equal(duringOutage.reason, 'VPN');
+  assert.equal(duringOutage.trustLevel, 'blocked');
+
+  // Test fallback provider failover
+  process.env.VPN_DETECTION_FALLBACK_PROVIDER = 'ipapi_is';
+  process.env.VPN_DETECTION_FALLBACK_API_KEY = 'fallback-key-test';
+  try {
+    const calledUrls: string[] = [];
+    const fallbackRes = await evaluateIpAccess({
+      ip: '104.16.132.100',
+      stateOverride: state,
+      fetchFn: (async (url: string | URL | Request) => {
+        const u = String(url);
+        calledUrls.push(u);
+        if (u.includes('vpnapi.io')) {
+          return new Response(JSON.stringify({ error: 'down' }), { status: 503 });
+        }
+        return new Response(
+          JSON.stringify({
+            is_vpn: false,
+            is_proxy: false,
+            is_tor: true,
+            is_datacenter: false,
+            is_abuser: false,
+            location: { country_code: 'NL' },
+            asn: { asn: 1234, org: 'Tor Exit' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }) as typeof fetch,
+    });
+    assert.equal(fallbackRes.blocked, true);
+    assert.equal(fallbackRes.reason, 'TOR');
+    assert.equal(fallbackRes.provider, 'ipapi_is');
+    assert.equal(calledUrls.length, 2);
+  } finally {
+    delete process.env.VPN_DETECTION_FALLBACK_PROVIDER;
+    delete process.env.VPN_DETECTION_FALLBACK_API_KEY;
+  }
 });
 
 test('whitelist overrides manual blocklist and VPN detection; manual blocklist blocks even when shield is off', async () => {
@@ -311,6 +414,25 @@ test('resolveTrustedClientIp ignores spoofed leftmost X-Forwarded-For header beh
   assert.equal(resolveTrustedClientIp(untrustedPeerReq as never, 1), '105.158.10.88');
 });
 
+test('resolveTrustedClientIp prioritizes Vercel edge forwarded IP when running behind Vercel proxy', () => {
+  const prevVercel = process.env.VERCEL;
+  process.env.VERCEL = '1';
+  try {
+    const vercelReq = {
+      ip: '10.0.0.5',
+      headers: {
+        'x-vercel-forwarded-for': '197.200.12.34',
+        'x-forwarded-for': '1.2.3.4, 10.0.0.5',
+      },
+      socket: { remoteAddress: '10.0.0.1' },
+    };
+    assert.equal(resolveTrustedClientIp(vercelReq as never, 1), '197.200.12.34');
+  } finally {
+    if (prevVercel === undefined) delete process.env.VERCEL;
+    else process.env.VERCEL = prevVercel;
+  }
+});
+
 test('renderVpnBlockedHtml renders required copy and escapes untrusted HTML', () => {
   const html = renderVpnBlockedHtml({
     ip: '198.51.100.44',
@@ -321,9 +443,9 @@ test('renderVpnBlockedHtml renders required copy and escapes untrusted HTML', ()
     cached: false,
     checkedAt: new Date().toISOString(),
   });
-  assert.match(html, /يرجى إيقاف VPN للمتابعة/);
-  assert.match(html, /يرجى إيقاف VPN للمتابعة\. Please disable your VPN or Proxy connection to access KRYPTON FF\./);
-  assert.match(html, /window\.location\.reload\(\)/);
+  assert.match(html, /VPN DETECTED/);
+  assert.match(html, /يرجى إيقاف تشغيل VPN للتمكن من الدخول إلى KRYPTON FF\./);
+  assert.match(html, /retryAccessCheck\(\)/);
   assert.doesNotMatch(html, /<script>alert\(1\)<\/script>/);
   assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
 });
@@ -373,8 +495,36 @@ test('Express middleware enforces HTTP 403 on blocked HTML and API routes, keeps
   });
   assert.equal(htmlRes.status, 403);
   const htmlBody = await htmlRes.text();
-  assert.match(htmlBody, /ACCESS DENIED/);
-  assert.match(htmlBody, /يرجى إيقاف VPN للمتابعة/);
+  assert.match(htmlBody, /VPN DETECTED/);
+  assert.match(htmlBody, /يرجى إيقاف تشغيل VPN للتمكن من الدخول إلى KRYPTON FF\./);
+
+  // Pre-render access-check endpoint blocks VPN IPs with HTTP 403 JSON
+  const blockedAccessRes = await fetch(`${baseUrl}/api/security/access-check`, {
+    headers: {
+      'X-Forwarded-For': '203.0.113.55',
+      Accept: 'application/json',
+    },
+  });
+  assert.equal(blockedAccessRes.status, 403);
+  const blockedAccessJson = (await blockedAccessRes.json()) as {
+    blocked?: boolean;
+    errorCode?: string;
+    title?: string;
+  };
+  assert.equal(blockedAccessJson.blocked, true);
+  assert.equal(blockedAccessJson.errorCode, 'VPN_OR_PROXY_DETECTED');
+  assert.equal(blockedAccessJson.title, 'VPN DETECTED');
+
+  // Pre-render access-check endpoint allows clean/local IP with no-store header
+  const allowedAccessRes = await fetch(`${baseUrl}/api/security/access-check`);
+  assert.equal(allowedAccessRes.status, 200);
+  assert.match(String(allowedAccessRes.headers.get('cache-control') || ''), /no-store/i);
+  const allowedAccessJson = (await allowedAccessRes.json()) as {
+    allowed?: boolean;
+    blocked?: boolean;
+  };
+  assert.equal(allowedAccessJson.allowed, true);
+  assert.equal(allowedAccessJson.blocked, false);
 
   // Blocked API call returns HTTP 403 JSON
   const apiRes = await fetch(`${baseUrl}/api/info?uid=608823917&region=ME`, {

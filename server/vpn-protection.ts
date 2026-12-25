@@ -65,6 +65,7 @@ export interface IpIntelligenceVerdict {
   isTor: boolean;
   isDatacenter: boolean;
   isAnonymizer: boolean;
+  uncertain?: boolean;
   provider: string;
   country?: string | null;
   asn?: string | null;
@@ -77,7 +78,14 @@ interface CacheEntry {
   expiresAt: number;
 }
 
+interface StaleBlockedEntry {
+  verdict: IpIntelligenceVerdict;
+  recordedAt: number;
+}
+
 const ipCache = new Map<string, CacheEntry>();
+const staleBlockedVerdicts = new Map<string, StaleBlockedEntry>();
+const STALE_BLOCK_RETENTION_MS = 2 * 60 * 60 * 1000;
 let stateCache: { state: StoredVpnProtectionState; loadedAt: number } | null = null;
 const STATE_CACHE_TTL_MS = 10_000;
 
@@ -103,6 +111,26 @@ function getEnvProvider(): VpnDetectionProvider {
   return 'proxycheck';
 }
 
+function getFallbackEnvApiKey(): string | null {
+  const v = process.env.VPN_DETECTION_FALLBACK_API_KEY?.trim() || '';
+  return v || null;
+}
+
+function getFallbackEnvProvider(): VpnDetectionProvider | null {
+  const raw = String(process.env.VPN_DETECTION_FALLBACK_PROVIDER || '').trim().toLowerCase();
+  if ((ALLOWED_VPN_PROVIDERS as readonly string[]).includes(raw)) {
+    return raw as VpnDetectionProvider;
+  }
+  return null;
+}
+
+function resolveDefaultEnabled(): boolean {
+  const explicit = String(process.env.VPN_PROTECTION_ENABLED || '').trim().toLowerCase();
+  if (explicit === 'false' || explicit === '0' || explicit === 'off') return false;
+  if (explicit === 'true' || explicit === '1' || explicit === 'on') return true;
+  return Boolean(getEnvApiKey());
+}
+
 export function createDefaultVpnStats(): VpnProtectionStats {
   return {
     totalChecks: 0,
@@ -122,7 +150,7 @@ export function createDefaultVpnStats(): VpnProtectionStats {
 
 export function createDefaultVpnConfig(): StoredVpnProtectionConfig {
   return {
-    enabled: false,
+    enabled: resolveDefaultEnabled(),
     blockVpn: true,
     blockProxy: true,
     blockTor: true,
@@ -255,8 +283,9 @@ export async function saveVpnProtectionState(
 }
 
 export function clearVpnIpCache(): number {
-  const count = ipCache.size;
+  const count = ipCache.size + staleBlockedVerdicts.size;
   ipCache.clear();
+  staleBlockedVerdicts.clear();
   return count;
 }
 
@@ -328,11 +357,23 @@ export function resolveTrustedClientIp(
   trustedProxyHops = resolveTrustedProxyHops()
 ): string {
   const socketIp = normalizeIp(req.socket?.remoteAddress || '');
+  const isTrustedPeer =
+    Boolean(process.env.VERCEL) ||
+    (Boolean(socketIp) && net.isIP(socketIp) !== 0 && isPrivateOrReservedIp(socketIp));
+
+  // On Vercel edge/serverless, x-vercel-forwarded-for is overwritten by Vercel's edge network
+  if (isTrustedPeer && req.headers?.['x-vercel-forwarded-for']) {
+    const vercelIpRaw = String(req.headers['x-vercel-forwarded-for']).split(',').pop()?.trim() || '';
+    const vercelIp = normalizeIp(vercelIpRaw);
+    if (net.isIP(vercelIp) !== 0 && !isPrivateOrReservedIp(vercelIp)) {
+      return vercelIp;
+    }
+  }
 
   // Prefer Express's computed req.ip when Express trust proxy is configured
   if (req.ip) {
     const candidate = normalizeIp(req.ip);
-    if (net.isIP(candidate) !== 0) {
+    if (net.isIP(candidate) !== 0 && (!isTrustedPeer || !isPrivateOrReservedIp(candidate))) {
       return candidate;
     }
   }
@@ -340,13 +381,7 @@ export function resolveTrustedClientIp(
   // Fallback for raw requests without req.ip: ONLY inspect X-Forwarded-For
   // if the immediate peer is a trusted loopback/private proxy, and walk from the RIGHT.
   const xffRaw = req.headers?.['x-forwarded-for'];
-  if (
-    trustedProxyHops > 0 &&
-    socketIp &&
-    net.isIP(socketIp) !== 0 &&
-    isPrivateOrReservedIp(socketIp) &&
-    xffRaw
-  ) {
+  if (trustedProxyHops > 0 && isTrustedPeer && xffRaw) {
     const list = (Array.isArray(xffRaw) ? xffRaw.join(',') : String(xffRaw))
       .split(',')
       .map((item) => normalizeIp(item))
@@ -356,6 +391,18 @@ export function resolveTrustedClientIp(
       const idx = Math.max(0, list.length - trustedProxyHops);
       return list[idx];
     }
+  }
+
+  if (isTrustedPeer && req.headers?.['x-real-ip']) {
+    const realIp = normalizeIp(String(req.headers['x-real-ip']));
+    if (net.isIP(realIp) !== 0) {
+      return realIp;
+    }
+  }
+
+  if (req.ip) {
+    const candidate = normalizeIp(req.ip);
+    if (net.isIP(candidate) !== 0) return candidate;
   }
 
   return net.isIP(socketIp) !== 0 ? socketIp : 'unknown';
@@ -447,7 +494,14 @@ export async function queryIpIntelligenceProvider(params: {
     const data = (await res.json()) as Record<string, unknown>;
 
     if (provider === 'proxycheck') {
-      const node = (data[ip] || {}) as Record<string, unknown>;
+      const pcStatus = String(data.status || '').toLowerCase();
+      if (pcStatus === 'error' || pcStatus === 'denied') {
+        throw new Error(String(data.message || `ProxyCheck returned ${pcStatus}`));
+      }
+      const node = data[ip] as Record<string, unknown> | undefined;
+      if (!node || typeof node !== 'object') {
+        throw new Error('ProxyCheck response missing IP intelligence record');
+      }
       const typeStr = String(node.type || '').toLowerCase();
       const isProxyFlag = String(node.proxy || '').toLowerCase() === 'yes';
       return {
@@ -465,7 +519,10 @@ export async function queryIpIntelligenceProvider(params: {
     }
 
     if (provider === 'vpnapi') {
-      const sec = (data.security || {}) as Record<string, unknown>;
+      if (!data.security || typeof data.security !== 'object') {
+        throw new Error(String(data.message || 'VPNAPI response missing security intelligence'));
+      }
+      const sec = data.security as Record<string, unknown>;
       const loc = (data.location || {}) as Record<string, unknown>;
       const netInfo = (data.network || {}) as Record<string, unknown>;
       return {
@@ -484,23 +541,46 @@ export async function queryIpIntelligenceProvider(params: {
     }
 
     if (provider === 'iphub') {
-      const block = Number(data.block || 0);
+      if (data.error) {
+        throw new Error(String(data.error));
+      }
+      const block = Number(data.block);
+      if (!Number.isFinite(block)) {
+        throw new Error('IPHub response missing block classification');
+      }
+      // block === 1: confirmed non-residential (VPN/Proxy/Hosting); block === 2: uncertain ISP/proxy warning (do not falsely block)
       return {
         isVpn: block === 1,
-        isProxy: block === 2,
+        isProxy: false,
         isTor: false,
         isDatacenter: block === 1,
-        isAnonymizer: block === 1 || block === 2,
+        isAnonymizer: block === 1,
+        uncertain: block === 2,
         provider,
         country: data.countryCode ? String(data.countryCode) : null,
         asn: data.asn ? `AS${data.asn}` : null,
         org: data.isp ? String(data.isp) : null,
-        detail: block > 0 ? `IPHub block level ${block}` : undefined,
+        detail:
+          block === 1
+            ? 'IPHub confirmed non-residential VPN/hosting network'
+            : block === 2
+            ? 'IPHub returned uncertain ISP/proxy warning (not blocking unconfirmed IP)'
+            : undefined,
       };
     }
 
     if (provider === 'ipinfo') {
-      const privacy = (data.privacy || {}) as Record<string, unknown>;
+      if (data.error) {
+        throw new Error(
+          typeof data.error === 'object' && data.error && 'message' in data.error
+            ? String((data.error as { message?: unknown }).message)
+            : String(data.error)
+        );
+      }
+      const privacy = data.privacy as Record<string, unknown> | undefined;
+      if (!privacy || typeof privacy !== 'object') {
+        throw new Error('IPInfo response missing privacy intelligence fields');
+      }
       const orgStr = String(data.org || '');
       const isHosting =
         Boolean(privacy.hosting) ||
@@ -521,6 +601,9 @@ export async function queryIpIntelligenceProvider(params: {
     }
 
     // ipapi_is
+    if (data.error) {
+      throw new Error(String(data.error));
+    }
     const asnObj = (data.asn || {}) as Record<string, unknown>;
     const locObj = (data.location || {}) as Record<string, unknown>;
     return {
@@ -631,6 +714,9 @@ export async function evaluateIpAccess(params: {
       detail: 'IP is in trusted whitelist',
       provider: 'whitelist',
       cached: false,
+      verified: true,
+      trustLevel: 'verified',
+      recheckAfterMs: 300_000,
       checkedAt: nowIso,
     };
   }
@@ -661,6 +747,8 @@ export async function evaluateIpAccess(params: {
       detail: manual.reason,
       provider: 'manual',
       cached: false,
+      verified: true,
+      trustLevel: 'blocked',
       checkedAt: nowIso,
     };
   }
@@ -674,6 +762,8 @@ export async function evaluateIpAccess(params: {
       detail: 'VPN protection disabled',
       provider: 'disabled',
       cached: false,
+      verified: false,
+      trustLevel: 'unconfirmed',
       checkedAt: nowIso,
     };
   }
@@ -687,6 +777,9 @@ export async function evaluateIpAccess(params: {
       detail: 'Local/private/reserved network IP',
       provider: 'local',
       cached: false,
+      verified: true,
+      trustLevel: 'verified',
+      recheckAfterMs: 300_000,
       checkedAt: nowIso,
     };
   }
@@ -696,6 +789,7 @@ export async function evaluateIpAccess(params: {
   const cached = !params.bypassCache ? ipCache.get(cleanIp) : undefined;
   if (cached && cached.expiresAt > nowMs) {
     const cls = classifyVerdict(cached.verdict, cfg);
+    const isUncertain = Boolean(cached.verdict.uncertain);
     if (!params.dryRun) {
       bumpStat(state, cls.reason, true);
       if (cls.blocked) {
@@ -722,111 +816,201 @@ export async function evaluateIpAccess(params: {
       ip: cleanIp,
       blocked: cls.blocked,
       reason: cls.reason,
-      detail: cls.detail,
+      detail: isUncertain ? cached.verdict.detail || cls.detail : cls.detail,
       provider: cached.verdict.provider,
       country: cached.verdict.country,
       asn: cached.verdict.asn,
       org: cached.verdict.org,
       cached: true,
+      verified: !isUncertain,
+      uncertain: isUncertain,
+      trustLevel: cls.blocked ? 'blocked' : isUncertain ? 'unconfirmed' : 'verified',
+      recheckAfterMs: isUncertain ? 60_000 : 300_000,
       checkedAt: nowIso,
     };
   }
 
-  // 6. Query configured IP intelligence provider (fail-open if unconfigured or unreachable)
+  // 6. Query configured IP intelligence provider (with optional secondary fallback; never block unconfirmed IPs)
   const { key } = resolveEffectiveApiKey(cfg);
-  if (!key) {
+  const fallbackProvider = getFallbackEnvProvider();
+  const fallbackApiKey = getFallbackEnvApiKey();
+
+  const tryProviders: Array<{ provider: VpnDetectionProvider; apiKey: string }> = [];
+  if (key) {
+    tryProviders.push({ provider: cfg.provider, apiKey: key });
+  }
+  if (fallbackProvider && fallbackApiKey && fallbackProvider !== cfg.provider) {
+    tryProviders.push({ provider: fallbackProvider, apiKey: fallbackApiKey });
+  }
+
+  if (tryProviders.length === 0) {
+    const stale = staleBlockedVerdicts.get(cleanIp);
+    if (stale && nowMs - stale.recordedAt < STALE_BLOCK_RETENTION_MS) {
+      const staleCls = classifyVerdict(stale.verdict, cfg);
+      if (staleCls.blocked) {
+        return {
+          ip: cleanIp,
+          blocked: true,
+          reason: staleCls.reason,
+          detail: `${staleCls.detail} (retained confirmed verdict)`,
+          provider: stale.verdict.provider,
+          country: stale.verdict.country,
+          asn: stale.verdict.asn,
+          org: stale.verdict.org,
+          cached: true,
+          verified: true,
+          trustLevel: 'blocked',
+          checkedAt: nowIso,
+        };
+      }
+    }
     return {
       ip: cleanIp,
       blocked: false,
       reason: 'ERROR_FAIL_OPEN',
-      detail: 'No IP intelligence API key configured (fail-open to protect legitimate users)',
+      detail: 'No IP intelligence API key configured (unconfirmed — re-verification pending)',
       provider: cfg.provider,
       cached: false,
       failOpen: true,
+      verified: false,
+      uncertain: true,
+      trustLevel: 'unconfirmed',
+      recheckAfterMs: 15_000,
       checkedAt: nowIso,
     };
   }
 
-  try {
-    const verdict = await queryIpIntelligenceProvider({
-      ip: cleanIp,
-      provider: cfg.provider,
-      apiKey: key,
-      timeoutMs: cfg.timeoutMs,
-      fetchFn: params.fetchFn,
-    });
+  let lastErr: unknown = null;
+  for (const target of tryProviders) {
+    try {
+      const verdict = await queryIpIntelligenceProvider({
+        ip: cleanIp,
+        provider: target.provider,
+        apiKey: target.apiKey,
+        timeoutMs: cfg.timeoutMs,
+        fetchFn: params.fetchFn,
+      });
 
-    // Save in bounded cache
-    if (ipCache.size >= MAX_CACHE_ENTRIES) {
-      for (const [k, v] of ipCache.entries()) {
-        if (v.expiresAt <= nowMs) ipCache.delete(k);
-      }
+      const cls = classifyVerdict(verdict, cfg);
+      const isUncertain = Boolean(verdict.uncertain) && !cls.blocked;
+
+      // Save in bounded cache (uncertain results use a short 60s TTL instead of full verified TTL)
       if (ipCache.size >= MAX_CACHE_ENTRIES) {
-        ipCache.clear();
+        for (const [k, v] of ipCache.entries()) {
+          if (v.expiresAt <= nowMs) ipCache.delete(k);
+        }
+        if (ipCache.size >= MAX_CACHE_ENTRIES) {
+          ipCache.clear();
+        }
       }
-    }
-    ipCache.set(cleanIp, {
-      verdict,
-      expiresAt: nowMs + cfg.cacheTtlSeconds * 1000,
-    });
+      const cacheDurationMs = isUncertain ? Math.min(cfg.cacheTtlSeconds, 60) * 1000 : cfg.cacheTtlSeconds * 1000;
+      ipCache.set(cleanIp, {
+        verdict,
+        expiresAt: nowMs + cacheDurationMs,
+      });
 
-    const cls = classifyVerdict(verdict, cfg);
-    if (!params.dryRun) {
-      bumpStat(state, cls.reason, false);
       if (cls.blocked) {
-        appendLog(
-          state,
-          {
-            ip: cleanIp,
-            blocked: true,
-            reason: cls.reason,
-            detail: cls.detail,
-            provider: verdict.provider,
-            country: verdict.country,
-            asn: verdict.asn,
-            org: verdict.org,
-            path: params.path,
-            method: params.method,
-            cached: false,
-          },
-          !params.stateOverride
-        );
+        if (staleBlockedVerdicts.size >= MAX_CACHE_ENTRIES) {
+          staleBlockedVerdicts.clear();
+        }
+        staleBlockedVerdicts.set(cleanIp, { verdict, recordedAt: nowMs });
+      } else {
+        staleBlockedVerdicts.delete(cleanIp);
       }
-    }
 
-    return {
-      ip: cleanIp,
-      blocked: cls.blocked,
-      reason: cls.reason,
-      detail: cls.detail,
-      provider: verdict.provider,
-      country: verdict.country,
-      asn: verdict.asn,
-      org: verdict.org,
-      cached: false,
-      checkedAt: nowIso,
-    };
-  } catch (err) {
-    if (!params.dryRun) {
-      bumpStat(state, 'ERROR_FAIL_OPEN', false);
+      if (!params.dryRun) {
+        bumpStat(state, cls.reason, false);
+        if (cls.blocked) {
+          appendLog(
+            state,
+            {
+              ip: cleanIp,
+              blocked: true,
+              reason: cls.reason,
+              detail: cls.detail,
+              provider: verdict.provider,
+              country: verdict.country,
+              asn: verdict.asn,
+              org: verdict.org,
+              path: params.path,
+              method: params.method,
+              cached: false,
+            },
+            !params.stateOverride
+          );
+        }
+      }
+
+      return {
+        ip: cleanIp,
+        blocked: cls.blocked,
+        reason: cls.reason,
+        detail: isUncertain ? verdict.detail || cls.detail : cls.detail,
+        provider: verdict.provider,
+        country: verdict.country,
+        asn: verdict.asn,
+        org: verdict.org,
+        cached: false,
+        verified: !isUncertain,
+        uncertain: isUncertain,
+        trustLevel: cls.blocked ? 'blocked' : isUncertain ? 'unconfirmed' : 'verified',
+        recheckAfterMs: isUncertain ? 60_000 : 300_000,
+        checkedAt: nowIso,
+      };
+    } catch (err) {
+      lastErr = err;
     }
-    const msg =
-      err instanceof Error && (err.name === 'AbortError' || /abort|timeout/i.test(err.message))
-        ? `IP intelligence request timed out after ${cfg.timeoutMs}ms`
-        : err instanceof Error
-        ? err.message.slice(0, 140)
-        : 'Temporary IP intelligence error';
-    return {
-      ip: cleanIp,
-      blocked: false,
-      reason: 'ERROR_FAIL_OPEN',
-      detail: `${msg} (fail-open)`,
-      provider: cfg.provider,
-      cached: false,
-      failOpen: true,
-      checkedAt: nowIso,
-    };
   }
+
+  // All providers failed: keep blocking previously-confirmed VPN IPs during outage,
+  // and mark unknown IPs as unconfirmed (NEVER cache them as clean)
+  const stale = staleBlockedVerdicts.get(cleanIp);
+  if (stale && nowMs - stale.recordedAt < STALE_BLOCK_RETENTION_MS) {
+    const staleCls = classifyVerdict(stale.verdict, cfg);
+    if (staleCls.blocked) {
+      if (!params.dryRun) {
+        bumpStat(state, staleCls.reason, true);
+      }
+      return {
+        ip: cleanIp,
+        blocked: true,
+        reason: staleCls.reason,
+        detail: `${staleCls.detail} (confirmed prior block retained during upstream outage)`,
+        provider: stale.verdict.provider,
+        country: stale.verdict.country,
+        asn: stale.verdict.asn,
+        org: stale.verdict.org,
+        cached: true,
+        verified: true,
+        trustLevel: 'blocked',
+        checkedAt: nowIso,
+      };
+    }
+  }
+
+  if (!params.dryRun) {
+    bumpStat(state, 'ERROR_FAIL_OPEN', false);
+  }
+  const msg =
+    lastErr instanceof Error && (lastErr.name === 'AbortError' || /abort|timeout/i.test(lastErr.message))
+      ? `IP intelligence request timed out after ${cfg.timeoutMs}ms`
+      : lastErr instanceof Error
+      ? lastErr.message.slice(0, 140)
+      : 'Temporary IP intelligence error';
+  return {
+    ip: cleanIp,
+    blocked: false,
+    reason: 'ERROR_FAIL_OPEN',
+    detail: `${msg} (unconfirmed — will re-verify)`,
+    provider: cfg.provider,
+    cached: false,
+    failOpen: true,
+    verified: false,
+    uncertain: true,
+    trustLevel: 'unconfirmed',
+    recheckAfterMs: 15_000,
+    checkedAt: nowIso,
+  };
 }
 
 function escapeHtml(raw: string): string {
@@ -844,20 +1028,20 @@ export function renderVpnBlockedHtml(result: VpnCheckResult): string {
   const safeIp = escapeHtml(maskIpAddress(result.ip));
 
   return `<!doctype html>
-<html lang="en">
+<html lang="ar" dir="rtl">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>ACCESS DENIED — KRYPTON FF</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>VPN DETECTED — KRYPTON FF</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
       min-height: 100dvh;
       font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       background:
-        radial-gradient(ellipse at 20% 18%, rgba(147,51,234,0.34), transparent 52%),
-        radial-gradient(ellipse at 82% 22%, rgba(0,229,255,0.28), transparent 50%),
-        radial-gradient(ellipse at 70% 85%, rgba(255,61,154,0.24), transparent 48%),
+        radial-gradient(ellipse at 18% 18%, rgba(147,51,234,0.34), transparent 52%),
+        radial-gradient(ellipse at 82% 20%, rgba(0,229,255,0.28), transparent 50%),
+        radial-gradient(ellipse at 70% 85%, rgba(255,61,154,0.22), transparent 48%),
         radial-gradient(ellipse at 25% 88%, rgba(0,255,135,0.16), transparent 52%),
         #080B16;
       color: #F8FAFC;
@@ -868,73 +1052,75 @@ export function renderVpnBlockedHtml(result: VpnCheckResult): string {
     }
     .card {
       width: 100%;
-      max-width: 560px;
+      max-width: 540px;
       border-radius: 24px;
-      padding: 40px 32px;
+      padding: 36px 26px;
       text-align: center;
-      background: linear-gradient(155deg, rgba(19,26,53,0.92), rgba(8,11,22,0.96));
+      background: linear-gradient(155deg, rgba(14,19,38,0.95), rgba(8,11,22,0.98));
       border: 1px solid rgba(255,61,154,0.45);
       box-shadow:
-        0 24px 64px -18px rgba(0,0,0,0.85),
-        0 0 42px -14px rgba(147,51,234,0.55),
-        0 0 32px -16px rgba(0,229,255,0.45);
+        0 24px 64px -18px rgba(0,0,0,0.88),
+        0 0 42px -14px rgba(147,51,234,0.52),
+        0 0 32px -16px rgba(0,229,255,0.42);
     }
     .shield {
       width: 82px;
       height: 82px;
-      margin: 0 auto 20px;
+      margin: 0 auto 18px;
       border-radius: 22px;
       display: flex;
       align-items: center;
       justify-content: center;
-      background: linear-gradient(135deg, rgba(255,61,154,0.22), rgba(147,51,234,0.28));
+      background: linear-gradient(135deg, rgba(255,61,154,0.2), rgba(147,51,234,0.28));
       border: 1.5px solid rgba(255,61,154,0.65);
-      box-shadow: 0 0 28px rgba(255,61,154,0.42);
+      box-shadow: 0 0 28px rgba(255,61,154,0.4);
     }
     .brand {
-      font-size: 12px;
+      font-size: 11px;
       font-weight: 800;
-      letter-spacing: 0.24em;
+      letter-spacing: 0.22em;
       color: #00E5FF;
       text-transform: uppercase;
       margin-bottom: 10px;
     }
     h1 {
-      font-size: clamp(2rem, 6vw, 2.85rem);
+      font-size: clamp(1.9rem, 6vw, 2.75rem);
       font-weight: 900;
-      letter-spacing: -0.02em;
+      letter-spacing: 0.04em;
       background: linear-gradient(95deg, #FF3D9A 0%, #9333EA 48%, #00E5FF 100%);
       -webkit-background-clip: text;
       background-clip: text;
       color: transparent;
+      margin-bottom: 12px;
+    }
+    .ar-msg {
+      font-size: clamp(1.05rem, 3.6vw, 1.25rem);
+      font-weight: 800;
+      color: #F8FAFC;
+      line-height: 1.7;
       margin-bottom: 10px;
     }
-    h2 {
-      font-size: 1.15rem;
-      font-weight: 800;
-      letter-spacing: 0.08em;
-      color: #F8FAFC;
-      margin-bottom: 14px;
-    }
-    p {
-      font-size: 0.96rem;
-      line-height: 1.65;
+    .en-msg {
+      font-size: 0.9rem;
+      line-height: 1.6;
       color: #CBD5E1;
-      margin-bottom: 24px;
+      margin-bottom: 22px;
+      direction: ltr;
     }
     .meta {
       display: flex;
       flex-wrap: wrap;
-      gap: 10px;
+      gap: 8px;
       justify-content: center;
-      margin-bottom: 26px;
+      margin-bottom: 18px;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 12px;
+      direction: ltr;
     }
     .chip {
       padding: 6px 12px;
       border-radius: 10px;
-      background: rgba(8,11,22,0.85);
+      background: rgba(8,11,22,0.88);
       border: 1px solid rgba(0,229,255,0.35);
       color: #00E5FF;
     }
@@ -945,29 +1131,38 @@ export function renderVpnBlockedHtml(result: VpnCheckResult): string {
     .detail {
       font-size: 12px;
       color: #94A3B8;
-      margin-bottom: 24px;
+      margin-bottom: 22px;
+      direction: ltr;
+      word-break: break-word;
+    }
+    .status {
+      min-height: 20px;
+      font-size: 12px;
+      color: #FF7AB8;
+      margin-bottom: 14px;
     }
     button {
       display: inline-flex;
       align-items: center;
       justify-content: center;
       gap: 10px;
+      width: 100%;
+      max-width: 300px;
       min-height: 50px;
-      padding: 0 32px;
+      padding: 0 28px;
       border: 0;
       border-radius: 14px;
       font-size: 14px;
       font-weight: 800;
-      letter-spacing: 0.05em;
-      text-transform: uppercase;
       color: #080B16;
-      background: linear-gradient(95deg, #00FF87 0%, #00E5FF 42%, #2563EB 100%);
-      box-shadow: 0 12px 28px -8px rgba(0,229,255,0.58);
+      background: linear-gradient(95deg, #00FF87 0%, #00E5FF 48%, #2563EB 100%);
+      box-shadow: 0 12px 28px -8px rgba(0,229,255,0.55);
       cursor: pointer;
-      transition: transform 0.15s ease, filter 0.15s ease;
+      transition: transform 0.15s ease, filter 0.15s ease, opacity 0.15s ease;
     }
     button:hover { filter: brightness(1.08); transform: translateY(-1px); }
     button:active { transform: scale(0.98); }
+    button:disabled { opacity: 0.7; cursor: wait; }
   </style>
 </head>
 <body>
@@ -980,19 +1175,41 @@ export function renderVpnBlockedHtml(result: VpnCheckResult): string {
       </svg>
     </div>
     <div class="brand">KRYPTON FF SECURITY SHIELD</div>
-    <h1>ACCESS DENIED</h1>
-    <h2>يرجى إيقاف VPN للمتابعة</h2>
-    <p>يرجى إيقاف VPN للمتابعة. Please disable your VPN or Proxy connection to access KRYPTON FF.</p>
+    <h1>VPN DETECTED</h1>
+    <p class="ar-msg">يرجى إيقاف تشغيل VPN للتمكن من الدخول إلى KRYPTON FF.</p>
+    <p class="en-msg">Please disable your VPN, Proxy, or Tor connection and try again.</p>
     <div class="meta">
       <span class="chip chip-pink">REASON: ${safeReason}</span>
       <span class="chip">IP: ${safeIp}</span>
       <span class="chip">HTTP 403</span>
     </div>
     <div class="detail">${safeDetail}</div>
-    <button type="button" onclick="window.location.reload()">
-      إعادة المحاولة / Retry &amp; Recheck IP
+    <div id="retry-status" class="status" aria-live="polite"></div>
+    <button id="retry-btn" type="button" onclick="retryAccessCheck()">
+      إعادة المحاولة · Retry
     </button>
   </main>
+  <script>
+    async function retryAccessCheck() {
+      var btn = document.getElementById('retry-btn');
+      var status = document.getElementById('retry-status');
+      if (btn) btn.disabled = true;
+      if (status) status.textContent = 'جاري التحقق من الاتصال...';
+      try {
+        var res = await fetch('/api/security/access-check', { cache: 'no-store' });
+        if (res.ok) {
+          window.location.reload();
+          return;
+        }
+        if (status) status.textContent = 'لا يزال اتصال VPN أو Proxy مفعلاً. أوقفه ثم أعد المحاولة.';
+      } catch (e) {
+        window.location.reload();
+        return;
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+  </script>
 </body>
 </html>`;
 }

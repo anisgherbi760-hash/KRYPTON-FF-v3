@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 const MOBILE_INTRO_VIDEO_SRC = '/assets/aistudio/krypton-intro.mp4';
 const DESKTOP_INTRO_VIDEO_SRC = '/assets/aistudio/krypton-intro-desktop.mp4';
 const FALLBACK_INTRO_VIDEO_SRC = '/assets/aistudio/Krypton_logo_reveal_animation_1d7df2b2_813b6628.mp4';
-const STATIC_FALLBACK_IMAGE_SRC = '/assets/aistudio/1797592627903_d8ac7841.jpg';
+const STATIC_FALLBACK_IMAGE_SRC = '/assets/aistudio/krypton-intro-poster.webp';
 const FADE_DURATION_MS = 600;
 const INITIAL_LOAD_TIMEOUT_MS = 9000;
 const MAX_INTRO_DURATION_MS = 16000;
@@ -71,6 +71,7 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
     el.setAttribute('playsinline', '');
     el.setAttribute('webkit-playsinline', '');
     el.setAttribute('autoplay', '');
+    el.setAttribute('fetchpriority', 'high');
     el.removeAttribute('loop');
   }, []);
 
@@ -341,7 +342,9 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
         src={STATIC_FALLBACK_IMAGE_SRC}
         alt=""
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 z-0 h-full w-full object-cover object-center opacity-35 blur-[1px]"
+        fetchPriority="high"
+        decoding="async"
+        className="pointer-events-none absolute inset-0 z-0 h-full w-full object-cover object-center opacity-50"
       />
       <div
         aria-hidden="true"
@@ -370,6 +373,7 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
         muted
         playsInline
         preload="auto"
+        {...({ fetchpriority: 'high' } as Record<string, string>)}
         controls={false}
         draggable={false}
         disablePictureInPicture
