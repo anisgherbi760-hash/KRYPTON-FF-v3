@@ -1157,6 +1157,22 @@ export function AuthModal({
     } catch (err) {
       const code = (err as { code?: string })?.code || '';
       if (
+        code === 'auth/popup-blocked' ||
+        code === 'auth/popup-closed-by-user' ||
+        code === 'auth/cancelled-popup-request' ||
+        code === 'auth/unauthorized-domain' ||
+        code === 'auth/operation-not-allowed' ||
+        code === 'auth/network-request-failed' ||
+        code === 'auth/internal-error'
+      ) {
+        try {
+          await startOAuth('google');
+          return;
+        } catch {
+          // fallback failed
+        }
+      }
+      if (
         code === 'auth/popup-closed-by-user' ||
         code === 'auth/cancelled-popup-request'
       ) {
