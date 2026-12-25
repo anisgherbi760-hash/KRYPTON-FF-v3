@@ -294,7 +294,7 @@ export function consumeLoginPrecheckToken(
   }
 }
 
-function getCookieSameSiteDirective(req: Request): string {
+function getCookieSameSiteDirective(req: Request, cookieName?: string): string {
   const forwardedProto = String(req.headers['x-forwarded-proto'] || '')
     .split(',')[0]
     .trim()
@@ -304,7 +304,9 @@ function getCookieSameSiteDirective(req: Request): string {
     return 'SameSite=Lax';
   }
   const explicit = process.env.COOKIE_SAMESITE?.trim().toLowerCase();
-  if (explicit === 'none') return 'SameSite=None; Secure; Partitioned';
+  if (explicit === 'none' || cookieName === 'krypton_oauth_state' || req.originalUrl?.includes('/oauth/')) {
+    return 'SameSite=None; Secure';
+  }
   return 'SameSite=Lax; Secure';
 }
 
@@ -320,7 +322,7 @@ export function setSessionCookie(
     'Path=/',
     'HttpOnly',
     `Max-Age=${maxAgeSeconds}`,
-    getCookieSameSiteDirective(req),
+    getCookieSameSiteDirective(req, cookieName),
   ];
   res.append('Set-Cookie', attrs.join('; '));
 }
@@ -335,7 +337,7 @@ export function clearSessionCookie(
     'Path=/',
     'HttpOnly',
     'Max-Age=0',
-    getCookieSameSiteDirective(req),
+    getCookieSameSiteDirective(req, cookieName),
   ];
   res.append('Set-Cookie', attrs.join('; '));
 }
