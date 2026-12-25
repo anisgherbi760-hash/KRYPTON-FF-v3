@@ -169,6 +169,13 @@ import {
   updateVpnProtectionConfig,
 } from './server/vpn-protection.ts';
 import {
+  buildUserActivityRecord,
+  captureClientTelemetry,
+  getBufferedUserActivities,
+  resolveClientIpInfo,
+  type UserActivityAction,
+} from './server/clientTelemetry.ts';
+import {
   buildAdminSystemStatusReport,
   clearSystemStatusCache,
   defaultProbeHttp,
@@ -210,6 +217,7 @@ import {
   listNotificationsByUserInSupabase,
   listRecentCheckLogsFromSupabase,
   listRecentPubgCheckLogsFromSupabase,
+  listUserActivitiesFromSupabase,
   lookupUserByEmailInSupabase,
   lookupUserByIdInSupabase,
   markNotificationsReadInSupabase,
@@ -219,7 +227,9 @@ import {
   persistComplaintToSupabase,
   persistNotificationToSupabase,
   persistPubgCheckLogToSupabase,
+  persistUserActivityToSupabase,
   updateUserInSupabase,
+  updateUserLastTelemetryInSupabase,
   uploadAvatarToSupabaseStorage,
   upsertAdminAllowlistInSupabase,
   upsertOAuthUserInSupabase,
@@ -550,6 +560,8 @@ const FirebaseSessionSchema = z.object({
   favoriteUid: z.string().trim().regex(/^\d{6,12}$/).optional(),
   rememberMe: z.boolean().optional(),
   acceptTerms: z.boolean().optional(),
+  screenWidth: z.number().int().min(200).max(16384).optional(),
+  screenHeight: z.number().int().min(200).max(16384).optional(),
 });
 
 const LoginSchema = z.object({
@@ -560,6 +572,8 @@ const LoginSchema = z.object({
   challengeProof: z.string().optional(),
   precheckToken: z.string().optional(),
   lang: z.enum(['ar', 'en', 'fr']).optional(),
+  screenWidth: z.number().int().min(200).max(16384).optional(),
+  screenHeight: z.number().int().min(200).max(16384).optional(),
 });
 
 const ForgotPasswordSchema = z.object({
@@ -624,7 +638,72 @@ const ClaimDnaCardSchema = z.object({
 // ==================================================
 
 function getClientIp(req: Request): string | undefined {
-  return req.ip || req.socket.remoteAddress || undefined;
+  return resolveClientIpInfo(req).ip ?? undefined;
+}
+
+async function recordClientActivity(
+  req: Request,
+  params: {
+    userId?: string | null;
+    userEmail?: string | null;
+    action: UserActivityAction;
+    status: 'success' | 'error' | 'blocked' | 'info';
+    detail?: string | null;
+    screenWidth?: unknown;
+    screenHeight?: unknown;
+    skipExternalGeo?: boolean;
+    updateUserLastSeen?: StoredUserRecord | null;
+  }
+) {
+  const telemetry = await captureClientTelemetry(req, {
+    screenWidth: params.screenWidth,
+    screenHeight: params.screenHeight,
+    skipExternalGeo: params.skipExternalGeo,
+  });
+  const record = buildUserActivityRecord({
+    userId: params.userId ?? null,
+    userEmail: params.userEmail ?? null,
+    action: params.action,
+    status: params.status,
+    detail: params.detail ?? null,
+    telemetry,
+  });
+
+  if (params.updateUserLastSeen) {
+    const u = params.updateUserLastSeen;
+    u.lastIpAddress = telemetry.ip;
+    u.lastIpSource = telemetry.ipSource;
+    u.lastBrowser = telemetry.device.browser;
+    u.lastOs = telemetry.device.os;
+    u.lastDeviceCategory = telemetry.device.deviceCategory;
+    u.lastCountry = telemetry.geo.country;
+    u.lastRegion = telemetry.geo.region;
+    u.lastCity = telemetry.geo.city;
+    u.lastTimezone = telemetry.geo.timezone;
+    u.lastGeoSource = telemetry.geo.source;
+    if (isSupabaseConfigured()) {
+      void updateUserLastTelemetryInSupabase(u.id, {
+        lastLoginAt: u.lastLoginAt || telemetry.capturedAtUtc,
+        ip: telemetry.ip,
+        ipSource: telemetry.ipSource,
+        browser: telemetry.device.browser,
+        os: telemetry.device.os,
+        deviceCategory: telemetry.device.deviceCategory,
+        country: telemetry.geo.country,
+        region: telemetry.geo.region,
+        city: telemetry.geo.city,
+        timezone: telemetry.geo.timezone,
+        geoSource: telemetry.geo.source,
+      });
+    } else {
+      saveDb();
+    }
+  }
+
+  if (isSupabaseConfigured()) {
+    void persistUserActivityToSupabase(record);
+  }
+  return { telemetry, record };
 }
 
 function getAppBaseUrl(req: Request): string {
@@ -1300,6 +1379,14 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     });
 
     if (!outcome.ok) {
+      void recordClientActivity(req, {
+        userId: req.userRecord?.id ?? null,
+        userEmail: req.userRecord?.email ?? null,
+        action: 'api_error',
+        status: 'error',
+        detail: `Free Fire likes failed for UID ${parsed.data.uid} (${outcome.status})`,
+        skipExternalGeo: true,
+      });
       const sanitizedError = sanitizeErrorMessageForClient(outcome.error, Boolean(req.adminAccess));
       if (wantsProgressStream) {
         emitEvent({
@@ -1341,6 +1428,15 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       res.end();
       return;
     }
+
+    void recordClientActivity(req, {
+      userId: req.userRecord?.id ?? null,
+      userEmail: req.userRecord?.email ?? null,
+      action: 'freefire_likes',
+      status: 'success',
+      detail: `Free Fire likes submitted for UID ${parsed.data.uid} (count=${parsed.data.count})`,
+      skipExternalGeo: true,
+    });
 
     res.json({ ok: true, result: sanitizedResult });
   });
@@ -1436,6 +1532,14 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     const result = await lookupFreeFireAccount(rawUid, regionParsed.data);
     const isAdmin = Boolean(req.adminAccess);
     if (!result.ok) {
+      void recordClientActivity(req, {
+        userId: req.userRecord?.id ?? null,
+        userEmail: req.userRecord?.email ?? null,
+        action: 'api_error',
+        status: 'error',
+        detail: `Free Fire /api/info failed for UID ${rawUid} [${result.errorCode}]`,
+        skipExternalGeo: true,
+      });
       res.status(result.status).json({
         ok: false,
         errorCode: result.errorCode,
@@ -1448,6 +1552,15 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       });
       return;
     }
+
+    void recordClientActivity(req, {
+      userId: req.userRecord?.id ?? null,
+      userEmail: req.userRecord?.email ?? null,
+      action: 'freefire_check',
+      status: 'success',
+      detail: `Free Fire /api/info UID ${rawUid} (${regionParsed.data})`,
+      skipExternalGeo: true,
+    });
 
     res.json({
       ok: true,
@@ -1572,6 +1685,17 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       if (db.checkLogs.length > 500) db.checkLogs.length = 500;
       saveDb();
     }
+
+    void recordClientActivity(req, {
+      userId: req.userRecord?.id ?? null,
+      userEmail: req.userRecord?.email ?? null,
+      action: result.ok ? 'freefire_check' : 'api_error',
+      status: result.ok ? 'success' : 'error',
+      detail: result.ok
+        ? `Free Fire UID ${uid} (${region}) checked`
+        : `Free Fire UID ${uid} (${region}) failed [${result.errorCode}]`,
+      skipExternalGeo: true,
+    });
 
     const isAdmin = Boolean(req.adminAccess);
 
@@ -1752,6 +1876,17 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       if (db.pubgCheckLogs.length > 500) db.pubgCheckLogs.length = 500;
       saveDb();
     }
+
+    void recordClientActivity(req, {
+      userId: req.userRecord?.id ?? null,
+      userEmail: req.userRecord?.email ?? null,
+      action: result.ok ? 'pubg_check' : 'api_error',
+      status: result.ok ? 'success' : 'error',
+      detail: result.ok
+        ? `PUBG UID ${uid} (${region}) checked`
+        : `PUBG UID ${uid} (${region}) failed (${result.status})`,
+      skipExternalGeo: true,
+    });
 
     const isAdmin = Boolean(req.adminAccess);
 
@@ -2197,7 +2332,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
           username: resolvedName.slice(0, 80),
           fullName: resolvedName.slice(0, 80),
           email: emailNorm,
-          phone: parsed.data.phone?.trim() || '0550000000',
+          phone: parsed.data.phone?.trim() || '',
           favoriteUid: parsed.data.favoriteUid || undefined,
           role: assignedRole,
           status: 'active',
@@ -2270,12 +2405,33 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
       setSessionCookie(req, res, USER_SESSION_COOKIE, token, maxAgeSec);
 
+      const { telemetry: fbTelemetry } = await recordClientActivity(req, {
+        userId: userRecord.id,
+        userEmail: userRecord.email,
+        action: 'login_success',
+        status: 'success',
+        detail: 'Authenticated via Firebase',
+        screenWidth: parsed.data.screenWidth,
+        screenHeight: parsed.data.screenHeight,
+        updateUserLastSeen: userRecord,
+      });
+
       await recordLoginAttempt({
         email: userRecord.email,
-        ip: getClientIp(req),
+        ip: fbTelemetry.ip,
+        ipSource: fbTelemetry.ipSource,
         success: true,
         method: 'firebase',
-        userAgent: String(req.headers['user-agent'] || ''),
+        userAgent: fbTelemetry.device.userAgent || undefined,
+        browser: fbTelemetry.device.browser,
+        os: fbTelemetry.device.os,
+        deviceCategory: fbTelemetry.device.deviceCategory,
+        screenDimensions: fbTelemetry.device.screenDimensions,
+        country: fbTelemetry.geo.country,
+        region: fbTelemetry.geo.region,
+        city: fbTelemetry.geo.city,
+        timezone: fbTelemetry.geo.timezone,
+        geoSource: fbTelemetry.geo.source,
         userId: userRecord.id,
         settings: sec,
       }).catch(() => {});
@@ -2391,13 +2547,35 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     }
 
     if (!userRecord || !verifyPassword(parsed.data.password, userRecord.passwordHash)) {
+      const failReason = userRecord ? 'wrong_password' : 'account_not_found';
+      const { telemetry: failTelemetry } = await recordClientActivity(req, {
+        userId: userRecord?.id ?? null,
+        userEmail: emailNorm,
+        action: 'login_failed',
+        status: 'blocked',
+        detail: `Password login failed (${failReason})`,
+        screenWidth: parsed.data.screenWidth,
+        screenHeight: parsed.data.screenHeight,
+        skipExternalGeo: true,
+      });
       await recordLoginAttempt({
         email: emailNorm,
-        ip: clientIp,
+        ip: failTelemetry.ip,
+        ipSource: failTelemetry.ipSource,
         success: false,
         method: 'password',
-        reason: userRecord ? 'wrong_password' : 'account_not_found',
-        userAgent: String(req.headers['user-agent'] || ''),
+        reason: failReason,
+        userAgent: failTelemetry.device.userAgent || undefined,
+        browser: failTelemetry.device.browser,
+        os: failTelemetry.device.os,
+        deviceCategory: failTelemetry.device.deviceCategory,
+        screenDimensions: failTelemetry.device.screenDimensions,
+        country: failTelemetry.geo.country,
+        region: failTelemetry.geo.region,
+        city: failTelemetry.geo.city,
+        timezone: failTelemetry.geo.timezone,
+        geoSource: failTelemetry.geo.source,
+        userId: userRecord?.id ?? null,
         settings: sec,
       }).catch(() => {});
       res.status(401).json({ error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.' });
@@ -2405,13 +2583,34 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     }
 
     if (userRecord.status === 'suspended') {
+      const { telemetry: suspTelemetry } = await recordClientActivity(req, {
+        userId: userRecord.id,
+        userEmail: emailNorm,
+        action: 'login_failed',
+        status: 'blocked',
+        detail: 'Password login blocked (account_suspended)',
+        screenWidth: parsed.data.screenWidth,
+        screenHeight: parsed.data.screenHeight,
+        skipExternalGeo: true,
+      });
       await recordLoginAttempt({
         email: emailNorm,
-        ip: clientIp,
+        ip: suspTelemetry.ip,
+        ipSource: suspTelemetry.ipSource,
         success: false,
         method: 'password',
         reason: 'account_suspended',
-        userAgent: String(req.headers['user-agent'] || ''),
+        userAgent: suspTelemetry.device.userAgent || undefined,
+        browser: suspTelemetry.device.browser,
+        os: suspTelemetry.device.os,
+        deviceCategory: suspTelemetry.device.deviceCategory,
+        screenDimensions: suspTelemetry.device.screenDimensions,
+        country: suspTelemetry.geo.country,
+        region: suspTelemetry.geo.region,
+        city: suspTelemetry.geo.city,
+        timezone: suspTelemetry.geo.timezone,
+        geoSource: suspTelemetry.geo.source,
+        userId: userRecord.id,
         settings: sec,
       }).catch(() => {});
       res.status(403).json({ error: 'تم تعليق هذا الحساب مؤقتاً من قبل الإدارة.' });
@@ -2464,12 +2663,33 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
     setSessionCookie(req, res, USER_SESSION_COOKIE, token, maxAgeSec);
 
+    const { telemetry: loginTelemetry } = await recordClientActivity(req, {
+      userId: userRecord.id,
+      userEmail: userRecord.email,
+      action: 'login_success',
+      status: 'success',
+      detail: 'Authenticated via password',
+      screenWidth: parsed.data.screenWidth,
+      screenHeight: parsed.data.screenHeight,
+      updateUserLastSeen: userRecord,
+    });
+
     await recordLoginAttempt({
       email: userRecord.email,
-      ip: clientIp,
+      ip: loginTelemetry.ip,
+      ipSource: loginTelemetry.ipSource,
       success: true,
       method: 'password',
-      userAgent: String(req.headers['user-agent'] || ''),
+      userAgent: loginTelemetry.device.userAgent || undefined,
+      browser: loginTelemetry.device.browser,
+      os: loginTelemetry.device.os,
+      deviceCategory: loginTelemetry.device.deviceCategory,
+      screenDimensions: loginTelemetry.device.screenDimensions,
+      country: loginTelemetry.geo.country,
+      region: loginTelemetry.geo.region,
+      city: loginTelemetry.geo.city,
+      timezone: loginTelemetry.geo.timezone,
+      geoSource: loginTelemetry.geo.source,
       userId: userRecord.id,
       settings: sec,
     }).catch(() => {});
@@ -2661,12 +2881,26 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       return;
     }
     const token = extractUserToken(req);
+    let loggedOutUserId: string | null = null;
+    let loggedOutEmail: string | null = null;
     if (token) {
       const verified = verifyAuthToken(token);
       if (verified?.jti) {
         revokeTokenJti(verified.jti, verified.exp);
       }
+      if (verified) {
+        loggedOutUserId = verified.sub || null;
+        loggedOutEmail = verified.email || null;
+      }
     }
+    void recordClientActivity(req, {
+      userId: loggedOutUserId,
+      userEmail: loggedOutEmail,
+      action: 'logout',
+      status: 'info',
+      detail: 'User signed out',
+      skipExternalGeo: true,
+    });
     clearSessionCookie(req, res, USER_SESSION_COOKIE);
     res.json({ ok: true });
   });
@@ -2688,6 +2922,14 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       saveDb();
     }
     clearSessionCookie(req, res, USER_SESSION_COOKIE);
+    void recordClientActivity(req, {
+      userId: req.userRecord.id,
+      userEmail: req.userRecord.email,
+      action: 'logout_all',
+      status: 'info',
+      detail: 'User revoked all active sessions',
+      skipExternalGeo: true,
+    });
     await recordSecurityEvent({
       category: 'session_revoked',
       severity: 'low',
@@ -3725,6 +3967,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
             redirect_uri: redirectUri,
             grant_type: 'authorization_code',
           }),
+          signal: AbortSignal.timeout(10_000),
         });
         const tokenData = (await tokenRes.json()) as { access_token?: string };
         if (!tokenRes.ok || !tokenData.access_token) {
@@ -3732,6 +3975,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         }
         const userRes = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
           headers: { Authorization: `Bearer ${tokenData.access_token}` },
+          signal: AbortSignal.timeout(10_000),
         });
         const profile = (await userRes.json()) as {
           email?: string;
@@ -3758,6 +4002,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
             grant_type: 'authorization_code',
             redirect_uri: redirectUri,
           }),
+          signal: AbortSignal.timeout(10_000),
         });
         const tokenData = (await tokenRes.json()) as {
           access_token?: string;
@@ -3796,7 +4041,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
             username,
             fullName: username,
             email,
-            phone: '0550000000',
+            phone: '',
             role: 'user',
             status: 'active',
             passwordHash: randomPwHash,
@@ -3855,10 +4100,44 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       );
       setSessionCookie(req, res, USER_SESSION_COOKIE, sessionToken, maxAgeSec);
 
+      const { telemetry: oauthTelemetry } = await recordClientActivity(req, {
+        userId: userRecord.id,
+        userEmail: userRecord.email,
+        action: 'login_success',
+        status: 'success',
+        detail: `Authenticated via ${provider} OAuth`,
+        updateUserLastSeen: userRecord,
+      });
+
+      await recordLoginAttempt({
+        email: userRecord.email,
+        ip: oauthTelemetry.ip,
+        ipSource: oauthTelemetry.ipSource,
+        success: true,
+        method: 'oauth',
+        userAgent: oauthTelemetry.device.userAgent || undefined,
+        browser: oauthTelemetry.device.browser,
+        os: oauthTelemetry.device.os,
+        deviceCategory: oauthTelemetry.device.deviceCategory,
+        country: oauthTelemetry.geo.country,
+        region: oauthTelemetry.geo.region,
+        city: oauthTelemetry.geo.city,
+        timezone: oauthTelemetry.geo.timezone,
+        geoSource: oauthTelemetry.geo.source,
+        userId: userRecord.id,
+        settings: sec,
+      }).catch(() => {});
+
       res
         .setHeader('Content-Type', 'text/html; charset=utf-8')
         .send(renderOAuthPopupResultHtml({ ok: true, provider }));
     } catch (err) {
+      void recordClientActivity(req, {
+        action: 'login_failed',
+        status: 'error',
+        detail: `OAuth ${provider} login failed`,
+        skipExternalGeo: true,
+      });
       res
         .status(500)
         .setHeader('Content-Type', 'text/html; charset=utf-8')
@@ -4550,12 +4829,19 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       profilesMeta: await getAllUserProfilesMeta({ bypassCache: true }),
     });
 
+    const remoteActivity = isSupabaseConfigured()
+      ? await listUserActivitiesFromSupabase({ userId, limit: 50 }).catch(() => null)
+      : null;
+    const recentActivity =
+      remoteActivity ?? getBufferedUserActivities(150).filter((a) => a.userId === userId).slice(0, 50);
+
     res.json({
       user: summary,
       checkLogs,
       pubgCheckLogs,
       complaints,
       dnaCards,
+      recentActivity,
     });
   });
 
@@ -6575,7 +6861,14 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       firebaseConfigured: isFirebaseAuthConfigured(),
       supabaseConfigured: isSupabaseConfigured(),
     });
-    res.json({ overview: overviewData, security: securitySettings });
+    const remoteActivities = isSupabaseConfigured()
+      ? await listUserActivitiesFromSupabase({ limit: 80 }).catch(() => null)
+      : null;
+    const recentActivities = remoteActivities ?? getBufferedUserActivities(80);
+    res.json({
+      overview: { ...overviewData, recentActivities },
+      security: securitySettings,
+    });
   });
 
   app.post('/api/admin/security/scan', requirePermission('security'), async (req, res) => {

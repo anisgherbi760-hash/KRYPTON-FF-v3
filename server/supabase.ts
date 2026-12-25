@@ -648,6 +648,18 @@ function mapUserRow(row: Record<string, unknown>): StoredUserRecord {
       ? String(row.terms_accepted_at)
       : null,
     lastLoginAt: row.last_login_at ? String(row.last_login_at) : null,
+    lastIpAddress: row.last_ip_address ? String(row.last_ip_address) : null,
+    lastIpSource: row.last_ip_source ? String(row.last_ip_source) : null,
+    lastBrowser: row.last_browser ? String(row.last_browser) : null,
+    lastOs: row.last_os ? String(row.last_os) : null,
+    lastDeviceCategory: row.last_device_category
+      ? (String(row.last_device_category) as StoredUserRecord['lastDeviceCategory'])
+      : null,
+    lastCountry: row.last_country ? String(row.last_country) : null,
+    lastRegion: row.last_region ? String(row.last_region) : null,
+    lastCity: row.last_city ? String(row.last_city) : null,
+    lastTimezone: row.last_timezone ? String(row.last_timezone) : null,
+    lastGeoSource: row.last_geo_source ? String(row.last_geo_source) : null,
     tokenVersion:
       typeof row.token_version === 'number' && Number.isFinite(row.token_version)
         ? row.token_version
@@ -1106,7 +1118,7 @@ export async function upsertOAuthUserInSupabase(params: {
     username: params.username,
     fullName: params.username,
     email: params.email.toLowerCase(),
-    phone: '0550000000',
+    phone: '',
     role: 'user',
     status: 'active',
     passwordHash: params.passwordHash,
@@ -2365,3 +2377,170 @@ export async function listAuditLogsFromSupabase(
 }
 
 // Store hydration removed in KRYPTON v4.
+
+export async function updateUserLastTelemetryInSupabase(
+  userId: string,
+  telemetry: {
+    lastLoginAt?: string;
+    ip?: string | null;
+    ipSource?: string | null;
+    browser?: string | null;
+    os?: string | null;
+    deviceCategory?: string | null;
+    country?: string | null;
+    region?: string | null;
+    city?: string | null;
+    timezone?: string | null;
+    geoSource?: string | null;
+  }
+): Promise<void> {
+  const client = getSupabaseAdmin();
+  if (!client || !userId) return;
+  try {
+    const patch: Record<string, unknown> = {
+      last_ip_address: telemetry.ip ?? null,
+      last_ip_source: telemetry.ipSource ?? null,
+      last_browser: telemetry.browser ?? null,
+      last_os: telemetry.os ?? null,
+      last_device_category: telemetry.deviceCategory ?? null,
+      last_country: telemetry.country ?? null,
+      last_region: telemetry.region ?? null,
+      last_city: telemetry.city ?? null,
+      last_timezone: telemetry.timezone ?? null,
+      last_geo_source: telemetry.geoSource ?? null,
+    };
+    if (telemetry.lastLoginAt) {
+      patch.last_login_at = telemetry.lastLoginAt;
+    }
+    const { error } = await client.from('users').update(patch).eq('id', userId);
+    if (error && !/column .* does not exist|schema cache/i.test(error.message)) {
+      console.error('[Supabase] updateUserLastTelemetryInSupabase failed:', error.message);
+    }
+  } catch {
+    // non-fatal telemetry update
+  }
+}
+
+export async function persistUserActivityToSupabase(record: {
+  id: string;
+  userId: string | null;
+  userEmail: string | null;
+  action: string;
+  status: string;
+  detail: string | null;
+  ipAddress: string | null;
+  ipMasked: string;
+  ipSource: string;
+  browser: string;
+  os: string;
+  deviceCategory: string;
+  deviceSource: 'browser_reported';
+  screenDimensions: string | null;
+  country: string | null;
+  region: string | null;
+  city: string | null;
+  timezone: string | null;
+  geoSource: string;
+  createdAtUtc: string;
+}): Promise<boolean> {
+  const client = getSupabaseAdmin();
+  if (!client) return false;
+  try {
+    const { error } = await client.from('user_activity_logs').insert({
+      id: record.id,
+      user_id: record.userId,
+      user_email: record.userEmail,
+      action: record.action,
+      status: record.status,
+      detail: record.detail,
+      ip_address: record.ipAddress,
+      ip_masked: record.ipMasked,
+      ip_source: record.ipSource,
+      browser: record.browser,
+      os: record.os,
+      device_category: record.deviceCategory,
+      device_source: record.deviceSource,
+      screen_dimensions: record.screenDimensions,
+      country: record.country,
+      region: record.region,
+      city: record.city,
+      timezone: record.timezone,
+      geo_source: record.geoSource,
+      created_at: record.createdAtUtc,
+    });
+    if (error) {
+      if (!/relation .*user_activity_logs.* does not exist|schema cache/i.test(error.message)) {
+        console.error('[Supabase] persistUserActivityToSupabase failed:', error.message);
+      }
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function listUserActivitiesFromSupabase(options?: {
+  userId?: string;
+  limit?: number;
+}): Promise<Array<{
+  id: string;
+  userId: string | null;
+  userEmail: string | null;
+  action: string;
+  status: string;
+  detail: string | null;
+  ipAddress: string | null;
+  ipMasked: string;
+  ipSource: string;
+  browser: string;
+  os: string;
+  deviceCategory: string;
+  deviceSource: 'browser_reported';
+  screenDimensions: string | null;
+  country: string | null;
+  region: string | null;
+  city: string | null;
+  timezone: string | null;
+  geoSource: string;
+  createdAtUtc: string;
+}> | null> {
+  const client = getSupabaseAdmin();
+  if (!client) return null;
+  try {
+    let query = client
+      .from('user_activity_logs')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(Math.max(1, Math.min(options?.limit ?? 100, 300)));
+    if (options?.userId) {
+      query = query.eq('user_id', options.userId);
+    }
+    const { data, error } = await query;
+    if (error || !data) return null;
+    return data.map((row) => ({
+      id: String(row.id),
+      userId: row.user_id ? String(row.user_id) : null,
+      userEmail: row.user_email ? String(row.user_email) : null,
+      action: String(row.action),
+      status: String(row.status),
+      detail: row.detail ? String(row.detail) : null,
+      ipAddress: row.ip_address ? String(row.ip_address) : null,
+      ipMasked: String(row.ip_masked || 'unknown'),
+      ipSource: String(row.ip_source || 'unavailable'),
+      browser: String(row.browser || 'Unknown'),
+      os: String(row.os || 'Unknown'),
+      deviceCategory: String(row.device_category || 'unknown'),
+      deviceSource: 'browser_reported',
+      screenDimensions: row.screen_dimensions ? String(row.screen_dimensions) : null,
+      country: row.country ? String(row.country) : null,
+      region: row.region ? String(row.region) : null,
+      city: row.city ? String(row.city) : null,
+      timezone: row.timezone ? String(row.timezone) : null,
+      geoSource: String(row.geo_source || 'unavailable'),
+      createdAtUtc: String(row.created_at),
+    }));
+  } catch {
+    return null;
+  }
+}

@@ -769,6 +769,48 @@ export interface AdminUserSummary {
   complaintsCount: number;
   createdAt: string;
   lastLoginAt?: string | null;
+  lastIpAddress?: string | null;
+  lastIpMasked?: string | null;
+  lastBrowser?: string | null;
+  lastOs?: string | null;
+  lastDeviceCategory?: 'mobile' | 'tablet' | 'desktop' | 'bot' | 'unknown' | null;
+  lastCountry?: string | null;
+  lastRegion?: string | null;
+  lastCity?: string | null;
+  lastTimezone?: string | null;
+  deviceInfoSource?: 'browser_reported';
+}
+
+export interface AdminUserActivityItem {
+  id: string;
+  userId: string | null;
+  userEmail: string | null;
+  action:
+    | 'login_success'
+    | 'login_failed'
+    | 'logout'
+    | 'logout_all'
+    | 'freefire_check'
+    | 'pubg_check'
+    | 'freefire_likes'
+    | 'api_error'
+    | 'security_event';
+  status: 'success' | 'error' | 'blocked' | 'info';
+  detail: string | null;
+  ipAddress: string | null;
+  ipMasked: string;
+  ipSource: string;
+  browser: string;
+  os: string;
+  deviceCategory: 'mobile' | 'tablet' | 'desktop' | 'bot' | 'unknown';
+  deviceSource: 'browser_reported';
+  screenDimensions: string | null;
+  country: string | null;
+  region: string | null;
+  city: string | null;
+  timezone: string | null;
+  geoSource: string;
+  createdAtUtc: string;
 }
 
 export interface AdminUserDetail {
@@ -777,6 +819,7 @@ export interface AdminUserDetail {
   pubgCheckLogs: PubgCheckLog[];
   complaints: Complaint[];
   dnaCards: DnaCardRecord[];
+  recentActivity?: AdminUserActivityItem[];
 }
 
 export interface SupabaseDiagnosticStatus {
@@ -973,12 +1016,25 @@ export interface SecurityEventRecord {
 
 export interface LoginAttemptRecord {
   id: string;
+  userId?: string | null;
   email: string;
   ipAddress: string;
+  ipMasked?: string;
+  ipSource?: string;
   success: boolean;
   method: 'password' | 'firebase' | 'oauth';
   reason?: string;
   userAgent?: string;
+  browser?: string;
+  os?: string;
+  deviceCategory?: 'mobile' | 'tablet' | 'desktop' | 'bot' | 'unknown';
+  deviceSource?: 'browser_reported';
+  screenDimensions?: string | null;
+  country?: string | null;
+  region?: string | null;
+  city?: string | null;
+  timezone?: string | null;
+  geoSource?: string;
   createdAt: string;
 }
 
@@ -1034,6 +1090,7 @@ export interface SecurityCenterOverview {
   alerts: SecurityAlertRecord[];
   recentEvents: SecurityEventRecord[];
   recentLogins: LoginAttemptRecord[];
+  recentActivities?: AdminUserActivityItem[];
   lastScan: SecuritySelfScanResult;
 }
 

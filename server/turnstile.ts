@@ -1,4 +1,5 @@
 import type { Request } from 'express';
+import { resolveClientIpInfo } from './clientTelemetry.ts';
 
 export type TurnstileLang = 'ar' | 'en' | 'fr';
 
@@ -203,15 +204,13 @@ export function getAllowedTurnstileHostnames(req?: Request): Set<string> {
 }
 
 function extractClientIp(req?: Request, explicitIp?: string): string | undefined {
-  const cfIp = req?.headers['cf-connecting-ip']?.toString().split(',')[0]?.trim();
-  const realIp = req?.headers['x-real-ip']?.toString().split(',')[0]?.trim();
-  const forwardedFor = req?.headers['x-forwarded-for']
-    ?.toString()
-    .split(',')[0]
-    ?.trim();
-  const candidate = (cfIp || realIp || forwardedFor || explicitIp || '')
-    .replace(/^::ffff:/, '')
-    .trim();
+  if (req) {
+    const resolved = resolveClientIpInfo(req);
+    if (resolved.ip && resolved.ip !== '127.0.0.1' && resolved.ip !== '::1') {
+      return resolved.ip;
+    }
+  }
+  const candidate = (explicitIp || '').replace(/^::ffff:/, '').trim();
   if (
     !candidate ||
     candidate === '127.0.0.1' ||

@@ -112,6 +112,16 @@ export interface StoredUserRecord {
   authProvider: 'local' | 'supabase' | 'google' | 'tiktok' | 'firebase';
   termsAcceptedAt?: string | null;
   lastLoginAt?: string | null;
+  lastIpAddress?: string | null;
+  lastIpSource?: string | null;
+  lastBrowser?: string | null;
+  lastOs?: string | null;
+  lastDeviceCategory?: 'mobile' | 'tablet' | 'desktop' | 'bot' | 'unknown' | null;
+  lastCountry?: string | null;
+  lastRegion?: string | null;
+  lastCity?: string | null;
+  lastTimezone?: string | null;
+  lastGeoSource?: string | null;
   tokenVersion?: number;
   passwordChangedAt?: string | null;
   createdAt: string;

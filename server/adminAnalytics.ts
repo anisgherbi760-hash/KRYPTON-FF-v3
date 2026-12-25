@@ -51,6 +51,8 @@ import {
   isSupabaseConfigured,
   persistAppSettingToSupabase,
 } from './supabase.ts';
+import { getLatestTelemetryForUser } from './clientTelemetry.ts';
+import { maskIpAddress } from './security.ts';
 
 export async function recordAuditLog(params: {
   actorUserId: string | null;
@@ -976,6 +978,15 @@ export function buildAdminUserSummaries(params: {
         : undefined;
     const resolvedAvatarUrl =
       meta && meta.avatarUrl !== undefined ? meta.avatarUrl : (u.avatarUrl ?? null);
+    const latestAct = getLatestTelemetryForUser(u.id);
+    const lastIp = u.lastIpAddress || latestAct?.ipAddress || null;
+    const lastBrowser = u.lastBrowser || latestAct?.browser || null;
+    const lastOs = u.lastOs || latestAct?.os || null;
+    const lastDeviceCategory = u.lastDeviceCategory || latestAct?.deviceCategory || null;
+    const lastCountry = u.lastCountry || latestAct?.country || null;
+    const lastRegion = u.lastRegion || latestAct?.region || null;
+    const lastCity = u.lastCity || latestAct?.city || null;
+    const lastTimezone = u.lastTimezone || latestAct?.timezone || null;
     return {
       id: u.id,
       username: u.username,
@@ -994,6 +1005,16 @@ export function buildAdminUserSummaries(params: {
       complaintsCount: userComplaints.length,
       createdAt: u.createdAt,
       lastLoginAt: u.lastLoginAt ?? null,
+      lastIpAddress: lastIp,
+      lastIpMasked: lastIp ? maskIpAddress(lastIp) : null,
+      lastBrowser,
+      lastOs,
+      lastDeviceCategory,
+      lastCountry,
+      lastRegion,
+      lastCity,
+      lastTimezone,
+      deviceInfoSource: lastBrowser || lastOs ? 'browser_reported' : undefined,
     };
   });
 }

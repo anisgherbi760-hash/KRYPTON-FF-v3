@@ -20,3 +20,14 @@ This directory contains the database migration schema (`schema.sql`), standalone
 ## Row Level Security (RLS)
 
 All tables have RLS enabled with strict policies ensuring users can only read and write their own records, while server-side operations utilize the `SUPABASE_SERVICE_ROLE_KEY` securely.
+
+## Telemetry, Privacy & Retention Policy (`migrations/20261225_user_telemetry_and_activity.sql`)
+
+- **Table `public.user_activity_logs`** (and nullable `last_*` columns on `public.users` / extended columns on `public.login_attempts`) records UTC server-side events: `login_success`, `login_failed`, `logout`, `logout_all`, `freefire_check`, `pubg_check`, `freefire_likes`, `api_error`, and `security_event`.
+- **Admin-Only Access**: Row Level Security revokes all `public`, `anon`, and `authenticated` privileges on `public.user_activity_logs`. Only the server-side `service_role` client reads/writes raw IPs, browser-reported device info, and approximate IP geolocation.
+- **Data Minimization & Transparency**:
+  - Device info (`browser`, `os`, `device_category`, `screen_dimensions`) is explicitly labeled `browser_reported` and never treated as verified hardware identity.
+  - Geolocation (`country`, `region`, `city`, `timezone`) comes solely from trusted edge headers (`CLOUDFLARE_PROXY_TRUSTED=true` / Vercel edge) or an optional configured `GEOIP_API_KEY` (`ipinfo.io`), returning `null` when unavailable. No GPS is collected.
+  - Connecting IP reflects the network endpoint visible to the trusted edge/proxy. The system never claims to bypass VPNs, proxies, or NAT to recover hidden original IPs.
+- **Retention & Deletion**: Recommended policy is to prune raw IPs and `user_activity_logs` older than 90 days (e.g., via scheduled Supabase SQL cron `delete from public.user_activity_logs where created_at < now() - interval '90 days';`). Account deletion sets `user_id` to `null` cleanly without breaking aggregate audit integrity.
+

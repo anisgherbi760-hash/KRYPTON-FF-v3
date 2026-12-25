@@ -17,6 +17,7 @@ import {
   maskIpAddress,
   normalizeIp,
 } from './security.ts';
+import { resolveClientIpInfo } from './clientTelemetry.ts';
 import { getDb, saveDb } from './store.ts';
 import {
   getAppSettingFromSupabase,
@@ -356,56 +357,7 @@ export function resolveTrustedClientIp(
   },
   trustedProxyHops = resolveTrustedProxyHops()
 ): string {
-  const socketIp = normalizeIp(req.socket?.remoteAddress || '');
-  const isTrustedPeer =
-    Boolean(process.env.VERCEL) ||
-    (Boolean(socketIp) && net.isIP(socketIp) !== 0 && isPrivateOrReservedIp(socketIp));
-
-  // On Vercel edge/serverless, x-vercel-forwarded-for is overwritten by Vercel's edge network
-  if (isTrustedPeer && req.headers?.['x-vercel-forwarded-for']) {
-    const vercelIpRaw = String(req.headers['x-vercel-forwarded-for']).split(',').pop()?.trim() || '';
-    const vercelIp = normalizeIp(vercelIpRaw);
-    if (net.isIP(vercelIp) !== 0 && !isPrivateOrReservedIp(vercelIp)) {
-      return vercelIp;
-    }
-  }
-
-  // Prefer Express's computed req.ip when Express trust proxy is configured
-  if (req.ip) {
-    const candidate = normalizeIp(req.ip);
-    if (net.isIP(candidate) !== 0 && (!isTrustedPeer || !isPrivateOrReservedIp(candidate))) {
-      return candidate;
-    }
-  }
-
-  // Fallback for raw requests without req.ip: ONLY inspect X-Forwarded-For
-  // if the immediate peer is a trusted loopback/private proxy, and walk from the RIGHT.
-  const xffRaw = req.headers?.['x-forwarded-for'];
-  if (trustedProxyHops > 0 && isTrustedPeer && xffRaw) {
-    const list = (Array.isArray(xffRaw) ? xffRaw.join(',') : String(xffRaw))
-      .split(',')
-      .map((item) => normalizeIp(item))
-      .filter((item) => net.isIP(item) !== 0);
-
-    if (list.length > 0) {
-      const idx = Math.max(0, list.length - trustedProxyHops);
-      return list[idx];
-    }
-  }
-
-  if (isTrustedPeer && req.headers?.['x-real-ip']) {
-    const realIp = normalizeIp(String(req.headers['x-real-ip']));
-    if (net.isIP(realIp) !== 0) {
-      return realIp;
-    }
-  }
-
-  if (req.ip) {
-    const candidate = normalizeIp(req.ip);
-    if (net.isIP(candidate) !== 0) return candidate;
-  }
-
-  return net.isIP(socketIp) !== 0 ? socketIp : 'unknown';
+  return resolveClientIpInfo(req, trustedProxyHops).ipNormalized;
 }
 
 function classifyVerdict(

@@ -1643,8 +1643,8 @@ export function AdminDashboardPage({
                           <div>
                             <div className="text-[#94A3B8]">Phone / UID</div>
                             <div>
-                              {userDetail.user.phone} ·{' '}
-                              {userDetail.user.favoriteUid || '-'}
+                              {userDetail.user.phone || '—'} ·{' '}
+                              {userDetail.user.favoriteUid || '—'}
                             </div>
                           </div>
                           <div>
@@ -1666,7 +1666,7 @@ export function AdminDashboardPage({
                             </div>
                           </div>
                           <div>
-                            <div className="text-[#94A3B8]">Last Login</div>
+                            <div className="text-[#94A3B8]">Last Login (UTC)</div>
                             <div>
                               {userDetail.user.lastLoginAt
                                 ? userDetail.user.lastLoginAt
@@ -1675,7 +1675,53 @@ export function AdminDashboardPage({
                                 : 'Never'}
                             </div>
                           </div>
+                          <div>
+                            <div className="text-[#94A3B8]">Last IP (Admin Only)</div>
+                            <div className="text-[#E2E8F0] break-all">
+                              {userDetail.user.lastIpAddress || 'Unavailable'}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[#94A3B8]">Device (Browser-Reported)</div>
+                            <div className="text-[#E2E8F0] break-words">
+                              {userDetail.user.lastBrowser || userDetail.user.lastOs
+                                ? `${userDetail.user.lastBrowser || 'Unknown'} · ${userDetail.user.lastOs || 'Unknown'}${userDetail.user.lastDeviceCategory ? ` (${userDetail.user.lastDeviceCategory})` : ''}`
+                                : 'Unavailable'}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[#94A3B8]">Approx Location (IP)</div>
+                            <div className="text-[#E2E8F0] break-words">
+                              {[userDetail.user.lastCity, userDetail.user.lastRegion, userDetail.user.lastCountry]
+                                .filter(Boolean)
+                                .join(', ') || 'Unavailable'}
+                              {userDetail.user.lastTimezone ? ` · ${userDetail.user.lastTimezone}` : ''}
+                            </div>
+                          </div>
                         </div>
+
+                        {userDetail.recentActivity && userDetail.recentActivity.length > 0 && (
+                          <div className="space-y-2">
+                            <h5 className="font-bold text-[#F8FAFC]">
+                              Recent Account Activity (UTC) ({userDetail.recentActivity.length})
+                            </h5>
+                            <div className="space-y-1.5 max-h-36 overflow-y-auto">
+                              {userDetail.recentActivity.slice(0, 20).map((act) => (
+                                <div
+                                  key={act.id}
+                                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#0E1326] px-3 py-2 font-mono-tabular text-[11px]"
+                                >
+                                  <span className="text-[#E2E8F0]">
+                                    {act.action} · {act.detail || act.status}
+                                  </span>
+                                  <span className="text-[#94A3B8]">
+                                    {act.createdAtUtc.slice(0, 19).replace('T', ' ')} UTC · {act.ipMasked}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
 
                         <div className="space-y-2">
                           <h5 className="font-bold text-[#F8FAFC]">
@@ -4023,20 +4069,22 @@ export function AdminDashboardPage({
                     <table className="w-full text-left">
                       <thead className="bg-[#080B16] text-[#94A3B8] border-b border-white/10">
                         <tr>
-                          <th className="px-3 py-2">Time</th>
+                          <th className="px-3 py-2">Time (UTC)</th>
                           <th className="px-3 py-2">Email</th>
                           <th className="px-3 py-2">Result</th>
+                          <th className="px-3 py-2">Device (Reported)</th>
+                          <th className="px-3 py-2">Approx Location</th>
                           <th className="px-3 py-2">Method</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-white/5">
                         {(securityOverview?.recentLogins || []).map((l) => (
                           <tr key={l.id}>
-                            <td className="px-3 py-2 text-[#94A3B8] font-mono-tabular">
+                            <td className="px-3 py-2 text-[#94A3B8] font-mono-tabular whitespace-nowrap">
                               {l.createdAt.slice(11, 19)}
                             </td>
                             <td className="px-3 py-2 text-[#F8FAFC]">{l.email}</td>
-                            <td className="px-3 py-2">
+                            <td className="px-3 py-2 whitespace-nowrap">
                               <span
                                 className={
                                   l.success ? 'text-[#00E5FF]' : 'text-red-300'
@@ -4044,6 +4092,14 @@ export function AdminDashboardPage({
                               >
                                 {l.success ? 'SUCCESS' : `FAIL (${l.reason || 'denied'})`}
                               </span>
+                            </td>
+                            <td className="px-3 py-2 text-[#E2E8F0] whitespace-nowrap">
+                              {l.browser || l.os
+                                ? `${l.browser || 'Unknown'} / ${l.os || 'Unknown'}`
+                                : '—'}
+                            </td>
+                            <td className="px-3 py-2 text-[#94A3B8] whitespace-nowrap">
+                              {[l.city, l.country].filter(Boolean).join(', ') || '—'}
                             </td>
                             <td className="px-3 py-2 text-[#94A3B8]">{l.method}</td>
                           </tr>

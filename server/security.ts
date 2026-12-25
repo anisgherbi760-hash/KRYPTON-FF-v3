@@ -567,10 +567,20 @@ export function checkLoginBruteForceGuard(params: {
 export async function recordLoginAttempt(params: {
   email: string;
   ip?: string | null;
+  ipSource?: string;
   success: boolean;
   method: 'password' | 'firebase' | 'oauth';
   reason?: string;
   userAgent?: string;
+  browser?: string;
+  os?: string;
+  deviceCategory?: 'mobile' | 'tablet' | 'desktop' | 'bot' | 'unknown';
+  screenDimensions?: string | null;
+  country?: string | null;
+  region?: string | null;
+  city?: string | null;
+  timezone?: string | null;
+  geoSource?: string;
   userId?: string | null;
   settings?: SecuritySettings;
 }): Promise<void> {
@@ -582,12 +592,25 @@ export async function recordLoginAttempt(params: {
   const db = getDb();
   const record: LoginAttemptRecord = {
     id: crypto.randomUUID(),
+    userId: params.userId ?? null,
     email: emailNorm,
     ipAddress: ip,
+    ipMasked: maskIpAddress(ip),
+    ipSource: params.ipSource,
     success: params.success,
     method: params.method,
     reason: params.reason,
-    userAgent: params.userAgent ? params.userAgent.slice(0, 140) : undefined,
+    userAgent: params.userAgent ? params.userAgent.slice(0, 200) : undefined,
+    browser: params.browser,
+    os: params.os,
+    deviceCategory: params.deviceCategory,
+    deviceSource: params.browser || params.os ? 'browser_reported' : undefined,
+    screenDimensions: params.screenDimensions ?? null,
+    country: params.country ?? null,
+    region: params.region ?? null,
+    city: params.city ?? null,
+    timezone: params.timezone ?? null,
+    geoSource: params.geoSource,
     createdAt: nowIso,
   };
   db.loginAttempts.unshift(record);
@@ -632,6 +655,7 @@ export async function recordLoginAttempt(params: {
           : `Failed ${params.method} sign-in for ${emailNorm}: ${params.reason || 'invalid credentials'}`,
       ip,
       actorEmail: emailNorm,
+      userId: params.userId ?? null,
     });
   }
 }
