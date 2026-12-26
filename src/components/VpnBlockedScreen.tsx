@@ -1,10 +1,13 @@
 import { CheckCircle2, Loader2, RefreshCw, ShieldAlert, Wifi } from 'lucide-react';
 import { useState } from 'react';
 
+import type { VpnStrikeMeta } from '../lib/vpnGate.ts';
+
 interface VpnBlockedScreenProps {
   reason?: string;
   detail?: string;
   ipMasked?: string;
+  vpnStrike?: VpnStrikeMeta | null;
   onRetry: () => Promise<boolean>;
 }
 
@@ -12,6 +15,7 @@ export function VpnBlockedScreen({
   reason = 'VPN',
   detail,
   ipMasked,
+  vpnStrike,
   onRetry,
 }: VpnBlockedScreenProps) {
   const [checking, setChecking] = useState(false);
@@ -97,6 +101,21 @@ export function VpnBlockedScreen({
           <p dir="ltr" className="text-xs text-[#94A3B8] mb-5 break-words">
             {detail}
           </p>
+        )}
+
+        {vpnStrike && vpnStrike.strikes > 0 && !vpnStrike.banned && (
+          <div
+            role="status"
+            className={`mb-5 rounded-2xl border p-3.5 text-xs font-bold leading-relaxed ${
+              vpnStrike.warning
+                ? 'border-red-500/55 bg-red-500/15 text-red-200'
+                : 'border-amber-400/45 bg-amber-500/12 text-amber-200'
+            }`}
+          >
+            {vpnStrike.warning
+              ? `تحذير أمني أخير: تم تسجيل المحاولة رقم ${vpnStrike.strikes} من ${vpnStrike.maxStrikes}. المحاولة القادمة ستؤدي إلى حظر حسابك تلقائياً.`
+              : `تم تسجيل هذه المحاولة على حسابك (${vpnStrike.strikes} من ${vpnStrike.maxStrikes}). يرجى إيقاف VPN لتفادي الحظر التلقائي.`}
+          </div>
         )}
 
         <div className="mb-6 rounded-2xl border border-white/10 bg-[#080B16]/80 p-4 text-start space-y-2.5">

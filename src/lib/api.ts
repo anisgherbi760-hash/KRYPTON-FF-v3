@@ -1,4 +1,4 @@
-import { notifyVpnBlocked } from './vpnGate.ts';
+import { notifyAccountBanned, notifyVpnBlocked, type VpnStrikeMeta } from './vpnGate.ts';
 
 const rawApiBase = (
   import.meta.env.VITE_API_BASE_URL as string | undefined
@@ -145,8 +145,22 @@ export async function readJsonSafe<T>(res: Response): Promise<{
       reason?: string;
       detail?: string;
       ipMasked?: string;
+      banned?: boolean;
+      banReason?: string | null;
+      bannedAt?: string | null;
+      vpnStrikes?: number;
+      vpnStrike?: VpnStrikeMeta | null;
     };
     if (
+      res.status === 403 &&
+      (parsed?.banned === true || parsed?.errorCode === 'ACCOUNT_BANNED')
+    ) {
+      notifyAccountBanned({
+        banReason: parsed.banReason,
+        bannedAt: parsed.bannedAt,
+        vpnStrikes: parsed.vpnStrikes,
+      });
+    } else if (
       res.status === 403 &&
       parsed?.errorCode === 'VPN_OR_PROXY_DETECTED'
     ) {
@@ -154,6 +168,7 @@ export async function readJsonSafe<T>(res: Response): Promise<{
         reason: parsed.reason,
         detail: parsed.detail,
         ipMasked: parsed.ipMasked,
+        vpnStrike: parsed.vpnStrike,
       });
     }
     return {
@@ -240,12 +255,22 @@ export async function apiJson<T = any>(
     const data = await res.json();
     if (
       res.status === 403 &&
+      (data?.banned === true || data?.errorCode === 'ACCOUNT_BANNED')
+    ) {
+      notifyAccountBanned({
+        banReason: data.banReason,
+        bannedAt: data.bannedAt,
+        vpnStrikes: data.vpnStrikes,
+      });
+    } else if (
+      res.status === 403 &&
       data?.errorCode === 'VPN_OR_PROXY_DETECTED'
     ) {
       notifyVpnBlocked({
         reason: data.reason,
         detail: data.detail,
         ipMasked: data.ipMasked,
+        vpnStrike: data.vpnStrike,
       });
     }
     if (!res.ok) throw new Error(data?.error || localizedServerErr(res.status, 'generic'));

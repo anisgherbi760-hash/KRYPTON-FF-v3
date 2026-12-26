@@ -24,6 +24,7 @@ import {
   isSupabaseConfigured,
   persistAppSettingToSupabase,
 } from './supabase.ts';
+import { getAccountVpnSummaryCounts } from './vpn-account-bans.ts';
 
 const SUPABASE_SETTINGS_KEY = 'vpn_protection_state';
 const MAX_CACHE_ENTRIES = 20_000;
@@ -49,6 +50,8 @@ export interface StoredVpnProtectionConfig {
   apiKeyLast4: string | null;
   timeoutMs: number;
   cacheTtlSeconds: number;
+  maxVpnStrikes: number;
+  strikeCooldownMinutes: number;
   whitelistedIps: string[];
   manualBlockedIps: VpnManualBlockEntry[];
   updatedAt: string;
@@ -162,6 +165,8 @@ export function createDefaultVpnConfig(): StoredVpnProtectionConfig {
     apiKeyLast4: null,
     timeoutMs: 3500,
     cacheTtlSeconds: 1800,
+    maxVpnStrikes: 3,
+    strikeCooldownMinutes: 15,
     whitelistedIps: [],
     manualBlockedIps: [],
     updatedAt: new Date().toISOString(),
@@ -219,6 +224,8 @@ export function normalizeState(raw: unknown): StoredVpnProtectionState {
       apiKeyLast4: typeof c.apiKeyLast4 === 'string' && c.apiKeyLast4.trim() ? c.apiKeyLast4.trim() : null,
       timeoutMs: Math.min(Math.max(Number(c.timeoutMs) || 3500, 1500), 6000),
       cacheTtlSeconds: Math.min(Math.max(Number(c.cacheTtlSeconds) || 1800, 60), 86400),
+      maxVpnStrikes: Math.min(Math.max(Math.floor(Number(c.maxVpnStrikes) || 3), 2), 10),
+      strikeCooldownMinutes: Math.min(Math.max(Math.floor(Number(c.strikeCooldownMinutes) || 15), 1), 120),
       whitelistedIps,
       manualBlockedIps,
       updatedAt: typeof c.updatedAt === 'string' ? c.updatedAt : defCfg.updatedAt,
@@ -327,6 +334,8 @@ export function toPublicVpnConfig(cfg: StoredVpnProtectionConfig): VpnProtection
     apiKeySource: eff.source,
     timeoutMs: cfg.timeoutMs,
     cacheTtlSeconds: cfg.cacheTtlSeconds,
+    maxVpnStrikes: cfg.maxVpnStrikes,
+    strikeCooldownMinutes: cfg.strikeCooldownMinutes,
     whitelistedIps: [...cfg.whitelistedIps],
     manualBlockedIps: [...cfg.manualBlockedIps],
     updatedAt: cfg.updatedAt,
@@ -336,7 +345,10 @@ export function toPublicVpnConfig(cfg: StoredVpnProtectionConfig): VpnProtection
 export async function getVpnProtectionOverview(
   options?: { bypassCache?: boolean }
 ): Promise<VpnProtectionOverview> {
-  const state = await getVpnProtectionState(options);
+  const [state, counts] = await Promise.all([
+    getVpnProtectionState(options),
+    getAccountVpnSummaryCounts(),
+  ]);
   return {
     config: toPublicVpnConfig(state.config),
     stats: { ...state.stats },
@@ -344,6 +356,8 @@ export async function getVpnProtectionOverview(
     cacheSize: ipCache.size,
     envApiKeyConfigured: Boolean(getEnvApiKey()),
     trustedProxyHops: resolveTrustedProxyHops(),
+    bannedUsersCount: counts.bannedUsersCount,
+    flaggedUsersCount: counts.flaggedUsersCount,
   };
 }
 
@@ -1178,6 +1192,8 @@ export async function updateVpnProtectionConfig(patch: {
   clearApiKey?: boolean;
   timeoutMs?: number;
   cacheTtlSeconds?: number;
+  maxVpnStrikes?: number;
+  strikeCooldownMinutes?: number;
 }): Promise<VpnProtectionPublicConfig> {
   const state = await getVpnProtectionState({ bypassCache: true });
   const c = state.config;
@@ -1197,6 +1213,12 @@ export async function updateVpnProtectionConfig(patch: {
   }
   if (typeof patch.cacheTtlSeconds === 'number' && Number.isFinite(patch.cacheTtlSeconds)) {
     c.cacheTtlSeconds = Math.min(Math.max(Math.floor(patch.cacheTtlSeconds), 60), 86400);
+  }
+  if (typeof patch.maxVpnStrikes === 'number' && Number.isFinite(patch.maxVpnStrikes)) {
+    c.maxVpnStrikes = Math.min(Math.max(Math.floor(patch.maxVpnStrikes), 2), 10);
+  }
+  if (typeof patch.strikeCooldownMinutes === 'number' && Number.isFinite(patch.strikeCooldownMinutes)) {
+    c.strikeCooldownMinutes = Math.min(Math.max(Math.floor(patch.strikeCooldownMinutes), 1), 120);
   }
   if (patch.clearApiKey) {
     c.encryptedApiKey = null;

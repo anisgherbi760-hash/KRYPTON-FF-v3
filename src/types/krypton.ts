@@ -1004,6 +1004,9 @@ export type SecurityEventCategory =
   | 'invalid_input'
   | 'session_revoked'
   | 'ip_blocked'
+  | 'vpn_strike'
+  | 'account_auto_banned'
+  | 'account_unbanned'
   | 'maintenance_toggle';
 
 export interface SecurityEventRecord {
@@ -1140,9 +1143,54 @@ export interface VpnProtectionPublicConfig {
   apiKeySource: 'encrypted_db' | 'env' | 'none';
   timeoutMs: number;
   cacheTtlSeconds: number;
+  maxVpnStrikes: number;
+  strikeCooldownMinutes: number;
   whitelistedIps: string[];
   manualBlockedIps: VpnManualBlockEntry[];
   updatedAt: string;
+}
+
+export interface VpnStrikeLogItem {
+  id: string;
+  strikeNumber: number;
+  reason: VpnReasonCode;
+  detail: string;
+  ipMasked: string;
+  provider: string;
+  path?: string;
+  method?: string;
+  createdAt: string;
+}
+
+export interface AccountVpnSecurityRecord {
+  userId: string;
+  email: string;
+  username: string;
+  strikes: number;
+  lastStrikeAt: string | null;
+  lastStrikeIpMasked: string | null;
+  lastStrikeReason: VpnReasonCode | null;
+  warningPendingAck: boolean;
+  warningShownCount: number;
+  banned: boolean;
+  banReason: string | null;
+  bannedAt: string | null;
+  bannedBy: 'auto_vpn' | 'admin' | null;
+  unbannedAt: string | null;
+  unbannedBy: string | null;
+  strikeHistory: VpnStrikeLogItem[];
+  updatedAt: string;
+}
+
+export interface VpnStrikeOutcome {
+  action: 'exempt_admin' | 'ignored_unconfirmed' | 'deduplicated' | 'logged' | 'warning' | 'banned';
+  strikes: number;
+  maxStrikes: number;
+  warning: boolean;
+  banned: boolean;
+  banReason?: string | null;
+  bannedAt?: string | null;
+  deduplicated?: boolean;
 }
 
 export interface VpnDetectionLogEntry {
@@ -1202,6 +1250,8 @@ export interface VpnProtectionOverview {
   cacheSize: number;
   envApiKeyConfigured: boolean;
   trustedProxyHops: number;
+  bannedUsersCount: number;
+  flaggedUsersCount: number;
 }
 
 export interface SystemSettings {

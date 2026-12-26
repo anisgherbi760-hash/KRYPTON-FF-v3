@@ -6,6 +6,7 @@ import {
   Palette,
   Sun,
   Type,
+  Wand2,
 } from 'lucide-react';
 import { useState } from 'react';
 import studioBannerImg from '../assets/images/krypton_studio_banner_1798273330754.jpg';
@@ -13,9 +14,10 @@ import { useI18n } from '../lib/i18n.ts';
 import { useExternalBios } from '../lib/useExternalBios.ts';
 import { BioLibraryTool } from './studio/BioLibraryTool.tsx';
 import { ColorBioGeneratorTool } from './studio/ColorBioGeneratorTool.tsx';
+import { ManualDecorationsTool } from './studio/ManualDecorationsTool.tsx';
 import { NameGeneratorTool } from './studio/NameGeneratorTool.tsx';
 
-export type StudioToolTab = 'names' | 'color-bio' | 'bio-library';
+export type StudioToolTab = 'names' | 'manual' | 'color-bio' | 'bio-library';
 
 interface KryptonStudioPageProps {
   onBackToHome: () => void;
@@ -87,6 +89,20 @@ export function KryptonStudioPage({ onBackToHome }: KryptonStudioPageProps) {
         ? 'Styles Unicode AR & EN'
         : 'Arabic & English Unicode styles',
       icon: Type,
+    },
+    {
+      id: 'manual',
+      label: isAr
+        ? 'الزخارف اليدوية'
+        : isFr
+        ? 'Décorations Manuelles'
+        : 'Manual Decorations',
+      subtitle: isAr
+        ? 'مكتبة رموز وتركيب حر للنص'
+        : isFr
+        ? 'Symboles & composition libre'
+        : 'Symbol library & free composer',
+      icon: Wand2,
     },
     {
       id: 'color-bio',
@@ -220,10 +236,10 @@ export function KryptonStudioPage({ onBackToHome }: KryptonStudioPageProps) {
             </p>
           </div>
 
-          {/* 3 Independent Tool Switcher Tabs */}
+          {/* 4 Independent Tool Switcher Tabs */}
           <nav
             aria-label={isAr ? 'أدوات الاستوديو' : 'Studio Tools'}
-            className="relative z-10 grid grid-cols-1 md:grid-cols-3 gap-3"
+            className="relative z-10 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"
           >
             {tabs.map((tab) => {
               const Icon = tab.icon;
@@ -276,6 +292,9 @@ export function KryptonStudioPage({ onBackToHome }: KryptonStudioPageProps) {
         {/* Active Tool Viewport */}
         {activeTab === 'names' && (
           <NameGeneratorTool lang={lang} theme={studioTheme} />
+        )}
+        {activeTab === 'manual' && (
+          <ManualDecorationsTool lang={lang} theme={studioTheme} />
         )}
         {activeTab === 'color-bio' && (
           <ColorBioGeneratorTool

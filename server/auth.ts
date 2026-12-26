@@ -27,6 +27,7 @@ import {
   isTokenJtiRevoked,
   recordSecurityEvent,
 } from './security.ts';
+import { isAccountVpnBanned } from './vpn-account-bans.ts';
 
 export const USER_SESSION_COOKIE = 'krypton_session';
 
@@ -623,7 +624,7 @@ export async function buildPublicUserWithAccess(
   };
 }
 
-async function resolveLiveUserBySub(
+export async function resolveLiveUserBySub(
   sub: string
 ): Promise<
   | { ok: true; user: StoredUserRecord | null }
@@ -746,6 +747,25 @@ async function authenticateRequest(
     });
     return;
   }
+  const adminAccess = await resolveLiveAdminAccess(userRecord);
+  if (!adminAccess) {
+    const banState = await isAccountVpnBanned(userRecord.id).catch(() => ({
+      banned: false,
+      record: null,
+    }));
+    if (banState.banned) {
+      res.status(403).json({
+        ok: false,
+        banned: true,
+        errorCode: 'ACCOUNT_BANNED',
+        error: 'أنت محظور',
+        banReason: banState.record?.banReason || 'تم حظر هذا الحساب لمخالفة سياسة الأمان.',
+        bannedAt: banState.record?.bannedAt || null,
+        vpnStrikes: banState.record?.strikes ?? 0,
+      });
+      return;
+    }
+  }
   if ((verified.tokenVersion ?? 1) !== (userRecord.tokenVersion ?? 1)) {
     void recordSecurityEvent({
       category: 'session_revoked',
@@ -777,7 +797,6 @@ async function authenticateRequest(
   }
   req.auth = verified;
   req.userRecord = userRecord;
-  const adminAccess = await resolveLiveAdminAccess(userRecord);
   if (adminAccess) {
     req.adminAccess = adminAccess;
   }

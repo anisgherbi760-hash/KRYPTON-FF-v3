@@ -246,3 +246,47 @@ test('fetchExternalBios handles partial outages, total outages, and honest cachi
   assert.equal(emptyRes.stale, false);
   assert.ok(emptyRes.sources.every((s) => !s.ok));
 });
+
+test('Manual Decorations library provides diverse symbols, editable templates, and Unicode-safe composition', async () => {
+  const {
+    BRACKET_PAIRS,
+    composeManualDecoration,
+    EDITABLE_TEMPLATES,
+    NORMALIZED_SYMBOL_GROUPS,
+  } = await import('../src/lib/manualDecorationsData.ts');
+
+  const allSymbols = new Set(NORMALIZED_SYMBOL_GROUPS.flatMap((g) => g.symbols));
+  assert.ok(allSymbols.size >= 80, `Expected rich symbol library, got ${allSymbols.size}`);
+  for (const required of ['★', '☆', '✦', '✧', '✨', '♛', '♕', '♔', '♚', '么', '彡', '乂', 'ツ', '『', '』', '【', '】', '〘', '〙', '♡', '♥', '❖', '◆', '◇', '࿐', '࿔', '꧁', '꧂']) {
+    assert.ok(allSymbols.has(required), `Missing required symbol: ${required}`);
+  }
+  assert.ok(BRACKET_PAIRS.length >= 8);
+  assert.ok(EDITABLE_TEMPLATES.length >= 6);
+
+  // Arabic single word preserves joined ligatures (never splits Arabic letters with middle symbol)
+  const arSingle = composeManualDecoration({
+    prefix: '꧁♛ ',
+    text: 'الزعيم',
+    middle: ' ✦ ',
+    suffix: ' ♛꧂',
+  });
+  assert.equal(arSingle, '꧁♛ الزعيم ♛꧂');
+
+  // Arabic multi-word inserts middle symbol cleanly between words
+  const arMulti = composeManualDecoration({
+    prefix: '『 ',
+    text: 'شبح الليل',
+    middle: ' 彡 ',
+    suffix: ' 』',
+  });
+  assert.equal(arMulti, '『 شبح 彡 الليل 』');
+
+  // English single word inserts middle symbol at visual center
+  const enSingle = composeManualDecoration({
+    prefix: '【',
+    text: 'KING',
+    middle: '✦',
+    suffix: '】',
+  });
+  assert.equal(enSingle, '【KI✦NG】');
+});

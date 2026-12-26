@@ -69,6 +69,8 @@ import {
   requireAuth,
   requirePermission,
   requireSuperAdmin,
+  resolveLiveAdminAccess,
+  resolveLiveUserBySub,
   setSessionCookie,
   signAuthToken,
   signOAuthStateToken,
@@ -233,6 +235,7 @@ import {
   markNotificationsReadInSupabase,
   persistAiConversationToSupabase,
   getAppSettingFromSupabase,
+  invalidateUserCache,
   persistAppSettingToSupabase,
   persistCheckLogToSupabase,
   persistComplaintToSupabase,
@@ -246,6 +249,15 @@ import {
   upsertOAuthUserInSupabase,
   type SupabaseLookupErrorCode,
 } from './server/supabase.ts';
+import {
+  acknowledgeAccountVpnWarning,
+  banAccountManually,
+  getAccountVpnRecord,
+  isAccountVpnBanned,
+  listAccountVpnRecords,
+  recordVpnStrikeForAccount,
+  unbanAccountManually,
+} from './server/vpn-account-bans.ts';
 import {
   getTurnstileSiteKey,
   hasTurnstileTestKeyConfigured,
@@ -1036,14 +1048,117 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
   app.use(express.json({ limit: '6mb' }));
 
+  // Helper: resolve authenticated user + live RBAC admin exemption (including suspended/banned users)
+  async function resolveCallerForVpn(req: Request): Promise<{
+    user: StoredUserRecord | null;
+    isAdmin: boolean;
+  }> {
+    try {
+      const token = extractUserToken(req);
+      if (!token) return { user: null, isAdmin: false };
+      const verified = verifyAuthToken(token);
+      if (!verified?.sub) return { user: null, isAdmin: false };
+      const lookup = await resolveLiveUserBySub(verified.sub);
+      if (!lookup.ok || !lookup.user) return { user: null, isAdmin: false };
+      const adminAccess = await resolveLiveAdminAccess(lookup.user);
+      return { user: lookup.user, isAdmin: Boolean(adminAccess) };
+    } catch {
+      return { user: null, isAdmin: false };
+    }
+  }
+
+  async function enforceVpnStrikeAndMaybeBan(params: {
+    user: StoredUserRecord;
+    isAdmin: boolean;
+    verdict: Awaited<ReturnType<typeof evaluateIpAccess>>;
+    req: Request;
+  }) {
+    const vpnState = await getVpnProtectionState();
+    const { outcome } = await recordVpnStrikeForAccount({
+      userId: params.user.id,
+      email: params.user.email,
+      username: params.user.username || params.user.fullName || params.user.email,
+      isAdmin: params.isAdmin,
+      verdict: params.verdict,
+      path: params.req.originalUrl,
+      method: params.req.method,
+      maxStrikes: vpnState.config.maxVpnStrikes,
+      cooldownMinutes: vpnState.config.strikeCooldownMinutes,
+    });
+
+    if (outcome.action === 'banned' && !outcome.deduplicated) {
+      params.user.status = 'suspended';
+      params.user.tokenVersion = (params.user.tokenVersion ?? 1) + 1;
+      if (isSupabaseConfigured()) {
+        await updateUserInSupabase(params.user.id, {
+          status: 'suspended',
+          tokenVersion: params.user.tokenVersion,
+        }).catch(() => {});
+        invalidateUserCache(params.user.id);
+      } else {
+        saveDb();
+      }
+      void recordSecurityEvent({
+        category: 'account_auto_banned',
+        severity: 'critical',
+        message: `Auto-banned user ${params.user.email} after ${outcome.strikes}/${outcome.maxStrikes} confirmed VPN/Proxy attempts`,
+        ip: params.verdict.ip,
+        method: params.req.method,
+        path: params.req.originalUrl,
+        actorEmail: params.user.email,
+        userId: params.user.id,
+        details: {
+          reason: params.verdict.reason,
+          strikes: outcome.strikes,
+          maxStrikes: outcome.maxStrikes,
+          banReason: outcome.banReason,
+        },
+      });
+      await recordAuditLog({
+        actorUserId: null,
+        actorEmail: 'system_vpn_shield',
+        actorRole: 'system',
+        action: 'ACCOUNT_AUTO_BANNED_VPN',
+        targetType: 'user',
+        targetId: params.user.id,
+        targetEmail: params.user.email,
+        details: {
+          reason: params.verdict.reason,
+          strikes: outcome.strikes,
+          maxStrikes: outcome.maxStrikes,
+        },
+        ipAddress: params.verdict.ip,
+      }).catch(() => {});
+    } else if (outcome.action === 'logged' || outcome.action === 'warning') {
+      void recordSecurityEvent({
+        category: 'vpn_strike',
+        severity: outcome.warning ? 'high' : 'medium',
+        message: `VPN strike ${outcome.strikes}/${outcome.maxStrikes} recorded for ${params.user.email} (${params.verdict.reason})`,
+        ip: params.verdict.ip,
+        method: params.req.method,
+        path: params.req.originalUrl,
+        actorEmail: params.user.email,
+        userId: params.user.id,
+        details: {
+          reason: params.verdict.reason,
+          strikes: outcome.strikes,
+          maxStrikes: outcome.maxStrikes,
+          warning: outcome.warning,
+        },
+      });
+    }
+
+    return outcome;
+  }
+
   // Global Server-Side VPN, Proxy, Tor, Datacenter & Anonymizer Protection
   const VPN_STATIC_EXT_RE =
     /\.(?:css|js|mjs|map|png|jpe?g|webp|gif|svg|ico|mp4|webm|woff2?|ttf|otf)$/i;
   app.use(async (req, res, next) => {
     try {
       const reqPath = req.path || '/';
-      // Exempt container health check
-      if (reqPath === '/api/health') {
+      // Exempt container health check & logout so banned users can cleanly sign out
+      if (reqPath === '/api/health' || reqPath === '/api/auth/logout') {
         next();
         return;
       }
@@ -1068,6 +1183,33 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         return;
       }
 
+      const caller = await resolveCallerForVpn(req);
+      // 1. Live RBAC-verified admins are strictly exempt from VPN blocks and strikes
+      if (caller.isAdmin) {
+        (req as Request & { __vpnAdminExempt?: boolean }).__vpnAdminExempt = true;
+        next();
+        return;
+      }
+
+      // 2. Banned non-admin accounts are blocked on all protected API endpoints
+      if (caller.user && reqPath.startsWith('/api/') && reqPath !== '/api/security/access-check') {
+        const banState = await isAccountVpnBanned(caller.user.id);
+        if (banState.banned) {
+          res.setHeader('Cache-Control', 'no-store');
+          res.status(403).json({
+            ok: false,
+            banned: true,
+            blocked: true,
+            errorCode: 'ACCOUNT_BANNED',
+            error: 'أنت محظور',
+            banReason: banState.record?.banReason || 'تم حظر هذا الحساب لمخالفة سياسة الأمان.',
+            bannedAt: banState.record?.bannedAt || null,
+            vpnStrikes: banState.record?.strikes ?? 0,
+          });
+          return;
+        }
+      }
+
       const clientIp = resolveTrustedClientIp(req);
       const verdict = await evaluateIpAccess({
         ip: clientIp,
@@ -1077,6 +1219,32 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       (req as Request & { __vpnVerdict?: typeof verdict }).__vpnVerdict = verdict;
 
       if (verdict.blocked) {
+        let strikeOutcome: Awaited<ReturnType<typeof enforceVpnStrikeAndMaybeBan>> | null = null;
+        if (caller.user) {
+          strikeOutcome = await enforceVpnStrikeAndMaybeBan({
+            user: caller.user,
+            isAdmin: false,
+            verdict,
+            req,
+          });
+        }
+
+        if (strikeOutcome?.banned) {
+          res.setHeader('Cache-Control', 'no-store');
+          res.status(403).json({
+            ok: false,
+            banned: true,
+            blocked: true,
+            errorCode: 'ACCOUNT_BANNED',
+            error: 'أنت محظور',
+            banReason: strikeOutcome.banReason || 'تم حظر حسابك تلقائياً لتكرار استخدام VPN/Proxy.',
+            bannedAt: strikeOutcome.bannedAt || null,
+            vpnStrikes: strikeOutcome.strikes,
+            maxStrikes: strikeOutcome.maxStrikes,
+          });
+          return;
+        }
+
         void recordSecurityEvent({
           category: 'ip_blocked',
           severity: 'medium',
@@ -1084,6 +1252,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
           ip: clientIp,
           method: req.method,
           path: req.originalUrl,
+          actorEmail: caller.user?.email,
+          userId: caller.user?.id,
         });
 
         res.setHeader('Cache-Control', 'no-store');
@@ -1106,6 +1276,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
             ipMasked: maskIpAddress(verdict.ip),
             blocked: true,
             verified: true,
+            vpnStrike: strikeOutcome || undefined,
             error: 'يرجى إيقاف تشغيل VPN للتمكن من الدخول إلى KRYPTON FF.',
           });
           return;
@@ -1163,6 +1334,62 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     res.setHeader('Pragma', 'no-cache');
     res.setHeader('Expires', '0');
 
+    const isAdminExempt = Boolean(
+      (req as Request & { __vpnAdminExempt?: boolean }).__vpnAdminExempt
+    );
+    const caller = isAdminExempt ? { user: null, isAdmin: true } : await resolveCallerForVpn(req);
+
+    if (caller.isAdmin) {
+      res.json({
+        ok: true,
+        allowed: true,
+        blocked: false,
+        adminExempt: true,
+        verified: true,
+        trustLevel: 'verified',
+        reason: 'ALLOWED',
+        recheckAfterMs: 300_000,
+      });
+      return;
+    }
+
+    let pendingWarning: {
+      strikes: number;
+      maxStrikes: number;
+      lastStrikeAt: string | null;
+      lastStrikeReason: string | null;
+    } | null = null;
+
+    if (caller.user) {
+      const [rec, vpnState] = await Promise.all([
+        getAccountVpnRecord(caller.user.id),
+        getVpnProtectionState(),
+      ]);
+      if (rec?.banned) {
+        res.status(403).json({
+          ok: false,
+          allowed: false,
+          blocked: true,
+          banned: true,
+          errorCode: 'ACCOUNT_BANNED',
+          error: 'أنت محظور',
+          banReason: rec.banReason || 'تم حظر هذا الحساب لمخالفة سياسة الأمان.',
+          bannedAt: rec.bannedAt,
+          vpnStrikes: rec.strikes,
+          maxStrikes: vpnState.config.maxVpnStrikes,
+        });
+        return;
+      }
+      if (rec?.warningPendingAck) {
+        pendingWarning = {
+          strikes: rec.strikes,
+          maxStrikes: vpnState.config.maxVpnStrikes,
+          lastStrikeAt: rec.lastStrikeAt,
+          lastStrikeReason: rec.lastStrikeReason,
+        };
+      }
+    }
+
     const cachedVerdict = (
       req as Request & {
         __vpnVerdict?: Awaited<ReturnType<typeof evaluateIpAccess>>;
@@ -1184,8 +1411,18 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       trustLevel: verdict.trustLevel || (verdict.failOpen || verdict.uncertain ? 'unconfirmed' : 'verified'),
       reason: verdict.reason,
       ipMasked: maskIpAddress(verdict.ip),
+      vpnWarning: pendingWarning,
       recheckAfterMs: verdict.recheckAfterMs ?? (verdict.failOpen ? 15_000 : 300_000),
     });
+  });
+
+  app.post('/api/security/vpn-warning/ack', requireAuth, async (req, res) => {
+    if (!req.userRecord) {
+      res.status(401).json({ error: 'يجب تسجيل الدخول أولاً.' });
+      return;
+    }
+    const cleared = await acknowledgeAccountVpnWarning(req.userRecord.id);
+    res.json({ ok: true, cleared });
   });
 
   app.use('/api', (req, res, next) => {
@@ -2353,6 +2590,22 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         }
         if (existing) {
           if (existing.status === 'suspended') {
+            const banState = await isAccountVpnBanned(existing.id).catch(() => ({
+              banned: false,
+              record: null,
+            }));
+            if (banState.banned) {
+              res.status(403).json({
+                ok: false,
+                banned: true,
+                errorCode: 'ACCOUNT_BANNED',
+                error: 'أنت محظور',
+                banReason: banState.record?.banReason || null,
+                bannedAt: banState.record?.bannedAt || null,
+                vpnStrikes: banState.record?.strikes ?? 0,
+              });
+              return;
+            }
             res.status(403).json({ error: 'تم تعليق هذا الحساب مؤقتاً من قبل الإدارة.' });
             return;
           }
@@ -2443,6 +2696,22 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
       if (userRecord) {
         if (userRecord.status === 'suspended') {
+          const banState = await isAccountVpnBanned(userRecord.id).catch(() => ({
+            banned: false,
+            record: null,
+          }));
+          if (banState.banned) {
+            res.status(403).json({
+              ok: false,
+              banned: true,
+              errorCode: 'ACCOUNT_BANNED',
+              error: 'أنت محظور',
+              banReason: banState.record?.banReason || null,
+              bannedAt: banState.record?.bannedAt || null,
+              vpnStrikes: banState.record?.strikes ?? 0,
+            });
+            return;
+          }
           res.status(403).json({ error: 'تم تعليق هذا الحساب مؤقتاً من قبل الإدارة.' });
           return;
         }
@@ -2818,6 +3087,22 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         userId: userRecord.id,
         settings: sec,
       }).catch(() => {});
+      const banState = await isAccountVpnBanned(userRecord.id).catch(() => ({
+        banned: false,
+        record: null,
+      }));
+      if (banState.banned) {
+        res.status(403).json({
+          ok: false,
+          banned: true,
+          errorCode: 'ACCOUNT_BANNED',
+          error: 'أنت محظور',
+          banReason: banState.record?.banReason || null,
+          bannedAt: banState.record?.bannedAt || null,
+          vpnStrikes: banState.record?.strikes ?? 0,
+        });
+        return;
+      }
       res.status(403).json({ error: 'تم تعليق هذا الحساب مؤقتاً من قبل الإدارة.' });
       return;
     }
@@ -4270,8 +4555,15 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         userRecord = existing;
       }
 
-      // FIX: suspended accounts must not be able to sign in through OAuth
+      // FIX: suspended/banned accounts must not be able to sign in through OAuth
       if (userRecord.status === 'suspended') {
+        const banState = await isAccountVpnBanned(userRecord.id).catch(() => ({
+          banned: false,
+          record: null,
+        }));
+        if (banState.banned) {
+          throw new Error('أنت محظور');
+        }
         throw new Error('تم تعليق هذا الحساب مؤقتاً من قبل الإدارة.');
       }
 
@@ -5121,8 +5413,16 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         status: nextStatus,
         tokenVersion: user.tokenVersion,
       });
+      invalidateUserCache(user.id);
     } else {
       saveDb();
+    }
+    if (nextStatus === 'active') {
+      await unbanAccountManually({
+        userId: user.id,
+        adminEmail: req.userRecord?.email ?? 'admin',
+        resetStrikes: true,
+      }).catch(() => {});
     }
 
     await recordAuditLog({
@@ -7338,6 +7638,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       clearApiKey: z.boolean().optional(),
       timeoutMs: z.number().int().min(1500).max(6000).optional(),
       cacheTtlSeconds: z.number().int().min(60).max(86400).optional(),
+      maxVpnStrikes: z.number().int().min(2).max(10).optional(),
+      strikeCooldownMinutes: z.number().int().min(1).max(120).optional(),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
@@ -7539,6 +7841,136 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       ipAddress: getClientIp(req),
     });
     res.json({ ok: true, clearedEntries, vpnProtection: await getVpnProtectionOverview() });
+  });
+
+  // Admin: Account VPN Strikes & Ban Management
+  app.get('/api/admin/vpn-protection/accounts', requirePermission('security'), async (req, res) => {
+    const rawFilter = String(req.query.filter || 'all').toLowerCase();
+    const filter: 'all' | 'banned' | 'flagged' =
+      rawFilter === 'banned' ? 'banned' : rawFilter === 'flagged' ? 'flagged' : 'all';
+    const search = typeof req.query.search === 'string' ? req.query.search.slice(0, 120) : '';
+    const data = await listAccountVpnRecords({ filter, search });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(data);
+  });
+
+  app.post('/api/admin/vpn-protection/accounts/:userId/ban', requirePermission('security'), async (req, res) => {
+    const userId = String(req.params.userId || '').trim();
+    const schema = z.object({
+      reason: z.string().trim().min(2).max(260).optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!userId || !parsed.success) {
+      res.status(400).json({ error: 'بيانات الحظر غير صالحة.' });
+      return;
+    }
+
+    const lookup = await resolveLiveUserBySub(userId);
+    if (!lookup.ok || !lookup.user) {
+      res.status(404).json({ error: 'المستخدم غير موجود.' });
+      return;
+    }
+    const targetUser = lookup.user;
+    if (targetUser.id === req.userRecord?.id) {
+      res.status(400).json({ error: 'لا يمكنك حظر حسابك الشخصي.' });
+      return;
+    }
+    const targetAdminAccess = await resolveLiveAdminAccess(targetUser);
+    const result = await banAccountManually({
+      userId: targetUser.id,
+      email: targetUser.email,
+      username: targetUser.username || targetUser.fullName || targetUser.email,
+      reason: parsed.data.reason || 'تم الحظر يدوياً من لوحة إدارة الأمان.',
+      adminEmail: req.userRecord?.email ?? 'admin',
+      isTargetAdmin: Boolean(targetAdminAccess),
+    });
+    if (!result.ok) {
+      res.status(403).json({ error: result.error });
+      return;
+    }
+
+    targetUser.status = 'suspended';
+    targetUser.tokenVersion = (targetUser.tokenVersion ?? 1) + 1;
+    if (isSupabaseConfigured()) {
+      await updateUserInSupabase(targetUser.id, {
+        status: 'suspended',
+        tokenVersion: targetUser.tokenVersion,
+      });
+      invalidateUserCache(targetUser.id);
+    } else {
+      saveDb();
+    }
+
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'admin',
+      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      action: 'USER_BANNED_SECURITY',
+      targetType: 'user',
+      targetId: targetUser.id,
+      targetEmail: targetUser.email,
+      details: { reason: result.record.banReason },
+      ipAddress: getClientIp(req),
+    });
+
+    res.json({ ok: true, record: result.record });
+  });
+
+  app.post('/api/admin/vpn-protection/accounts/:userId/unban', requirePermission('security'), async (req, res) => {
+    const userId = String(req.params.userId || '').trim();
+    const schema = z.object({
+      resetStrikes: z.boolean().optional(),
+    });
+    const parsed = schema.safeParse(req.body ?? {});
+    if (!userId || !parsed.success) {
+      res.status(400).json({ error: 'بيانات رفع الحظر غير صالحة.' });
+      return;
+    }
+
+    const result = await unbanAccountManually({
+      userId,
+      adminEmail: req.userRecord?.email ?? 'admin',
+      resetStrikes: parsed.data.resetStrikes !== false,
+    });
+
+    const lookup = await resolveLiveUserBySub(userId);
+    if (lookup.ok && lookup.user) {
+      lookup.user.status = 'active';
+      lookup.user.tokenVersion = (lookup.user.tokenVersion ?? 1) + 1;
+      if (isSupabaseConfigured()) {
+        await updateUserInSupabase(lookup.user.id, {
+          status: 'active',
+          tokenVersion: lookup.user.tokenVersion,
+        });
+        invalidateUserCache(lookup.user.id);
+      } else {
+        saveDb();
+      }
+    }
+
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'admin',
+      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      action: 'USER_UNBANNED_VPN',
+      targetType: 'user',
+      targetId: userId,
+      targetEmail: result.record?.email ?? (lookup.ok ? lookup.user?.email : undefined) ?? undefined,
+      details: { resetStrikes: parsed.data.resetStrikes !== false },
+      ipAddress: getClientIp(req),
+    });
+    void recordSecurityEvent({
+      category: 'account_unbanned',
+      severity: 'low',
+      message: `Admin ${req.userRecord?.email ?? 'admin'} lifted ban for user ${result.record?.email ?? userId}`,
+      ip: getClientIp(req),
+      method: req.method,
+      path: req.originalUrl,
+      actorEmail: req.userRecord?.email ?? 'admin',
+      userId,
+    });
+
+    res.json({ ok: true, record: result.record });
   });
 
   app.post('/api/admin/security/maintenance', requirePermission('security'), async (req, res) => {

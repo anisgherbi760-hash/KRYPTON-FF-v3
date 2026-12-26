@@ -22,6 +22,7 @@ import type {
   VpnProtectionOverview,
   VpnReasonCode,
 } from '../types/krypton.ts';
+import { AdminVpnBansSection } from './AdminVpnBansSection.tsx';
 
 interface AdminVpnProtectionPanelProps {
   authToken: string | null;
@@ -82,6 +83,8 @@ export function AdminVpnProtectionPanel({ authToken }: AdminVpnProtectionPanelPr
   const [apiKeyInput, setApiKeyInput] = useState('');
   const [timeoutMs, setTimeoutMs] = useState(3500);
   const [cacheTtlSeconds, setCacheTtlSeconds] = useState(1800);
+  const [maxVpnStrikes, setMaxVpnStrikes] = useState(3);
+  const [strikeCooldownMinutes, setStrikeCooldownMinutes] = useState(15);
 
   // Whitelist & manual blocklist forms
   const [whitelistIp, setWhitelistIp] = useState('');
@@ -104,6 +107,8 @@ export function AdminVpnProtectionPanel({ authToken }: AdminVpnProtectionPanelPr
     setProvider(data.config.provider);
     setTimeoutMs(data.config.timeoutMs);
     setCacheTtlSeconds(data.config.cacheTtlSeconds);
+    setMaxVpnStrikes(data.config.maxVpnStrikes ?? 3);
+    setStrikeCooldownMinutes(data.config.strikeCooldownMinutes ?? 15);
   }, []);
 
   const loadOverview = useCallback(async () => {
@@ -161,6 +166,8 @@ export function AdminVpnProtectionPanel({ authToken }: AdminVpnProtectionPanelPr
         provider,
         timeoutMs: Math.min(Math.max(Number(timeoutMs) || 3500, 1500), 6000),
         cacheTtlSeconds: Math.min(Math.max(Number(cacheTtlSeconds) || 1800, 60), 86400),
+        maxVpnStrikes: Math.min(Math.max(Math.floor(Number(maxVpnStrikes) || 3), 2), 10),
+        strikeCooldownMinutes: Math.min(Math.max(Math.floor(Number(strikeCooldownMinutes) || 15), 1), 120),
       };
       if (overrides?.clearApiKey) {
         body.clearApiKey = true;
@@ -547,6 +554,30 @@ export function AdminVpnProtectionPanel({ authToken }: AdminVpnProtectionPanelPr
                 className="w-full rounded-lg border border-white/10 bg-[#0E1326] px-3 py-2 font-mono-tabular text-[#F8FAFC]"
               />
             </div>
+            <div>
+              <label className="block text-[#94A3B8] mb-1">حد المحاولات قبل الحظر التلقائي</label>
+              <input
+                type="number"
+                min={2}
+                max={10}
+                step={1}
+                value={maxVpnStrikes}
+                onChange={(e) => setMaxVpnStrikes(Number(e.target.value) || 3)}
+                className="w-full rounded-lg border border-white/10 bg-[#0E1326] px-3 py-2 font-mono-tabular text-[#F8FAFC]"
+              />
+            </div>
+            <div>
+              <label className="block text-[#94A3B8] mb-1">مهلة منع تكرار العد (دقائق)</label>
+              <input
+                type="number"
+                min={1}
+                max={120}
+                step={1}
+                value={strikeCooldownMinutes}
+                onChange={(e) => setStrikeCooldownMinutes(Number(e.target.value) || 15)}
+                className="w-full rounded-lg border border-white/10 bg-[#0E1326] px-3 py-2 font-mono-tabular text-[#F8FAFC]"
+              />
+            </div>
           </div>
           <div className="text-[11px] text-[#94A3B8]">
             Trusted reverse-proxy hops: <span className="font-mono-tabular text-[#F8FAFC]">{overview?.trustedProxyHops ?? 1}</span>
@@ -841,6 +872,12 @@ export function AdminVpnProtectionPanel({ authToken }: AdminVpnProtectionPanelPr
           </table>
         </div>
       </div>
+      {/* Account VPN Strikes & Ban Management */}
+      <AdminVpnBansSection
+        authToken={authToken}
+        maxVpnStrikes={overview?.config.maxVpnStrikes ?? maxVpnStrikes}
+        onChanged={() => void loadOverview()}
+      />
     </div>
   );
 }

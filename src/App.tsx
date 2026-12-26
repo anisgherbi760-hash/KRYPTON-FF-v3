@@ -15,11 +15,14 @@ import { Navbar, type ActiveAppView } from './components/Navbar.tsx';
 import { PwaInstallBanner } from './components/PwaInstallBanner.tsx';
 import { PwaManager } from './components/PwaManager.tsx';
 import { ViewCardSkeleton } from './components/Skeletons.tsx';
+import { BannedScreen } from './components/BannedScreen.tsx';
 import { VpnBlockedScreen } from './components/VpnBlockedScreen.tsx';
 import { WelcomeGate } from './components/WelcomeGate.tsx';
 import {
   checkBackendVpnAccess,
+  subscribeAccountBanned,
   subscribeVpnBlocked,
+  type PendingVpnWarning,
   type VpnGateState,
 } from './lib/vpnGate.ts';
 import {
@@ -169,6 +172,8 @@ function KryptonApp() {
     verified: false,
     trustLevel: 'unconfirmed',
   });
+  const [pendingVpnWarning, setPendingVpnWarning] = useState<PendingVpnWarning | null>(null);
+  const [ackingWarning, setAckingWarning] = useState(false);
   const [enteredPlatform, setEnteredPlatform] = useState<boolean>(() => shouldBypassWelcomeGate());
   const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() => checkIsAdminPath());
   const [activeView, setActiveView] = useState<ActiveAppView>(() =>
@@ -272,14 +277,17 @@ function KryptonApp() {
     }));
   }, [activeView, isAdminRoute]);
 
-  // Initial pre-render VPN/Proxy/Tor access verification + global 403 listener
+  // Initial pre-render VPN/Proxy/Tor & account-ban verification + global 403 listeners
   useEffect(() => {
     let active = true;
-    void checkBackendVpnAccess().then((result) => {
+    void checkBackendVpnAccess({ authToken: authTokenRef.current }).then((result) => {
       if (!active) return;
       setVpnGate(result);
+      if (result.vpnWarning) {
+        setPendingVpnWarning(result.vpnWarning);
+      }
     });
-    const unsubscribe = subscribeVpnBlocked((detail) => {
+    const unsubscribeVpn = subscribeVpnBlocked((detail) => {
       if (!active) return;
       setVpnGate({
         status: 'blocked',
@@ -288,11 +296,25 @@ function KryptonApp() {
         reason: detail.reason || 'VPN',
         detail: detail.detail,
         ipMasked: detail.ipMasked,
+        vpnStrike: detail.vpnStrike || null,
+      });
+    });
+    const unsubscribeBan = subscribeAccountBanned((detail) => {
+      if (!active) return;
+      setCurrentUser(null);
+      setVpnGate({
+        status: 'banned',
+        banned: true,
+        verified: true,
+        trustLevel: 'blocked',
+        banReason: detail.banReason || null,
+        bannedAt: detail.bannedAt || null,
       });
     });
     return () => {
       active = false;
-      unsubscribe();
+      unsubscribeVpn();
+      unsubscribeBan();
     };
   }, []);
 
@@ -310,9 +332,28 @@ function KryptonApp() {
   }, [vpnGate]);
 
   const handleRetryVpnCheck = useCallback(async (): Promise<boolean> => {
-    const next = await checkBackendVpnAccess({ fresh: true });
+    const next = await checkBackendVpnAccess({ fresh: true, authToken: authTokenRef.current });
     setVpnGate(next);
+    if (next.vpnWarning) {
+      setPendingVpnWarning(next.vpnWarning);
+    }
     return next.status === 'allowed';
+  }, []);
+
+  const handleAcknowledgeVpnWarning = useCallback(async () => {
+    setAckingWarning(true);
+    try {
+      await fetch(apiUrl('/api/security/vpn-warning/ack'), {
+        method: 'POST',
+        credentials: 'include',
+        headers: getAuthHeaders(authTokenRef.current),
+      });
+    } catch {
+      // ignore transient error
+    } finally {
+      setAckingWarning(false);
+      setPendingVpnWarning(null);
+    }
   }, []);
 
   // Quietly preload Profile & Complaints lazy chunks only after access is allowed & intro entered
@@ -849,13 +890,21 @@ function KryptonApp() {
     setCurrentUser(null);
     setAuthToken(null);
     setUnreadNotifications(0);
+    setPendingVpnWarning(null);
     setAuthModalTab('login');
     invalidateApiCache('/api/config/public');
     void loadConfigAndContent({ force: true });
+    void checkBackendVpnAccess({ fresh: true, authToken: null }).then((next) => {
+      setVpnGate(next);
+    });
     if (isAdminRoute) {
       exitAdminDashboardRoute();
     }
   };
+
+  if (vpnGate.status === 'banned' || vpnGate.banned) {
+    return <BannedScreen onLogout={() => void handleLogout()} />;
+  }
 
   if (vpnGate.status === 'blocked') {
     return (
@@ -863,6 +912,7 @@ function KryptonApp() {
         reason={vpnGate.reason}
         detail={vpnGate.detail}
         ipMasked={vpnGate.ipMasked}
+        vpnStrike={vpnGate.vpnStrike}
         onRetry={handleRetryVpnCheck}
       />
     );
@@ -1255,6 +1305,12 @@ function KryptonApp() {
                 setStoredAuthToken(token);
               }
               void hydrateSession(token);
+              void checkBackendVpnAccess({ fresh: true, authToken: token }).then((next) => {
+                setVpnGate(next);
+                if (next.vpnWarning) {
+                  setPendingVpnWarning(next.vpnWarning);
+                }
+              });
             }}
             onLogout={() => void handleLogout()}
             onQuickCheckUid={handleQuickCheckUid}
@@ -1272,6 +1328,43 @@ function KryptonApp() {
         featureLabel={unavailableModal.featureLabel}
         onClose={() => setUnavailableModal((prev) => ({ ...prev, open: false }))}
       />
+
+      {pendingVpnWarning && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          dir="rtl"
+          className="fixed inset-0 z-[950] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-red-500/50 bg-[#0E1326] p-6 text-center shadow-[0_24px_64px_-16px_rgba(0,0,0,0.9)] space-y-4">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-red-500/50 bg-red-500/15 text-red-400">
+              <AlertTriangle className="h-7 w-7" />
+            </div>
+            <h2 className="font-display text-lg font-extrabold text-red-300">
+              تحذير أمني هام
+            </h2>
+            <p className="text-sm text-[#E2E8F0] leading-relaxed">
+              تم رصد استخدام اتصال VPN أو Proxy على حسابك للمرة رقم{' '}
+              <span className="font-mono-tabular font-bold text-red-300">
+                {pendingVpnWarning.strikes}
+              </span>{' '}
+              من{' '}
+              <span className="font-mono-tabular font-bold text-white">
+                {pendingVpnWarning.maxStrikes}
+              </span>
+              . عند تكرار ذلك في المحاولة القادمة سيتم حظر حسابك تلقائياً.
+            </p>
+            <button
+              type="button"
+              disabled={ackingWarning}
+              onClick={() => void handleAcknowledgeVpnWarning()}
+              className="w-full min-h-[46px] rounded-xl bg-gradient-to-r from-[#FF3D9A] to-[#9333EA] px-5 text-sm font-bold text-white hover:brightness-110 disabled:opacity-60 cursor-pointer"
+            >
+              {ackingWarning ? 'جاري التأكيد...' : 'فهمت التحذير، المتابعة'}
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

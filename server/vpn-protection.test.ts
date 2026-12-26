@@ -562,3 +562,263 @@ test('Express middleware enforces HTTP 403 on blocked HTML and API routes, keeps
   const updated = await updateVpnProtectionConfig({ enabled: false });
   assert.equal(updated.enabled, false);
 });
+
+test('VPN strike system: logs strike 1, deduplicates reloads, ignores service errors, warns on strike 2, auto-bans on strike 3, stays banned across cache clear/re-login, exempts admins, and unbans cleanly', async () => {
+  const {
+    acknowledgeAccountVpnWarning,
+    clearAccountVpnBansCache,
+    getAccountVpnRecord,
+    isAccountVpnBanned,
+    recordVpnStrikeForAccount,
+    unbanAccountManually,
+  } = await import('./vpn-account-bans.ts');
+
+  const strikeUserId = 'cccc3333-3333-4333-8333-333333333333';
+  const db = getDb();
+  const nowIso = new Date().toISOString();
+  db.users = [
+    ...db.users.filter((u) => u.id !== strikeUserId),
+    {
+      id: strikeUserId,
+      username: 'strike_player',
+      fullName: 'Strike Player',
+      email: 'strike-player@krypton-ff.test',
+      phone: '0550000300',
+      role: 'user',
+      status: 'active',
+      passwordHash: hashPassword('StrikePass#12345'),
+      emailVerified: true,
+      verificationToken: null,
+      verificationExpiresAt: null,
+      resetToken: null,
+      resetExpiresAt: null,
+      authProvider: 'local',
+      termsAcceptedAt: nowIso,
+      lastLoginAt: nowIso,
+      tokenVersion: 1,
+      createdAt: nowIso,
+    },
+  ];
+  saveDb();
+
+  const confirmedVpnVerdict = {
+    ip: '198.51.100.77',
+    blocked: true,
+    reason: 'VPN' as const,
+    detail: 'Commercial VPN detected',
+    provider: 'vpnapi',
+    cached: false,
+    verified: true,
+    uncertain: false,
+    trustLevel: 'blocked' as const,
+    checkedAt: nowIso,
+  };
+
+  const failedLookupVerdict = {
+    ip: '198.51.100.78',
+    blocked: false,
+    reason: 'ERROR_FAIL_OPEN' as const,
+    detail: 'Upstream timeout',
+    provider: 'vpnapi',
+    cached: false,
+    failOpen: true,
+    verified: false,
+    uncertain: true,
+    trustLevel: 'unconfirmed' as const,
+    checkedAt: nowIso,
+  };
+
+  const t0 = Date.now();
+
+  // 0. Service failure must NEVER count as a strike
+  const ignored = await recordVpnStrikeForAccount({
+    userId: strikeUserId,
+    email: 'strike-player@krypton-ff.test',
+    username: 'strike_player',
+    isAdmin: false,
+    verdict: failedLookupVerdict,
+    maxStrikes: 3,
+    cooldownMinutes: 15,
+    nowMs: t0,
+  });
+  assert.equal(ignored.outcome.action, 'ignored_unconfirmed');
+  assert.equal(ignored.outcome.strikes, 0);
+
+  // 0b. Admin is 100% exempt even across 5 confirmed VPN hits
+  for (let i = 0; i < 5; i++) {
+    const admRes = await recordVpnStrikeForAccount({
+      userId: adminUserId,
+      email: 'admin-vpn@krypton-ff.test',
+      username: 'vpn_admin',
+      isAdmin: true,
+      verdict: confirmedVpnVerdict,
+      maxStrikes: 3,
+      cooldownMinutes: 15,
+      nowMs: t0 + i * 60 * 60_000,
+    });
+    assert.equal(admRes.outcome.action, 'exempt_admin');
+    assert.equal(admRes.outcome.banned, false);
+    assert.equal(admRes.outcome.strikes, 0);
+  }
+  assert.equal((await isAccountVpnBanned(adminUserId)).banned, false);
+
+  // 1. First confirmed VPN strike -> logged (no warning, no ban)
+  const s1 = await recordVpnStrikeForAccount({
+    userId: strikeUserId,
+    email: 'strike-player@krypton-ff.test',
+    username: 'strike_player',
+    isAdmin: false,
+    verdict: confirmedVpnVerdict,
+    maxStrikes: 3,
+    cooldownMinutes: 15,
+    nowMs: t0,
+  });
+  assert.equal(s1.outcome.action, 'logged');
+  assert.equal(s1.outcome.strikes, 1);
+  assert.equal(s1.outcome.warning, false);
+  assert.equal(s1.outcome.banned, false);
+
+  // 1b. Reload / duplicate request 30s later -> deduplicated (still 1 strike)
+  const dup = await recordVpnStrikeForAccount({
+    userId: strikeUserId,
+    email: 'strike-player@krypton-ff.test',
+    username: 'strike_player',
+    isAdmin: false,
+    verdict: confirmedVpnVerdict,
+    maxStrikes: 3,
+    cooldownMinutes: 15,
+    nowMs: t0 + 30_000,
+  });
+  assert.equal(dup.outcome.action, 'deduplicated');
+  assert.equal(dup.outcome.strikes, 1);
+  assert.equal(dup.outcome.deduplicated, true);
+
+  // 2. Second confirmed VPN strike after cooldown -> warning triggered
+  const s2 = await recordVpnStrikeForAccount({
+    userId: strikeUserId,
+    email: 'strike-player@krypton-ff.test',
+    username: 'strike_player',
+    isAdmin: false,
+    verdict: confirmedVpnVerdict,
+    maxStrikes: 3,
+    cooldownMinutes: 15,
+    nowMs: t0 + 20 * 60_000,
+  });
+  assert.equal(s2.outcome.action, 'warning');
+  assert.equal(s2.outcome.strikes, 2);
+  assert.equal(s2.outcome.warning, true);
+  assert.equal(s2.outcome.banned, false);
+
+  const clearedWarn = await acknowledgeAccountVpnWarning(strikeUserId);
+  assert.equal(clearedWarn, true);
+
+  // 3. Third confirmed VPN strike after cooldown -> auto-ban!
+  const s3 = await recordVpnStrikeForAccount({
+    userId: strikeUserId,
+    email: 'strike-player@krypton-ff.test',
+    username: 'strike_player',
+    isAdmin: false,
+    verdict: confirmedVpnVerdict,
+    maxStrikes: 3,
+    cooldownMinutes: 15,
+    nowMs: t0 + 40 * 60_000,
+  });
+  assert.equal(s3.outcome.action, 'banned');
+  assert.equal(s3.outcome.strikes, 3);
+  assert.equal(s3.outcome.banned, true);
+
+  // Clear caches to simulate logout / new browser / different device
+  clearAccountVpnBansCache();
+  const persisted = await getAccountVpnRecord(strikeUserId, { bypassCache: true });
+  assert.ok(persisted);
+  assert.equal(persisted.banned, true);
+  assert.equal(persisted.strikes, 3);
+  assert.equal(persisted.bannedBy, 'auto_vpn');
+  assert.equal(persisted.strikeHistory.length, 3);
+
+  // Suspended user gets HTTP 403 ACCOUNT_BANNED on access-check & protected APIs
+  const strikeUserToken = signAuthToken({
+    sub: strikeUserId,
+    email: 'strike-player@krypton-ff.test',
+    role: 'user',
+    tokenVersion: 1,
+  });
+  const checkRes = await fetch(`${baseUrl}/api/security/access-check`, {
+    headers: { Authorization: `Bearer ${strikeUserToken}` },
+  });
+  assert.equal(checkRes.status, 403);
+  const checkJson = (await checkRes.json()) as { banned?: boolean; errorCode?: string; error?: string };
+  assert.equal(checkJson.banned, true);
+  assert.equal(checkJson.errorCode, 'ACCOUNT_BANNED');
+  assert.equal(checkJson.error, 'أنت محظور');
+
+  const protectedRes = await fetch(`${baseUrl}/api/auth/me`, {
+    headers: { Authorization: `Bearer ${strikeUserToken}` },
+  });
+  assert.equal(protectedRes.status, 403);
+  const protectedJson = (await protectedRes.json()) as { banned?: boolean; errorCode?: string };
+  assert.equal(protectedJson.banned, true);
+  assert.equal(protectedJson.errorCode, 'ACCOUNT_BANNED');
+
+  // Non-admin cannot access admin accounts list or unban endpoint
+  const userToken = signAuthToken({
+    sub: normalUserId,
+    email: 'player-vpn@krypton-ff.test',
+    role: 'user',
+    tokenVersion: 1,
+  });
+  const unauthList = await fetch(`${baseUrl}/api/admin/vpn-protection/accounts`, {
+    headers: { Authorization: `Bearer ${userToken}` },
+  });
+  assert.equal(unauthList.status, 403);
+
+  // Verified Admin can list banned users and manually lift the ban
+  const adminToken = signAuthToken({
+    sub: adminUserId,
+    email: 'admin-vpn@krypton-ff.test',
+    role: 'admin',
+    tokenVersion: 1,
+  });
+  const adminListRes = await fetch(`${baseUrl}/api/admin/vpn-protection/accounts?filter=banned`, {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(adminListRes.status, 200);
+  const adminListJson = (await adminListRes.json()) as {
+    records: Array<{ userId: string; banned: boolean }>;
+    bannedUsersCount: number;
+  };
+  assert.ok(adminListJson.records.some((r) => r.userId === strikeUserId && r.banned));
+  assert.ok(adminListJson.bannedUsersCount >= 1);
+
+  // Admin tries to ban another admin -> refused with 403
+  const banSelfCheck = await fetch(`${baseUrl}/api/admin/vpn-protection/accounts/${adminUserId}/ban`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${adminToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason: 'Should fail' }),
+  });
+  assert.ok(banSelfCheck.status === 400 || banSelfCheck.status === 403);
+
+  // Admin lifts ban via API
+  const unbanRes = await fetch(`${baseUrl}/api/admin/vpn-protection/accounts/${strikeUserId}/unban`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${adminToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ resetStrikes: true }),
+  });
+  assert.equal(unbanRes.status, 200);
+
+  clearAccountVpnBansCache();
+  const afterUnban = await getAccountVpnRecord(strikeUserId, { bypassCache: true });
+  assert.equal(afterUnban?.banned, false);
+  assert.equal(afterUnban?.strikes, 0);
+  assert.ok(afterUnban?.unbannedAt);
+
+  // Verify access-check now allows user again
+  const postUnbanCheck = await fetch(`${baseUrl}/api/security/access-check`, {
+    headers: { Authorization: `Bearer ${strikeUserToken}` },
+  });
+  assert.equal(postUnbanCheck.status, 200);
+  assert.equal((await postUnbanCheck.json()).allowed, true);
+
+  // Clean up test account record
+  await unbanAccountManually({ userId: strikeUserId, adminEmail: 'test', resetStrikes: true });
+});
