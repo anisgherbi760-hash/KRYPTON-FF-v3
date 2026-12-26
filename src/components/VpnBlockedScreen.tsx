@@ -1,4 +1,4 @@
-import { Loader2, RefreshCw, ShieldAlert } from 'lucide-react';
+import { CheckCircle2, Loader2, RefreshCw, ShieldAlert, Wifi } from 'lucide-react';
 import { useState } from 'react';
 
 interface VpnBlockedScreenProps {
@@ -25,11 +25,11 @@ export function VpnBlockedScreen({
       const allowed = await onRetry();
       if (!allowed) {
         setStillBlockedMsg(
-          'لا يزال اتصال VPN أو Proxy مفعلاً. يرجى إيقافه ثم المحاولة مرة أخرى.'
+          'لا يزال اتصال VPN أو Proxy مفعلاً. يرجى إيقافه بالكامل ثم إعادة المحاولة.'
         );
       }
     } catch {
-      setStillBlockedMsg('تعذّر التحقق من الاتصال حالياً. يرجى المحاولة مرة أخرى.');
+      setStillBlockedMsg('تعذّر التحقق من الاتصال حالياً. تأكد من الإنترنت ثم حاول مجدداً.');
     } finally {
       setChecking(false);
     }
@@ -39,54 +39,56 @@ export function VpnBlockedScreen({
     <div
       role="alert"
       dir="rtl"
-      className="min-h-dvh w-full flex items-center justify-center p-5 bg-[#080B16] text-[#F8FAFC] relative overflow-hidden"
+      className="min-h-dvh w-full flex items-center justify-center p-4 sm:p-6 bg-[#080B16] text-[#F8FAFC] relative overflow-hidden"
     >
       <div
         aria-hidden="true"
         className="pointer-events-none fixed inset-0"
         style={{
           background:
-            'radial-gradient(ellipse at 18% 18%, rgba(147,51,234,0.34), transparent 52%), radial-gradient(ellipse at 82% 20%, rgba(0,229,255,0.28), transparent 50%), radial-gradient(ellipse at 70% 85%, rgba(255,61,154,0.22), transparent 48%), radial-gradient(ellipse at 25% 88%, rgba(0,255,135,0.16), transparent 52%), #080B16',
+            'radial-gradient(ellipse at 18% 18%, rgba(147,51,234,0.32), transparent 52%), radial-gradient(ellipse at 82% 20%, rgba(0,229,255,0.24), transparent 50%), radial-gradient(ellipse at 70% 85%, rgba(255,61,154,0.20), transparent 48%), #080B16',
         }}
       />
 
-      <main className="relative z-10 w-full max-w-[540px] rounded-3xl px-6 py-9 sm:px-9 sm:py-10 text-center bg-gradient-to-br from-[#0E1326]/95 to-[#080B16]/98 border border-[#FF3D9A]/45 shadow-[0_24px_64px_-18px_rgba(0,0,0,0.88),0_0_42px_-14px_rgba(147,51,234,0.52),0_0_32px_-16px_rgba(0,229,255,0.42)]">
+      <main className="relative z-10 w-full max-w-[560px] rounded-3xl p-6 sm:p-9 text-center bg-gradient-to-br from-[#0E1326]/95 to-[#080B16]/98 border border-[#FF3D9A]/40 shadow-[0_24px_64px_-18px_rgba(0,0,0,0.9),0_0_42px_-14px_rgba(147,51,234,0.48),0_0_30px_-16px_rgba(0,229,255,0.38)] krypton-hero-enter">
         <div
           aria-hidden="true"
-          className="mx-auto mb-5 flex h-20 w-20 items-center justify-center rounded-[22px] bg-gradient-to-br from-[#FF3D9A]/20 to-[#9333EA]/28 border border-[#FF3D9A]/65 shadow-[0_0_28px_rgba(255,61,154,0.4)]"
+          className="relative mx-auto mb-5 flex h-20 w-20 items-center justify-center rounded-[22px] bg-gradient-to-br from-[#FF3D9A]/20 to-[#9333EA]/28 border border-[#FF3D9A]/60 shadow-[0_0_28px_rgba(255,61,154,0.38)]"
         >
           <ShieldAlert className="h-10 w-10 text-[#FF3D9A]" strokeWidth={2.1} />
+          <span className="absolute -bottom-1.5 -start-1.5 flex h-7 w-7 items-center justify-center rounded-full border border-[#00E5FF]/50 bg-[#080B16] text-[#00E5FF]">
+            <Wifi className="h-3.5 w-3.5" />
+          </span>
         </div>
 
-        <p className="mb-2.5 text-[11px] font-extrabold tracking-[0.22em] uppercase text-[#00E5FF]">
+        <p className="mb-2 text-[11px] font-extrabold tracking-[0.22em] uppercase text-[#00E5FF]">
           KRYPTON FF SECURITY SHIELD
         </p>
 
-        <h1 className="font-display text-[clamp(1.9rem,6vw,2.75rem)] font-black tracking-[0.04em] bg-gradient-to-r from-[#FF3D9A] via-[#9333EA] to-[#00E5FF] bg-clip-text text-transparent mb-3">
-          VPN DETECTED
+        <h1 className="font-display text-[clamp(1.65rem,5.5vw,2.35rem)] font-black tracking-tight bg-gradient-to-r from-[#FF3D9A] via-[#9333EA] to-[#00E5FF] bg-clip-text text-transparent mb-2.5">
+          تم إيقاف الوصول مؤقتاً
         </h1>
 
-        <p className="text-[clamp(1.05rem,3.6vw,1.25rem)] font-extrabold text-[#F8FAFC] leading-relaxed mb-2.5">
-          يرجى إيقاف تشغيل VPN للتمكن من الدخول إلى KRYPTON FF.
+        <p className="text-sm sm:text-base font-bold text-[#F8FAFC] leading-relaxed mb-1.5">
+          تم رصد اتصال VPN أو Proxy أو Tor نشط على شبكتك.
         </p>
-
-        <p dir="ltr" className="text-sm text-[#CBD5E1] leading-relaxed mb-6">
-          Please disable your VPN, Proxy, or Tor connection to access KRYPTON FF.
+        <p dir="ltr" className="text-xs sm:text-sm text-[#94A3B8] leading-relaxed mb-5">
+          Please disable your VPN, Proxy, or Tor connection to continue using KRYPTON FF.
         </p>
 
         <div
           dir="ltr"
-          className="flex flex-wrap items-center justify-center gap-2 mb-4 font-mono-tabular text-xs"
+          className="flex flex-wrap items-center justify-center gap-2 mb-5 font-mono-tabular text-[11px]"
         >
-          <span className="px-3 py-1.5 rounded-xl bg-[#080B16]/90 border border-[#FF3D9A]/45 text-[#FF3D9A]">
-            REASON: {reason}
+          <span className="px-3 py-1.5 rounded-xl bg-[#080B16]/90 border border-[#FF3D9A]/45 text-[#FF3D9A] font-semibold">
+            {reason}
           </span>
           {ipMasked && (
             <span className="px-3 py-1.5 rounded-xl bg-[#080B16]/90 border border-[#00E5FF]/35 text-[#00E5FF]">
               IP: {ipMasked}
             </span>
           )}
-          <span className="px-3 py-1.5 rounded-xl bg-[#080B16]/90 border border-[#00E5FF]/35 text-[#00E5FF]">
+          <span className="px-3 py-1.5 rounded-xl bg-[#080B16]/90 border border-white/15 text-[#CBD5E1]">
             HTTP 403
           </span>
         </div>
@@ -97,29 +99,53 @@ export function VpnBlockedScreen({
           </p>
         )}
 
+        <div className="mb-6 rounded-2xl border border-white/10 bg-[#080B16]/80 p-4 text-start space-y-2.5">
+          <div className="text-xs font-bold text-[#00E5FF]">
+            خطوات سريعة لاستعادة الدخول:
+          </div>
+          <ul className="space-y-1.5 text-xs text-[#CBD5E1]">
+            <li className="flex items-start gap-2">
+              <CheckCircle2 className="h-3.5 w-3.5 text-[#00FF87] shrink-0 mt-0.5" />
+              <span>أوقف تطبيق VPN أو إضافة Proxy داخل المتصفح.</span>
+            </li>
+            <li className="flex items-start gap-2">
+              <CheckCircle2 className="h-3.5 w-3.5 text-[#00FF87] shrink-0 mt-0.5" />
+              <span>تحقق من إيقاف ميزة DNS الخاص أو إخفاء العنوان مؤقتاً إن كانت مفعّلة.</span>
+            </li>
+            <li className="flex items-start gap-2">
+              <CheckCircle2 className="h-3.5 w-3.5 text-[#00FF87] shrink-0 mt-0.5" />
+              <span>اضغط على «إعادة المحاولة» أدناه لإعادة التحقق من الاتصال مباشرة من الخادم.</span>
+            </li>
+          </ul>
+        </div>
+
         {stillBlockedMsg && (
-          <p
+          <div
             role="status"
             aria-live="polite"
-            className="text-xs font-semibold text-[#FF7AB8] mb-4"
+            className="mb-4 rounded-xl border border-[#FF3D9A]/40 bg-[#FF3D9A]/10 px-3.5 py-2.5 text-xs font-semibold text-[#FF9AC7]"
           >
             {stillBlockedMsg}
-          </p>
+          </div>
         )}
 
         <button
           type="button"
           disabled={checking}
           onClick={() => void handleRetry()}
-          className="inline-flex w-full max-w-[300px] min-h-[50px] items-center justify-center gap-2.5 rounded-2xl px-7 text-sm font-extrabold text-[#080B16] bg-gradient-to-r from-[#00FF87] via-[#00E5FF] to-[#2563EB] shadow-[0_12px_28px_-8px_rgba(0,229,255,0.55)] hover:brightness-105 active:scale-[0.98] transition-all disabled:opacity-70 disabled:cursor-wait cursor-pointer"
+          className="inline-flex w-full max-w-[320px] min-h-[50px] items-center justify-center gap-2.5 rounded-2xl px-7 text-sm font-extrabold text-[#080B16] bg-gradient-to-r from-[#00FF87] via-[#00E5FF] to-[#2563EB] shadow-[0_12px_28px_-8px_rgba(0,229,255,0.55)] hover:brightness-105 active:scale-[0.98] transition-all disabled:opacity-70 disabled:cursor-wait cursor-pointer"
         >
           {checking ? (
             <Loader2 className="h-4 w-4 animate-spin" />
           ) : (
             <RefreshCw className="h-4 w-4" />
           )}
-          <span>{checking ? 'جاري التحقق...' : 'إعادة المحاولة · Retry'}</span>
+          <span>{checking ? 'جاري إعادة التحقق...' : 'إعادة المحاولة · Retry'}</span>
         </button>
+
+        <p className="mt-4 text-[11px] text-[#64748B]">
+          يتم التحقق من الاتصال على الخادم مباشرة لضمان حماية المنصة.
+        </p>
       </main>
     </div>
   );

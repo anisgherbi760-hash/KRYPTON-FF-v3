@@ -32,8 +32,11 @@ export interface ExternalBioSourceStatus {
   id: ExternalBioSourceId;
   name: string;
   url: string;
+  enabled: boolean;
   ok: boolean;
   count: number;
+  latencyMs?: number;
+  lastCheckedAt?: string;
   error?: string;
 }
 
@@ -350,6 +353,64 @@ interface CacheEntry {
 
 let cachedBios: CacheEntry | null = null;
 let inFlightFetch: Promise<ExternalBiosPayload> | null = null;
+const enabledSourceMap: Record<ExternalBioSourceId, boolean> = {
+  'pal-stu': true,
+  freefirestylecode: true,
+  'github-ffbio': true,
+};
+const lastSourceStatusMap = new Map<ExternalBioSourceId, ExternalBioSourceStatus>();
+
+export function getExternalBioEnabledMap(): Record<ExternalBioSourceId, boolean> {
+  return { ...enabledSourceMap };
+}
+
+export function hydrateExternalBioEnabledMap(
+  overrides: Partial<Record<ExternalBioSourceId, boolean>> | null | undefined
+): void {
+  if (!overrides || typeof overrides !== 'object') return;
+  for (const src of EXTERNAL_BIO_SOURCES) {
+    if (typeof overrides[src.id] === 'boolean') {
+      enabledSourceMap[src.id] = overrides[src.id] as boolean;
+    }
+  }
+}
+
+export function setExternalBioSourceEnabled(
+  id: ExternalBioSourceId,
+  enabled: boolean
+): Record<ExternalBioSourceId, boolean> {
+  enabledSourceMap[id] = Boolean(enabled);
+  clearExternalBiosCache();
+  return getExternalBioEnabledMap();
+}
+
+export function getExternalBioAdminSources(): {
+  sources: Array<ExternalBioSourceStatus & { primaryLang: 'ar' | 'en'; description: { ar: string; en: string; fr: string } }>;
+  fetchedAt: string | null;
+  cachedCount: number;
+} {
+  return {
+    sources: EXTERNAL_BIO_SOURCES.map((def) => {
+      const enabled = enabledSourceMap[def.id] !== false;
+      const prev = lastSourceStatusMap.get(def.id);
+      return {
+        id: def.id,
+        name: def.name,
+        url: def.displayUrl,
+        primaryLang: def.primaryLang,
+        description: def.description,
+        enabled,
+        ok: enabled ? Boolean(prev?.ok) : false,
+        count: enabled ? prev?.count ?? 0 : 0,
+        latencyMs: prev?.latencyMs,
+        lastCheckedAt: prev?.lastCheckedAt,
+        error: enabled ? prev?.error : undefined,
+      };
+    }),
+    fetchedAt: cachedBios?.payload.fetchedAt ?? null,
+    cachedCount: cachedBios?.payload.items.length ?? 0,
+  };
+}
 
 export function clearExternalBiosCache(): void {
   cachedBios = null;
@@ -389,6 +450,22 @@ export async function fetchExternalBios(
   const runFetch = async (): Promise<ExternalBiosPayload> => {
     const settled = await Promise.all(
       sources.map(async (source): Promise<{ status: ExternalBioSourceStatus; items: BioLibraryItem[] }> => {
+        const isEnabled = options.sources ? true : enabledSourceMap[source.id] !== false;
+        const checkedAt = new Date(now).toISOString();
+        if (!isEnabled) {
+          const disabledStatus: ExternalBioSourceStatus = {
+            id: source.id,
+            name: source.name,
+            url: source.displayUrl,
+            enabled: false,
+            ok: false,
+            count: 0,
+            lastCheckedAt: checkedAt,
+          };
+          lastSourceStatusMap.set(source.id, disabledStatus);
+          return { status: disabledStatus, items: [] };
+        }
+        const startedAt = Date.now();
         try {
           if (!source.url.startsWith('https://')) {
             throw new Error('insecure_url');
@@ -406,30 +483,36 @@ export async function fetchExternalBios(
           }
           const body = await readBoundedText(response, MAX_RESPONSE_BYTES);
           const items = parseSourcePayload(source, body);
-          return {
-            status: {
-              id: source.id,
-              name: source.name,
-              url: source.displayUrl,
-              ok: items.length > 0,
-              count: items.length,
-              ...(items.length === 0 ? { error: 'no_bios_extracted' } : {}),
-            },
-            items,
+          const latencyMs = Math.max(1, Date.now() - startedAt);
+          const okStatus: ExternalBioSourceStatus = {
+            id: source.id,
+            name: source.name,
+            url: source.displayUrl,
+            enabled: true,
+            ok: items.length > 0,
+            count: items.length,
+            latencyMs,
+            lastCheckedAt: checkedAt,
+            ...(items.length === 0 ? { error: 'no_bios_extracted' } : {}),
           };
+          if (!options.sources) lastSourceStatusMap.set(source.id, okStatus);
+          return { status: okStatus, items };
         } catch (err) {
           const message = err instanceof Error ? err.message : 'fetch_failed';
-          return {
-            status: {
-              id: source.id,
-              name: source.name,
-              url: source.displayUrl,
-              ok: false,
-              count: 0,
-              error: message.slice(0, 80),
-            },
-            items: [],
+          const latencyMs = Math.max(1, Date.now() - startedAt);
+          const errStatus: ExternalBioSourceStatus = {
+            id: source.id,
+            name: source.name,
+            url: source.displayUrl,
+            enabled: true,
+            ok: false,
+            count: 0,
+            latencyMs,
+            lastCheckedAt: checkedAt,
+            error: message.slice(0, 80),
           };
+          if (!options.sources) lastSourceStatusMap.set(source.id, errStatus);
+          return { status: errStatus, items: [] };
         }
       })
     );

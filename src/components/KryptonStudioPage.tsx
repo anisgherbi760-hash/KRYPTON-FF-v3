@@ -8,6 +8,7 @@ import {
   Type,
 } from 'lucide-react';
 import { useState } from 'react';
+import studioBannerImg from '../assets/images/krypton_studio_banner_1798273330754.jpg';
 import { useI18n } from '../lib/i18n.ts';
 import { useExternalBios } from '../lib/useExternalBios.ts';
 import { BioLibraryTool } from './studio/BioLibraryTool.tsx';
@@ -129,13 +130,31 @@ export function KryptonStudioPage({ onBackToHome }: KryptonStudioPageProps) {
       <div className="mx-auto max-w-7xl px-4 sm:px-6 py-8 sm:py-10 space-y-8">
         {/* Studio Header */}
         <header
-          className={`rounded-2xl border p-5 sm:p-8 flex flex-col gap-6 ${
+          className={`relative overflow-hidden rounded-2xl border p-5 sm:p-8 flex flex-col gap-6 ${
             isDark
-              ? 'border-[#00E5FF]/25 bg-gradient-to-br from-[#0E1326] via-[#0B1021] to-[#131A35] shadow-[0_18px_48px_-22px_rgba(0,229,255,0.28)]'
+              ? 'border-[#00E5FF]/30 bg-[#0B1021] shadow-[0_18px_48px_-22px_rgba(0,229,255,0.28)]'
               : 'border-slate-200 bg-white shadow-sm'
           }`}
         >
-          <div className="flex flex-wrap items-center justify-between gap-3">
+          <img
+            src={studioBannerImg}
+            alt=""
+            aria-hidden="true"
+            decoding="async"
+            fetchPriority="high"
+            className={`pointer-events-none select-none absolute inset-0 h-full w-full object-cover object-center ${
+              isDark ? 'opacity-55' : 'opacity-18'
+            }`}
+          />
+          <div
+            aria-hidden="true"
+            className={`pointer-events-none absolute inset-0 ${
+              isDark
+                ? 'bg-gradient-to-l from-[#080B16]/45 via-[#080B16]/82 to-[#080B16]/96'
+                : 'bg-gradient-to-l from-white/55 via-white/88 to-white/97'
+            }`}
+          />
+          <div className="relative z-10 flex flex-wrap items-center justify-between gap-3">
             <button
               type="button"
               onClick={onBackToHome}
@@ -173,7 +192,7 @@ export function KryptonStudioPage({ onBackToHome }: KryptonStudioPageProps) {
             </button>
           </div>
 
-          <div className="space-y-2 max-w-3xl">
+          <div className="relative z-10 space-y-2 max-w-3xl">
             <p
               className={`text-xs font-semibold tracking-wider uppercase ${
                 isDark ? 'text-[#00E5FF]' : 'text-sky-700'
@@ -204,7 +223,7 @@ export function KryptonStudioPage({ onBackToHome }: KryptonStudioPageProps) {
           {/* 3 Independent Tool Switcher Tabs */}
           <nav
             aria-label={isAr ? 'أدوات الاستوديو' : 'Studio Tools'}
-            className="grid grid-cols-1 md:grid-cols-3 gap-3"
+            className="relative z-10 grid grid-cols-1 md:grid-cols-3 gap-3"
           >
             {tabs.map((tab) => {
               const Icon = tab.icon;

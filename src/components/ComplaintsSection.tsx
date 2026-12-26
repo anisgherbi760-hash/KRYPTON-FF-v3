@@ -3,12 +3,14 @@ import {
   Bell,
   Bot,
   CheckCircle2,
+  ImagePlus,
   Loader2,
   Lock,
   MessageSquarePlus,
   RefreshCw,
   Send,
   ShieldCheck,
+  X,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
@@ -295,6 +297,10 @@ export function ComplaintsSection({
   const [title, setTitle] = useState('');
   const [orderCode, setOrderCode] = useState('');
   const [details, setDetails] = useState('');
+  const [attachmentDataUrl, setAttachmentDataUrl] = useState<string | null>(null);
+  const [attachmentName, setAttachmentName] = useState<string>('');
+  const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -420,6 +426,45 @@ export function ComplaintsSection({
     };
   }, [loadData]);
 
+  const handleAttachmentChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const allowedTypes = new Set(['image/jpeg', 'image/png', 'image/webp']);
+    if (!allowedTypes.has(file.type)) {
+      setError(
+        isAr
+          ? 'صيغة الصورة غير مدعومة. اختر JPG أو PNG أو WEBP فقط (ملفات SVG ممنوعة).'
+          : lang === 'fr'
+          ? 'Format non pris en charge. JPG, PNG ou WEBP uniquement (SVG interdit).'
+          : 'Unsupported image format. Choose JPG, PNG, or WEBP only (SVG is blocked).'
+      );
+      return;
+    }
+    if (file.size > 1_500_000) {
+      setError(
+        isAr
+          ? 'حجم الصورة كبير جداً. الحد الأقصى 1.5 ميجابايت.'
+          : lang === 'fr'
+          ? 'Image trop volumineuse (max 1,5 Mo).'
+          : 'Image is too large. Maximum size is 1.5 MB.'
+      );
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setError(null);
+        setAttachmentDataUrl(reader.result);
+        setAttachmentName(file.name.slice(0, 80));
+      }
+    };
+    reader.onerror = () => {
+      setError(isAr ? 'تعذّر قراءة الصورة المحددة.' : 'Failed to read selected image.');
+    };
+    reader.readAsDataURL(file);
+  };
+
   const handleSubmitComplaint = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -435,6 +480,9 @@ export function ComplaintsSection({
           title: title.trim(),
           orderCode: orderCode.trim() || undefined,
           details: details.trim(),
+          ...(attachmentDataUrl
+            ? { attachmentDataUrl, attachmentName: attachmentName || 'attachment' }
+            : {}),
         }),
       });
       const parsed = await readJsonSafe<{
@@ -461,6 +509,8 @@ export function ComplaintsSection({
         setTitle('');
         setOrderCode('');
         setDetails('');
+        setAttachmentDataUrl(null);
+        setAttachmentName('');
         await loadData({ force: true });
       }
     } catch {
@@ -688,6 +738,73 @@ export function ComplaintsSection({
                     />
                   </div>
 
+                  {/* Optional Safe Screenshot Attachment */}
+                  <div className="space-y-2">
+                    <span className="block text-xs text-[#94A3B8]">
+                      {isAr
+                        ? 'إرفاق صورة توضيحية (اختياري · JPG/PNG/WEBP حتى 1.5MB)'
+                        : lang === 'fr'
+                        ? 'Capture d’écran (optionnel · JPG/PNG/WEBP, max 1,5 Mo)'
+                        : 'Attach screenshot (optional · JPG/PNG/WEBP up to 1.5 MB)'}
+                    </span>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+                      onChange={handleAttachmentChange}
+                      className="sr-only"
+                    />
+                    {attachmentDataUrl ? (
+                      <div className="flex items-center gap-3 rounded-xl border border-[#00E5FF]/35 bg-[#080B16] p-2.5">
+                        <button
+                          type="button"
+                          onClick={() => setLightboxSrc(attachmentDataUrl)}
+                          className="h-14 w-14 shrink-0 overflow-hidden rounded-lg border border-white/10 cursor-pointer"
+                        >
+                          <img
+                            src={attachmentDataUrl}
+                            alt={attachmentName || 'Attachment preview'}
+                            className="h-full w-full object-cover"
+                          />
+                        </button>
+                        <div className="min-w-0 flex-1 text-xs">
+                          <div className="font-semibold text-[#F8FAFC] truncate">
+                            {attachmentName}
+                          </div>
+                          <div className="text-[11px] text-[#00FF87]">
+                            {isAr ? 'جاهز للإرسال' : lang === 'fr' ? 'Prêt à envoyer' : 'Ready to send'}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAttachmentDataUrl(null);
+                            setAttachmentName('');
+                          }}
+                          aria-label={isAr ? 'إزالة الصورة' : 'Remove image'}
+                          className="rounded-lg p-1.5 text-[#94A3B8] hover:bg-rose-500/15 hover:text-rose-300 cursor-pointer"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="w-full flex items-center justify-center gap-2 rounded-xl border border-dashed border-white/15 bg-[#080B16]/70 px-3.5 py-3 text-xs font-semibold text-[#CBD5E1] hover:border-[#00E5FF]/55 hover:text-[#00E5FF] transition-colors cursor-pointer"
+                      >
+                        <ImagePlus className="h-4 w-4 shrink-0" />
+                        <span>
+                          {isAr
+                            ? 'اختر صورة من جهازك'
+                            : lang === 'fr'
+                            ? 'Choisir une image'
+                            : 'Choose an image'}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+
                   {error && (
                     <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-200">
                       {error}
@@ -872,6 +989,20 @@ export function ComplaintsSection({
                               <p className="whitespace-pre-wrap leading-relaxed text-[#F8FAFC]">
                                 {m.body}
                               </p>
+                              {m.attachment?.dataUrl && (
+                                <button
+                                  type="button"
+                                  onClick={() => setLightboxSrc(m.attachment!.dataUrl)}
+                                  className="mt-2 block overflow-hidden rounded-lg border border-white/10 bg-[#080B16] cursor-pointer hover:border-[#00E5FF]/60 transition-colors"
+                                >
+                                  <img
+                                    src={m.attachment.dataUrl}
+                                    alt={m.attachment.name || 'Attachment'}
+                                    loading="lazy"
+                                    className="max-h-44 w-auto object-contain"
+                                  />
+                                </button>
+                              )}
                             </div>
                           ))}
                         </div>
@@ -920,6 +1051,30 @@ export function ComplaintsSection({
           </div>
         )}
       </div>
+
+      {lightboxSrc && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setLightboxSrc(null)}
+          className="fixed inset-0 z-[120] flex items-center justify-center bg-black/85 backdrop-blur-sm p-4"
+        >
+          <button
+            type="button"
+            onClick={() => setLightboxSrc(null)}
+            aria-label={isAr ? 'إغلاق الصورة' : 'Close image'}
+            className="absolute top-4 end-4 rounded-xl border border-white/20 bg-[#0E1326] p-2.5 text-[#F8FAFC] hover:border-[#00E5FF] cursor-pointer"
+          >
+            <X className="h-5 w-5" />
+          </button>
+          <img
+            src={lightboxSrc}
+            alt="Complaint attachment"
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[85dvh] max-w-[92vw] rounded-2xl border border-white/15 object-contain shadow-2xl"
+          />
+        </div>
+      )}
     </section>
   );
 }

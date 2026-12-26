@@ -529,11 +529,18 @@ export interface AccountCheckLog {
   checkedAt: string;
 }
 
+export interface ComplaintAttachment {
+  dataUrl: string;
+  name: string;
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
+}
+
 export interface ComplaintMessage {
   id: string;
   senderRole: 'user' | 'ai' | 'admin';
   senderName: string;
   body: string;
+  attachment?: ComplaintAttachment;
   createdAt: string;
 }
 

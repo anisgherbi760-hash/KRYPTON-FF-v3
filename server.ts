@@ -145,7 +145,13 @@ import {
   sendEmailWithResend,
 } from './server/mailer.ts';
 import { createRateLimiter } from './server/rateLimit.ts';
-import { fetchExternalBios } from './server/studioBios.ts';
+import {
+  fetchExternalBios,
+  getExternalBioAdminSources,
+  hydrateExternalBioEnabledMap,
+  setExternalBioSourceEnabled,
+  type ExternalBioSourceId,
+} from './server/studioBios.ts';
 import {
   acknowledgeSecurityAlertById,
   assertSafeExternalHttpsUrl,
@@ -226,6 +232,7 @@ import {
   lookupUserByIdInSupabase,
   markNotificationsReadInSupabase,
   persistAiConversationToSupabase,
+  getAppSettingFromSupabase,
   persistAppSettingToSupabase,
   persistCheckLogToSupabase,
   persistComplaintToSupabase,
@@ -294,6 +301,7 @@ const checkerLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 30, ke
 const likesLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 15, keyPrefix: 'ff_likes', keyByUser: true });
 const pubgCheckerLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 30, keyPrefix: 'pubg_checker', keyByUser: true });
 const studioBiosLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 30, keyPrefix: 'studio_bios' });
+const complaintSubmitLimiter = createRateLimiter({ windowMs: 15 * 60_000, maxRequests: 6, keyPrefix: 'complaint_submit', keyByUser: true });
 const apiGeneralLimiter = createRateLimiter({
   windowMs: 60_000,
   maxRequests: 120,
@@ -606,7 +614,64 @@ const CreateComplaintSchema = z.object({
   title: z.string().trim().min(4).max(120),
   orderCode: z.string().trim().max(30).optional(),
   details: z.string().trim().min(10).max(2000),
+  attachmentDataUrl: z.string().max(2_400_000).optional(),
+  attachmentName: z.string().trim().max(120).optional(),
 });
+
+function validateComplaintAttachment(
+  rawDataUrl?: string,
+  rawName?: string
+):
+  | { ok: true; attachment?: { dataUrl: string; name: string; mimeType: 'image/jpeg' | 'image/png' | 'image/webp' } }
+  | { ok: false; error: string } {
+  if (!rawDataUrl || !rawDataUrl.trim()) {
+    return { ok: true };
+  }
+  const match = rawDataUrl.trim().match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=\s]+)$/);
+  if (!match) {
+    return {
+      ok: false,
+      error: 'صيغة الصورة غير مدعومة. المسموح فقط JPG أو PNG أو WEBP (وملفات SVG ممنوعة).',
+    };
+  }
+  const mimeType = match[1] as 'image/jpeg' | 'image/png' | 'image/webp';
+  const base64Body = match[2].replace(/\s+/g, '');
+  const buffer = Buffer.from(base64Body, 'base64');
+  if (buffer.length < 16 || buffer.length > 1_500_000) {
+    return {
+      ok: false,
+      error: 'حجم الصورة يجب أن يكون أقل من 1.5 ميجابايت.',
+    };
+  }
+  // Verify magic bytes so renamed non-image/SVG payloads cannot slip through
+  const isJpeg = buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+  const isPng =
+    buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47;
+  const isWebp =
+    buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buffer.subarray(8, 12).toString('ascii') === 'WEBP';
+  if (
+    (mimeType === 'image/jpeg' && !isJpeg) ||
+    (mimeType === 'image/png' && !isPng) ||
+    (mimeType === 'image/webp' && !isWebp)
+  ) {
+    return {
+      ok: false,
+      error: 'محتوى ملف الصورة غير صالح أو لا يطابق الامتداد.',
+    };
+  }
+  const safeName = (rawName || 'attachment')
+    .replace(/[^a-zA-Z0-9._\-\u0600-\u06FF ]/g, '_')
+    .slice(0, 80);
+  return {
+    ok: true,
+    attachment: {
+      dataUrl: `data:${mimeType};base64,${buffer.toString('base64')}`,
+      name: safeName || 'attachment',
+      mimeType,
+    },
+  };
+}
 
 const ComplaintFollowUpSchema = z.object({
   body: z.string().trim().min(2).max(1500),
@@ -1327,34 +1392,99 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
           ? req.query.source
           : 'all';
 
+      if (isSupabaseConfigured()) {
+        const storedSources = await getAppSettingFromSupabase<Partial<Record<ExternalBioSourceId, boolean>> | null>(
+          'studio_bio_sources',
+          null
+        ).catch(() => null);
+        if (storedSources) {
+          hydrateExternalBioEnabledMap(storedSources);
+        }
+      }
+
       const payload = await fetchExternalBios({ forceRefresh });
-      const items = payload.items.filter((item) => {
-        if (langFilter !== 'all' && item.lang !== langFilter) return false;
-        if (categoryFilter !== 'all' && item.category !== categoryFilter) return false;
-        if (sourceFilter !== 'all' && item.sourceId !== sourceFilter) return false;
-        return true;
-      });
+      const items = payload.items
+        .filter((item) => {
+          if (langFilter !== 'all' && item.lang !== langFilter) return false;
+          if (categoryFilter !== 'all' && item.category !== categoryFilter) return false;
+          if (sourceFilter !== 'all' && item.sourceId !== sourceFilter) return false;
+          return true;
+        })
+        .map((item) => ({
+          ...item,
+          sourceName: '',
+          sourceUrl: '',
+        }));
 
       res.setHeader(
         'Cache-Control',
-        forceRefresh ? 'no-store' : 'public, max-age=120, stale-while-revalidate=300'
+        forceRefresh ? 'no-store' : 'public, max-age=180, stale-while-revalidate=600'
       );
       res.json({
         items,
         totalAvailable: payload.items.length,
-        sources: payload.sources,
         fetchedAt: payload.fetchedAt,
         cached: payload.cached,
         stale: payload.stale,
       });
     } catch {
       res.status(502).json({
-        error: 'Failed to load external bio sources.',
+        error: 'Failed to load bio library.',
         items: [],
         totalAvailable: 0,
-        sources: [],
       });
     }
+  });
+
+  app.get('/api/admin/studio/bios', requirePermission('features'), async (req, res) => {
+    try {
+      if (isSupabaseConfigured()) {
+        const storedSources = await getAppSettingFromSupabase<Partial<Record<ExternalBioSourceId, boolean>> | null>(
+          'studio_bio_sources',
+          null
+        ).catch(() => null);
+        if (storedSources) {
+          hydrateExternalBioEnabledMap(storedSources);
+        }
+      }
+      const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+      if (forceRefresh) {
+        await fetchExternalBios({ forceRefresh: true });
+      }
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(getExternalBioAdminSources());
+    } catch {
+      res.status(500).json({ error: 'تعذّر جلب حالة مصادر البايوهات.' });
+    }
+  });
+
+  app.patch('/api/admin/studio/bios/:id', requirePermission('features'), async (req, res) => {
+    const allowedIds = new Set<ExternalBioSourceId>(['pal-stu', 'freefirestylecode', 'github-ffbio']);
+    const rawId = String(req.params.id || '') as ExternalBioSourceId;
+    if (!allowedIds.has(rawId)) {
+      res.status(400).json({ error: 'معرّف المصدر غير صالح.' });
+      return;
+    }
+    if (typeof req.body?.enabled !== 'boolean') {
+      res.status(400).json({ error: 'قيمة التفعيل يجب أن تكون boolean (true/false).' });
+      return;
+    }
+    const enabled = req.body.enabled;
+    const updatedMap = setExternalBioSourceEnabled(rawId, enabled);
+    if (isSupabaseConfigured()) {
+      await persistAppSettingToSupabase('studio_bio_sources', updatedMap).catch(() => {});
+    }
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'admin',
+      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      action: enabled ? 'BIO_SOURCE_ENABLED' : 'BIO_SOURCE_DISABLED',
+      targetType: 'studio_bio_source',
+      targetId: rawId,
+      details: { enabled },
+      ipAddress: getClientIp(req),
+    });
+    res.json(getExternalBioAdminSources());
   });
 
   // --------------------------------------------------
@@ -4230,7 +4360,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   // COMPLAINTS & USER NOTIFICATIONS
   // --------------------------------------------------
 
-  app.post('/api/complaints', requireAuth, async (req, res) => {
+  app.post('/api/complaints', requireAuth, complaintSubmitLimiter, async (req, res) => {
     if (!req.userRecord) {
       res.status(401).json({ error: 'يجب تسجيل الدخول أولاً.' });
       return;
@@ -4275,6 +4405,31 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       return;
     }
 
+    const attachmentCheck = validateComplaintAttachment(
+      parsed.data.attachmentDataUrl,
+      parsed.data.attachmentName
+    );
+    if (!attachmentCheck.ok) {
+      res.status(400).json({ error: attachmentCheck.error });
+      return;
+    }
+
+    // Prevent rapid duplicate ticket spam with identical title inside 2 minutes
+    const recentMine = isSupabaseConfigured()
+      ? await listComplaintsByUserInSupabase(req.userRecord.id).catch(() => [])
+      : getDb().complaints.filter((c) => c.userId === req.userRecord!.id);
+    const duplicate = recentMine.find(
+      (c) =>
+        c.title.trim().toLowerCase() === parsed.data.title.trim().toLowerCase() &&
+        Date.now() - new Date(c.createdAt).getTime() < 2 * 60_000
+    );
+    if (duplicate) {
+      res.status(429).json({
+        error: `تم إرسال بلاغ مشابه قبل قليل برقم المتابعة ${duplicate.complaintCode}. يرجى انتظار دقيقتين قبل إعادة الإرسال.`,
+      });
+      return;
+    }
+
     const aiSettings = isSupabaseConfigured()
       ? await getAiSettingsFromSupabase()
       : getDb().aiSettings;
@@ -4300,6 +4455,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
           senderRole: 'user',
           senderName: req.userRecord.fullName || req.userRecord.username,
           body: parsed.data.details,
+          ...(attachmentCheck.attachment ? { attachment: attachmentCheck.attachment } : {}),
           createdAt: now,
         },
       ],

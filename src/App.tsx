@@ -1,4 +1,4 @@
-import { AlertTriangle, Loader2, RefreshCw, ShieldCheck, Sparkles, WifiOff } from 'lucide-react';
+import { AlertTriangle, Loader2, RefreshCw, Sparkles, WifiOff } from 'lucide-react';
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { AccountCheckerSection } from './components/AccountCheckerSection.tsx';
 import type {
@@ -165,7 +165,7 @@ function KryptonApp() {
   const { lang, setLang } = useI18n();
 
   const [vpnGate, setVpnGate] = useState<VpnGateState>({
-    status: 'checking',
+    status: 'allowed',
     verified: false,
     trustLevel: 'unconfirmed',
   });
@@ -594,7 +594,6 @@ function KryptonApp() {
   );
 
   useEffect(() => {
-    if (vpnGate.status !== 'allowed') return;
     if (bootstrapStartedRef.current) return;
     bootstrapStartedRef.current = true;
     void loadConfigAndContent();
@@ -602,7 +601,7 @@ function KryptonApp() {
     return () => {
       configAbortRef.current?.abort();
     };
-  }, [vpnGate.status, loadConfigAndContent, hydrateSession]);
+  }, [loadConfigAndContent, hydrateSession]);
 
   // Keep feature flags synced on focus and automatically resync session/data when real connectivity returns
   useEffect(() => {
@@ -857,37 +856,6 @@ function KryptonApp() {
       exitAdminDashboardRoute();
     }
   };
-
-  if (vpnGate.status === 'checking') {
-    return (
-      <div
-        role="status"
-        aria-live="polite"
-        dir={lang === 'ar' ? 'rtl' : 'ltr'}
-        className="min-h-dvh w-full bg-[#080B16] text-[#F8FAFC] flex flex-col items-center justify-center gap-4 px-4"
-      >
-        <div className="relative flex h-16 w-16 items-center justify-center rounded-2xl border border-[#00E5FF]/35 bg-[#0E1326]/90 shadow-[0_0_32px_rgba(0,229,255,0.22)]">
-          <ShieldCheck className="h-8 w-8 text-[#00E5FF]" />
-          <span
-            aria-hidden="true"
-            className="absolute -inset-1.5 rounded-[18px] border-2 border-transparent border-t-[#00FF87] animate-spin"
-          />
-        </div>
-        <div className="text-center space-y-1">
-          <div className="font-display text-xs font-extrabold tracking-[0.24em] text-[#00E5FF]">
-            KRYPTON FF
-          </div>
-          <p className="text-xs text-[#94A3B8]">
-            {lang === 'ar'
-              ? 'جاري التحقق من أمان الاتصال...'
-              : lang === 'fr'
-              ? 'Vérification de la sécurité de la connexion...'
-              : 'Verifying connection security...'}
-          </p>
-        </div>
-      </div>
-    );
-  }
 
   if (vpnGate.status === 'blocked') {
     return (

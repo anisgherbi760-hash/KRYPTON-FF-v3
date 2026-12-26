@@ -73,6 +73,7 @@ import { AdminLikesProviderCard } from './AdminLikesProviderCard.tsx';
 import { AdminLiveStatusPanel } from './AdminLiveStatusPanel.tsx';
 import { AdminMediaMonitorPanel } from './AdminMediaMonitorPanel.tsx';
 import { AdminPubgProvidersPanel } from './AdminPubgProvidersPanel.tsx';
+import { AdminStudioBiosPanel } from './AdminStudioBiosPanel.tsx';
 import { AdminVpnProtectionPanel } from './AdminVpnProtectionPanel.tsx';
 import { BrandLogo } from './BrandLogo.tsx';
 import { UserAvatar } from './UserAvatar.tsx';
@@ -168,6 +169,8 @@ export function AdminDashboardPage({
     [isSuperAdmin, allowedPerms]
   );
   const usersLoadedRef = useRef(false);
+  const sectionCacheAtRef = useRef<Record<string, number>>({});
+  const OVERVIEW_CACHE_TTL_MS = 45_000;
 
   const visibleSections = SIDEBAR_ITEMS.filter((item) =>
     item.id === 'providers' || item.id === 'pubg_providers' || item.id === 'likes_provider'
@@ -361,24 +364,31 @@ export function AdminDashboardPage({
     void loadOverview();
   }, [loadOverview]);
 
-  // Independent HTTP polling for live backend & provider statuses (no HMR WebSocket reliance)
+  // Poll live backend & provider statuses only when overview is active (overview itself already returns liveStatus on mount!)
   useEffect(() => {
-    if (!hasPerm('overview')) return;
+    if (!hasPerm('overview') || activeSection !== 'overview') return;
     const controller = new AbortController();
-    void fetchLiveStatus({ live: true, signal: controller.signal });
     const interval = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
         void fetchLiveStatus({ live: true, signal: controller.signal });
       }
-    }, 30_000);
+    }, 60_000);
     return () => {
       controller.abort();
       window.clearInterval(interval);
     };
-  }, [fetchLiveStatus, hasPerm]);
+  }, [activeSection, fetchLiveStatus, hasPerm]);
 
-  // Lazy load per-section endpoints cleanly on tab switch
+  // Lazy load per-section endpoints cleanly on tab switch with short-lived 45s cache for instant feel
   useEffect(() => {
+    const now = Date.now();
+    const lastLoaded = sectionCacheAtRef.current[activeSection] || 0;
+    if (now - lastLoaded < OVERVIEW_CACHE_TTL_MS) {
+      return;
+    }
+    const markFresh = () => {
+      sectionCacheAtRef.current[activeSection] = Date.now();
+    };
     const hdrs = getAuthHeaders(authToken);
     if (activeSection === 'users' && hasPerm('users')) {
       setLoadingUsers(true);
@@ -388,6 +398,7 @@ export function AdminDashboardPage({
           if (p.ok && p.data?.users) {
             setUsersList(p.data.users);
             usersLoadedRef.current = true;
+            markFresh();
           }
         })
         .finally(() => setLoadingUsers(false));
@@ -395,42 +406,59 @@ export function AdminDashboardPage({
       fetch(apiUrl('/api/admin/dna'), { cache: 'no-store', credentials: 'include', headers: hdrs })
         .then((r) => readJsonSafe<{ dnaCards?: DnaCardRecord[] }>(r))
         .then((p) => {
-          if (p.ok && p.data?.dnaCards) setDnaCardsList(p.data.dnaCards);
+          if (p.ok && p.data?.dnaCards) {
+            setDnaCardsList(p.data.dnaCards);
+            markFresh();
+          }
         });
     } else if (activeSection === 'verification' && hasPerm('verification')) {
       fetch(apiUrl('/api/admin/settings/verification'), { cache: 'no-store', credentials: 'include', headers: hdrs })
         .then((r) => readJsonSafe<{ verification?: HumanVerificationSettings }>(r))
         .then((p) => {
-          if (p.ok && p.data?.verification) setVerifSettings(p.data.verification);
+          if (p.ok && p.data?.verification) {
+            setVerifSettings(p.data.verification);
+            markFresh();
+          }
         });
     } else if (activeSection === 'gallery' && hasPerm('gallery')) {
-      fetch(apiUrl('/api/admin/cms/gallery'), { cache: 'no-store', credentials: 'include', headers: hdrs })
-        .then((r) => readJsonSafe<{ gallery?: GalleryMediaItem[] }>(r))
-        .then((p) => {
-          if (p.ok && p.data?.gallery) setGalleryItems(p.data.gallery);
-        });
-      fetch(apiUrl('/api/admin/cms/avatars'), { cache: 'no-store', credentials: 'include', headers: hdrs })
-        .then((r) => readJsonSafe<{ avatars?: AvatarPresetItem[] }>(r))
-        .then((p) => {
-          if (p.ok && p.data?.avatars) setAvatarPresets(p.data.avatars);
-        });
+      Promise.all([
+        fetch(apiUrl('/api/admin/cms/gallery'), { cache: 'no-store', credentials: 'include', headers: hdrs })
+          .then((r) => readJsonSafe<{ gallery?: GalleryMediaItem[] }>(r))
+          .then((p) => {
+            if (p.ok && p.data?.gallery) setGalleryItems(p.data.gallery);
+          }),
+        fetch(apiUrl('/api/admin/cms/avatars'), { cache: 'no-store', credentials: 'include', headers: hdrs })
+          .then((r) => readJsonSafe<{ avatars?: AvatarPresetItem[] }>(r))
+          .then((p) => {
+            if (p.ok && p.data?.avatars) setAvatarPresets(p.data.avatars);
+          }),
+      ]).then(markFresh);
     } else if (activeSection === 'faqs' && hasPerm('faqs')) {
       fetch(apiUrl('/api/admin/cms/faqs'), { cache: 'no-store', credentials: 'include', headers: hdrs })
         .then((r) => readJsonSafe<{ faqs?: CmsFaqItem[] }>(r))
         .then((p) => {
-          if (p.ok && p.data?.faqs) setFaqItems(p.data.faqs);
+          if (p.ok && p.data?.faqs) {
+            setFaqItems(p.data.faqs);
+            markFresh();
+          }
         });
     } else if (activeSection === 'content' && hasPerm('content')) {
       fetch(apiUrl('/api/admin/cms/content'), { cache: 'no-store', credentials: 'include', headers: hdrs })
         .then((r) => readJsonSafe<{ websiteContent?: WebsiteContentConfig }>(r))
         .then((p) => {
-          if (p.ok && p.data?.websiteContent) setWebsiteContent(p.data.websiteContent);
+          if (p.ok && p.data?.websiteContent) {
+            setWebsiteContent(p.data.websiteContent);
+            markFresh();
+          }
         });
     } else if (activeSection === 'logs' && hasPerm('logs')) {
       fetch(apiUrl('/api/admin/logs'), { cache: 'no-store', credentials: 'include', headers: hdrs })
         .then((r) => readJsonSafe<{ logs?: AdminAuditLog[] }>(r))
         .then((p) => {
-          if (p.ok && p.data?.logs) setAuditLogs(p.data.logs);
+          if (p.ok && p.data?.logs) {
+            setAuditLogs(p.data.logs);
+            markFresh();
+          }
         });
     } else if (activeSection === 'security' && hasPerm('security')) {
       setLoadingSecurity(true);
@@ -442,6 +470,7 @@ export function AdminDashboardPage({
           if (p.ok && p.data) {
             if (p.data.overview) setSecurityOverview(p.data.overview);
             if (p.data.security) setSecuritySettings(p.data.security);
+            markFresh();
           }
         })
         .finally(() => setLoadingSecurity(false));
@@ -449,7 +478,10 @@ export function AdminDashboardPage({
       fetch(apiUrl('/api/admin/settings/system'), { cache: 'no-store', credentials: 'include', headers: hdrs })
         .then((r) => readJsonSafe<{ system?: SystemSettings }>(r))
         .then((p) => {
-          if (p.ok && p.data?.system) setSystemSettings(p.data.system);
+          if (p.ok && p.data?.system) {
+            setSystemSettings(p.data.system);
+            markFresh();
+          }
         });
     }
   }, [activeSection, authToken, hasPerm]);
@@ -2094,6 +2126,21 @@ export function AdminDashboardPage({
                       </select>
                     </div>
                     <p className="text-[#94A3B8]">{cmp.details}</p>
+                    {cmp.messages?.some((m) => m.attachment?.dataUrl) && (
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        {cmp.messages
+                          .filter((m) => m.attachment?.dataUrl)
+                          .map((m) => (
+                            <img
+                              key={m.id}
+                              src={m.attachment!.dataUrl}
+                              alt={m.attachment!.name || 'Attachment'}
+                              loading="lazy"
+                              className="max-h-36 rounded-lg border border-white/10 bg-[#080B16] object-contain"
+                            />
+                          ))}
+                      </div>
+                    )}
                     <div className="flex flex-col sm:flex-row gap-2">
                       <input
                         type="text"
@@ -4162,14 +4209,21 @@ export function AdminDashboardPage({
 
           {/* 16.5. FEATURE & SERVICE MANAGEMENT */}
           {activeSection === 'features' && (
-            <AdminFeatureManagerPanel
-              authToken={authToken}
-              onChanged={() => {
-                void onCatalogUpdated();
-              }}
-              onNotice={showNotice}
-              onError={(msg) => setError(msg)}
-            />
+            <div className="space-y-6">
+              <AdminFeatureManagerPanel
+                authToken={authToken}
+                onChanged={() => {
+                  void onCatalogUpdated();
+                }}
+                onNotice={showNotice}
+                onError={(msg) => setError(msg)}
+              />
+              <AdminStudioBiosPanel
+                authToken={authToken}
+                onNotice={showNotice}
+                onError={(msg) => setError(msg)}
+              />
+            </div>
           )}
 
           {/* 17. SYSTEM SETTINGS */}

@@ -172,10 +172,6 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
       e.preventDefault();
     };
     const preventScrollKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        finishIntro();
-        return;
-      }
       if (
         e.key === 'ArrowUp' ||
         e.key === 'ArrowDown' ||
@@ -371,15 +367,6 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
           hasFrame ? 'opacity-100 bg-[#05080E]' : 'opacity-0'
         }`}
       />
-
-      {/* Always-accessible skip control so users can enter immediately */}
-      <button
-        type="button"
-        onClick={finishIntro}
-        className="pointer-events-auto absolute top-[max(1rem,env(safe-area-inset-top))] end-4 z-40 inline-flex items-center gap-1.5 rounded-xl border border-[#00E5FF]/45 bg-[#080B16]/85 backdrop-blur-md px-3.5 py-2 text-xs font-bold text-[#F8FAFC] hover:border-[#00E5FF] hover:text-[#00E5FF] transition-colors cursor-pointer min-h-[38px]"
-      >
-        <span>تخطي · Skip</span>
-      </button>
 
       {/* Tap-to-play overlay shown only if device policy strictly blocks muted autoplay */}
       {autoplayBlocked && !fadingOut && (
