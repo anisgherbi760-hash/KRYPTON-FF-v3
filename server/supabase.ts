@@ -2142,12 +2142,55 @@ export async function downloadAvatarFromSupabaseStorage(
 
 export async function getAppSettingFromSupabase<T>(
   key: string,
-  fallback: T
+  fallback: T,
+  options?: { bypassCache?: boolean }
 ): Promise<T> {
   if (!isSupabaseConfigured()) return fallback;
+  if (options?.bypassCache) {
+    const strict = await getAppSettingStrictFromSupabase<T>(key);
+    if (!strict.ok || !strict.found) return fallback;
+    return strict.value as T;
+  }
   const cached = await readAppSettingRawCached(key);
   if (!cached.hit) return fallback;
   return cached.value as T;
+}
+
+export async function getAppSettingStrictFromSupabase<T>(
+  key: string
+): Promise<
+  | { ok: true; found: boolean; value: T | null }
+  | { ok: false; error: string }
+> {
+  const client = getSupabaseAdmin();
+  if (!client) return { ok: false, error: 'Supabase not configured.' };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), APP_SETTING_TIMEOUT_MS);
+  try {
+    const { data, error } = await client
+      .from('app_settings')
+      .select('value')
+      .eq('key', key)
+      .abortSignal(controller.signal)
+      .maybeSingle();
+    if (error) {
+      return { ok: false, error: error.message || 'app_settings read failed' };
+    }
+    const found = data?.value !== undefined && data?.value !== null;
+    appSettingsCache.set(key, {
+      hit: found,
+      value: found ? data.value : null,
+      expiresAt: Date.now() + APP_SETTING_TTL_MS,
+    });
+    return { ok: true, found, value: found ? (data.value as T) : null };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'app_settings read timeout',
+    };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 // ==================================================

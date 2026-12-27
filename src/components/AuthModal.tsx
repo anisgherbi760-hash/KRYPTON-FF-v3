@@ -8,6 +8,7 @@ import {
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signOut,
   updateProfile,
   validatePassword,
   verifyPasswordResetCode,
@@ -751,12 +752,19 @@ export function AuthModal({
       const parsed = await readJsonSafe<{
         token?: string;
         user?: AuthUser;
+        banned?: boolean;
+        errorCode?: string;
         requiresEmailVerification?: boolean;
         message?: string;
         error?: string;
       }>(sessionRes);
 
       if (!parsed.ok || !parsed.data?.user) {
+        if (parsed.data?.banned || parsed.data?.errorCode === 'ACCOUNT_BANNED') {
+          void signOut(auth).catch(() => {});
+          setError('YOU ARE BANNED');
+          return false;
+        }
         if (parsed.data?.requiresEmailVerification) {
           setTab('verify');
         }

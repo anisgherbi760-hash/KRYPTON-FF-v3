@@ -301,6 +301,8 @@ function KryptonApp() {
     });
     const unsubscribeBan = subscribeAccountBanned((detail) => {
       if (!active) return;
+      clearStoredAuthToken();
+      setAuthToken(null);
       setCurrentUser(null);
       setVpnGate({
         status: 'banned',

@@ -258,7 +258,9 @@ export async function getVpnProtectionState(
 
   let raw: unknown = null;
   if (isSupabaseConfigured()) {
-    raw = await getAppSettingFromSupabase<unknown>(SUPABASE_SETTINGS_KEY, null).catch(() => null);
+    raw = await getAppSettingFromSupabase<unknown>(SUPABASE_SETTINGS_KEY, null, {
+      bypassCache: options?.bypassCache,
+    }).catch(() => null);
   }
   if (!raw) {
     const db = getDb() as unknown as { vpnProtection?: StoredVpnProtectionState };
@@ -1174,6 +1176,78 @@ export function renderVpnBlockedHtml(result: VpnCheckResult): string {
       } finally {
         if (btn) btn.disabled = false;
       }
+    }
+  </script>
+</body>
+</html>`;
+}
+
+export function renderAccountBannedHtml(): string {
+  return `<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>YOU ARE BANNED — KRYPTON FF</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      min-height: 100dvh;
+      width: 100%;
+      background: #000000;
+      color: #EF4444;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      user-select: none;
+    }
+    h1 {
+      font-size: clamp(2.2rem, 8.5vw, 4.8rem);
+      font-weight: 900;
+      letter-spacing: 0.08em;
+      text-align: center;
+      line-height: 1.1;
+      color: #EF4444;
+      animation: fadeBan 0.45s ease-out both;
+    }
+    p {
+      margin-top: 14px;
+      font-size: 0.9rem;
+      font-weight: 500;
+      letter-spacing: 0.04em;
+      color: rgba(239, 68, 68, 0.72);
+      text-align: center;
+    }
+    button {
+      position: fixed;
+      bottom: 24px;
+      background: transparent;
+      border: 0;
+      color: #525252;
+      font-size: 12px;
+      cursor: pointer;
+      padding: 6px 12px;
+    }
+    button:hover { color: #A3A3A3; }
+    @keyframes fadeBan {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+  </style>
+</head>
+<body>
+  <main role="alert" aria-live="assertive">
+    <h1>YOU ARE BANNED</h1>
+    <p>This account has been suspended for repeated VPN/Proxy violations.</p>
+  </main>
+  <button type="button" onclick="signOutBanned()">Sign out</button>
+  <script>
+    async function signOutBanned() {
+      try { await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }); } catch (e) {}
+      window.location.href = '/';
     }
   </script>
 </body>

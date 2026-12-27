@@ -750,15 +750,27 @@ test('VPN strike system: logs strike 1, deduplicates reloads, ignores service er
   const checkJson = (await checkRes.json()) as { banned?: boolean; errorCode?: string; error?: string };
   assert.equal(checkJson.banned, true);
   assert.equal(checkJson.errorCode, 'ACCOUNT_BANNED');
-  assert.equal(checkJson.error, 'أنت محظور');
+  assert.equal(checkJson.error, 'YOU ARE BANNED');
 
   const protectedRes = await fetch(`${baseUrl}/api/auth/me`, {
     headers: { Authorization: `Bearer ${strikeUserToken}` },
   });
   assert.equal(protectedRes.status, 403);
-  const protectedJson = (await protectedRes.json()) as { banned?: boolean; errorCode?: string };
+  const protectedJson = (await protectedRes.json()) as { banned?: boolean; errorCode?: string; error?: string };
   assert.equal(protectedJson.banned, true);
   assert.equal(protectedJson.errorCode, 'ACCOUNT_BANNED');
+  assert.equal(protectedJson.error, 'YOU ARE BANNED');
+
+  // Direct HTML navigation with banned session cookie also returns HTTP 403 YOU ARE BANNED
+  const bannedHtmlRes = await fetch(`${baseUrl}/`, {
+    headers: {
+      Accept: 'text/html',
+      Cookie: `krypton_session=${encodeURIComponent(strikeUserToken)}`,
+    },
+  });
+  assert.equal(bannedHtmlRes.status, 403);
+  const bannedHtml = await bannedHtmlRes.text();
+  assert.ok(bannedHtml.includes('YOU ARE BANNED'));
 
   // Non-admin cannot access admin accounts list or unban endpoint
   const userToken = signAuthToken({
@@ -821,4 +833,225 @@ test('VPN strike system: logs strike 1, deduplicates reloads, ignores service er
 
   // Clean up test account record
   await unbanAccountManually({ userId: strikeUserId, adminEmail: 'test', resetStrikes: true });
+});
+
+test('End-to-end HTTP VPN login flow: 3 VPN logins auto-ban non-admin, survives logout/re-login on clean IP, blocks direct APIs, exempts Admin over 5 VPN logins', async () => {
+  const {
+    clearAccountVpnBansCache,
+    getAccountVpnRecord,
+    unbanAccountManually,
+  } = await import('./vpn-account-bans.ts');
+
+  const e2eUserId = 'dddd4444-4444-4444-8444-444444444444';
+  const e2eEmail = 'e2e-vpn-user@krypton-ff.test';
+  const e2ePass = 'E2eVpnPass#12345';
+  const db = getDb();
+  const nowIso = new Date().toISOString();
+  db.users = [
+    ...db.users.filter((u) => u.id !== e2eUserId),
+    {
+      id: e2eUserId,
+      username: 'e2e_vpn_player',
+      fullName: 'E2E VPN Player',
+      email: e2eEmail,
+      phone: '0550000400',
+      role: 'user',
+      status: 'active',
+      passwordHash: hashPassword(e2ePass),
+      emailVerified: true,
+      verificationToken: null,
+      verificationExpiresAt: null,
+      resetToken: null,
+      resetExpiresAt: null,
+      authProvider: 'local',
+      termsAcceptedAt: nowIso,
+      lastLoginAt: nowIso,
+      tokenVersion: 1,
+      createdAt: nowIso,
+    },
+  ];
+  // Temporarily disable Turnstile requirement in this test DB so HTTP login tests focus on VPN enforcement
+  const prevHumanVerif = db.verificationSettings;
+  db.verificationSettings = { ...prevHumanVerif, enabled: false, requireOnLogin: false };
+  saveDb();
+
+  // Save a real enabled VPN shield config using a mocked upstream provider for the VPN IP
+  const vpnIp = '45.134.212.99';
+  const cleanIp = '105.158.10.22';
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    if (urlStr.includes('vpnapi.io')) {
+      const isVpn = urlStr.includes(vpnIp);
+      return new Response(
+        JSON.stringify({
+          ip: isVpn ? vpnIp : cleanIp,
+          security: { vpn: isVpn, proxy: false, tor: false, relay: false },
+          location: { country_code: isVpn ? 'NL' : 'DZ' },
+          network: { autonomous_system_number: isVpn ? 'AS20473' : 'AS36947', autonomous_system_organization: isVpn ? 'Vultr VPN' : 'Algerie Telecom' },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    return originalFetch(input, init);
+  }) as typeof fetch;
+
+  try {
+    clearVpnIpCache();
+    clearVpnStateCache();
+    clearAccountVpnBansCache();
+    await saveVpnProtectionState(makeState({ enabled: true, maxVpnStrikes: 3, strikeCooldownMinutes: 15 }));
+
+    // Issue a pre-ban valid JWT token to verify direct API bypass is blocked after ban
+    const preBanToken = signAuthToken({
+      sub: e2eUserId,
+      email: e2eEmail,
+      role: 'user',
+      tokenVersion: 1,
+    });
+
+    // Helper: wait >3s between login attempts to pass the rapid double-click burst guard
+    // (Testing real user behavior: repeated VPN login attempts!)
+    const doLogin = (email: string, password: string, ip: string) =>
+      originalFetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Forwarded-For': ip,
+        },
+        body: JSON.stringify({ email, password }),
+      });
+
+    // Attempt 1 (VPN) -> HTTP 403 VPN_OR_PROXY_DETECTED, strikes = 1, no session cookie
+    const r1 = await doLogin(e2eEmail, e2ePass, vpnIp);
+    assert.equal(r1.status, 403);
+    const j1 = (await r1.json()) as { errorCode?: string; vpnStrike?: { strikes: number; warning: boolean; banned: boolean } };
+    assert.equal(j1.errorCode, 'VPN_OR_PROXY_DETECTED');
+    assert.equal(j1.vpnStrike?.strikes, 1);
+    assert.equal(j1.vpnStrike?.banned, false);
+    assert.equal(Boolean(r1.headers.get('set-cookie')?.includes('krypton_session=ey')), false);
+
+    // Wait just past the 3s login burst guard (far shorter than the old broken 15-minute cooldown!)
+    await new Promise((r) => setTimeout(r, 3100));
+
+    // Attempt 2 (VPN) -> HTTP 403 VPN_OR_PROXY_DETECTED, strikes = 2, warning = true
+    const r2 = await doLogin(e2eEmail, e2ePass, vpnIp);
+    assert.equal(r2.status, 403);
+    const j2 = (await r2.json()) as { errorCode?: string; vpnStrike?: { strikes: number; warning: boolean; banned: boolean } };
+    assert.equal(j2.errorCode, 'VPN_OR_PROXY_DETECTED');
+    assert.equal(j2.vpnStrike?.strikes, 2);
+    assert.equal(j2.vpnStrike?.warning, true);
+    assert.equal(j2.vpnStrike?.banned, false);
+
+    await new Promise((r) => setTimeout(r, 3100));
+
+    // Attempt 3 (VPN) -> HTTP 403 ACCOUNT_BANNED, strikes = 3, auto-banned!
+    const r3 = await doLogin(e2eEmail, e2ePass, vpnIp);
+    assert.equal(r3.status, 403);
+    const j3 = (await r3.json()) as { banned?: boolean; errorCode?: string; error?: string; vpnStrikes?: number };
+    assert.equal(j3.banned, true);
+    assert.equal(j3.errorCode, 'ACCOUNT_BANNED');
+    assert.equal(j3.error, 'YOU ARE BANNED');
+    assert.equal(j3.vpnStrikes, 3);
+
+    // Verify DB record persisted cleanly with login eventSource
+    clearAccountVpnBansCache();
+    const rec = await getAccountVpnRecord(e2eUserId, { bypassCache: true });
+    assert.ok(rec);
+    assert.equal(rec.banned, true);
+    assert.equal(rec.strikes, 3);
+    assert.equal(rec.bannedBy, 'auto_vpn');
+    assert.equal(rec.strikeHistory.length, 3);
+    assert.equal(rec.strikeHistory[0].eventSource, 'login');
+
+    // Attempt 4: Log in AGAIN from a CLEAN non-VPN IP -> MUST STILL BE BANNED!
+    const reloginClean = await doLogin(e2eEmail, e2ePass, cleanIp);
+    assert.equal(reloginClean.status, 403);
+    const reloginJson = (await reloginClean.json()) as { banned?: boolean; errorCode?: string; error?: string };
+    assert.equal(reloginJson.banned, true);
+    assert.equal(reloginJson.errorCode, 'ACCOUNT_BANNED');
+    assert.equal(reloginJson.error, 'YOU ARE BANNED');
+
+    // Direct API bypass attempt with previously issued valid token -> BLOCKED!
+    const directMe = await originalFetch(`${baseUrl}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${preBanToken}` },
+    });
+    assert.equal(directMe.status, 403);
+    const directMeJson = (await directMe.json()) as { errorCode?: string; error?: string };
+    assert.equal(directMeJson.errorCode, 'ACCOUNT_BANNED');
+    assert.equal(directMeJson.error, 'YOU ARE BANNED');
+
+    const directProfile = await originalFetch(`${baseUrl}/api/user/profile`, {
+      headers: { Authorization: `Bearer ${preBanToken}` },
+    });
+    assert.equal(directProfile.status, 403);
+
+    // Verified ADMIN logs in 5 times consecutively from the VPN IP -> ALL ALLOWED (HTTP 200), 0 strikes!
+    for (let i = 0; i < 5; i++) {
+      const admLogin = await doLogin('admin-vpn@krypton-ff.test', 'AdminPass#12345', vpnIp);
+      assert.equal(admLogin.status, 200, `Admin VPN login attempt ${i + 1} must succeed`);
+      const admJson = (await admLogin.json()) as { user?: { role: string }; token?: string };
+      assert.equal(admJson.user?.role, 'admin');
+      assert.ok(admJson.token);
+    }
+    const adminRec = await getAccountVpnRecord(adminUserId, { bypassCache: true });
+    assert.equal(adminRec, null);
+
+    // Clean up
+    await unbanAccountManually({ userId: e2eUserId, adminEmail: 'test', resetStrikes: true });
+    await updateVpnProtectionConfig({ enabled: false });
+  } finally {
+    globalThis.fetch = originalFetch;
+    db.verificationSettings = prevHumanVerif;
+    saveDb();
+  }
+});
+
+test('Atomic VPN strike concurrency: parallel strikes never lose updates and auto-ban cleanly at maxStrikes', async () => {
+  const {
+    clearAccountVpnBansCache,
+    getAccountVpnRecord,
+    recordVpnStrikeForAccount,
+    unbanAccountManually,
+  } = await import('./vpn-account-bans.ts');
+
+  const atomicUserId = 'eeee5555-5555-4555-8555-555555555555';
+  const tBase = Date.now() + 10_000;
+  const verdict = {
+    ip: '45.134.212.100',
+    blocked: true,
+    reason: 'VPN' as const,
+    detail: 'Concurrent VPN hit',
+    provider: 'vpnapi',
+    cached: false,
+    verified: true,
+    uncertain: false,
+    trustLevel: 'blocked' as const,
+    checkedAt: new Date(tBase).toISOString(),
+  };
+
+  clearAccountVpnBansCache();
+  // Fire 5 concurrent distinct strike requests spaced past cooldown timestamps
+  const results = await Promise.all(
+    [0, 1, 2, 3, 4].map((idx) =>
+      recordVpnStrikeForAccount({
+        userId: atomicUserId,
+        email: 'atomic@krypton-ff.test',
+        username: 'atomic_user',
+        isAdmin: false,
+        verdict,
+        attemptKind: 'login',
+        maxStrikes: 3,
+        nowMs: tBase + idx * 10_000,
+      })
+    )
+  );
+
+  const finalRec = await getAccountVpnRecord(atomicUserId, { bypassCache: true });
+  assert.ok(finalRec);
+  assert.equal(finalRec.banned, true);
+  assert.equal(finalRec.strikes, 3);
+  assert.equal(results.filter((r) => r.outcome.action === 'banned' && !r.outcome.deduplicated).length, 1);
+
+  await unbanAccountManually({ userId: atomicUserId, adminEmail: 'test', resetStrikes: true });
 });

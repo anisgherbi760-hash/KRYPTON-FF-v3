@@ -1157,6 +1157,7 @@ export interface VpnStrikeLogItem {
   detail: string;
   ipMasked: string;
   provider: string;
+  eventSource?: 'login' | 'request';
   path?: string;
   method?: string;
   createdAt: string;

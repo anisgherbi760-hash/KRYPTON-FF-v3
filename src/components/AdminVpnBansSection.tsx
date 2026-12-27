@@ -261,7 +261,10 @@ export function AdminVpnBansSection({
                               className="flex flex-wrap items-center justify-between gap-2 border-t border-white/5 pt-1.5 text-[10px]"
                             >
                               <span className="font-mono-tabular text-amber-200 font-bold">
-                                #{h.strikeNumber} · {h.reason}
+                                #{h.strikeNumber} · {h.reason}{' '}
+                                <span className="text-[9px] font-semibold text-[#00E5FF]">
+                                  ({h.eventSource === 'login' ? 'دخول' : 'طلب'})
+                                </span>
                               </span>
                               <span className="font-mono-tabular text-[#94A3B8]" dir="ltr">
                                 {h.ipMasked} · {h.provider}

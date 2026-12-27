@@ -749,7 +749,7 @@ async function authenticateRequest(
   }
   const adminAccess = await resolveLiveAdminAccess(userRecord);
   if (!adminAccess) {
-    const banState = await isAccountVpnBanned(userRecord.id).catch(() => ({
+    const banState = await isAccountVpnBanned(userRecord.id, { bypassCache: true }).catch(() => ({
       banned: false,
       record: null,
     }));
@@ -757,8 +757,9 @@ async function authenticateRequest(
       res.status(403).json({
         ok: false,
         banned: true,
+        blocked: true,
         errorCode: 'ACCOUNT_BANNED',
-        error: 'أنت محظور',
+        error: 'YOU ARE BANNED',
         banReason: banState.record?.banReason || 'تم حظر هذا الحساب لمخالفة سياسة الأمان.',
         bannedAt: banState.record?.bannedAt || null,
         vpnStrikes: banState.record?.strikes ?? 0,

@@ -3,12 +3,14 @@ import type {
   AccountVpnSecurityRecord,
   VpnCheckResult,
   VpnReasonCode,
+  VpnStrikeLogItem,
   VpnStrikeOutcome,
 } from '../src/types/krypton.ts';
 import { maskIpAddress } from './security.ts';
 import { getDb, saveDb } from './store.ts';
 import {
-  getAppSettingFromSupabase,
+  getAppSettingStrictFromSupabase,
+  getSupabaseAdmin,
   invalidateAppSettingCache,
   isSupabaseConfigured,
   persistAppSettingToSupabase,
@@ -17,7 +19,9 @@ import {
 const SUPABASE_ACCOUNT_BANS_KEY = 'vpn_account_bans';
 const MAX_STRIKE_HISTORY_PER_USER = 50;
 const MAX_TRACKED_ACCOUNTS = 10_000;
-const ACCOUNT_BANS_CACHE_TTL_MS = 10_000;
+const ACCOUNT_BANS_CACHE_TTL_MS = 2_000;
+const LOGIN_BURST_DEDUP_SECONDS = 3;
+const MISSING_SCHEMA_RETRY_MS = 60_000;
 
 export const COUNTABLE_VPN_STRIKE_REASONS: ReadonlySet<VpnReasonCode> = new Set<VpnReasonCode>([
   'VPN',
@@ -34,11 +38,87 @@ export interface StoredAccountVpnBansState {
 
 let accountBansCache: { state: StoredAccountVpnBansState; loadedAt: number } | null = null;
 let writeQueue: Promise<unknown> = Promise.resolve();
+let rpcSchemaMissingUntil = 0;
 
 function createEmptyState(): StoredAccountVpnBansState {
   return {
     records: {},
     updatedAt: new Date().toISOString(),
+  };
+}
+
+function isMissingSchemaError(err: { code?: string | null; message?: string | null } | null | undefined): boolean {
+  if (!err) return false;
+  const code = String(err.code || '').toUpperCase();
+  const msg = String(err.message || '');
+  return (
+    code === 'PGRST202' ||
+    code === 'PGRST205' ||
+    code === '42P01' ||
+    code === '42883' ||
+    /does not exist|could not find the (?:table|function)|schema cache/i.test(msg)
+  );
+}
+
+function canUseAtomicRpc(): boolean {
+  return isSupabaseConfigured() && Date.now() >= rpcSchemaMissingUntil;
+}
+
+function markRpcSchemaMissing(): void {
+  rpcSchemaMissingUntil = Date.now() + MISSING_SCHEMA_RETRY_MS;
+}
+
+function mapEventRow(row: Record<string, unknown>): VpnStrikeLogItem {
+  return {
+    id: String(row.id || `stk_${crypto.randomBytes(4).toString('hex')}`),
+    strikeNumber:
+      typeof row.strike_number === 'number' && Number.isFinite(row.strike_number)
+        ? Math.max(1, Math.floor(row.strike_number))
+        : 1,
+    reason: String(row.reason || 'VPN') as VpnReasonCode,
+    detail: String(row.detail || '').slice(0, 260),
+    ipMasked: String(row.ip_masked || 'hidden').slice(0, 80),
+    provider: String(row.provider || 'unknown').slice(0, 60),
+    eventSource: row.event_source === 'login' ? 'login' : 'request',
+    path: row.path ? String(row.path).slice(0, 200) : undefined,
+    method: row.method ? String(row.method).slice(0, 16) : undefined,
+    createdAt: typeof row.created_at === 'string' ? row.created_at : new Date().toISOString(),
+  };
+}
+
+function mapDbAccountRow(
+  row: Record<string, unknown>,
+  history: VpnStrikeLogItem[] = []
+): AccountVpnSecurityRecord {
+  const strikes =
+    typeof row.strikes === 'number' && Number.isFinite(row.strikes) && row.strikes >= 0
+      ? Math.floor(row.strikes)
+      : 0;
+  return {
+    userId: String(row.user_id || '').trim(),
+    email: String(row.email || '').trim().toLowerCase().slice(0, 200),
+    username: String(row.username || '').trim().slice(0, 120),
+    strikes,
+    lastStrikeAt: typeof row.last_strike_at === 'string' ? row.last_strike_at : null,
+    lastStrikeIpMasked:
+      typeof row.last_strike_ip_masked === 'string' ? row.last_strike_ip_masked : null,
+    lastStrikeReason:
+      typeof row.last_strike_reason === 'string'
+        ? (row.last_strike_reason as VpnReasonCode)
+        : null,
+    warningPendingAck: Boolean(row.warning_pending_ack),
+    warningShownCount:
+      typeof row.warning_shown_count === 'number' && Number.isFinite(row.warning_shown_count)
+        ? Math.max(0, Math.floor(row.warning_shown_count))
+        : 0,
+    banned: Boolean(row.banned),
+    banReason: typeof row.ban_reason === 'string' ? row.ban_reason.slice(0, 300) : null,
+    bannedAt: typeof row.banned_at === 'string' ? row.banned_at : null,
+    bannedBy: row.banned_by === 'auto_vpn' || row.banned_by === 'admin' ? row.banned_by : null,
+    unbannedAt: typeof row.unbanned_at === 'string' ? row.unbanned_at : null,
+    unbannedBy: typeof row.unbanned_by === 'string' ? row.unbanned_by.slice(0, 200) : null,
+    strikeHistory: history,
+    updatedAt: typeof row.updated_at === 'string' ? row.updated_at : new Date().toISOString(),
   };
 }
 
@@ -61,10 +141,11 @@ function normalizeRecord(raw: unknown, keyFallback: string): AccountVpnSecurityR
             typeof h.strikeNumber === 'number' && Number.isFinite(h.strikeNumber)
               ? Math.max(1, Math.floor(h.strikeNumber))
               : 1,
-          reason: (String(h.reason || 'VPN') as VpnReasonCode),
+          reason: String(h.reason || 'VPN') as VpnReasonCode,
           detail: String(h.detail || '').slice(0, 260),
           ipMasked: String(h.ipMasked || 'hidden').slice(0, 80),
           provider: String(h.provider || 'unknown').slice(0, 60),
+          eventSource: (h.eventSource === 'login' ? 'login' : 'request') as 'login' | 'request',
           path: h.path ? String(h.path).slice(0, 200) : undefined,
           method: h.method ? String(h.method).slice(0, 16) : undefined,
           createdAt: typeof h.createdAt === 'string' ? h.createdAt : new Date().toISOString(),
@@ -78,7 +159,8 @@ function normalizeRecord(raw: unknown, keyFallback: string): AccountVpnSecurityR
     strikes,
     lastStrikeAt: typeof r.lastStrikeAt === 'string' ? r.lastStrikeAt : null,
     lastStrikeIpMasked: typeof r.lastStrikeIpMasked === 'string' ? r.lastStrikeIpMasked : null,
-    lastStrikeReason: typeof r.lastStrikeReason === 'string' ? (r.lastStrikeReason as VpnReasonCode) : null,
+    lastStrikeReason:
+      typeof r.lastStrikeReason === 'string' ? (r.lastStrikeReason as VpnReasonCode) : null,
     warningPendingAck: Boolean(r.warningPendingAck),
     warningShownCount:
       typeof r.warningShownCount === 'number' && Number.isFinite(r.warningShownCount)
@@ -115,28 +197,57 @@ function normalizeState(raw: unknown): StoredAccountVpnBansState {
 
 export function clearAccountVpnBansCache(): void {
   accountBansCache = null;
+  rpcSchemaMissingUntil = 0;
   if (isSupabaseConfigured()) {
     invalidateAppSettingCache(SUPABASE_ACCOUNT_BANS_KEY);
   }
+}
+
+async function readFallbackStateStrict(): Promise<StoredAccountVpnBansState> {
+  if (isSupabaseConfigured()) {
+    const strict = await getAppSettingStrictFromSupabase<unknown>(SUPABASE_ACCOUNT_BANS_KEY);
+    if (!strict.ok) {
+      // CRITICAL: Never return an empty state on transient DB read error before a write,
+      // otherwise saving would overwrite and erase existing bans/strikes!
+      throw new Error(`تعذّر قراءة سجل حظر VPN من Supabase: ${strict.error}`);
+    }
+    if (strict.found && strict.value) {
+      return normalizeState(strict.value);
+    }
+    return createEmptyState();
+  }
+  const db = getDb() as unknown as { vpnAccountBans?: StoredAccountVpnBansState };
+  return normalizeState(db.vpnAccountBans || null);
 }
 
 export async function getAccountVpnBansState(options?: {
   bypassCache?: boolean;
 }): Promise<StoredAccountVpnBansState> {
   const now = Date.now();
-  if (!options?.bypassCache && accountBansCache && now - accountBansCache.loadedAt < ACCOUNT_BANS_CACHE_TTL_MS) {
+  if (
+    !options?.bypassCache &&
+    accountBansCache &&
+    now - accountBansCache.loadedAt < ACCOUNT_BANS_CACHE_TTL_MS
+  ) {
     return accountBansCache.state;
   }
 
-  let raw: unknown = null;
+  let state: StoredAccountVpnBansState;
   if (isSupabaseConfigured()) {
-    raw = await getAppSettingFromSupabase<unknown>(SUPABASE_ACCOUNT_BANS_KEY, null).catch(() => null);
-  }
-  if (!raw) {
+    const strict = await getAppSettingStrictFromSupabase<unknown>(SUPABASE_ACCOUNT_BANS_KEY);
+    if (strict.ok) {
+      state = strict.found && strict.value ? normalizeState(strict.value) : createEmptyState();
+    } else if (accountBansCache) {
+      return accountBansCache.state;
+    } else {
+      const db = getDb() as unknown as { vpnAccountBans?: StoredAccountVpnBansState };
+      state = normalizeState(db.vpnAccountBans || null);
+    }
+  } else {
     const db = getDb() as unknown as { vpnAccountBans?: StoredAccountVpnBansState };
-    raw = db.vpnAccountBans || null;
+    state = normalizeState(db.vpnAccountBans || null);
   }
-  const state = normalizeState(raw);
+
   accountBansCache = { state, loadedAt: now };
   return state;
 }
@@ -146,7 +257,6 @@ async function saveAccountVpnBansState(
 ): Promise<StoredAccountVpnBansState> {
   const keys = Object.keys(state.records);
   if (keys.length > MAX_TRACKED_ACCOUNTS) {
-    // Keep all banned accounts and most recently updated flagged accounts
     const sorted = Object.values(state.records).sort((a, b) => {
       if (a.banned !== b.banned) return a.banned ? -1 : 1;
       return Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
@@ -161,18 +271,17 @@ async function saveAccountVpnBansState(
   const normalized = normalizeState(state);
   normalized.updatedAt = new Date().toISOString();
 
-  const db = getDb() as unknown as { vpnAccountBans?: StoredAccountVpnBansState };
-  db.vpnAccountBans = normalized;
-  accountBansCache = { state: normalized, loadedAt: Date.now() };
-
   if (isSupabaseConfigured()) {
     const saved = await persistAppSettingToSupabase(SUPABASE_ACCOUNT_BANS_KEY, normalized);
     if (!saved.ok) {
       throw new Error(saved.error || 'تعذّر حفظ سجل حظر VPN في قاعدة البيانات.');
     }
   } else {
+    const db = getDb() as unknown as { vpnAccountBans?: StoredAccountVpnBansState };
+    db.vpnAccountBans = normalized;
     saveDb();
   }
+  accountBansCache = { state: normalized, loadedAt: Date.now() };
   return normalized;
 }
 
@@ -185,12 +294,74 @@ function enqueueMutation<T>(fn: () => Promise<T>): Promise<T> {
   return next;
 }
 
+async function fetchRecordFromSupabaseTable(
+  userId: string,
+  includeHistory: boolean
+): Promise<{ supported: boolean; record: AccountVpnSecurityRecord | null }> {
+  const client = getSupabaseAdmin();
+  if (!client || !canUseAtomicRpc()) return { supported: false, record: null };
+
+  const { data, error } = await client
+    .from('vpn_account_records')
+    .select('*')
+    .eq('user_id', userId)
+    .maybeSingle();
+
+  if (error) {
+    if (isMissingSchemaError(error)) {
+      markRpcSchemaMissing();
+      return { supported: false, record: null };
+    }
+    throw new Error(error.message || 'Failed to read vpn_account_records');
+  }
+
+  if (!data) {
+    return { supported: true, record: null };
+  }
+
+  let history: VpnStrikeLogItem[] = [];
+  if (includeHistory) {
+    const evRes = await client
+      .from('vpn_strike_events')
+      .select('*')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false })
+      .limit(MAX_STRIKE_HISTORY_PER_USER);
+    if (!evRes.error && Array.isArray(evRes.data)) {
+      history = evRes.data.map((r) => mapEventRow(r as Record<string, unknown>));
+    }
+  }
+
+  return {
+    supported: true,
+    record: mapDbAccountRow(data as Record<string, unknown>, history),
+  };
+}
+
 export async function getAccountVpnRecord(
   userId: string,
-  options?: { bypassCache?: boolean }
+  options?: { bypassCache?: boolean; includeHistory?: boolean }
 ): Promise<AccountVpnSecurityRecord | null> {
   const cleanId = String(userId || '').trim();
   if (!cleanId) return null;
+
+  if (canUseAtomicRpc()) {
+    try {
+      const tableRes = await fetchRecordFromSupabaseTable(
+        cleanId,
+        options?.includeHistory !== false
+      );
+      if (tableRes.supported) {
+        if (tableRes.record) return tableRes.record;
+        // Also check legacy app_settings fallback record in case user was banned before migration
+        const legacy = await getAccountVpnBansState({ bypassCache: options?.bypassCache });
+        return legacy.records[cleanId] ? { ...legacy.records[cleanId] } : null;
+      }
+    } catch {
+      // Fall through to app_settings reader if dedicated table query fails transiently
+    }
+  }
+
   const state = await getAccountVpnBansState(options);
   return state.records[cleanId] ? { ...state.records[cleanId] } : null;
 }
@@ -202,7 +373,10 @@ export async function isAccountVpnBanned(
   banned: boolean;
   record: AccountVpnSecurityRecord | null;
 }> {
-  const record = await getAccountVpnRecord(userId, options);
+  const record = await getAccountVpnRecord(userId, {
+    bypassCache: options?.bypassCache ?? true,
+    includeHistory: false,
+  });
   return {
     banned: Boolean(record?.banned),
     record,
@@ -215,6 +389,7 @@ export async function recordVpnStrikeForAccount(params: {
   username: string;
   isAdmin: boolean;
   verdict: VpnCheckResult;
+  attemptKind?: 'login' | 'request';
   path?: string;
   method?: string;
   maxStrikes?: number;
@@ -223,6 +398,9 @@ export async function recordVpnStrikeForAccount(params: {
 }): Promise<{ outcome: VpnStrikeOutcome; record: AccountVpnSecurityRecord | null }> {
   const maxStrikes = Math.min(Math.max(Math.floor(params.maxStrikes ?? 3), 2), 10);
   const cooldownMinutes = Math.min(Math.max(Math.floor(params.cooldownMinutes ?? 15), 1), 120);
+  const attemptKind: 'login' | 'request' = params.attemptKind === 'login' ? 'login' : 'request';
+  const dedupSeconds =
+    attemptKind === 'login' ? LOGIN_BURST_DEDUP_SECONDS : cooldownMinutes * 60;
 
   // 1. Admins verified by live backend RBAC are strictly exempt regardless of strike count
   if (params.isAdmin) {
@@ -247,7 +425,7 @@ export async function recordVpnStrikeForAccount(params: {
     v.verified === false ||
     !COUNTABLE_VPN_STRIKE_REASONS.has(v.reason)
   ) {
-    const existing = await getAccountVpnRecord(params.userId);
+    const existing = await getAccountVpnRecord(params.userId, { includeHistory: false });
     return {
       outcome: {
         action: 'ignored_unconfirmed',
@@ -264,10 +442,71 @@ export async function recordVpnStrikeForAccount(params: {
 
   const nowMs = params.nowMs ?? Date.now();
   const nowIso = new Date(nowMs).toISOString();
-  const cooldownMs = cooldownMinutes * 60_000;
+  const eventId = `stk_${crypto.randomBytes(6).toString('hex')}`;
+  const ipMasked = maskIpAddress(v.ip);
 
+  // 3. Preferred path: atomic PostgreSQL RPC with row-level FOR UPDATE locking in Supabase
+  if (canUseAtomicRpc()) {
+    const client = getSupabaseAdmin();
+    if (client) {
+      const { data, error } = await client.rpc('record_vpn_strike_atomic', {
+        p_user_id: params.userId.trim(),
+        p_email: params.email.trim().toLowerCase(),
+        p_username: params.username.trim(),
+        p_reason: v.reason,
+        p_detail: String(v.detail || `${v.reason} detected`).slice(0, 260),
+        p_ip_masked: ipMasked,
+        p_provider: String(v.provider || 'unknown').slice(0, 60),
+        p_event_source: attemptKind,
+        p_path: params.path ? String(params.path).slice(0, 200) : null,
+        p_method: params.method ? String(params.method).slice(0, 16) : null,
+        p_max_strikes: maxStrikes,
+        p_dedup_seconds: dedupSeconds,
+        p_event_id: eventId,
+        p_now: nowIso,
+      });
+
+      if (!error && data && typeof data === 'object') {
+        const res = data as {
+          action?: VpnStrikeOutcome['action'];
+          deduplicated?: boolean;
+          warning?: boolean;
+          banned?: boolean;
+          strikes?: number;
+          maxStrikes?: number;
+          banReason?: string | null;
+          bannedAt?: string | null;
+          record?: Record<string, unknown>;
+        };
+        const record = res.record ? mapDbAccountRow(res.record, []) : null;
+        return {
+          outcome: {
+            action: res.action || 'logged',
+            strikes: Number(res.strikes ?? record?.strikes ?? 0),
+            maxStrikes: Number(res.maxStrikes ?? maxStrikes),
+            warning: Boolean(res.warning),
+            banned: Boolean(res.banned),
+            banReason: res.banReason ?? null,
+            bannedAt: res.bannedAt ?? null,
+            deduplicated: Boolean(res.deduplicated),
+          },
+          record,
+        };
+      }
+
+      if (isMissingSchemaError(error)) {
+        markRpcSchemaMissing();
+      } else if (error) {
+        throw new Error(error.message || 'تعذّر تسجيل محاولة VPN في قاعدة البيانات.');
+      }
+    }
+  }
+
+  // 4. Fallback path (local store or Supabase before new migration SQL is executed):
+  //    Serialized in-process + strict fresh DB read (never overwrites with empty state on error!)
+  const dedupMs = dedupSeconds * 1000;
   return enqueueMutation(async () => {
-    const state = await getAccountVpnBansState({ bypassCache: true });
+    const state = await readFallbackStateStrict();
     const existing = state.records[params.userId];
     const rec: AccountVpnSecurityRecord = existing
       ? {
@@ -296,7 +535,6 @@ export async function recordVpnStrikeForAccount(params: {
           updatedAt: nowIso,
         };
 
-    // Already banned -> keep banned without inflating strike counter
     if (rec.banned) {
       return {
         outcome: {
@@ -313,10 +551,9 @@ export async function recordVpnStrikeForAccount(params: {
       };
     }
 
-    // Deduplicate reloads / parallel API requests within cooldown window
     if (rec.lastStrikeAt) {
       const elapsed = nowMs - Date.parse(rec.lastStrikeAt);
-      if (Number.isFinite(elapsed) && elapsed >= 0 && elapsed < cooldownMs) {
+      if (Number.isFinite(elapsed) && elapsed >= 0 && elapsed < dedupMs) {
         return {
           outcome: {
             action: 'deduplicated',
@@ -333,17 +570,18 @@ export async function recordVpnStrikeForAccount(params: {
 
     rec.strikes += 1;
     rec.lastStrikeAt = nowIso;
-    rec.lastStrikeIpMasked = maskIpAddress(v.ip);
+    rec.lastStrikeIpMasked = ipMasked;
     rec.lastStrikeReason = v.reason;
     rec.updatedAt = nowIso;
 
     rec.strikeHistory.unshift({
-      id: `stk_${crypto.randomBytes(6).toString('hex')}`,
+      id: eventId,
       strikeNumber: rec.strikes,
       reason: v.reason,
       detail: String(v.detail || `${v.reason} detected`).slice(0, 260),
-      ipMasked: maskIpAddress(v.ip),
+      ipMasked,
       provider: String(v.provider || 'unknown').slice(0, 60),
+      eventSource: attemptKind,
       path: params.path ? String(params.path).slice(0, 200) : undefined,
       method: params.method ? String(params.method).slice(0, 16) : undefined,
       createdAt: nowIso,
@@ -388,8 +626,26 @@ export async function recordVpnStrikeForAccount(params: {
 }
 
 export async function acknowledgeAccountVpnWarning(userId: string): Promise<boolean> {
+  if (canUseAtomicRpc()) {
+    const client = getSupabaseAdmin();
+    if (client) {
+      const { data, error } = await client
+        .from('vpn_account_records')
+        .update({ warning_pending_ack: false, updated_at: new Date().toISOString() })
+        .eq('user_id', userId)
+        .eq('warning_pending_ack', true)
+        .select('user_id');
+      if (!error) {
+        return Array.isArray(data) && data.length > 0;
+      }
+      if (isMissingSchemaError(error)) {
+        markRpcSchemaMissing();
+      }
+    }
+  }
+
   return enqueueMutation(async () => {
-    const state = await getAccountVpnBansState({ bypassCache: true });
+    const state = await readFallbackStateStrict();
     const existing = state.records[userId];
     if (!existing || !existing.warningPendingAck) return false;
     existing.warningPendingAck = false;
@@ -413,9 +669,44 @@ export async function banAccountManually(params: {
       error: 'لا يمكن حظر حسابات الإدارة (Admin) عبر نظام الحظر الأمني.',
     };
   }
+  const nowIso = new Date().toISOString();
+  const cleanReason =
+    params.reason.trim().slice(0, 300) || 'تم الحظر يدوياً من قبل الإدارة';
+
+  if (canUseAtomicRpc()) {
+    const client = getSupabaseAdmin();
+    if (client) {
+      const { data, error } = await client
+        .from('vpn_account_records')
+        .upsert(
+          {
+            user_id: params.userId,
+            email: params.email.trim().toLowerCase().slice(0, 200),
+            username: params.username.trim().slice(0, 120),
+            banned: true,
+            banned_at: nowIso,
+            banned_by: 'admin',
+            ban_reason: cleanReason,
+            warning_pending_ack: false,
+            updated_at: nowIso,
+          },
+          { onConflict: 'user_id' }
+        )
+        .select('*')
+        .single();
+      if (!error && data) {
+        return { ok: true, record: mapDbAccountRow(data as Record<string, unknown>, []) };
+      }
+      if (isMissingSchemaError(error)) {
+        markRpcSchemaMissing();
+      } else if (error) {
+        return { ok: false, error: error.message || 'تعذّر حفظ الحظر اليدوي.' };
+      }
+    }
+  }
+
   return enqueueMutation(async () => {
-    const state = await getAccountVpnBansState({ bypassCache: true });
-    const nowIso = new Date().toISOString();
+    const state = await readFallbackStateStrict();
     const existing = state.records[params.userId];
     const rec: AccountVpnSecurityRecord = existing
       ? {
@@ -446,7 +737,7 @@ export async function banAccountManually(params: {
     rec.banned = true;
     rec.bannedAt = nowIso;
     rec.bannedBy = 'admin';
-    rec.banReason = params.reason.trim().slice(0, 300) || 'تم الحظر يدوياً من قبل الإدارة';
+    rec.banReason = cleanReason;
     rec.warningPendingAck = false;
     rec.updatedAt = nowIso;
     state.records[rec.userId] = rec;
@@ -461,13 +752,62 @@ export async function unbanAccountManually(params: {
   resetStrikes?: boolean;
 }): Promise<{ ok: true; record: AccountVpnSecurityRecord | null }> {
   const shouldReset = params.resetStrikes !== false;
+  const nowIso = new Date().toISOString();
+
+  if (canUseAtomicRpc()) {
+    const client = getSupabaseAdmin();
+    if (client) {
+      const patch: Record<string, unknown> = {
+        banned: false,
+        ban_reason: null,
+        banned_at: null,
+        banned_by: null,
+        warning_pending_ack: false,
+        unbanned_at: nowIso,
+        unbanned_by: params.adminEmail.slice(0, 200),
+        updated_at: nowIso,
+      };
+      if (shouldReset) {
+        patch.strikes = 0;
+      }
+      const { data, error } = await client
+        .from('vpn_account_records')
+        .update(patch)
+        .eq('user_id', params.userId)
+        .select('*')
+        .maybeSingle();
+
+      if (error && isMissingSchemaError(error)) {
+        markRpcSchemaMissing();
+      } else if (!error && data) {
+        // Also clear any legacy fallback entry silently so it cannot re-ban the user
+        await enqueueMutation(async () => {
+          const state = await readFallbackStateStrict().catch(() => null);
+          if (state && state.records[params.userId]) {
+            const legacyRec = state.records[params.userId];
+            legacyRec.banned = false;
+            legacyRec.banReason = null;
+            legacyRec.bannedAt = null;
+            legacyRec.bannedBy = null;
+            legacyRec.warningPendingAck = false;
+            legacyRec.unbannedAt = nowIso;
+            legacyRec.unbannedBy = params.adminEmail;
+            if (shouldReset) legacyRec.strikes = 0;
+            legacyRec.updatedAt = nowIso;
+            await saveAccountVpnBansState(state).catch(() => {});
+          }
+        });
+        return { ok: true, record: mapDbAccountRow(data as Record<string, unknown>, []) };
+      }
+    }
+  }
+
   return enqueueMutation(async () => {
-    const state = await getAccountVpnBansState({ bypassCache: true });
+    const state = await readFallbackStateStrict();
     const existing = state.records[params.userId];
     if (!existing) {
       return { ok: true, record: null };
     }
-    const nowIso = new Date().toISOString();
     existing.banned = false;
     existing.banReason = null;
     existing.bannedAt = null;
@@ -484,10 +824,81 @@ export async function unbanAccountManually(params: {
   });
 }
 
+async function listAllFromSupabaseTable(): Promise<{
+  supported: boolean;
+  records: AccountVpnSecurityRecord[];
+}> {
+  const client = getSupabaseAdmin();
+  if (!client || !canUseAtomicRpc()) return { supported: false, records: [] };
+
+  const { data: rows, error } = await client
+    .from('vpn_account_records')
+    .select('*')
+    .order('banned', { ascending: false })
+    .order('updated_at', { ascending: false })
+    .limit(500);
+
+  if (error) {
+    if (isMissingSchemaError(error)) {
+      markRpcSchemaMissing();
+      return { supported: false, records: [] };
+    }
+    return { supported: false, records: [] };
+  }
+
+  const list = Array.isArray(rows) ? (rows as Record<string, unknown>[]) : [];
+  if (list.length === 0) {
+    return { supported: true, records: [] };
+  }
+
+  const userIds = list.map((r) => String(r.user_id || '')).filter(Boolean);
+  const eventsByUser = new Map<string, VpnStrikeLogItem[]>();
+
+  if (userIds.length > 0) {
+    const evRes = await client
+      .from('vpn_strike_events')
+      .select('*')
+      .in('user_id', userIds)
+      .order('created_at', { ascending: false })
+      .limit(1000);
+    if (!evRes.error && Array.isArray(evRes.data)) {
+      for (const rawEv of evRes.data as Record<string, unknown>[]) {
+        const uid = String(rawEv.user_id || '');
+        if (!uid) continue;
+        const arr = eventsByUser.get(uid) || [];
+        if (arr.length < MAX_STRIKE_HISTORY_PER_USER) {
+          arr.push(mapEventRow(rawEv));
+          eventsByUser.set(uid, arr);
+        }
+      }
+    }
+  }
+
+  return {
+    supported: true,
+    records: list.map((r) =>
+      mapDbAccountRow(r, eventsByUser.get(String(r.user_id || '')) || [])
+    ),
+  };
+}
+
 export async function getAccountVpnSummaryCounts(): Promise<{
   bannedUsersCount: number;
   flaggedUsersCount: number;
 }> {
+  if (canUseAtomicRpc()) {
+    const tableRes = await listAllFromSupabaseTable();
+    if (tableRes.supported) {
+      let bannedUsersCount = 0;
+      let flaggedUsersCount = 0;
+      for (const rec of tableRes.records) {
+        if (rec.banned) bannedUsersCount += 1;
+        else if (rec.strikes > 0) flaggedUsersCount += 1;
+      }
+      return { bannedUsersCount, flaggedUsersCount };
+    }
+  }
+
   const state = await getAccountVpnBansState();
   let bannedUsersCount = 0;
   let flaggedUsersCount = 0;
@@ -507,8 +918,21 @@ export async function listAccountVpnRecords(options?: {
   flaggedUsersCount: number;
   totalTracked: number;
 }> {
-  const state = await getAccountVpnBansState({ bypassCache: true });
-  const all = Object.values(state.records);
+  const merged = new Map<string, AccountVpnSecurityRecord>();
+  const legacyState = await getAccountVpnBansState({ bypassCache: true });
+  for (const rec of Object.values(legacyState.records)) {
+    merged.set(rec.userId, rec);
+  }
+  if (canUseAtomicRpc()) {
+    const tableRes = await listAllFromSupabaseTable();
+    if (tableRes.supported) {
+      for (const rec of tableRes.records) {
+        merged.set(rec.userId, rec);
+      }
+    }
+  }
+
+  const all = Array.from(merged.values());
   const bannedUsersCount = all.filter((r) => r.banned).length;
   const flaggedUsersCount = all.filter((r) => !r.banned && r.strikes > 0).length;
   const filter = options?.filter || 'all';
