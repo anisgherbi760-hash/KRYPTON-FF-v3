@@ -1,0 +1,152 @@
+import { Download, Share, Smartphone, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
+}
+
+export function usePWAInstall() {
+  const [deferredPrompt, setDeferredPrompt] =
+    useState<BeforeInstallPromptEvent | null>(null);
+  const [isInstalled, setIsInstalled] = useState(false);
+  const [isIOS, setIsIOS] = useState(false);
+
+  useEffect(() => {
+    const standalone =
+      window.matchMedia('(display-mode: standalone)').matches ||
+      (window.navigator as unknown as { standalone?: boolean }).standalone ===
+        true;
+    setIsInstalled(standalone);
+
+    const ua = window.navigator.userAgent.toLowerCase();
+    setIsIOS(/iphone|ipad|ipod/.test(ua));
+
+    const handleBeforeInstallPrompt = (event: Event) => {
+      event.preventDefault();
+      setDeferredPrompt(event as BeforeInstallPromptEvent);
+    };
+
+    const handleAppInstalled = () => {
+      setIsInstalled(true);
+      setDeferredPrompt(null);
+    };
+
+    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+    window.addEventListener('appinstalled', handleAppInstalled);
+
+    return () => {
+      window.removeEventListener(
+        'beforeinstallprompt',
+        handleBeforeInstallPrompt
+      );
+      window.removeEventListener('appinstalled', handleAppInstalled);
+    };
+  }, []);
+
+  const install = async (): Promise<boolean> => {
+    if (!deferredPrompt) return false;
+    await deferredPrompt.prompt();
+    const { outcome } = await deferredPrompt.userChoice;
+    if (outcome === 'accepted') {
+      setIsInstalled(true);
+      setDeferredPrompt(null);
+      return true;
+    }
+    return false;
+  };
+
+  return {
+    isInstallable: !!deferredPrompt,
+    isInstalled,
+    isIOS,
+    install,
+  };
+}
+
+export function PWAInstallButton({ compact = false }: { compact?: boolean }) {
+  const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
+  const [showIOSGuide, setShowIOSGuide] = useState(false);
+
+  if (isInstalled) {
+    return null;
+  }
+
+  if (isInstallable) {
+    return (
+      <button
+        type="button"
+        onClick={() => void install()}
+        className={
+          compact
+            ? 'inline-flex items-center gap-1.5 rounded-lg border border-[#D4AF37]/45 bg-[#1F1F1F] px-2.5 py-2 text-xs font-semibold text-[#D4AF37] hover:border-[#D4AF37] hover:bg-[#262626] transition-colors whitespace-nowrap shrink-0 min-h-[40px] cursor-pointer'
+            : 'w-full inline-flex items-center justify-center gap-2 rounded-lg border border-[#D4AF37]/45 bg-[#1F1F1F] px-3 py-2.5 text-sm font-semibold text-[#D4AF37] hover:border-[#D4AF37] cursor-pointer'
+        }
+        title="تثبيت تطبيق KRYPTON FF"
+      >
+        <Download className="h-3.5 w-3.5 shrink-0" />
+        <span>تثبيت التطبيق</span>
+      </button>
+    );
+  }
+
+  if (isIOS) {
+    return (
+      <>
+        <button
+          type="button"
+          onClick={() => setShowIOSGuide(true)}
+          className={
+            compact
+              ? 'inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#1F1F1F] px-2.5 py-2 text-xs font-semibold text-[#94A3B8] hover:border-[#D4AF37]/60 hover:text-[#F8FAFC] transition-colors whitespace-nowrap shrink-0 min-h-[40px] cursor-pointer'
+              : 'w-full inline-flex items-center justify-center gap-2 rounded-lg border border-white/10 bg-[#1F1F1F] px-3 py-2.5 text-sm font-semibold text-[#F8FAFC] cursor-pointer'
+          }
+        >
+          <Smartphone className="h-3.5 w-3.5 shrink-0" />
+          <span>تثبيت على iOS</span>
+        </button>
+
+        {showIOSGuide && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+            <div
+              dir="rtl"
+              className="w-full max-w-sm rounded-2xl border border-white/10 bg-[#171717] p-5 shadow-2xl space-y-3 text-right"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="font-display text-sm font-bold text-[#F8FAFC]">
+                  تثبيت KRYPTON FF على iPhone / iPad
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setShowIOSGuide(false)}
+                  className="rounded-lg p-1 text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
+                  aria-label="Close"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <ol className="space-y-2 text-xs text-[#CBD5E1] leading-relaxed">
+                <li className="flex items-center gap-2">
+                  <Share className="h-4 w-4 text-[#D4AF37] shrink-0" />
+                  <span>1. اضغط على زر المشاركة (Share) في متصفح Safari.</span>
+                </li>
+                <li>
+                  2. مرّر للأسفل واختر <strong>إضافة إلى الشاشة الرئيسية (Add to Home Screen)</strong>.
+                </li>
+              </ol>
+              <button
+                type="button"
+                onClick={() => setShowIOSGuide(false)}
+                className="w-full rounded-lg bg-[#D4AF37] py-2 text-xs font-semibold text-[#171717] hover:bg-[#E5C158] cursor-pointer"
+              >
+                حسناً
+              </button>
+            </div>
+          </div>
+        )}
+      </>
+    );
+  }
+
+  return null;
+}

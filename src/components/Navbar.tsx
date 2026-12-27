@@ -10,7 +10,7 @@ import { useState } from 'react';
 import { useI18n } from '../lib/i18n.ts';
 import type { AuthUser, PublicAppConfig } from '../types/krypton.ts';
 import { BrandLogo } from './BrandLogo.tsx';
-import { PWAInstallButton } from './PwaManager.tsx';
+import { PWAInstallButton } from './PwaInstallButton.tsx';
 import { UserAvatar } from './UserAvatar.tsx';
 
 export type ActiveAppView = 'home' | 'checker' | 'pubg' | 'studio' | 'complaints' | 'account';
@@ -54,7 +54,7 @@ export function Navbar({
 
   return (
     <header className="sticky top-0 z-40 border-b border-[#9333EA]/25 bg-[#080B16]/88 backdrop-blur-xl transition-colors pt-[env(safe-area-inset-top)] shadow-[0_6px_30px_-14px_rgba(147,51,234,0.45)]">
-      <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 sm:gap-4 px-3 py-2.5 sm:px-6 sm:py-3">
+      <div className="mx-auto flex min-h-[60px] sm:min-h-[64px] max-w-7xl items-center justify-between gap-2 sm:gap-4 px-3 py-2.5 sm:px-6 sm:py-3">
         {/* Zone 1: Brand Logo */}
         <button
           type="button"

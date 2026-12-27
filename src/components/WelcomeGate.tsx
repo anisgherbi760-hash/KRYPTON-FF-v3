@@ -5,6 +5,9 @@ const MOBILE_INTRO_VIDEO_SRC = '/assets/aistudio/krypton-intro.mp4';
 const DESKTOP_INTRO_VIDEO_SRC = '/assets/aistudio/krypton-intro-desktop.mp4';
 const FALLBACK_INTRO_VIDEO_SRC = '/assets/aistudio/Krypton_logo_reveal_animation_1d7df2b2_813b6628.mp4';
 const STATIC_FALLBACK_IMAGE_SRC = '/assets/aistudio/krypton-intro-poster.webp';
+const STATIC_FALLBACK_AVIF_SRC = '/assets/aistudio/krypton-intro-poster.avif';
+const DESKTOP_FALLBACK_IMAGE_SRC = '/assets/aistudio/krypton-intro-poster-desktop.webp';
+const DESKTOP_FALLBACK_AVIF_SRC = '/assets/aistudio/krypton-intro-poster-desktop.avif';
 const FADE_DURATION_MS = 320;
 const INITIAL_LOAD_TIMEOUT_MS = 5000;
 const MAX_INTRO_DURATION_MS = 12000;
@@ -31,6 +34,9 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
   const lastTimeRef = useRef<number>(0);
 
   const [isDesktop, setIsDesktop] = useState<boolean>(getInitialIsDesktop);
+  const [hasBootPoster] = useState<boolean>(() =>
+    typeof document !== 'undefined' ? Boolean(document.getElementById('krypton-boot-poster')) : false
+  );
   const [videoSrc, setVideoSrc] = useState<string>(() =>
     getInitialIsDesktop() ? DESKTOP_INTRO_VIDEO_SRC : MOBILE_INTRO_VIDEO_SRC
   );
@@ -55,7 +61,12 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
     finishedRef.current = true;
     clearTimers();
     setFadingOut(true);
+    const bootPoster = document.getElementById('krypton-boot-poster');
+    if (bootPoster) {
+      bootPoster.style.opacity = '0';
+    }
     window.setTimeout(() => {
+      document.getElementById('krypton-boot-poster')?.remove();
       onEnterPlatform();
     }, FADE_DURATION_MS);
   }, [clearTimers, onEnterPlatform]);
@@ -197,10 +208,6 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
       attemptPlay(video);
     }
 
-    const posterSafetyTimer = window.setTimeout(() => {
-      setPosterReady(true);
-    }, 180);
-
     const handleVisibility = () => {
       if (document.visibilityState === 'visible' && !finishedRef.current && posterReady) {
         attemptPlay(videoRef.current);
@@ -235,7 +242,6 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
 
     return () => {
       clearTimers();
-      window.clearTimeout(posterSafetyTimer);
       window.clearTimeout(maxTimer);
       window.clearInterval(watchdog);
       document.removeEventListener('visibilitychange', handleVisibility);
@@ -260,6 +266,33 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
       window.scrollTo(0, savedScrollY);
     };
   }, [attemptPlay, clearTimers, enforceSilentInlineAttrs, finishIntro, posterReady]);
+
+  useEffect(() => {
+    let yieldTimer = 0;
+    const bootPosterImg = document.querySelector('#krypton-boot-poster img') as HTMLImageElement | null;
+    const onBootImgDone = () => {
+      if (yieldTimer) window.clearTimeout(yieldTimer);
+      yieldTimer = window.setTimeout(() => setPosterReady(true), 40);
+    };
+    if (bootPosterImg) {
+      if (bootPosterImg.complete && bootPosterImg.naturalWidth > 0) {
+        onBootImgDone();
+      } else {
+        bootPosterImg.addEventListener('load', onBootImgDone, { once: true });
+        bootPosterImg.addEventListener('error', onBootImgDone, { once: true });
+      }
+    }
+    const safetyTimer = window.setTimeout(() => {
+      setPosterReady(true);
+    }, bootPosterImg ? 350 : 180);
+
+    return () => {
+      window.clearTimeout(safetyTimer);
+      if (yieldTimer) window.clearTimeout(yieldTimer);
+      bootPosterImg?.removeEventListener('load', onBootImgDone);
+      bootPosterImg?.removeEventListener('error', onBootImgDone);
+    };
+  }, []);
 
   useEffect(() => {
     if (!posterReady) return;
@@ -320,23 +353,38 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
   return (
     <div
       aria-label="KRYPTON FF Intro"
-      className={`fixed inset-0 z-[100] h-[100dvh] w-screen overflow-hidden overscroll-none select-none bg-[#05080E] transition-opacity ease-out ${
-        fadingOut ? 'opacity-0 pointer-events-none' : 'opacity-100'
-      }`}
+      className={`fixed inset-0 z-[100] h-[100dvh] w-screen overflow-hidden overscroll-none select-none transition-opacity ease-out ${
+        hasBootPoster && !hasFrame ? 'bg-transparent' : 'bg-[#05080E]'
+      } ${fadingOut ? 'opacity-0 pointer-events-none' : 'opacity-100'}`}
       style={{ transitionDuration: `${FADE_DURATION_MS}ms` }}
     >
-      {/* Crisp full-visibility poster immediately painted on frame 0 */}
-      <img
-        src={STATIC_FALLBACK_IMAGE_SRC}
-        alt="KRYPTON FF"
-        fetchPriority="high"
-        decoding="sync"
-        width={540}
-        height={960}
-        onLoad={() => setPosterReady(true)}
-        onError={() => setPosterReady(true)}
-        className="pointer-events-none absolute inset-0 z-0 h-full w-full object-cover object-center opacity-100"
-      />
+      {/* Reuse static #krypton-boot-poster when present so Chromium keeps early HTML LCP without duplicate image paint */}
+      {!hasBootPoster && (
+        <picture className="pointer-events-none absolute inset-0 z-0 block h-full w-full opacity-100">
+          <source
+            media="(min-width: 640px) and (orientation: landscape)"
+            srcSet={DESKTOP_FALLBACK_AVIF_SRC}
+            type="image/avif"
+          />
+          <source
+            media="(min-width: 640px) and (orientation: landscape)"
+            srcSet={DESKTOP_FALLBACK_IMAGE_SRC}
+            type="image/webp"
+          />
+          <source srcSet={STATIC_FALLBACK_AVIF_SRC} type="image/avif" />
+          <img
+            src={STATIC_FALLBACK_IMAGE_SRC}
+            alt="KRYPTON FF"
+            fetchPriority="high"
+            decoding="sync"
+            width={isDesktop ? 1280 : 540}
+            height={isDesktop ? 720 : 960}
+            onLoad={() => setPosterReady(true)}
+            onError={() => setPosterReady(true)}
+            className="h-full w-full object-cover object-center opacity-100"
+          />
+        </picture>
+      )}
 
       {/* Progressive silent H.264 MP4 intro matched to viewport orientation */}
       <video

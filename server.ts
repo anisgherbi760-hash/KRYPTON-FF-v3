@@ -977,7 +977,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   });
 
   // Security Headers & strict Content-Security-Policy
-  const BOOT_SCRIPT_CSP_HASH = "'sha256-q5lfOZxR6Q7hOrXWo66U5r0PyxZQmMmQl4WFCybyTtg='";
+  const BOOT_SCRIPT_CSP_HASH = "'sha256-6ctNOIXiy6ESkhttYwP8l74zRAQZLzYE+2M1IAc09ZY='";
   app.use((req, res, next) => {
     const forwardedProto = String(req.headers['x-forwarded-proto'] || '')
       .split(',')[0]

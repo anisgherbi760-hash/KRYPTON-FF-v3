@@ -7,7 +7,6 @@ import type {
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { HeroSection } from './components/HeroSection.tsx';
 import { Navbar, type ActiveAppView } from './components/Navbar.tsx';
-import { PwaManager } from './components/PwaManager.tsx';
 import { ViewCardSkeleton } from './components/Skeletons.tsx';
 import { WelcomeGate } from './components/WelcomeGate.tsx';
 import {
@@ -149,6 +148,11 @@ const PwaInstallBanner = lazyWithRetry(
   'PwaInstallBanner',
   { optional: true }
 );
+const PwaManager = lazyWithRetry(
+  () => import('./components/PwaManager.tsx'),
+  'PwaManager',
+  { optional: true }
+);
 function ViewLoadingFallback() {
   return <ViewCardSkeleton />;
 }
@@ -254,6 +258,8 @@ function KryptonApp() {
   const prevServerOnlineRef = useRef<boolean>(serverOnline);
   const [openOfflineAiSignal, setOpenOfflineAiSignal] = useState(0);
   const [aiChatReady, setAiChatReady] = useState(false);
+  const [bg3dReady, setBg3dReady] = useState(false);
+  const [pwaReady, setPwaReady] = useState(false);
   const [quickCheckUid, setQuickCheckUid] = useState<string | undefined>(() => {
     if (typeof window === 'undefined') return undefined;
     const rawUid = new URLSearchParams(window.location.search).get('uid')?.trim() || '';
@@ -704,6 +710,77 @@ function KryptonApp() {
     };
   }, [aiChatReady, enteredPlatform, openOfflineAiSignal]);
 
+  // Remove static #krypton-boot-poster once entered, routed to admin, or intercepted by VPN/ban gates
+  useEffect(() => {
+    if (
+      enteredPlatform ||
+      isAdminRoute ||
+      vpnGate.status === 'banned' ||
+      vpnGate.status === 'blocked'
+    ) {
+      document.getElementById('krypton-boot-poster')?.remove();
+    }
+  }, [enteredPlatform, isAdminRoute, vpnGate.status]);
+
+  // Defer heavy Three.js 3D background until after platform entry and browser idle (skip if reduced motion)
+  useEffect(() => {
+    if (!enteredPlatform || bg3dReady || isAdminRoute) return;
+    if (
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return;
+    }
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    let timer = 0;
+    let idleId = 0;
+    if (typeof win.requestIdleCallback === 'function') {
+      idleId = win.requestIdleCallback(
+        () => {
+          timer = window.setTimeout(() => setBg3dReady(true), 700);
+        },
+        { timeout: 2400 }
+      );
+    } else {
+      timer = window.setTimeout(() => setBg3dReady(true), 1400);
+    }
+    return () => {
+      if (idleId && typeof win.cancelIdleCallback === 'function') {
+        win.cancelIdleCallback(idleId);
+      }
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [bg3dReady, enteredPlatform, isAdminRoute]);
+
+  // Defer PWA Service Worker manager outside critical entry bundle
+  useEffect(() => {
+    if (pwaReady) return;
+    if (!enteredPlatform) {
+      const fallbackTimer = window.setTimeout(() => setPwaReady(true), 4500);
+      return () => window.clearTimeout(fallbackTimer);
+    }
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    let idleId = 0;
+    let timer = 0;
+    if (typeof win.requestIdleCallback === 'function') {
+      idleId = win.requestIdleCallback(() => setPwaReady(true), { timeout: 2000 });
+    } else {
+      timer = window.setTimeout(() => setPwaReady(true), 900);
+    }
+    return () => {
+      if (idleId && typeof win.cancelIdleCallback === 'function') {
+        win.cancelIdleCallback(idleId);
+      }
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [enteredPlatform, pwaReady]);
+
   useEffect(() => {
     if (bootstrapStartedRef.current) return;
     bootstrapStartedRef.current = true;
@@ -1036,7 +1113,7 @@ function KryptonApp() {
   return (
     <div className="relative min-h-dvh w-full overflow-x-clip bg-[#080B16] text-[#F8FAFC]">
       {!enteredPlatform && <WelcomeGate onEnterPlatform={handleEnterPlatform} />}
-      {enteredPlatform && (
+      {enteredPlatform && bg3dReady && (
         <Suspense fallback={null}>
           <DnaBackground3D />
         </Suspense>
@@ -1337,9 +1414,13 @@ function KryptonApp() {
         </main>
       </div>
 
-      <PwaManager
-        onOpenOfflineAi={() => setOpenOfflineAiSignal((n) => n + 1)}
-      />
+      {pwaReady && (
+        <Suspense fallback={null}>
+          <PwaManager
+            onOpenOfflineAi={() => setOpenOfflineAiSignal((n) => n + 1)}
+          />
+        </Suspense>
+      )}
 
       {(aiChatReady || openOfflineAiSignal > 0) && publicConfig?.aiEnabled !== false && (
         <Suspense fallback={null}>

@@ -162,19 +162,26 @@ export function HeroSection({
 
           {/* Right/End Static Arena Artwork Showcase — Video removed (WelcomeGate only) */}
           <div className="krypton-hero-enter lg:col-span-5 relative rounded-2xl overflow-hidden border border-[#00E5FF]/30 bg-[#0E1326] min-h-[290px] sm:min-h-[340px] lg:min-h-full shadow-[0_20px_50px_-20px_rgba(0,229,255,0.28)]">
-            <img
-              src="/assets/freefire/ff_event_1.webp"
-              srcSet="/assets/freefire/ff_event_1-480.webp 480w, /assets/freefire/ff_event_1-720.webp 720w, /assets/freefire/ff_event_1.webp 1280w"
-              sizes="(max-width: 639px) 92vw, (max-width: 1023px) 95vw, 42vw"
-              width={1280}
-              height={720}
-              alt="KRYPTON FF — Free Fire & PUBG Arena Visual"
-              loading={prioritizeHeroImage ? 'eager' : 'lazy'}
-              fetchPriority={prioritizeHeroImage ? 'high' : 'low'}
-              decoding="async"
-              referrerPolicy="no-referrer"
-              className="h-full w-full object-cover object-center transition-transform duration-700 hover:scale-105"
-            />
+            <picture className="block h-full w-full">
+              <source
+                type="image/avif"
+                srcSet="/assets/freefire/ff_event_1-480.avif 480w, /assets/freefire/ff_event_1-720.avif 720w, /assets/freefire/ff_event_1.avif 1280w"
+                sizes="(max-width: 639px) 92vw, (max-width: 1023px) 95vw, 42vw"
+              />
+              <img
+                src="/assets/freefire/ff_event_1.webp"
+                srcSet="/assets/freefire/ff_event_1-480.webp 480w, /assets/freefire/ff_event_1-720.webp 720w, /assets/freefire/ff_event_1.webp 1280w"
+                sizes="(max-width: 639px) 92vw, (max-width: 1023px) 95vw, 42vw"
+                width={1280}
+                height={720}
+                alt="KRYPTON FF — Free Fire & PUBG Arena Visual"
+                loading={prioritizeHeroImage ? 'eager' : 'lazy'}
+                fetchPriority={prioritizeHeroImage ? 'high' : 'low'}
+                decoding="async"
+                referrerPolicy="no-referrer"
+                className="h-full w-full object-cover object-center transition-transform duration-700 hover:scale-105"
+              />
+            </picture>
             <div className="absolute inset-0 bg-gradient-to-t from-[#080B16] via-[#080B16]/55 to-[#9333EA]/20" />
 
             <div className="absolute bottom-0 inset-x-0 p-5 sm:p-7 space-y-4">
