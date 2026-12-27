@@ -17,6 +17,7 @@ interface HeroSectionProps {
   onGoToStudio: () => void;
   content?: WebsiteContentConfig | null;
   publicConfig?: PublicAppConfig | null;
+  prioritizeHeroImage?: boolean;
 }
 
 export function HeroSection({
@@ -24,6 +25,7 @@ export function HeroSection({
   onGoToPubg,
   onGoToStudio,
   content,
+  prioritizeHeroImage = true,
 }: HeroSectionProps) {
   const { t, lang } = useI18n();
 
@@ -167,7 +169,8 @@ export function HeroSection({
               width={1280}
               height={720}
               alt="KRYPTON FF — Free Fire & PUBG Arena Visual"
-              loading="eager"
+              loading={prioritizeHeroImage ? 'eager' : 'lazy'}
+              fetchPriority={prioritizeHeroImage ? 'high' : 'low'}
               decoding="async"
               referrerPolicy="no-referrer"
               className="h-full w-full object-cover object-center transition-transform duration-700 hover:scale-105"

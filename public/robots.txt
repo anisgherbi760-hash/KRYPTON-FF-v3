@@ -1,6 +1,9 @@
 User-agent: *
 Allow: /
+Allow: /llms.txt
+Allow: /.well-known/
 Disallow: /api/
 Disallow: /admin/
 
 Sitemap: https://krypton-ff.dz/sitemap.xml
+Agentmap: https://krypton-ff-v3-chi.vercel.app/.well-known/ard.json

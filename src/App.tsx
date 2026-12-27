@@ -7,7 +7,6 @@ import type {
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { HeroSection } from './components/HeroSection.tsx';
 import { Navbar, type ActiveAppView } from './components/Navbar.tsx';
-import { PwaInstallBanner } from './components/PwaInstallBanner.tsx';
 import { PwaManager } from './components/PwaManager.tsx';
 import { ViewCardSkeleton } from './components/Skeletons.tsx';
 import { WelcomeGate } from './components/WelcomeGate.tsx';
@@ -144,6 +143,11 @@ const VpnBlockedScreen = lazyWithRetry(
 const FeatureUnavailableModal = lazyWithRetry(
   () => import('./components/FeatureUnavailableModal.tsx'),
   'FeatureUnavailableModal'
+);
+const PwaInstallBanner = lazyWithRetry(
+  () => import('./components/PwaInstallBanner.tsx'),
+  'PwaInstallBanner',
+  { optional: true }
 );
 function ViewLoadingFallback() {
   return <ViewCardSkeleton />;
@@ -1039,7 +1043,11 @@ function KryptonApp() {
       )}
 
       <div className="relative z-10 flex min-h-dvh w-full flex-col">
-        <PwaInstallBanner />
+        {enteredPlatform && (
+          <Suspense fallback={null}>
+            <PwaInstallBanner />
+          </Suspense>
+        )}
         <Navbar
           activeView={activeView}
           currentUser={currentUser}
@@ -1144,65 +1152,72 @@ function KryptonApp() {
               <HeroSection
                 content={publicContent?.websiteContent}
                 publicConfig={publicConfig}
+                prioritizeHeroImage={enteredPlatform}
                 onGoToChecker={() => navigateView('checker')}
                 onGoToPubg={() => navigateView('pubg')}
                 onGoToStudio={() => navigateView('studio')}
               />
 
-              <Suspense fallback={<div className="min-h-[340px]" aria-hidden="true" />}>
-                <GameSelectionSection
-                  publicConfig={publicConfig}
-                  onSelectFreeFire={() => navigateView('checker')}
-                  onSelectPubg={() => navigateView('pubg')}
-                />
-              </Suspense>
+              {enteredPlatform ? (
+                <>
+                  <Suspense fallback={<div className="min-h-[340px]" aria-hidden="true" />}>
+                    <GameSelectionSection
+                      publicConfig={publicConfig}
+                      onSelectFreeFire={() => navigateView('checker')}
+                      onSelectPubg={() => navigateView('pubg')}
+                    />
+                  </Suspense>
 
-              <section className="relative z-10 py-3 sm:py-5">
-                <div className="mx-auto max-w-7xl px-4 sm:px-6">
-                  <div className="rounded-2xl krypton-surface-elevated border border-[#00E5FF]/30 p-5 sm:p-7 flex flex-col md:flex-row md:items-center justify-between gap-5">
-                    <div className="space-y-2 max-w-2xl">
-                      <p className="text-xs font-semibold tracking-wider uppercase text-[#00E5FF]">
-                        KRYPTON STUDIO · {lang === 'ar' ? 'مجاني بدون تسجيل دخول' : lang === 'fr' ? 'Gratuit sans connexion' : 'Free · No Sign-In'}
-                      </p>
-                      <h2 className="font-display text-lg sm:text-2xl font-bold text-[#F8FAFC]">
-                        {lang === 'ar'
-                          ? 'مولّد الأسماء المزخرفة وبايو Free Fire الملوّن'
-                          : lang === 'fr'
-                          ? 'Studio Pseudos Unicode & Bios Free Fire Colorées'
-                          : 'Name & Colorful Free Fire Bio Generator'}
-                      </h2>
-                      <p className="text-xs sm:text-sm text-[#94A3B8] leading-relaxed">
-                        {lang === 'ar'
-                          ? 'زخارف Unicode عربية وإنجليزية، محرر أكواد بايو ملونة مع فحص الصيغة ومعاينة فورية، ومكتبة بايوهات مباشرة من مصادر خارجية.'
-                          : lang === 'fr'
-                          ? 'Générez des pseudos Unicode uniques, éditez vos bios colorées avec vérification syntaxique et parcourez des bios externes.'
-                          : 'Generate Arabic & English Unicode names, validate colorful Free Fire bio codes live, and browse external pro & clan bios.'}
-                      </p>
+                  <section className="relative z-10 py-3 sm:py-5">
+                    <div className="mx-auto max-w-7xl px-4 sm:px-6">
+                      <div className="rounded-2xl krypton-surface-elevated border border-[#00E5FF]/30 p-5 sm:p-7 flex flex-col md:flex-row md:items-center justify-between gap-5">
+                        <div className="space-y-2 max-w-2xl">
+                          <p className="text-xs font-semibold tracking-wider uppercase text-[#00E5FF]">
+                            KRYPTON STUDIO · {lang === 'ar' ? 'مجاني بدون تسجيل دخول' : lang === 'fr' ? 'Gratuit sans connexion' : 'Free · No Sign-In'}
+                          </p>
+                          <h2 className="font-display text-lg sm:text-2xl font-bold text-[#F8FAFC]">
+                            {lang === 'ar'
+                              ? 'مولّد الأسماء المزخرفة وبايو Free Fire الملوّن'
+                              : lang === 'fr'
+                              ? 'Studio Pseudos Unicode & Bios Free Fire Colorées'
+                              : 'Name & Colorful Free Fire Bio Generator'}
+                          </h2>
+                          <p className="text-xs sm:text-sm text-[#94A3B8] leading-relaxed">
+                            {lang === 'ar'
+                              ? 'زخارف Unicode عربية وإنجليزية، محرر أكواد بايو ملونة مع فحص الصيغة ومعاينة فورية، ومكتبة بايوهات مباشرة من مصادر خارجية.'
+                              : lang === 'fr'
+                              ? 'Générez des pseudos Unicode uniques, éditez vos bios colorées avec vérification syntaxique et parcourez des bios externes.'
+                              : 'Generate Arabic & English Unicode names, validate colorful Free Fire bio codes live, and browse external pro & clan bios.'}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => navigateView('studio')}
+                          className="krypton-btn-neon inline-flex items-center justify-center gap-2 rounded-xl px-6 py-3.5 min-h-[48px] text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          <span>
+                            {lang === 'ar'
+                              ? 'فتح KRYPTON STUDIO'
+                              : lang === 'fr'
+                              ? 'Ouvrir KRYPTON STUDIO'
+                              : 'Open KRYPTON STUDIO'}
+                          </span>
+                        </button>
+                      </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => navigateView('studio')}
-                      className="krypton-btn-neon inline-flex items-center justify-center gap-2 rounded-xl px-6 py-3.5 min-h-[48px] text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      <span>
-                        {lang === 'ar'
-                          ? 'فتح KRYPTON STUDIO'
-                          : lang === 'fr'
-                          ? 'Ouvrir KRYPTON STUDIO'
-                          : 'Open KRYPTON STUDIO'}
-                      </span>
-                    </button>
-                  </div>
-                </div>
-              </section>
+                  </section>
 
-              <Suspense fallback={<div className="min-h-[420px]" aria-hidden="true" />}>
-                <FeaturesAndFaqSection
-                  showMainFeatures={true}
-                  faqs={publicContent?.faqs}
-                  onSelectView={navigateView}
-                />
-              </Suspense>
+                  <Suspense fallback={<div className="min-h-[420px]" aria-hidden="true" />}>
+                    <FeaturesAndFaqSection
+                      showMainFeatures={true}
+                      faqs={publicContent?.faqs}
+                      onSelectView={navigateView}
+                    />
+                  </Suspense>
+                </>
+              ) : (
+                <div className="min-h-[640px]" aria-hidden="true" />
+              )}
             </>
           )}
 

@@ -146,16 +146,22 @@ export default defineConfig(async () => {
         transformIndexHtml(html: string) {
           const cssLinks: string[] = [];
           const stripped = html.replace(
-            /\s*<link rel="stylesheet" crossorigin href="\/assets\/[^"]+\.css">\s*/g,
-            (match) => {
-              cssLinks.push(match.trim());
+            /\s*<link rel="stylesheet" crossorigin href="(\/assets\/[^"]+\.css)">\s*/g,
+            (_match, href: string) => {
+              cssLinks.push(href);
               return '\n';
             }
           );
           if (cssLinks.length === 0) return html;
+          const asyncLinksHtml = cssLinks
+            .map((href, index) => {
+              const idAttr = index === 0 ? 'id="krypton-main-css" ' : '';
+              return `<link ${idAttr}data-async-css="1" rel="stylesheet" crossorigin href="${href}" media="print" />\n    <noscript><link rel="stylesheet" crossorigin href="${href}" /></noscript>`;
+            })
+            .join('\n    ');
           return stripped.replace(
             /(<script type="module" crossorigin)/,
-            `${cssLinks.join('\n    ')}\n    $1`
+            `${asyncLinksHtml}\n    $1`
           );
         },
       },

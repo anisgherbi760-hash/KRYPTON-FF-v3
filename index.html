@@ -2,25 +2,12 @@
 <html lang="ar" dir="rtl" class="dark">
   <head>
     <meta charset="UTF-8" />
-    <script>
-      (function() {
-        try {
-          var root = document.documentElement;
-          root.classList.add('dark');
-          root.classList.add('theme-dark');
-          root.classList.remove('theme-light');
-          localStorage.removeItem('krypton_theme');
-          var l = localStorage.getItem('krypton_lang');
-          if (l !== 'ar' && l !== 'en' && l !== 'fr') l = 'ar';
-          root.lang = l;
-          root.dir = l === 'ar' ? 'rtl' : 'ltr';
-        } catch (e) {}
-      })();
-    </script>
+    <script>(function(){try{var r=document.documentElement;r.classList.add('dark','theme-dark');r.classList.remove('theme-light');localStorage.removeItem('krypton_theme');var l=localStorage.getItem('krypton_lang');if(l!=='ar'&&l!=='en'&&l!=='fr')l='ar';r.lang=l;r.dir=l==='ar'?'rtl':'ltr';if(typeof fetch==='function'){window.__KRYPTON_ACCESS_PROMISE__=fetch('/api/security/access-check',{method:'GET',cache:'no-store',credentials:'same-origin',headers:{Accept:'application/json','Cache-Control':'no-cache'}});window.__KRYPTON_ACCESS_PROMISE__.catch(function(){});}var activateLink=function(el){if(el&&el.tagName==='LINK'&&el.getAttribute('data-async-css')==='1'&&el.media!=='all'){el.media='all';}};document.addEventListener('load',function(ev){activateLink(ev.target);},true);document.addEventListener('DOMContentLoaded',function(){var links=document.querySelectorAll('link[data-async-css="1"]');for(var i=0;i<links.length;i++){if(links[i].sheet)activateLink(links[i]);}},{once:true});window.setTimeout(function(){var links=document.querySelectorAll('link[data-async-css="1"]');for(var i=0;i<links.length;i++){activateLink(links[i]);}},3000);}catch(e){}})();</script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <link rel="preload" as="image" href="/assets/aistudio/krypton-intro-poster.webp" type="image/webp" fetchpriority="high" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <style>html{background-color:#080B16;color:#F8FAFC;max-width:100%;overflow-x:clip}body{margin:0;background-color:#080B16;color:#F8FAFC;min-height:100dvh;font-family:"IBM Plex Sans Arabic","Outfit",system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased}.fixed{position:fixed}.absolute{position:absolute}.relative{position:relative}.inset-0{inset:0}.z-0{z-index:0}.z-10{z-index:10}.z-\[100\]{z-index:100}.block{display:block}.flex{display:flex}.h-full{height:100%}.w-full{width:100%}.w-screen{width:100vw}.h-\[100dvh\]{height:100dvh}.min-h-dvh{min-height:100dvh}.flex-col{flex-direction:column}.overflow-hidden{overflow:hidden}.object-cover{object-fit:cover}.object-center{object-position:center}.bg-\[\#05080E\]{background-color:#05080E}.bg-\[\#080B16\]{background-color:#080B16}.text-white,.text-\[\#F8FAFC\]{color:#F8FAFC}.opacity-100{opacity:1}.opacity-0{opacity:0}.pointer-events-none{pointer-events:none}</style>
     <title>KRYPTON FF — فحص حسابات Free Fire وPUBG Mobile وبطاقات DNA</title>
     <meta
       name="description"
@@ -39,29 +26,16 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="KRYPTON FF" />
     <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="ard" type="application/json" href="/.well-known/ard.json" />
     <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
     <link rel="icon" type="image/png" sizes="512x512" href="/pwa-512x512.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-    <script>
-      (function() {
-        try {
-          if (typeof fetch === 'function') {
-            window.__KRYPTON_ACCESS_PROMISE__ = fetch('/api/security/access-check', {
-              method: 'GET',
-              cache: 'no-store',
-              credentials: 'same-origin',
-              headers: { Accept: 'application/json', 'Cache-Control': 'no-cache' }
-            });
-            window.__KRYPTON_ACCESS_PROMISE__.catch(function() {});
-          }
-        } catch (e) {}
-      })();
-    </script>
     <link
+      id="krypton-fonts-css"
+      data-async-css="1"
       href="https://fonts.googleapis.com/css2?family=Cairo:wght@600;700;800;900&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Orbitron:wght@600;700;800&family=Outfit:wght@400;500;600;700&display=swap"
       rel="stylesheet"
       media="print"
-      onload="this.media='all'"
     />
     <noscript>
       <link

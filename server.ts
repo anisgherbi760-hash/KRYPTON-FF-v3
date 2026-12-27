@@ -976,13 +976,18 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     next();
   });
 
-  // Security Headers & CSP
+  // Security Headers & strict Content-Security-Policy
+  const BOOT_SCRIPT_CSP_HASH = "'sha256-q5lfOZxR6Q7hOrXWo66U5r0PyxZQmMmQl4WFCybyTtg='";
   app.use((req, res, next) => {
     const forwardedProto = String(req.headers['x-forwarded-proto'] || '')
       .split(',')[0]
       .trim()
       .toLowerCase();
     const isHttps = req.secure || forwardedProto === 'https';
+    const isStrictProdEnv =
+      process.env.VERCEL === '1' ||
+      isProductionRuntime() ||
+      process.env.STRICT_SECURITY_HEADERS === 'true';
 
     if (isHttps || isProductionRuntime()) {
       res.setHeader(
@@ -990,23 +995,44 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         'max-age=31536000; includeSubDomains; preload'
       );
     }
-    res.setHeader(
-      'Content-Security-Policy',
-      [
-        "default-src 'self'",
-        "base-uri 'self'",
-        "object-src 'none'",
-        "frame-ancestors 'self' https://aistudio.google.com https://*.google.com",
-        "img-src 'self' data: blob: https:",
-        "media-src 'self' data: blob:",
-        "worker-src 'self' blob:",
-        "font-src 'self' data: https://fonts.gstatic.com",
-        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-        "script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com https://apis.google.com https://*.gstatic.com",
-        "frame-src 'self' https://challenges.cloudflare.com https://*.firebaseapp.com https://accounts.google.com",
-        "connect-src 'self' https://*.googleapis.com wss://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://*.firebaseapp.com https://*.supabase.co https://challenges.cloudflare.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com",
-      ].join('; ')
-    );
+
+    if (isStrictProdEnv) {
+      res.setHeader('X-Frame-Options', 'DENY');
+    }
+
+    const scriptSrc = isStrictProdEnv
+      ? `script-src 'self' ${BOOT_SCRIPT_CSP_HASH} https://challenges.cloudflare.com https://apis.google.com https://www.gstatic.com https://*.gstatic.com`
+      : `script-src 'self' ${BOOT_SCRIPT_CSP_HASH} 'unsafe-inline' https://challenges.cloudflare.com https://apis.google.com https://www.gstatic.com https://*.gstatic.com`;
+
+    const frameAncestors = isStrictProdEnv
+      ? "frame-ancestors 'none'"
+      : "frame-ancestors 'self' https://aistudio.google.com https://*.google.com";
+
+    const cspDirectives = [
+      "default-src 'self'",
+      "base-uri 'self'",
+      "object-src 'none'",
+      "form-action 'self'",
+      frameAncestors,
+      "img-src 'self' data: blob: https:",
+      "media-src 'self' data: blob:",
+      "worker-src 'self' blob:",
+      "font-src 'self' data: https://fonts.gstatic.com",
+      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+      scriptSrc,
+      "frame-src 'self' https://challenges.cloudflare.com https://*.firebaseapp.com https://accounts.google.com",
+      "connect-src 'self' https://*.supabase.co wss://*.supabase.co https://*.googleapis.com wss://*.googleapis.com https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://*.firebaseapp.com https://challenges.cloudflare.com",
+      "report-uri /api/security/csp-report",
+    ];
+    if (isHttps || isStrictProdEnv) {
+      cspDirectives.push('upgrade-insecure-requests');
+    }
+
+    const cspHeaderName =
+      process.env.CSP_REPORT_ONLY === 'true'
+        ? 'Content-Security-Policy-Report-Only'
+        : 'Content-Security-Policy';
+    res.setHeader(cspHeaderName, cspDirectives.join('; '));
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
@@ -1272,10 +1298,12 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       if (
         !reqPath.startsWith('/api/') &&
         (reqPath.startsWith('/assets/') ||
+          reqPath.startsWith('/.well-known/') ||
           reqPath === '/manifest.webmanifest' ||
           reqPath === '/sw.js' ||
           reqPath === '/robots.txt' ||
           reqPath === '/sitemap.xml' ||
+          reqPath === '/llms.txt' ||
           reqPath === '/favicon.ico' ||
           reqPath === '/favicon.svg' ||
           VPN_STATIC_EXT_RE.test(reqPath))
@@ -1548,6 +1576,42 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     const cleared = await acknowledgeAccountVpnWarning(req.userRecord.id);
     res.json({ ok: true, cleared });
   });
+
+  app.post(
+    '/api/security/csp-report',
+    express.json({
+      type: ['application/csp-report', 'application/reports+json', 'application/json'],
+      limit: '64kb',
+    }),
+    (req, res) => {
+      try {
+        const raw = (req.body || {}) as Record<string, unknown>;
+        const report =
+          (raw['csp-report'] as Record<string, unknown> | undefined) ||
+          (Array.isArray(raw) && raw[0] && typeof raw[0] === 'object'
+            ? ((raw[0] as Record<string, unknown>).body as Record<string, unknown> | undefined)
+            : raw);
+        const violatedDirective = String(
+          report?.['violated-directive'] || report?.['effective-directive'] || report?.effectiveDirective || ''
+        ).slice(0, 120);
+        const blockedUri = String(report?.['blocked-uri'] || report?.blockedURL || '').slice(0, 200);
+        if (violatedDirective || blockedUri) {
+          void recordSecurityEvent({
+            category: 'invalid_input',
+            severity: 'low',
+            message: `CSP violation reported: ${violatedDirective || 'unknown'} (${blockedUri || 'inline'})`,
+            ip: resolveTrustedClientIp(req),
+            method: 'POST',
+            path: '/api/security/csp-report',
+            details: { violatedDirective, blockedUri },
+          });
+        }
+      } catch {
+        // Ignore malformed CSP violation reports safely
+      }
+      res.status(204).end();
+    }
+  );
 
   app.use('/api', (req, res, next) => {
     const isBinaryAvatarAsset =
@@ -8927,6 +8991,40 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       res.sendFile(file);
     });
 
+    app.get('/llms.txt', (_req, res, next) => {
+      const file = resolveStaticAsset('llms.txt');
+      if (!file) {
+        next();
+        return;
+      }
+      res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.sendFile(file);
+    });
+
+    app.get('/.well-known/ard.json', (_req, res, next) => {
+      const file = resolveStaticAsset('.well-known/ard.json');
+      if (!file) {
+        next();
+        return;
+      }
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.sendFile(file);
+    });
+
+    app.get(/^\/(?:pwa-.*\.png|apple-touch-icon\.png|favicon\.(?:ico|svg))$/, (req, res, next) => {
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      next();
+    });
+
+    app.get('/manifest.webmanifest', (_req, res, next) => {
+      res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      next();
+    });
+
     app.use('/assets', (req, res, next) => {
       if (/\.(?:mp4|webm|webp|avif|png|jpe?g|svg|woff2?)$/i.test(req.path)) {
         res.setHeader('Accept-Ranges', 'bytes');
@@ -9009,13 +9107,34 @@ export class ErrorOverlay extends HTMLElement {}
       });
       app.use(vite.middlewares);
     } else {
-      app.use(express.static(distDir, { maxAge: '7d', etag: true }));
+      app.use(
+        express.static(distDir, {
+          etag: true,
+          setHeaders(res, filePath) {
+            const normalized = filePath.replace(/\\/g, '/');
+            if (normalized.endsWith('/index.html') || normalized.endsWith('/sw.js') || normalized.endsWith('/registerSW.js')) {
+              res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+            } else if (normalized.endsWith('/manifest.webmanifest')) {
+              res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+              res.setHeader('Cache-Control', 'public, max-age=86400');
+            } else if (
+              normalized.includes('/assets/') ||
+              /\/(?:pwa-.*\.png|apple-touch-icon\.png|favicon\.(?:ico|svg))$/.test(normalized)
+            ) {
+              res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+            } else {
+              res.setHeader('Cache-Control', 'public, max-age=3600');
+            }
+          },
+        })
+      );
       // FIX: app.get('*') breaks on Express 5; a pathless middleware works on both versions
       app.use((req, res, next) => {
         if (req.method !== 'GET' || req.path.startsWith('/api')) {
           next();
           return;
         }
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
         res.sendFile(path.join(distDir, 'index.html'));
       });
     }

@@ -1,0 +1,20 @@
+# KRYPTON FF
+
+> KRYPTON FF is a bilingual (Arabic, English, French) gaming account inspection and digital identity platform for Free Fire and PUBG Mobile, featuring live UID account lookup, high-resolution KRYPTON DNA player cards, Unicode name & colorful bio tools (KRYPTON STUDIO), and support ticketing.
+
+## Core Tools
+- [Home & Gaming Suite](https://krypton-ff-v3-chi.vercel.app/): Landing overview and quick access to Free Fire lookup, PUBG Mobile lookup, and KRYPTON STUDIO.
+- [Free Fire Account Checker](https://krypton-ff-v3-chi.vercel.app/#checker): Inspect public Free Fire player profiles by Player UID (level, rank, guild, stats, likes) without requesting game passwords or OTP.
+- [PUBG Mobile Account Checker](https://krypton-ff-v3-chi.vercel.app/pubg): Inspect PUBG Mobile accounts by Player ID via configured external provider APIs.
+- [KRYPTON STUDIO](https://krypton-ff-v3-chi.vercel.app/names): Free Arabic and English Unicode name generator, colorful Free Fire bio editor with syntax preview, and curated bio library.
+- [KRYPTON DNA Cards](https://krypton-ff-v3-chi.vercel.app/#dna): Generate shareable HD digital gaming identity cards from verified player lookups.
+
+## Discovery & Machine-Readable Endpoints
+- [Sitemap](https://krypton-ff.dz/sitemap.xml): XML sitemap of primary platform views.
+- [Robots Policy](https://krypton-ff-v3-chi.vercel.app/robots.txt): Crawler directives and agent resource discovery reference.
+- [ARD Manifest](https://krypton-ff-v3-chi.vercel.app/.well-known/ard.json): Agentic Resource Discovery v1.0 catalog describing KRYPTON FF platform capabilities.
+- [Web App Manifest](https://krypton-ff-v3-chi.vercel.app/manifest.webmanifest): Progressive Web App metadata and icons.
+
+## Security & Privacy Notice
+- KRYPTON FF never asks for Free Fire or PUBG Mobile passwords, social login tokens, or OTP codes; only public Player UIDs are queried.
+- Protected endpoints enforce authentication, Cloudflare Turnstile verification, rate limiting, and server-side VPN/proxy protection.
