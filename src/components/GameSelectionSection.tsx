@@ -68,7 +68,11 @@ export function GameSelectionSection({
           <article className="group relative overflow-hidden rounded-2xl border border-[#00E5FF]/30 bg-[#0E1326] flex flex-col justify-between min-h-[290px] sm:min-h-[320px] transition-all hover:border-[#00E5FF]/80 hover:shadow-[0_18px_48px_-16px_rgba(0,229,255,0.35)]">
             {!ffBgError && (
               <img
-                src="/assets/freefire/ff_event_1.jpg"
+                src="/assets/freefire/ff_event_1.webp"
+                srcSet="/assets/freefire/ff_event_1-720.webp 720w, /assets/freefire/ff_event_1.webp 1280w"
+                sizes="(max-width: 767px) 95vw, 48vw"
+                width={1280}
+                height={720}
                 alt="Free Fire battleground visual"
                 loading="lazy"
                 decoding="async"
@@ -82,7 +86,9 @@ export function GameSelectionSection({
             )}
             {!ffCharError && (
               <img
-                src="/assets/freefire/ff_char_1.png"
+                src="/assets/freefire/ff_char_1.webp"
+                width={220}
+                height={394}
                 alt="Free Fire character artwork"
                 loading="lazy"
                 decoding="async"
@@ -100,8 +106,11 @@ export function GameSelectionSection({
               <div className="flex items-start justify-between gap-3">
                 <div className="inline-flex items-center gap-2 rounded-lg border border-[#00E5FF]/40 bg-[#00E5FF]/12 px-2.5 py-1 text-xs font-bold text-[#00E5FF]">
                   <img
-                    src="/assets/freefire/ff_app_icon.png"
+                    src="/assets/freefire/ff_app_icon.webp"
                     alt="Free Fire icon"
+                    width={20}
+                    height={20}
+                    loading="lazy"
                     decoding="async"
                     className="h-5 w-5 rounded object-cover shrink-0"
                   />
@@ -169,7 +178,11 @@ export function GameSelectionSection({
           <article className="group relative overflow-hidden rounded-2xl border border-[#9333EA]/35 bg-[#0E1326] flex flex-col justify-between min-h-[290px] sm:min-h-[320px] transition-all hover:border-[#FF3D9A]/70 hover:shadow-[0_18px_48px_-16px_rgba(147,51,234,0.40)]">
             {!pubgBgError && (
               <img
-                src="/assets/pubg/pubg_official_1.jpg"
+                src="/assets/pubg/pubg_official_1.webp"
+                srcSet="/assets/pubg/pubg_official_1-720.webp 720w, /assets/pubg/pubg_official_1.webp 1280w"
+                sizes="(max-width: 767px) 95vw, 48vw"
+                width={1280}
+                height={720}
                 alt="PUBG Mobile artwork"
                 loading="lazy"
                 decoding="async"
@@ -187,8 +200,11 @@ export function GameSelectionSection({
               <div className="flex items-start justify-between gap-3">
                 <div className="inline-flex items-center gap-2 rounded-lg border border-[#9333EA]/45 bg-[#9333EA]/20 px-2.5 py-1 text-xs font-bold text-[#E9D5FF]">
                   <img
-                    src="/assets/pubg/pubg_app_icon.png"
+                    src="/assets/pubg/pubg_app_icon.webp"
                     alt="PUBG Mobile icon"
+                    width={20}
+                    height={20}
+                    loading="lazy"
                     decoding="async"
                     className="h-5 w-5 rounded object-cover shrink-0"
                   />

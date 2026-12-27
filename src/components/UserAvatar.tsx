@@ -20,6 +20,14 @@ const SIZE_CLASSES: Record<NonNullable<UserAvatarProps['size']>, string> = {
   xl: 'h-24 w-24 sm:h-28 sm:w-28 text-xl',
 };
 
+const SIZE_PIXELS: Record<NonNullable<UserAvatarProps['size']>, number> = {
+  xs: 24,
+  sm: 32,
+  md: 40,
+  lg: 56,
+  xl: 112,
+};
+
 const ICON_SIZES: Record<NonNullable<UserAvatarProps['size']>, string> = {
   xs: 'h-3.5 w-3.5',
   sm: 'h-4 w-4',
@@ -49,6 +57,7 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
 }) => {
   const normalizedSrc = resolveAvatarSrc(src);
   const normalizedFallback = resolveAvatarSrc(fallbackSrc);
+  const pxSize = SIZE_PIXELS[size];
 
   const [activeSrc, setActiveSrc] = useState<string | null>(normalizedSrc);
   const [loading, setLoading] = useState<boolean>(Boolean(normalizedSrc));
@@ -97,6 +106,8 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
           <img
             src={activeSrc}
             alt={displayName || 'Player'}
+            width={pxSize}
+            height={pxSize}
             loading="lazy"
             decoding="async"
             referrerPolicy="no-referrer"

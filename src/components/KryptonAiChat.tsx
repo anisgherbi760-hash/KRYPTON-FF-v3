@@ -13,7 +13,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
 import {
   getServiceUnavailableMessage,
@@ -28,7 +28,10 @@ import {
   type OfflineGameId,
 } from '../lib/offlineAiEngine.ts';
 import type { AiClientContext, AiDataSource } from '../types/krypton.ts';
-import { OfflineAiGames } from './OfflineAiGames.tsx';
+
+const OfflineAiGames = lazy(() =>
+  import('./OfflineAiGames.tsx').then((m) => ({ default: m.OfflineAiGames }))
+);
 
 function FacebookVerifiedBadge({ label }: { label: string }) {
   return (
@@ -634,8 +637,10 @@ export function KryptonAiChat({
         >
           <span className="relative flex h-8 w-8 items-center justify-center overflow-hidden rounded-xl border border-[#00E5FF]/45 bg-[#080B16] shrink-0">
             <img
-              src="/assets/aistudio/726f6f6b-63d7-4b59-81b8-774853ccdad1_cc4d1e38.jpeg"
+              src="/assets/aistudio/krypton-ai-avatar.webp"
               alt="KRYPTON AI"
+              width={32}
+              height={32}
               loading="lazy"
               decoding="async"
               draggable={false}
@@ -679,8 +684,10 @@ export function KryptonAiChat({
                 }`}
               >
                 <img
-                  src="/assets/aistudio/726f6f6b-63d7-4b59-81b8-774853ccdad1_cc4d1e38.jpeg"
+                  src="/assets/aistudio/krypton-ai-avatar.webp"
                   alt="KRYPTON AI"
+                  width={36}
+                  height={36}
                   loading="lazy"
                   decoding="async"
                   draggable={false}
@@ -838,7 +845,15 @@ export function KryptonAiChat({
           )}
 
           {isOfflineMode && activeTab === 'games' ? (
-            <OfflineAiGames lang={lang} initialGame={launchGame} />
+            <Suspense
+              fallback={
+                <div className="flex flex-1 items-center justify-center p-8 text-xs text-[#94A3B8]">
+                  <Loader2 className="h-5 w-5 animate-spin text-[#00FF87]" />
+                </div>
+              }
+            >
+              <OfflineAiGames lang={lang} initialGame={launchGame} />
+            </Suspense>
           ) : (
             <>
               <div className="flex-1 overflow-y-auto p-3.5 space-y-3 min-h-[230px]">

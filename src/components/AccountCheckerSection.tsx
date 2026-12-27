@@ -855,7 +855,7 @@ export function AccountCheckerSection({
     }
   };
 
-  const defaultBannerSrc = '/assets/aistudio/1797592627903_d8ac7841.jpg';
+  const defaultBannerSrc = '/assets/aistudio/1797592627903_d8ac7841.webp';
   const resolvedBannerSrc =
     profile?.bannerUrl && !bannerImgError
       ? apiUrl(profile.bannerUrl)
@@ -1532,8 +1532,10 @@ export function AccountCheckerSection({
               {!charImgError ? (
                 <div className="relative h-full w-full min-h-[320px] flex items-end justify-center bg-[#080B16] overflow-hidden">
                   <img
-                    src="/assets/aistudio/UPI_ID___bishal7491273_oksbi___500_send_me_please_____70753362.jpeg"
+                    src="/assets/aistudio/ff-operative-card.webp"
                     alt="Free Fire Team Z 11 Artwork"
+                    width={716}
+                    height={728}
                     loading="lazy"
                     decoding="async"
                     referrerPolicy="no-referrer"
@@ -1549,8 +1551,11 @@ export function AccountCheckerSection({
               <div className="absolute inset-0 z-20 bg-gradient-to-t from-[#080B16] via-transparent to-transparent pointer-events-none" />
               <div className="absolute bottom-0 inset-x-0 z-30 p-5 flex items-center gap-3">
                 <img
-                  src="/assets/freefire/ff_app_icon.png"
+                  src="/assets/freefire/ff_app_icon.webp"
                   alt="Garena Free Fire official icon"
+                  width={44}
+                  height={44}
+                  loading="lazy"
                   decoding="async"
                   className="h-11 w-11 rounded-xl border border-[#00E5FF]/45 object-cover shrink-0 shadow-lg"
                 />

@@ -327,8 +327,8 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
         alt="KRYPTON FF"
         fetchPriority="high"
         decoding="sync"
-        width={1280}
-        height={720}
+        width={720}
+        height={1280}
         className="pointer-events-none absolute inset-0 z-0 h-full w-full object-cover object-center opacity-100"
       />
 

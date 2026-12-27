@@ -13,12 +13,20 @@ const SIZE_MAP = {
   xl: 'h-20 w-20',
 };
 
+const PIXEL_SIZE_MAP = {
+  sm: 32,
+  md: 40,
+  lg: 56,
+  xl: 80,
+};
+
 export function BrandLogo({
   size = 'md',
   showWordmark = true,
   className = '',
 }: BrandLogoProps) {
   const [imgError, setImgError] = useState(false);
+  const pxSize = PIXEL_SIZE_MAP[size];
 
   return (
     <span className={`inline-flex items-center ${size === 'sm' ? 'gap-1.5 sm:gap-2.5' : 'gap-3'} shrink-0 ${className}`}>
@@ -27,8 +35,11 @@ export function BrandLogo({
       >
         {!imgError ? (
           <img
-            src="/assets/aistudio/1797592627903_d8ac7841.jpg"
+            src="/assets/aistudio/logo-brand.webp"
             alt="KRYPTON FF Official Logo"
+            width={pxSize}
+            height={pxSize}
+            decoding="async"
             referrerPolicy="no-referrer"
             onError={() => setImgError(true)}
             className="h-full w-full object-cover"

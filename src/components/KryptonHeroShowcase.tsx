@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { BrandLogo } from './BrandLogo.tsx';
 
-export const KRYPTON_HERO_IMAGE_SRC = '/assets/aistudio/1797592627903_d8ac7841.jpg';
+export const KRYPTON_HERO_IMAGE_SRC = '/assets/aistudio/1797592627903_d8ac7841.webp';
 
 interface KryptonHeroShowcaseProps {
   className?: string;
@@ -29,6 +29,8 @@ export function KryptonHeroShowcase({
             <img
               src={KRYPTON_HERO_IMAGE_SRC}
               alt="KRYPTON FF — Futuristic Space Hero Emblem"
+              width={768}
+              height={768}
               fetchPriority={priority ? 'high' : 'auto'}
               decoding="async"
               referrerPolicy="no-referrer"

@@ -2,6 +2,5 @@ User-agent: *
 Allow: /
 Disallow: /api/
 Disallow: /admin/
-Disallow: /api/auth/
 
 Sitemap: https://krypton-ff.dz/sitemap.xml

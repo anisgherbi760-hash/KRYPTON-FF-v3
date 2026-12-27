@@ -1276,6 +1276,8 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
                       <img
                         src={resolveAvatarSrc(item.url) || FALLBACK_AVATAR}
                         alt={item.name}
+                        width={240}
+                        height={240}
                         loading="lazy"
                         decoding="async"
                         referrerPolicy="no-referrer"
@@ -1341,6 +1343,8 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
                       <img
                         src={resolveAvatarSrc(item.url) || FALLBACK_BANNER}
                         alt={item.name}
+                        width={480}
+                        height={270}
                         loading="lazy"
                         decoding="async"
                         referrerPolicy="no-referrer"
@@ -1502,6 +1506,8 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
                   <img
                     src={resolveAvatarSrc(fav.url) || FALLBACK_AVATAR}
                     alt={fav.title}
+                    width={240}
+                    height={240}
                     loading="lazy"
                     decoding="async"
                     referrerPolicy="no-referrer"

@@ -11,14 +11,14 @@ interface GalleryItem {
   alt: string;
 }
 
-const GALLERY_FALLBACK_SRC = '/assets/freefire/ff_hero_bg.jpg';
+const GALLERY_FALLBACK_SRC = '/assets/freefire/ff_hero_bg.webp';
 
 const GALLERY_ITEMS: GalleryItem[] = [
   {
     id: 'ff-hero-banner',
     title: 'Garena Free Fire Tactical Key Art',
     category: 'banners',
-    src: '/assets/freefire/ff_hero_bg.jpg',
+    src: '/assets/freefire/ff_hero_bg.webp',
     subtitle: 'Official Battle Royale Arena Panorama',
     alt: 'Garena Free Fire tactical battle royale arena key art banner',
   },
@@ -26,7 +26,7 @@ const GALLERY_ITEMS: GalleryItem[] = [
     id: 'ff-event-1',
     title: 'Free Fire World Series & Championship',
     category: 'banners',
-    src: '/assets/freefire/ff_event_1.jpg',
+    src: '/assets/freefire/ff_event_1.webp',
     subtitle: 'Official Seasonal Drop-Zone Key Visual',
     alt: 'Free Fire World Series championship seasonal drop-zone visual',
   },
@@ -34,7 +34,7 @@ const GALLERY_ITEMS: GalleryItem[] = [
     id: 'ff-esports',
     title: 'Free Fire Esports Main Stage',
     category: 'banners',
-    src: '/assets/freefire/ff_esports_bg.jpg',
+    src: '/assets/freefire/ff_esports_bg.webp',
     subtitle: 'Official Global Tournament Backdrop',
     alt: 'Free Fire global esports tournament main stage arena backdrop',
   },
@@ -42,7 +42,7 @@ const GALLERY_ITEMS: GalleryItem[] = [
     id: 'ff-event-3',
     title: 'Booyah Day Battlegrounds',
     category: 'banners',
-    src: '/assets/freefire/ff_event_3.jpg',
+    src: '/assets/freefire/ff_event_3.webp',
     subtitle: 'Official Promotional Artwork',
     alt: 'Free Fire Booyah Day battlegrounds promotional banner artwork',
   },
@@ -50,7 +50,7 @@ const GALLERY_ITEMS: GalleryItem[] = [
     id: 'ff-event-4',
     title: 'Squad Tactical Assault',
     category: 'banners',
-    src: '/assets/freefire/ff_event_4.jpg',
+    src: '/assets/freefire/ff_event_4.webp',
     subtitle: 'Official Free Fire Wallpaper',
     alt: 'Free Fire tactical squad assault official high-resolution wallpaper',
   },
@@ -58,7 +58,7 @@ const GALLERY_ITEMS: GalleryItem[] = [
     id: 'ff-promo-2025',
     title: 'Free Fire Reloaded Showcase',
     category: 'banners',
-    src: '/assets/freefire/ff_promo_2025.jpg',
+    src: '/assets/freefire/ff_promo_2025.webp',
     subtitle: 'Official Campaign Artwork',
     alt: 'Free Fire Reloaded official seasonal campaign showcase banner',
   },
@@ -66,7 +66,7 @@ const GALLERY_ITEMS: GalleryItem[] = [
     id: 'ff-char-1',
     title: 'Free Fire Operative I',
     category: 'characters',
-    src: '/assets/freefire/ff_char_1.png',
+    src: '/assets/freefire/ff_char_1.webp',
     subtitle: 'Official Character Render',
     alt: 'Official Free Fire Operative I tactical character render',
   },
@@ -74,7 +74,7 @@ const GALLERY_ITEMS: GalleryItem[] = [
     id: 'ff-char-2',
     title: 'Free Fire Operative II',
     category: 'characters',
-    src: '/assets/freefire/ff_char_2.png',
+    src: '/assets/freefire/ff_char_2.webp',
     subtitle: 'Official Character Render',
     alt: 'Official Free Fire Operative II character portrait render',
   },
@@ -82,7 +82,7 @@ const GALLERY_ITEMS: GalleryItem[] = [
     id: 'ff-char-3',
     title: 'Free Fire Operative III',
     category: 'characters',
-    src: '/assets/freefire/ff_char_3.png',
+    src: '/assets/freefire/ff_char_3.webp',
     subtitle: 'Official Character Render',
     alt: 'Official Free Fire Operative III character portrait render',
   },
@@ -90,7 +90,7 @@ const GALLERY_ITEMS: GalleryItem[] = [
     id: 'ff-char-4',
     title: 'Free Fire Operative IV',
     category: 'characters',
-    src: '/assets/freefire/ff_char_4.png',
+    src: '/assets/freefire/ff_char_4.webp',
     subtitle: 'Official Character Render',
     alt: 'Official Free Fire Operative IV character portrait render',
   },
@@ -203,8 +203,12 @@ export function FreeFireGallerySection({
                 >
                   {item.category === 'characters' && (
                     <img
-                      src="/assets/freefire/ff_chars_bg.jpg"
+                      src="/assets/freefire/ff_chars_bg.webp"
                       alt=""
+                      width={1440}
+                      height={900}
+                      loading="lazy"
+                      decoding="async"
                       aria-hidden="true"
                       className="absolute inset-0 h-full w-full object-cover opacity-35"
                     />
@@ -226,7 +230,10 @@ export function FreeFireGallerySection({
                     <img
                       src={activeSrc}
                       alt={item.alt}
+                      width={item.category === 'characters' ? 220 : 1280}
+                      height={item.category === 'characters' ? 394 : 720}
                       loading="lazy"
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       onLoad={() =>
                         setLoadedMap((prev) => ({ ...prev, [item.id]: true }))

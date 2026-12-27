@@ -288,8 +288,11 @@ export function PubgAccountCheckerPage({
       <div className="relative overflow-hidden border-b border-white/10 bg-[#080B16]">
         {!heroImgError && (
           <img
-            src="/assets/pubg/pubg_official_keyart.jpg"
+            src="/assets/pubg/pubg_official_keyart.webp"
             alt="PUBG Mobile official key art backdrop"
+            width={400}
+            height={400}
+            decoding="async"
             referrerPolicy="no-referrer"
             onError={() => setHeroImgError(true)}
             className="absolute inset-0 h-full w-full object-cover object-center opacity-35"
@@ -537,8 +540,12 @@ export function PubgAccountCheckerPage({
               <div className="py-10 text-center space-y-3">
                 {!pubgIconError ? (
                   <img
-                    src="/assets/pubg/pubg_app_icon.png"
+                    src="/assets/pubg/pubg_app_icon.webp"
                     alt="PUBG Mobile official icon"
+                    width={64}
+                    height={64}
+                    loading="lazy"
+                    decoding="async"
                     onError={() => setPubgIconError(true)}
                     className="mx-auto h-16 w-16 rounded-2xl border border-amber-400/40 object-cover shadow-lg"
                   />
@@ -566,8 +573,12 @@ export function PubgAccountCheckerPage({
               <div className="py-12 flex flex-col items-center justify-center gap-3 text-center">
                 {!pubgIconError ? (
                   <img
-                    src="/assets/pubg/pubg_app_icon.png"
+                    src="/assets/pubg/pubg_app_icon.webp"
                     alt="PUBG Mobile official icon"
+                    width={56}
+                    height={56}
+                    loading="lazy"
+                    decoding="async"
                     onError={() => setPubgIconError(true)}
                     className="h-14 w-14 rounded-2xl border border-amber-400/45 object-cover shadow-lg"
                   />
@@ -595,6 +606,10 @@ export function PubgAccountCheckerPage({
                     <img
                       src={profile.avatarUrl}
                       alt={profile.nickname || 'Player'}
+                      width={64}
+                      height={64}
+                      loading="lazy"
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       onError={() => setAvatarError(true)}
                       className="h-16 w-16 rounded-2xl object-cover border border-amber-400/50 bg-[#080B16] shrink-0"

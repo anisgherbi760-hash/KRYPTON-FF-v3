@@ -998,6 +998,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         "object-src 'none'",
         "frame-ancestors 'self' https://aistudio.google.com https://*.google.com",
         "img-src 'self' data: blob: https:",
+        "media-src 'self' data: blob:",
+        "worker-src 'self' blob:",
         "font-src 'self' data: https://fonts.gstatic.com",
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
         "script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com https://apis.google.com https://*.gstatic.com",
@@ -1561,6 +1563,17 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   });
 
   app.use('/api', apiGeneralLimiter);
+
+  app.get('/api/tiktok/profile', (_req, res) => {
+    const tiktokAvatarSvg = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='0%25' x2='100%25' y2='100%25'%3E%3Cstop offset='0%25' stop-color='%2325F4EE'/%3E%3Cstop offset='100%25' stop-color='%23FE2C55'/%3E%3C/linearGradient%3E%3C/defs%3E%3Ccircle cx='50' cy='50' r='50' fill='%23080B16'/%3E%3Ccircle cx='50' cy='50' r='46' fill='url(%23g)'/%3E%3Cpath d='M65.4 36.4c-3.1-1.6-5.4-4.5-6.3-8h-7.3v34c0 4.2-3.4 7.6-7.6 7.6s-7.6-3.4-7.6-7.6 3.4-7.6 7.6-7.6c.8 0 1.5.1 2.2.3v-7.6c-.7-.1-1.4-.2-2.2-.2-8.3 0-15 6.7-15 15s6.7 15 15 15 15-6.7 15-15V36.2c3.5 2.5 7.8 4 12.3 4v-7.3c-1.5 0-3-.3-4.1-.8z' fill='%23fff'/%3E%3C/svg%3E";
+    res.json({
+      ok: true,
+      username: '@pixo.ff55',
+      displayName: 'Pixo',
+      avatarUrl: tiktokAvatarSvg,
+      profileUrl: 'https://www.tiktok.com/@pixo.ff55',
+    });
+  });
 
   app.get('/api/config/public', optionalAuth, async (req, res) => {
     const [
@@ -8804,16 +8817,46 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   // Frontend Vite Dev Middleware or Static Dist
   const enableFrontend = options.enableFrontend ?? (!process.env.VERCEL && !process.env.NETLIFY);
   if (enableFrontend) {
-    app.use('/assets/aistudio', (req, res, next) => {
-      if (/\.(?:mp4|webm|webp)$/i.test(req.path)) {
+    const publicDir = path.resolve(process.cwd(), 'public');
+    const distDir = path.resolve(process.cwd(), 'dist');
+    const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(distDir);
+
+    const resolveStaticAsset = (fileName: string) => {
+      const distCandidate = path.join(distDir, fileName);
+      if (isProd && fs.existsSync(distCandidate)) return distCandidate;
+      const pubCandidate = path.join(publicDir, fileName);
+      return fs.existsSync(pubCandidate) ? pubCandidate : null;
+    };
+
+    app.get('/robots.txt', (_req, res, next) => {
+      const file = resolveStaticAsset('robots.txt');
+      if (!file) {
+        next();
+        return;
+      }
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.sendFile(file);
+    });
+
+    app.get('/sitemap.xml', (_req, res, next) => {
+      const file = resolveStaticAsset('sitemap.xml');
+      if (!file) {
+        next();
+        return;
+      }
+      res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.sendFile(file);
+    });
+
+    app.use('/assets', (req, res, next) => {
+      if (/\.(?:mp4|webm|webp|avif|png|jpe?g|svg|woff2?)$/i.test(req.path)) {
         res.setHeader('Accept-Ranges', 'bytes');
         res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
       }
       next();
     });
-
-    const distDir = path.resolve(process.cwd(), 'dist');
-    const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(distDir);
 
     if (!isProd) {
       if (process.env.ENABLE_HMR !== 'true') {

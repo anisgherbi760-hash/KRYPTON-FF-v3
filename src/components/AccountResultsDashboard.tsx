@@ -156,7 +156,10 @@ function ItemGrid({
               <img
                 src={item.imageUrl}
                 alt={item.name || item.category}
+                width={56}
+                height={56}
                 loading="lazy"
+                decoding="async"
                 className="h-14 w-14 object-contain rounded-lg bg-black/50 p-1 shrink-0 border border-white/5"
                 referrerPolicy="no-referrer"
                 onError={() => onBreak(key)}
@@ -604,6 +607,10 @@ export function AccountResultsDashboard({
                   <img
                     src={profile.rankImages.br}
                     alt="BR Rank"
+                    width={44}
+                    height={44}
+                    loading="lazy"
+                    decoding="async"
                     className="h-11 w-11 object-contain shrink-0"
                     referrerPolicy="no-referrer"
                     onError={() => markBroken('rank-br')}
@@ -627,6 +634,10 @@ export function AccountResultsDashboard({
                   <img
                     src={profile.rankImages.cs}
                     alt="CS Rank"
+                    width={44}
+                    height={44}
+                    loading="lazy"
+                    decoding="async"
                     className="h-11 w-11 object-contain shrink-0"
                     referrerPolicy="no-referrer"
                     onError={() => markBroken('rank-cs')}
@@ -661,6 +672,10 @@ export function AccountResultsDashboard({
                 <img
                   src={profile.characterImageUrl}
                   alt={profile.characterName || 'Character'}
+                  width={64}
+                  height={64}
+                  loading="lazy"
+                  decoding="async"
                   className="h-16 w-16 rounded-lg object-contain bg-black/40 p-1 shrink-0"
                   referrerPolicy="no-referrer"
                   onError={() => markBroken('char-img')}
@@ -685,6 +700,10 @@ export function AccountResultsDashboard({
                 <img
                   src={profile.petImageUrl}
                   alt={profile.petName || 'Pet'}
+                  width={64}
+                  height={64}
+                  loading="lazy"
+                  decoding="async"
                   className="h-16 w-16 rounded-lg object-contain bg-black/40 p-1 shrink-0"
                   referrerPolicy="no-referrer"
                   onError={() => markBroken('pet-img')}

@@ -35,42 +35,26 @@ export default defineConfig(async () => {
           registerType: 'autoUpdate',
           includeAssets: [
             'assets/aistudio/krypton-intro-poster.webp',
-            'assets/aistudio/1797592627903_d8ac7841.jpg',
-            'assets/aistudio/726f6f6b-63d7-4b59-81b8-774853ccdad1_cc4d1e38.jpeg',
+            'assets/aistudio/logo-brand.webp',
+            'assets/aistudio/krypton-ai-avatar.webp',
           ],
-          manifest: {
-            id: '/',
-            name: 'KRYPTON FF — فحص حسابات Free Fire وPUBG Mobile',
-            short_name: 'KRYPTON FF',
-            description:
-              'KRYPTON FF — منصة احترافية لفحص حسابات Free Fire وPUBG Mobile عبر UID، بطاقات KRYPTON DNA، ومساعد وألعاب ذكاء اصطناعي أوفلاين.',
-            theme_color: '#080B16',
-            background_color: '#080B16',
-            display: 'standalone',
-            orientation: 'portrait-primary',
-            start_url: '/',
-            scope: '/',
-            icons: [
-              {
-                src: '/pwa-192x192.png',
-                sizes: '192x192',
-                type: 'image/png',
-                purpose: 'any',
-              },
-              {
-                src: '/pwa-512x512.png',
-                sizes: '512x512',
-                type: 'image/png',
-                purpose: 'any',
-              },
-            ],
-          },
+          manifest: false,
           workbox: {
             skipWaiting: true,
             clientsClaim: true,
             cleanupOutdatedCaches: true,
             maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-            globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,webmanifest}'],
+            globPatterns: [
+              'index.html',
+              'manifest.webmanifest',
+              'pwa-*.png',
+              'apple-touch-icon.png',
+              'assets/index-*.{js,css}',
+              'assets/vendor-react-*.js',
+              'assets/vendor-icons-*.js',
+              'assets/rolldown-runtime-*.js',
+              'assets/workbox-*.js',
+            ],
             navigateFallback: 'index.html',
             navigateFallbackAllowlist: [/^\/(?!api\/|admin)/],
             navigateFallbackDenylist: [/^\/api\//, /^\/admin/],
@@ -164,21 +148,6 @@ export default defineConfig(async () => {
       react(),
       tailwindcss(),
       ...pwaPlugin,
-      {
-        name: 'copy-unbundled-src-assets',
-        apply: 'build',
-        closeBundle(error?: Error): void {
-          if (error) {
-            return;
-          }
-          const distDir = path.resolve(ROOT_DIR, 'dist');
-          const srcAssets = path.resolve(ROOT_DIR, 'src/assets');
-          const distAssets = path.resolve(distDir, 'src/assets');
-          if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
-            fs.cpSync(srcAssets, distAssets, { recursive: true, force: true });
-          }
-        },
-      },
     ],
     resolve: {
       alias: {

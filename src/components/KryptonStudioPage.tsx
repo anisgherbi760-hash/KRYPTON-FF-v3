@@ -9,7 +9,7 @@ import {
   Wand2,
 } from 'lucide-react';
 import { useState } from 'react';
-import studioBannerImg from '../assets/images/krypton_studio_banner_1798273330754.jpg';
+import studioBannerImg from '../assets/images/krypton_studio_banner_1798273330754.webp';
 import { useI18n } from '../lib/i18n.ts';
 import { useExternalBios } from '../lib/useExternalBios.ts';
 import { BioLibraryTool } from './studio/BioLibraryTool.tsx';
@@ -156,6 +156,8 @@ export function KryptonStudioPage({ onBackToHome }: KryptonStudioPageProps) {
             src={studioBannerImg}
             alt=""
             aria-hidden="true"
+            width={1376}
+            height={768}
             decoding="async"
             fetchPriority="high"
             className={`pointer-events-none select-none absolute inset-0 h-full w-full object-cover object-center ${

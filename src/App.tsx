@@ -1,6 +1,5 @@
 import { AlertTriangle, Loader2, RefreshCw, Sparkles, WifiOff } from 'lucide-react';
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { AccountCheckerSection } from './components/AccountCheckerSection.tsx';
 import type {
   AuthDeepLinkPayload,
   PublicAuthTab,
@@ -10,7 +9,6 @@ import { FeatureUnavailableModal } from './components/FeatureUnavailableModal.ts
 import { FeaturesAndFaqSection } from './components/FeaturesAndFaqSection.tsx';
 import { GameSelectionSection } from './components/GameSelectionSection.tsx';
 import { HeroSection } from './components/HeroSection.tsx';
-import { KryptonAiChat } from './components/KryptonAiChat.tsx';
 import { Navbar, type ActiveAppView } from './components/Navbar.tsx';
 import { PwaInstallBanner } from './components/PwaInstallBanner.tsx';
 import { PwaManager } from './components/PwaManager.tsx';
@@ -117,6 +115,15 @@ const KryptonDnaCardModal = lazyWithRetry(
 const AuthModal = lazyWithRetry(
   () => import('./components/AuthModal.tsx'),
   'AuthModal'
+);
+const AccountCheckerSection = lazyWithRetry(
+  () => import('./components/AccountCheckerSection.tsx'),
+  'AccountCheckerSection'
+);
+const KryptonAiChat = lazyWithRetry(
+  () => import('./components/KryptonAiChat.tsx'),
+  'KryptonAiChat',
+  { optional: true }
 );
 const DnaBackground3D = lazyWithRetry(
   () => import('./components/DnaBackground3D.tsx'),
@@ -357,28 +364,6 @@ function KryptonApp() {
       setPendingVpnWarning(null);
     }
   }, []);
-
-  // Quietly preload Profile & Complaints lazy chunks only after access is allowed & intro entered
-  useEffect(() => {
-    if (typeof window === 'undefined' || vpnGate.status !== 'allowed' || !enteredPlatform) return;
-    const preload = () => {
-      void import('./components/PubgAccountCheckerPage.tsx').catch(() => {});
-      void import('./components/AccountSettingsPage.tsx').catch(() => {});
-      void import('./components/ComplaintsSection.tsx').catch(() => {});
-    };
-    const w = window as unknown as {
-      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
-      cancelIdleCallback?: (id: number) => void;
-    };
-    if (typeof w.requestIdleCallback === 'function') {
-      const idleId = w.requestIdleCallback(preload, { timeout: 2500 });
-      return () => {
-        if (typeof w.cancelIdleCallback === 'function') w.cancelIdleCallback(idleId);
-      };
-    }
-    const timerId = window.setTimeout(preload, 1200);
-    return () => window.clearTimeout(timerId);
-  }, [vpnGate.status, enteredPlatform]);
 
   const handleDiagnosticChange = useCallback((ctx: Partial<AiClientContext>) => {
     setAiClientContext((prev) => ({
@@ -1137,16 +1122,18 @@ function KryptonApp() {
               <ViewLoadingFallback />
             ) : isFeatureDisabled('freefire_ui') ? null : (
               <>
-                <AccountCheckerSection
-                  initialUid={quickCheckUid}
-                  apiConfigured={publicConfig ? Boolean(publicConfig.freeFireApiConfigured) : true}
-                  publicConfig={publicConfig}
-                  currentUser={currentUser}
-                  dnaEnabled={dnaEnabled}
-                  onOpenDnaCard={(p) => openDnaCardModal('freefire', p)}
-                  onFeatureDisabled={openFeatureDisabledModal}
-                  onDiagnosticChange={handleDiagnosticChange}
-                />
+                <Suspense fallback={<ViewLoadingFallback />}>
+                  <AccountCheckerSection
+                    initialUid={quickCheckUid}
+                    apiConfigured={publicConfig ? Boolean(publicConfig.freeFireApiConfigured) : true}
+                    publicConfig={publicConfig}
+                    currentUser={currentUser}
+                    dnaEnabled={dnaEnabled}
+                    onOpenDnaCard={(p) => openDnaCardModal('freefire', p)}
+                    onFeatureDisabled={openFeatureDisabledModal}
+                    onDiagnosticChange={handleDiagnosticChange}
+                  />
+                </Suspense>
 
                 <FeaturesAndFaqSection
                   showMainFeatures={false}
@@ -1244,14 +1231,16 @@ function KryptonApp() {
         onOpenOfflineAi={() => setOpenOfflineAiSignal((n) => n + 1)}
       />
 
-      {publicConfig?.aiEnabled !== false && (
-        <KryptonAiChat
-          authToken={authToken}
-          aiConfigured={Boolean(publicConfig?.aiAssistantConfigured)}
-          clientContext={aiClientContext}
-          openSignal={openOfflineAiSignal}
-          onGoToComplaints={() => navigateView('complaints')}
-        />
+      {(enteredPlatform || openOfflineAiSignal > 0) && publicConfig?.aiEnabled !== false && (
+        <Suspense fallback={null}>
+          <KryptonAiChat
+            authToken={authToken}
+            aiConfigured={Boolean(publicConfig?.aiAssistantConfigured)}
+            clientContext={aiClientContext}
+            openSignal={openOfflineAiSignal}
+            onGoToComplaints={() => navigateView('complaints')}
+          />
+        </Suspense>
       )}
 
       {dnaModalState.isOpen && (

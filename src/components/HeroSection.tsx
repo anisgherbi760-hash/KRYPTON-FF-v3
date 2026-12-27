@@ -161,9 +161,12 @@ export function HeroSection({
           {/* Right/End Static Arena Artwork Showcase — Video removed (WelcomeGate only) */}
           <div className="krypton-hero-enter lg:col-span-5 relative rounded-2xl overflow-hidden border border-[#00E5FF]/30 bg-[#0E1326] min-h-[290px] sm:min-h-[340px] lg:min-h-full shadow-[0_20px_50px_-20px_rgba(0,229,255,0.28)]">
             <img
-              src="/assets/freefire/ff_event_1.jpg"
+              src="/assets/freefire/ff_event_1.webp"
+              srcSet="/assets/freefire/ff_event_1-720.webp 720w, /assets/freefire/ff_event_1.webp 1280w"
+              sizes="(max-width: 1023px) 95vw, 42vw"
+              width={1280}
+              height={720}
               alt="KRYPTON FF — Free Fire & PUBG Arena Visual"
-              fetchPriority="high"
               decoding="async"
               referrerPolicy="no-referrer"
               className="h-full w-full object-cover object-center transition-transform duration-700 hover:scale-105"

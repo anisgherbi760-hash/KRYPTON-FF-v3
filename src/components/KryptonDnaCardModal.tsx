@@ -1378,6 +1378,9 @@ export const KryptonDnaCardModal: React.FC<KryptonDnaCardModalProps> = ({
                               <img
                                 src={portraitUrl}
                                 alt={profile.nickname || uid}
+                                width={112}
+                                height={112}
+                                decoding="async"
                                 referrerPolicy="no-referrer"
                                 onError={() => setAvatarBroken(true)}
                                 className="h-full w-full object-cover"
