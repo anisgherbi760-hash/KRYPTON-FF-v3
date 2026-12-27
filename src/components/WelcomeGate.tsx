@@ -36,6 +36,7 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
   );
   const [fadingOut, setFadingOut] = useState(false);
   const [hasFrame, setHasFrame] = useState(false);
+  const [posterReady, setPosterReady] = useState(false);
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
 
   const clearTimers = useCallback(() => {
@@ -191,13 +192,17 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
     window.addEventListener('keydown', preventScrollKey, { passive: false });
 
     const video = videoRef.current;
-    if (video) {
+    if (video && posterReady) {
       enforceSilentInlineAttrs(video);
       attemptPlay(video);
     }
 
+    const posterSafetyTimer = window.setTimeout(() => {
+      setPosterReady(true);
+    }, 180);
+
     const handleVisibility = () => {
-      if (document.visibilityState === 'visible' && !finishedRef.current) {
+      if (document.visibilityState === 'visible' && !finishedRef.current && posterReady) {
         attemptPlay(videoRef.current);
       }
     };
@@ -230,6 +235,7 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
 
     return () => {
       clearTimers();
+      window.clearTimeout(posterSafetyTimer);
       window.clearTimeout(maxTimer);
       window.clearInterval(watchdog);
       document.removeEventListener('visibilitychange', handleVisibility);
@@ -253,18 +259,16 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
 
       window.scrollTo(0, savedScrollY);
     };
-  }, [attemptPlay, clearTimers, enforceSilentInlineAttrs, finishIntro]);
+  }, [attemptPlay, clearTimers, enforceSilentInlineAttrs, finishIntro, posterReady]);
 
-  const initialSrcRef = useRef(videoSrc);
   useEffect(() => {
-    if (videoSrc === initialSrcRef.current) return;
-    initialSrcRef.current = videoSrc;
+    if (!posterReady) return;
     const video = videoRef.current;
     if (!video) return;
     enforceSilentInlineAttrs(video);
     video.load();
     attemptPlay(video);
-  }, [attemptPlay, enforceSilentInlineAttrs, videoSrc]);
+  }, [attemptPlay, enforceSilentInlineAttrs, posterReady, videoSrc]);
 
   const markFrameReady = useCallback(() => {
     if (!hasPlayedFrameRef.current) {
@@ -327,20 +331,21 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
         alt="KRYPTON FF"
         fetchPriority="high"
         decoding="sync"
-        width={720}
-        height={1280}
+        width={540}
+        height={960}
+        onLoad={() => setPosterReady(true)}
+        onError={() => setPosterReady(true)}
         className="pointer-events-none absolute inset-0 z-0 h-full w-full object-cover object-center opacity-100"
       />
 
       {/* Progressive silent H.264 MP4 intro matched to viewport orientation */}
       <video
         ref={videoRef}
-        src={videoSrc}
-        poster={STATIC_FALLBACK_IMAGE_SRC}
+        src={posterReady ? videoSrc : undefined}
         autoPlay
         muted
         playsInline
-        preload="metadata"
+        preload={posterReady ? 'auto' : 'none'}
         controls={false}
         draggable={false}
         disablePictureInPicture

@@ -1,14 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-
-const _dummy = new THREE.Object3D();
-const _vecA = new THREE.Vector3();
-const _vecB = new THREE.Vector3();
-const _mid = new THREE.Vector3();
-const _dir = new THREE.Vector3();
-const _up = new THREE.Vector3(0, 1, 0);
-const _quat = new THREE.Quaternion();
 
 function detectSoftwareWebGL(): boolean {
   try {
@@ -43,22 +33,40 @@ export function DnaBackground3D() {
       return;
     }
 
-    let renderer: THREE.WebGLRenderer | null = null;
+    let renderer: import('three').WebGLRenderer | null = null;
     let disposed = false;
     let frameId = 0;
+    let idleHandle = 0;
+    let delayTimer = 0;
     let contextLost = false;
     let canvas: HTMLCanvasElement | null = null;
     let cleanupResources: (() => void) | null = null;
 
-    try {
-      renderer = new THREE.WebGLRenderer({
-        antialias: false,
-        alpha: true,
-        powerPreference: 'default',
-      });
+    const initScene = async () => {
+      if (disposed || !container) return;
+      try {
+        const [THREE, { RoomEnvironment }] = await Promise.all([
+          import('three'),
+          import('three/examples/jsm/environments/RoomEnvironment.js'),
+        ]);
+        if (disposed || !container) return;
 
-      const width = Math.max(1, container.clientWidth || window.innerWidth || 1);
-      const height = Math.max(1, container.clientHeight || window.innerHeight || 1);
+        const _dummy = new THREE.Object3D();
+        const _vecA = new THREE.Vector3();
+        const _vecB = new THREE.Vector3();
+        const _mid = new THREE.Vector3();
+        const _dir = new THREE.Vector3();
+        const _up = new THREE.Vector3(0, 1, 0);
+        const _quat = new THREE.Quaternion();
+
+        renderer = new THREE.WebGLRenderer({
+          antialias: false,
+          alpha: true,
+          powerPreference: 'default',
+        });
+
+        const width = Math.max(1, container.clientWidth || window.innerWidth || 1);
+        const height = Math.max(1, container.clientHeight || window.innerHeight || 1);
 
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -77,7 +85,7 @@ export function DnaBackground3D() {
       scene.background = new THREE.Color(0x080b16);
       scene.fog = new THREE.FogExp2(0x080b16, 0.045);
 
-      let envTexture: THREE.Texture | null = null;
+      let envTexture: import('three').Texture | null = null;
       try {
         const pmremGenerator = new THREE.PMREMGenerator(renderer);
         envTexture = pmremGenerator.fromScene(
@@ -346,17 +354,35 @@ export function DnaBackground3D() {
           container.removeChild(canvas);
         }
       };
-    } catch {
-      if (canvas && canvas.parentElement === container) {
-        container.removeChild(canvas);
+        } catch {
+        if (canvas && canvas.parentElement === container) {
+          container.removeChild(canvas);
+        }
+        renderer?.dispose();
+        setWebglUnavailable(true);
       }
-      renderer?.dispose();
-      setWebglUnavailable(true);
-      return;
+    };
+
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === 'function') {
+      idleHandle = win.requestIdleCallback(() => {
+        delayTimer = window.setTimeout(() => void initScene(), 350);
+      }, { timeout: 1400 });
+    } else {
+      delayTimer = window.setTimeout(() => void initScene(), 900);
     }
 
     return () => {
       disposed = true;
+      if (idleHandle && typeof win.cancelIdleCallback === 'function') {
+        win.cancelIdleCallback(idleHandle);
+      }
+      if (delayTimer) {
+        window.clearTimeout(delayTimer);
+      }
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
       cleanupResources?.();

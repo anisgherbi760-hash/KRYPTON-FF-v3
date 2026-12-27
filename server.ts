@@ -3662,6 +3662,83 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     return flight;
   }
 
+  app.get('/api/auth/session', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+
+    try {
+      const token = extractUserToken(req);
+      if (!token) {
+        res.json({ ok: true, authenticated: false, user: null, clearToken: false });
+        return;
+      }
+
+      const verified = verifyAuthToken(token);
+      if (!verified || !verified.sub) {
+        res.json({ ok: true, authenticated: false, user: null, clearToken: true });
+        return;
+      }
+
+      const lookup = await resolveLiveUserBySub(verified.sub);
+      if (!lookup.ok || !lookup.user) {
+        res.json({
+          ok: true,
+          authenticated: false,
+          user: null,
+          clearToken: lookup.ok && !lookup.user,
+        });
+        return;
+      }
+
+      const userRecord = lookup.user;
+      const adminAccess = await resolveLiveAdminAccess(userRecord);
+      if (!adminAccess) {
+        const banState = await isAccountVpnBanned(userRecord.id, { bypassCache: true }).catch(
+          () => ({ banned: false, record: null })
+        );
+        if (banState.banned) {
+          res.json({
+            ok: false,
+            authenticated: false,
+            banned: true,
+            user: null,
+            banReason: banState.record?.banReason || 'تم حظر هذا الحساب لمخالفة سياسة الأمان.',
+            bannedAt: banState.record?.bannedAt || null,
+            vpnStrikes: banState.record?.strikes ?? 0,
+            clearToken: false,
+          });
+          return;
+        }
+      }
+
+      if (
+        (verified.tokenVersion ?? 1) !== (userRecord.tokenVersion ?? 1) ||
+        userRecord.status === 'suspended' ||
+        !userRecord.emailVerified
+      ) {
+        res.json({ ok: true, authenticated: false, user: null, clearToken: true });
+        return;
+      }
+
+      const [user, rawStats] = await Promise.all([
+        buildPublicUserWithAccess(userRecord, adminAccess ?? null),
+        computeUserActivityStats(userRecord.id),
+      ]);
+
+      res.json({
+        ok: true,
+        authenticated: true,
+        user: {
+          ...user,
+          activityStats: rawStats,
+        },
+      });
+    } catch {
+      res.json({ ok: true, authenticated: false, user: null, clearToken: false });
+    }
+  });
+
   app.get('/api/auth/me', requireAuth, async (req, res) => {
     if (!req.userRecord) {
       res.status(401).json({ error: 'غير مصرح.' });

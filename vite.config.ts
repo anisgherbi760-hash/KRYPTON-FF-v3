@@ -33,11 +33,8 @@ export default defineConfig(async () => {
       pwaPlugin = [
         pwaModule.VitePWA({
           registerType: 'autoUpdate',
-          includeAssets: [
-            'assets/aistudio/krypton-intro-poster.webp',
-            'assets/aistudio/logo-brand.webp',
-            'assets/aistudio/krypton-ai-avatar.webp',
-          ],
+          injectRegister: null,
+          includeAssets: [],
           manifest: false,
           workbox: {
             skipWaiting: true,
@@ -47,14 +44,10 @@ export default defineConfig(async () => {
             globPatterns: [
               'index.html',
               'manifest.webmanifest',
-              'pwa-*.png',
+              'pwa-192x192.png',
               'apple-touch-icon.png',
-              'assets/index-*.{js,css}',
-              'assets/vendor-react-*.js',
-              'assets/vendor-icons-*.js',
-              'assets/rolldown-runtime-*.js',
-              'assets/workbox-*.js',
             ],
+            globIgnores: ['**/*.map'],
             navigateFallback: 'index.html',
             navigateFallbackAllowlist: [/^\/(?!api\/|admin)/],
             navigateFallbackDenylist: [/^\/api\//, /^\/admin/],
@@ -147,6 +140,25 @@ export default defineConfig(async () => {
     plugins: [
       react(),
       tailwindcss(),
+      {
+        name: 'krypton-prioritize-head-css',
+        enforce: 'post' as const,
+        transformIndexHtml(html: string) {
+          const cssLinks: string[] = [];
+          const stripped = html.replace(
+            /\s*<link rel="stylesheet" crossorigin href="\/assets\/[^"]+\.css">\s*/g,
+            (match) => {
+              cssLinks.push(match.trim());
+              return '\n';
+            }
+          );
+          if (cssLinks.length === 0) return html;
+          return stripped.replace(
+            /(<script type="module" crossorigin)/,
+            `${cssLinks.join('\n    ')}\n    $1`
+          );
+        },
+      },
       ...pwaPlugin,
     ],
     resolve: {
@@ -156,6 +168,7 @@ export default defineConfig(async () => {
     },
     build: {
       target: 'es2022',
+      sourcemap: true,
       cssCodeSplit: true,
       chunkSizeWarningLimit: 900,
       rollupOptions: {

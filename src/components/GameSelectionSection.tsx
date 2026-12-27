@@ -69,8 +69,8 @@ export function GameSelectionSection({
             {!ffBgError && (
               <img
                 src="/assets/freefire/ff_event_1.webp"
-                srcSet="/assets/freefire/ff_event_1-720.webp 720w, /assets/freefire/ff_event_1.webp 1280w"
-                sizes="(max-width: 767px) 95vw, 48vw"
+                srcSet="/assets/freefire/ff_event_1-480.webp 480w, /assets/freefire/ff_event_1-720.webp 720w, /assets/freefire/ff_event_1.webp 1280w"
+                sizes="(max-width: 639px) 92vw, (max-width: 767px) 95vw, 48vw"
                 width={1280}
                 height={720}
                 alt="Free Fire battleground visual"
@@ -179,8 +179,8 @@ export function GameSelectionSection({
             {!pubgBgError && (
               <img
                 src="/assets/pubg/pubg_official_1.webp"
-                srcSet="/assets/pubg/pubg_official_1-720.webp 720w, /assets/pubg/pubg_official_1.webp 1280w"
-                sizes="(max-width: 767px) 95vw, 48vw"
+                srcSet="/assets/pubg/pubg_official_1-480.webp 480w, /assets/pubg/pubg_official_1-720.webp 720w, /assets/pubg/pubg_official_1.webp 1280w"
+                sizes="(max-width: 639px) 92vw, (max-width: 767px) 95vw, 48vw"
                 width={1280}
                 height={720}
                 alt="PUBG Mobile artwork"

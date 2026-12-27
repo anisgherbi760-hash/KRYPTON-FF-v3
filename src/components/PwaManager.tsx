@@ -1,6 +1,6 @@
 import { Download, RefreshCw, Share, Smartphone, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { useRegisterSW } from 'virtual:pwa-register/react';
+import { registerSW } from 'virtual:pwa-register';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -154,62 +154,107 @@ export function PWAInstallButton({ compact = false }: { compact?: boolean }) {
 
 export function PwaManager(_props: { onOpenOfflineAi?: () => void } = {}) {
   const [updating, setUpdating] = useState(false);
+  const [needRefresh, setNeedRefresh] = useState(false);
   const registrationRef = useRef<ServiceWorkerRegistration | null>(null);
+  const updateSwRef = useRef<((reloadPage?: boolean) => Promise<void>) | null>(null);
 
-  const {
-    needRefresh: [needRefresh, setNeedRefresh],
-    updateServiceWorker,
-  } = useRegisterSW({
-    onRegisteredSW(_swUrl, registration) {
-      if (registration) {
-        registrationRef.current = registration;
-      }
-    },
-    onRegisterError(err) {
-      if (import.meta.env.DEV) {
-        console.warn('SW register error:', err);
-      }
-    },
-  });
+  useEffect(() => {
+    if (import.meta.env.DEV || typeof window === 'undefined') return;
+    let cancelled = false;
+    let idleId = 0;
+    let timerId = 0;
 
-  // In Vite dev mode, virtual:pwa-register/react is a no-op stub.
-  // Register our classic /sw.js directly (and clean up any stale broken /dev-sw.js worker).
+    const startRegistration = () => {
+      if (cancelled) return;
+      try {
+        updateSwRef.current = registerSW({
+          immediate: false,
+          onNeedRefresh() {
+            if (!cancelled) setNeedRefresh(true);
+          },
+          onRegisteredSW(_swUrl, registration) {
+            if (registration && !cancelled) {
+              registrationRef.current = registration;
+            }
+          },
+          onRegisterError() {
+            // ignore background SW errors on restricted browsers
+          },
+        });
+      } catch {
+        // ignore if virtual:pwa-register is unavailable
+      }
+    };
+
+    const scheduleIdle = () => {
+      const win = window as Window & {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      };
+      if (typeof win.requestIdleCallback === 'function') {
+        idleId = win.requestIdleCallback(startRegistration, { timeout: 4500 });
+      } else {
+        timerId = window.setTimeout(startRegistration, 3200);
+      }
+    };
+
+    if (document.readyState === 'complete') {
+      scheduleIdle();
+    } else {
+      window.addEventListener('load', scheduleIdle, { once: true });
+    }
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener('load', scheduleIdle);
+      const win = window as Window & { cancelIdleCallback?: (id: number) => void };
+      if (idleId && typeof win.cancelIdleCallback === 'function') {
+        win.cancelIdleCallback(idleId);
+      }
+      if (timerId) window.clearTimeout(timerId);
+    };
+  }, []);
+
+  // In Vite dev mode, virtual:pwa-register is a no-op stub.
+  // Register our classic /sw.js directly after idle (and clean up any stale /dev-sw.js worker).
   useEffect(() => {
     if (!import.meta.env.DEV) return;
     if (typeof window === 'undefined' || !('serviceWorker' in navigator)) {
       return;
     }
     let cancelled = false;
-    (async () => {
-      try {
-        const existing = await navigator.serviceWorker.getRegistrations();
-        await Promise.all(
-          existing
-            .filter((r) => {
-              const url =
-                r.active?.scriptURL ||
-                r.installing?.scriptURL ||
-                r.waiting?.scriptURL ||
-                '';
-              return url.includes('dev-sw.js');
-            })
-            .map((r) => r.unregister())
-        );
-        if (cancelled) return;
-        const reg = await navigator.serviceWorker.register('/sw.js', {
-          scope: '/',
-        });
-        if (!cancelled) {
-          registrationRef.current = reg;
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const existing = await navigator.serviceWorker.getRegistrations();
+          await Promise.all(
+            existing
+              .filter((r) => {
+                const url =
+                  r.active?.scriptURL ||
+                  r.installing?.scriptURL ||
+                  r.waiting?.scriptURL ||
+                  '';
+                return url.includes('dev-sw.js');
+              })
+              .map((r) => r.unregister())
+          );
+          if (cancelled) return;
+          const reg = await navigator.serviceWorker.register('/sw.js', {
+            scope: '/',
+          });
+          if (!cancelled) {
+            registrationRef.current = reg;
+          }
+        } catch (err) {
+          if (import.meta.env.DEV) {
+            console.warn('Dev SW registration skipped:', err);
+          }
         }
-      } catch (err) {
-        if (import.meta.env.DEV) {
-          console.warn('Dev SW registration skipped:', err);
-        }
-      }
-    })();
+      })();
+    }, 2500);
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
   }, []);
 
@@ -236,7 +281,7 @@ export function PwaManager(_props: { onOpenOfflineAi?: () => void } = {}) {
     if (updating) return;
     setUpdating(true);
     try {
-      await updateServiceWorker(true);
+      await updateSwRef.current?.(true);
     } finally {
       setUpdating(false);
     }

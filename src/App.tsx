@@ -5,16 +5,11 @@ import type {
   PublicAuthTab,
 } from './components/AuthModal.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
-import { FeatureUnavailableModal } from './components/FeatureUnavailableModal.tsx';
-import { FeaturesAndFaqSection } from './components/FeaturesAndFaqSection.tsx';
-import { GameSelectionSection } from './components/GameSelectionSection.tsx';
 import { HeroSection } from './components/HeroSection.tsx';
 import { Navbar, type ActiveAppView } from './components/Navbar.tsx';
 import { PwaInstallBanner } from './components/PwaInstallBanner.tsx';
 import { PwaManager } from './components/PwaManager.tsx';
 import { ViewCardSkeleton } from './components/Skeletons.tsx';
-import { BannedScreen } from './components/BannedScreen.tsx';
-import { VpnBlockedScreen } from './components/VpnBlockedScreen.tsx';
 import { WelcomeGate } from './components/WelcomeGate.tsx';
 import {
   checkBackendVpnAccess,
@@ -130,6 +125,26 @@ const DnaBackground3D = lazyWithRetry(
   'DnaBackground3D',
   { optional: true }
 );
+const GameSelectionSection = lazyWithRetry(
+  () => import('./components/GameSelectionSection.tsx'),
+  'GameSelectionSection'
+);
+const FeaturesAndFaqSection = lazyWithRetry(
+  () => import('./components/FeaturesAndFaqSection.tsx'),
+  'FeaturesAndFaqSection'
+);
+const BannedScreen = lazyWithRetry(
+  () => import('./components/BannedScreen.tsx'),
+  'BannedScreen'
+);
+const VpnBlockedScreen = lazyWithRetry(
+  () => import('./components/VpnBlockedScreen.tsx'),
+  'VpnBlockedScreen'
+);
+const FeatureUnavailableModal = lazyWithRetry(
+  () => import('./components/FeatureUnavailableModal.tsx'),
+  'FeatureUnavailableModal'
+);
 function ViewLoadingFallback() {
   return <ViewCardSkeleton />;
 }
@@ -234,6 +249,7 @@ function KryptonApp() {
   const { isOnline: serverOnline, checkNow: recheckConnectivity } = useServerConnectivity();
   const prevServerOnlineRef = useRef<boolean>(serverOnline);
   const [openOfflineAiSignal, setOpenOfflineAiSignal] = useState(0);
+  const [aiChatReady, setAiChatReady] = useState(false);
   const [quickCheckUid, setQuickCheckUid] = useState<string | undefined>(() => {
     if (typeof window === 'undefined') return undefined;
     const rawUid = new URLSearchParams(window.location.search).get('uid')?.trim() || '';
@@ -513,13 +529,42 @@ function KryptonApp() {
         const headers = getAuthHeaders(
           explicitToken !== undefined ? explicitToken : authTokenRef.current
         );
-        const meRes = await fetch(apiUrl('/api/auth/me'), {
+        const meRes = await fetch(apiUrl('/api/auth/session'), {
           credentials: 'include',
+          cache: 'no-store',
           headers,
         });
         markServerOnline();
-        const meParsed = await readJsonSafe<{ user?: AuthUser }>(meRes);
-        if (meParsed.ok && meParsed.data?.user) {
+        const meParsed = await readJsonSafe<{
+          authenticated?: boolean;
+          banned?: boolean;
+          banReason?: string;
+          bannedAt?: string | null;
+          vpnStrikes?: number;
+          clearToken?: boolean;
+          user?: AuthUser | null;
+        }>(meRes);
+
+        if (meParsed.data?.banned) {
+          setVpnGate({
+            status: 'banned',
+            verified: true,
+            trustLevel: 'verified',
+            banned: true,
+            detail: meParsed.data.banReason,
+            vpnStrike: {
+              action: 'banned',
+              banned: true,
+              strikes: meParsed.data.vpnStrikes ?? 3,
+              maxStrikes: 3,
+              banReason: meParsed.data.banReason,
+            },
+          });
+          setCurrentUser(null);
+          return;
+        }
+
+        if (meParsed.ok && meParsed.data?.authenticated && meParsed.data?.user) {
           const user = meParsed.data.user;
           setCurrentUser(user);
 
@@ -604,12 +649,18 @@ function KryptonApp() {
               window.setTimeout(warmTask, 350);
             }
           }
-        } else if (meRes.status === 401 || meRes.status === 403) {
+        } else if (
+          meParsed.data?.clearToken ||
+          meRes.status === 401 ||
+          meRes.status === 403
+        ) {
           clearStoredAuthToken();
           clearViewCache();
           if (authTokenRef.current !== null) {
             setAuthToken(null);
           }
+          setCurrentUser(null);
+        } else {
           setCurrentUser(null);
         }
       } catch {
@@ -620,6 +671,34 @@ function KryptonApp() {
     },
     [setLang]
   );
+
+  useEffect(() => {
+    if (!enteredPlatform && openOfflineAiSignal === 0) return;
+    if (aiChatReady) return;
+    if (openOfflineAiSignal > 0) {
+      setAiChatReady(true);
+      return;
+    }
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    let timer = 0;
+    let idleId = 0;
+    if (typeof win.requestIdleCallback === 'function') {
+      idleId = win.requestIdleCallback(() => {
+        timer = window.setTimeout(() => setAiChatReady(true), 600);
+      }, { timeout: 2000 });
+    } else {
+      timer = window.setTimeout(() => setAiChatReady(true), 1200);
+    }
+    return () => {
+      if (idleId && typeof win.cancelIdleCallback === 'function') {
+        win.cancelIdleCallback(idleId);
+      }
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [aiChatReady, enteredPlatform, openOfflineAiSignal]);
 
   useEffect(() => {
     if (bootstrapStartedRef.current) return;
@@ -890,18 +969,24 @@ function KryptonApp() {
   };
 
   if (vpnGate.status === 'banned' || vpnGate.banned) {
-    return <BannedScreen onLogout={() => void handleLogout()} />;
+    return (
+      <Suspense fallback={<div className="min-h-dvh bg-[#080B16]" />}>
+        <BannedScreen onLogout={() => void handleLogout()} />
+      </Suspense>
+    );
   }
 
   if (vpnGate.status === 'blocked') {
     return (
-      <VpnBlockedScreen
-        reason={vpnGate.reason}
-        detail={vpnGate.detail}
-        ipMasked={vpnGate.ipMasked}
-        vpnStrike={vpnGate.vpnStrike}
-        onRetry={handleRetryVpnCheck}
-      />
+      <Suspense fallback={<div className="min-h-dvh bg-[#080B16]" />}>
+        <VpnBlockedScreen
+          reason={vpnGate.reason}
+          detail={vpnGate.detail}
+          ipMasked={vpnGate.ipMasked}
+          vpnStrike={vpnGate.vpnStrike}
+          onRetry={handleRetryVpnCheck}
+        />
+      </Suspense>
     );
   }
 
@@ -1064,11 +1149,13 @@ function KryptonApp() {
                 onGoToStudio={() => navigateView('studio')}
               />
 
-              <GameSelectionSection
-                publicConfig={publicConfig}
-                onSelectFreeFire={() => navigateView('checker')}
-                onSelectPubg={() => navigateView('pubg')}
-              />
+              <Suspense fallback={<div className="min-h-[340px]" aria-hidden="true" />}>
+                <GameSelectionSection
+                  publicConfig={publicConfig}
+                  onSelectFreeFire={() => navigateView('checker')}
+                  onSelectPubg={() => navigateView('pubg')}
+                />
+              </Suspense>
 
               <section className="relative z-10 py-3 sm:py-5">
                 <div className="mx-auto max-w-7xl px-4 sm:px-6">
@@ -1109,11 +1196,13 @@ function KryptonApp() {
                 </div>
               </section>
 
-              <FeaturesAndFaqSection
-                showMainFeatures={true}
-                faqs={publicContent?.faqs}
-                onSelectView={navigateView}
-              />
+              <Suspense fallback={<div className="min-h-[420px]" aria-hidden="true" />}>
+                <FeaturesAndFaqSection
+                  showMainFeatures={true}
+                  faqs={publicContent?.faqs}
+                  onSelectView={navigateView}
+                />
+              </Suspense>
             </>
           )}
 
@@ -1135,11 +1224,13 @@ function KryptonApp() {
                   />
                 </Suspense>
 
-                <FeaturesAndFaqSection
-                  showMainFeatures={false}
-                  faqs={publicContent?.faqs}
-                  onSelectView={navigateView}
-                />
+                <Suspense fallback={<div className="min-h-[200px]" aria-hidden="true" />}>
+                  <FeaturesAndFaqSection
+                    showMainFeatures={false}
+                    faqs={publicContent?.faqs}
+                    onSelectView={navigateView}
+                  />
+                </Suspense>
               </>
             )
           )}
@@ -1160,11 +1251,13 @@ function KryptonApp() {
                   />
                 </Suspense>
 
-                <FeaturesAndFaqSection
-                  showMainFeatures={false}
-                  faqs={publicContent?.faqs}
-                  onSelectView={navigateView}
-                />
+                <Suspense fallback={<div className="min-h-[200px]" aria-hidden="true" />}>
+                  <FeaturesAndFaqSection
+                    showMainFeatures={false}
+                    faqs={publicContent?.faqs}
+                    onSelectView={navigateView}
+                  />
+                </Suspense>
               </>
             )
           )}
@@ -1189,11 +1282,13 @@ function KryptonApp() {
                     onFeatureDisabled={openFeatureDisabledModal}
                   />
                 </Suspense>
-                <FeaturesAndFaqSection
-                  showMainFeatures={false}
-                  faqs={publicContent?.faqs}
-                  onSelectView={navigateView}
-                />
+                <Suspense fallback={<div className="min-h-[200px]" aria-hidden="true" />}>
+                  <FeaturesAndFaqSection
+                    showMainFeatures={false}
+                    faqs={publicContent?.faqs}
+                    onSelectView={navigateView}
+                  />
+                </Suspense>
               </>
             )
           )}
@@ -1231,7 +1326,7 @@ function KryptonApp() {
         onOpenOfflineAi={() => setOpenOfflineAiSignal((n) => n + 1)}
       />
 
-      {(enteredPlatform || openOfflineAiSignal > 0) && publicConfig?.aiEnabled !== false && (
+      {(aiChatReady || openOfflineAiSignal > 0) && publicConfig?.aiEnabled !== false && (
         <Suspense fallback={null}>
           <KryptonAiChat
             authToken={authToken}
@@ -1312,13 +1407,17 @@ function KryptonApp() {
         </Suspense>
       )}
 
-      <FeatureUnavailableModal
-        open={unavailableModal.open}
-        title={unavailableModal.title}
-        message={unavailableModal.message}
-        featureLabel={unavailableModal.featureLabel}
-        onClose={() => setUnavailableModal((prev) => ({ ...prev, open: false }))}
-      />
+      {unavailableModal.open && (
+        <Suspense fallback={null}>
+          <FeatureUnavailableModal
+            open={unavailableModal.open}
+            title={unavailableModal.title}
+            message={unavailableModal.message}
+            featureLabel={unavailableModal.featureLabel}
+            onClose={() => setUnavailableModal((prev) => ({ ...prev, open: false }))}
+          />
+        </Suspense>
+      )}
 
       {pendingVpnWarning && (
         <div
