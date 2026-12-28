@@ -20,6 +20,8 @@ export function GameSelectionSection({
 
   const [ffBgError, setFfBgError] = useState(false);
   const [ffBgLoaded, setFfBgLoaded] = useState(false);
+  const [ffCharError, setFfCharError] = useState(false);
+  const [ffCharLoaded, setFfCharLoaded] = useState(false);
   const [pubgBgError, setPubgBgError] = useState(false);
   const [pubgBgLoaded, setPubgBgLoaded] = useState(false);
 
@@ -66,20 +68,37 @@ export function GameSelectionSection({
           <article className="group relative overflow-hidden rounded-2xl border border-[#00E5FF]/30 bg-[#0E1326] flex flex-col justify-between min-h-[290px] sm:min-h-[320px] transition-all hover:border-[#00E5FF]/80 hover:shadow-[0_18px_48px_-16px_rgba(0,229,255,0.35)]">
             {!ffBgError && (
               <img
-                src="/assets/aistudio/ff-card-hd.webp"
+                src="/assets/freefire/ff_event_1.webp"
                 width={1280}
                 height={720}
                 alt="Free Fire battleground visual"
                 loading="lazy"
                 decoding="async"
+                referrerPolicy="no-referrer"
                 onLoad={() => setFfBgLoaded(true)}
                 onError={() => setFfBgError(true)}
                 className={`pointer-events-none absolute inset-0 h-full w-full object-cover object-center transition-[opacity,transform] duration-500 group-hover:scale-105 ${
-                  ffBgLoaded ? 'opacity-60' : 'opacity-0'
+                  ffBgLoaded ? 'opacity-45' : 'opacity-0'
                 }`}
               />
             )}
-            <div className="absolute inset-0 bg-gradient-to-t from-[#080B16] via-[#080B16]/70 to-[#9333EA]/15" />
+            {!ffCharError && (
+              <img
+                src="/assets/freefire/ff_char_1.webp"
+                width={220}
+                height={394}
+                alt="Free Fire character artwork"
+                loading="lazy"
+                decoding="async"
+                referrerPolicy="no-referrer"
+                onLoad={() => setFfCharLoaded(true)}
+                onError={() => setFfCharError(true)}
+                className={`pointer-events-none absolute bottom-0 ltr:right-2 rtl:left-2 h-44 sm:h-52 w-auto object-contain transition-[opacity,transform] duration-500 group-hover:scale-105 ${
+                  ffCharLoaded ? 'opacity-50 sm:opacity-80' : 'opacity-0'
+                }`}
+              />
+            )}
+            <div className="absolute inset-0 bg-gradient-to-t from-[#080B16] via-[#080B16]/78 to-[#9333EA]/18" />
 
             <div className="relative z-10 p-5 sm:p-7 flex flex-col justify-between flex-1 gap-5">
               <div className="flex items-start justify-between gap-3">
@@ -157,20 +176,21 @@ export function GameSelectionSection({
           <article className="group relative overflow-hidden rounded-2xl border border-[#9333EA]/35 bg-[#0E1326] flex flex-col justify-between min-h-[290px] sm:min-h-[320px] transition-all hover:border-[#FF3D9A]/70 hover:shadow-[0_18px_48px_-16px_rgba(147,51,234,0.40)]">
             {!pubgBgError && (
               <img
-                src="/assets/aistudio/pubg-card-hd.webp"
+                src="/assets/pubg/pubg_official_1.webp"
                 width={1280}
                 height={720}
                 alt="PUBG Mobile artwork"
                 loading="lazy"
                 decoding="async"
+                referrerPolicy="no-referrer"
                 onLoad={() => setPubgBgLoaded(true)}
                 onError={() => setPubgBgError(true)}
-                className={`pointer-events-none absolute inset-0 h-full w-full object-cover object-top transition-[opacity,transform] duration-500 group-hover:scale-105 ${
-                  pubgBgLoaded ? 'opacity-60' : 'opacity-0'
+                className={`pointer-events-none absolute inset-0 h-full w-full object-cover object-center transition-[opacity,transform] duration-500 group-hover:scale-105 ${
+                  pubgBgLoaded ? 'opacity-45' : 'opacity-0'
                 }`}
               />
             )}
-            <div className="absolute inset-0 bg-gradient-to-t from-[#080B16] via-[#080B16]/70 to-[#2563EB]/15" />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#080B16] via-[#080B16]/75 to-[#2563EB]/18" />
 
             <div className="relative z-10 p-5 sm:p-7 flex flex-col justify-between flex-1 gap-5">
               <div className="flex items-start justify-between gap-3">

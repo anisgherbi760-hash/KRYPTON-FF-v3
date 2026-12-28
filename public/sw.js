@@ -1,6 +1,6 @@
 const CACHE_PREFIX = 'krypton-ff-';
-const SHELL_CACHE = 'krypton-ff-shell-v13';
-const ASSET_CACHE = 'krypton-ff-assets-v13';
+const SHELL_CACHE = 'krypton-ff-shell-v15';
+const ASSET_CACHE = 'krypton-ff-assets-v15';
 
 const CORE_SHELL_ASSETS = [
   '/',

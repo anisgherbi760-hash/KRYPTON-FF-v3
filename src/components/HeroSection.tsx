@@ -160,17 +160,18 @@ export function HeroSection({
             </div>
           </div>
 
-          {/* Right/End HD Arena Artwork Showcase — Video stays in WelcomeGate only */}
+          {/* Right/End Static Arena Artwork Showcase — Video stays in WelcomeGate only */}
           <div className="krypton-hero-enter lg:col-span-5 relative rounded-2xl overflow-hidden border border-[#00E5FF]/30 bg-[#0E1326] min-h-[290px] sm:min-h-[340px] lg:min-h-full shadow-[0_20px_50px_-20px_rgba(0,229,255,0.28)]">
             <img
-              src="/assets/aistudio/hero-arena-hd.webp"
-              width={960}
-              height={1286}
+              src="/assets/freefire/ff_event_1.webp"
+              width={1280}
+              height={720}
               alt="KRYPTON FF — Free Fire & PUBG Arena Visual"
               loading={prioritizeHeroImage ? 'eager' : 'lazy'}
               fetchPriority={prioritizeHeroImage ? 'high' : 'low'}
               decoding="async"
-              className="h-full w-full object-cover object-top transition-transform duration-700 hover:scale-105"
+              referrerPolicy="no-referrer"
+              className="h-full w-full object-cover object-center transition-transform duration-700 hover:scale-105"
             />
             <div className="absolute inset-0 bg-gradient-to-t from-[#080B16] via-[#080B16]/55 to-[#9333EA]/20" />
 

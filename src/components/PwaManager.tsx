@@ -83,8 +83,8 @@ export function PwaManager(_props: { onOpenOfflineAi?: () => void } = {}) {
                 .filter(
                   (k) =>
                     k.startsWith('krypton-ff-') &&
-                    k !== 'krypton-ff-shell-v13' &&
-                    k !== 'krypton-ff-assets-v13'
+                    k !== 'krypton-ff-shell-v15' &&
+                    k !== 'krypton-ff-assets-v15'
                 )
                 .map((k) => window.caches.delete(k))
             );
