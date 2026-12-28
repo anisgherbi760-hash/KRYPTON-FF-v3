@@ -634,18 +634,49 @@ export function AuthModal({
   const [dnaLoading, setDnaLoading] = useState(false);
   const [myDnaCards, setMyDnaCards] = useState<DnaCardRecord[]>([]);
   const [backdropVideoFailed, setBackdropVideoFailed] = useState(false);
+  const [backdropVideoReady, setBackdropVideoReady] = useState(false);
   const [isDesktopViewport, setIsDesktopViewport] = useState(() =>
     typeof window !== 'undefined'
       ? window.matchMedia('(min-width: 640px) and (orientation: landscape)').matches
       : false
   );
+  const [initialBackdropSrc] = useState(() =>
+    typeof window !== 'undefined' &&
+    window.matchMedia('(min-width: 640px) and (orientation: landscape)').matches
+      ? '/assets/aistudio/krypton-intro-desktop.mp4'
+      : '/assets/aistudio/krypton-intro.mp4'
+  );
+  const [skipBackdropVideo] = useState(() => {
+    if (typeof window === 'undefined') return true;
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const conn = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+    return Boolean(reduced || conn?.saveData || conn?.effectiveType === 'slow-2g');
+  });
 
+  const backdropVideoRef = useRef<HTMLVideoElement | null>(null);
   const wasOpenRef = useRef(false);
   const consumedDeepLinkRef = useRef<string | null>(null);
   const submitLockRef = useRef(false);
   const resendLockRef = useRef(false);
   const checkLockRef = useRef(false);
   const { isOnline: serverOnline, checkNow: recheckConnectivity } = useServerConnectivity();
+
+  useEffect(() => {
+    const el = backdropVideoRef.current;
+    if (!el || skipBackdropVideo || backdropVideoFailed) return;
+    const onVisibility = () => {
+      if (document.hidden) {
+        el.pause();
+      } else {
+        void el.play().catch(() => {});
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      el.pause();
+    };
+  }, [open, serverOnline, skipBackdropVideo, backdropVideoFailed]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -1692,9 +1723,9 @@ export function AuthModal({
     }
   };
 
-  const backdropVideoSrc = isDesktopViewport
-    ? '/assets/aistudio/krypton-intro-desktop.mp4'
-    : '/assets/aistudio/krypton-intro.mp4';
+  const backdropPosterSrc = isDesktopViewport
+    ? '/assets/aistudio/krypton-intro-poster-desktop.webp'
+    : '/assets/aistudio/krypton-intro-poster.webp';
 
   const renderSocialAuthHeader = (subtitle: string, title: string) => (
     <div className="space-y-4">
@@ -1747,23 +1778,33 @@ export function AuthModal({
         className="pointer-events-none fixed inset-0 overflow-hidden select-none"
       >
         <img
-          src="/assets/aistudio/krypton-intro-poster.webp"
+          src={backdropPosterSrc}
           alt=""
           className="absolute inset-0 h-full w-full object-cover opacity-35"
         />
-        {serverOnline && !backdropVideoFailed && (
+        {serverOnline && !skipBackdropVideo && !backdropVideoFailed && (
           <video
-            key={backdropVideoSrc}
-            src={backdropVideoSrc}
-            poster="/assets/aistudio/krypton-intro-poster.webp"
-            preload="auto"
+            ref={backdropVideoRef}
+            src={initialBackdropSrc}
+            poster={backdropPosterSrc}
+            preload="metadata"
             {...({ fetchPriority: 'low' } as Record<string, string>)}
             autoPlay
             muted
             loop
             playsInline
+            disablePictureInPicture
+            disableRemotePlayback
+            onLoadedData={() => setBackdropVideoReady(true)}
+            onCanPlay={() => {
+              setBackdropVideoReady(true);
+              void backdropVideoRef.current?.play().catch(() => {});
+            }}
+            onPlaying={() => setBackdropVideoReady(true)}
             onError={() => setBackdropVideoFailed(true)}
-            className="absolute inset-0 h-full w-full object-cover opacity-35"
+            className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-300 ${
+              backdropVideoReady ? 'opacity-35' : 'opacity-0'
+            }`}
           />
         )}
         <div className="absolute inset-0 bg-[#050811]/82 backdrop-blur-md" />

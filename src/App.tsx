@@ -722,15 +722,9 @@ function KryptonApp() {
     }
   }, [enteredPlatform, isAdminRoute, vpnGate.status]);
 
-  // Defer heavy Three.js 3D background until after platform entry and browser idle (skip if reduced motion)
+  // Defer Three.js 3D background until after platform entry and browser idle (renders instant gradient on reduced motion)
   useEffect(() => {
     if (!enteredPlatform || bg3dReady || isAdminRoute) return;
-    if (
-      typeof window !== 'undefined' &&
-      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-    ) {
-      return;
-    }
     const win = window as Window & {
       requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
       cancelIdleCallback?: (id: number) => void;
@@ -740,12 +734,12 @@ function KryptonApp() {
     if (typeof win.requestIdleCallback === 'function') {
       idleId = win.requestIdleCallback(
         () => {
-          timer = window.setTimeout(() => setBg3dReady(true), 700);
+          setBg3dReady(true);
         },
-        { timeout: 2400 }
+        { timeout: 800 }
       );
     } else {
-      timer = window.setTimeout(() => setBg3dReady(true), 1400);
+      timer = window.setTimeout(() => setBg3dReady(true), 300);
     }
     return () => {
       if (idleId && typeof win.cancelIdleCallback === 'function') {

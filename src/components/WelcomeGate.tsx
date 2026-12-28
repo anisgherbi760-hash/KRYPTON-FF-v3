@@ -3,20 +3,36 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 const MOBILE_INTRO_VIDEO_SRC = '/assets/aistudio/krypton-intro.mp4';
 const DESKTOP_INTRO_VIDEO_SRC = '/assets/aistudio/krypton-intro-desktop.mp4';
-const FALLBACK_INTRO_VIDEO_SRC = '/assets/aistudio/Krypton_logo_reveal_animation_1d7df2b2_813b6628.mp4';
+const FALLBACK_INTRO_VIDEO_SRC =
+  '/assets/aistudio/Krypton_logo_reveal_animation_1d7df2b2_813b6628.mp4';
 const STATIC_FALLBACK_IMAGE_SRC = '/assets/aistudio/krypton-intro-poster.webp';
 const STATIC_FALLBACK_AVIF_SRC = '/assets/aistudio/krypton-intro-poster.avif';
-const DESKTOP_FALLBACK_IMAGE_SRC = '/assets/aistudio/krypton-intro-poster-desktop.webp';
-const DESKTOP_FALLBACK_AVIF_SRC = '/assets/aistudio/krypton-intro-poster-desktop.avif';
+const DESKTOP_FALLBACK_IMAGE_SRC =
+  '/assets/aistudio/krypton-intro-poster-desktop.webp';
+const DESKTOP_FALLBACK_AVIF_SRC =
+  '/assets/aistudio/krypton-intro-poster-desktop.avif';
+
 const FADE_DURATION_MS = 320;
 const INITIAL_LOAD_TIMEOUT_MS = 5000;
-const MAX_INTRO_DURATION_MS = 12000;
+const STALL_TIMEOUT_MS = 3500;
+const MAX_INTRO_DURATION_MS = 11500;
 const BLOCKED_AUTOPLAY_GRACE_MS = 3500;
 const DESKTOP_MEDIA_QUERY = '(min-width: 640px) and (orientation: landscape)';
 
 function getInitialIsDesktop(): boolean {
   if (typeof window === 'undefined') return false;
   return window.matchMedia(DESKTOP_MEDIA_QUERY).matches;
+}
+
+function prefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || !window.matchMedia) return false;
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+function isDataSaverEnabled(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const conn = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+  return Boolean(conn?.saveData || conn?.effectiveType === 'slow-2g');
 }
 
 interface WelcomeGateProps {
@@ -28,21 +44,28 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
   const finishedRef = useRef(false);
   const hasPlayedFrameRef = useRef(false);
   const fallbackStepRef = useRef(0);
+  const retryCountRef = useRef(0);
   const blockedTimerRef = useRef<number | null>(null);
+  const initialTimeoutRef = useRef<number | null>(null);
   const stallTimerRef = useRef<number | null>(null);
-  const lastProgressAtRef = useRef<number>(Date.now());
-  const lastTimeRef = useRef<number>(0);
+  const maxTimerRef = useRef<number | null>(null);
+  const fadeTimerRef = useRef<number | null>(null);
 
-  const [isDesktop, setIsDesktop] = useState<boolean>(getInitialIsDesktop);
-  const [hasBootPoster] = useState<boolean>(() =>
-    typeof document !== 'undefined' ? Boolean(document.getElementById('krypton-boot-poster')) : false
+  const [initialIsDesktop] = useState<boolean>(getInitialIsDesktop);
+  const [skipVideo] = useState<boolean>(
+    () => prefersReducedMotion() || isDataSaverEnabled()
   );
+  const [hasBootPoster] = useState<boolean>(() =>
+    typeof document !== 'undefined'
+      ? Boolean(document.getElementById('krypton-boot-poster'))
+      : false
+  );
+  // Lock initial video source so rotating a phone or resizing never aborts/restarts playback mid-intro
   const [videoSrc, setVideoSrc] = useState<string>(() =>
     getInitialIsDesktop() ? DESKTOP_INTRO_VIDEO_SRC : MOBILE_INTRO_VIDEO_SRC
   );
   const [fadingOut, setFadingOut] = useState(false);
   const [hasFrame, setHasFrame] = useState(false);
-  const [posterReady, setPosterReady] = useState(false);
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
 
   const clearTimers = useCallback(() => {
@@ -50,9 +73,21 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
       window.clearTimeout(blockedTimerRef.current);
       blockedTimerRef.current = null;
     }
+    if (initialTimeoutRef.current !== null) {
+      window.clearTimeout(initialTimeoutRef.current);
+      initialTimeoutRef.current = null;
+    }
     if (stallTimerRef.current !== null) {
       window.clearTimeout(stallTimerRef.current);
       stallTimerRef.current = null;
+    }
+    if (maxTimerRef.current !== null) {
+      window.clearTimeout(maxTimerRef.current);
+      maxTimerRef.current = null;
+    }
+    if (fadeTimerRef.current !== null) {
+      window.clearTimeout(fadeTimerRef.current);
+      fadeTimerRef.current = null;
     }
   }, []);
 
@@ -65,11 +100,31 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
     if (bootPoster) {
       bootPoster.style.opacity = '0';
     }
-    window.setTimeout(() => {
+    fadeTimerRef.current = window.setTimeout(() => {
       document.getElementById('krypton-boot-poster')?.remove();
       onEnterPlatform();
     }, FADE_DURATION_MS);
   }, [clearTimers, onEnterPlatform]);
+
+  const clearStallTimer = useCallback(() => {
+    if (stallTimerRef.current !== null) {
+      window.clearTimeout(stallTimerRef.current);
+      stallTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleStallTimeout = useCallback(() => {
+    if (finishedRef.current || stallTimerRef.current !== null) return;
+    stallTimerRef.current = window.setTimeout(() => {
+      stallTimerRef.current = null;
+      if (finishedRef.current) return;
+      const el = videoRef.current;
+      if (el && !el.paused && !el.ended && el.readyState >= 3) {
+        return;
+      }
+      finishIntro();
+    }, STALL_TIMEOUT_MS);
+  }, [finishIntro]);
 
   const enforceSilentInlineAttrs = useCallback((el: HTMLVideoElement) => {
     el.muted = true;
@@ -86,7 +141,7 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
 
   const attemptPlay = useCallback(
     (el: HTMLVideoElement | null, fromUserGesture = false) => {
-      if (!el || finishedRef.current) return;
+      if (!el || finishedRef.current || skipVideo) return;
       enforceSilentInlineAttrs(el);
 
       if (!el.paused && !el.ended) {
@@ -112,7 +167,10 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
                 ? String((err as { name?: unknown }).name)
                 : '';
 
-            if (errName === 'NotAllowedError' && (el.readyState >= 2 || fromUserGesture)) {
+            if (
+              errName === 'NotAllowedError' &&
+              (el.readyState >= 2 || fromUserGesture)
+            ) {
               setAutoplayBlocked(true);
               if (blockedTimerRef.current === null) {
                 blockedTimerRef.current = window.setTimeout(() => {
@@ -123,27 +181,17 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
           });
       }
     },
-    [enforceSilentInlineAttrs, finishIntro]
+    [enforceSilentInlineAttrs, finishIntro, skipVideo]
   );
 
+  // Immediately skip animated intro for reduced-motion / data-saver users
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const mq = window.matchMedia(DESKTOP_MEDIA_QUERY);
-    const handleChange = (e: MediaQueryListEvent) => {
-      if (finishedRef.current) return;
-      setIsDesktop(e.matches);
-      if (fallbackStepRef.current === 0) {
-        setVideoSrc(e.matches ? DESKTOP_INTRO_VIDEO_SRC : MOBILE_INTRO_VIDEO_SRC);
-      }
-    };
-    if (typeof mq.addEventListener === 'function') {
-      mq.addEventListener('change', handleChange);
-      return () => mq.removeEventListener('change', handleChange);
-    }
-    mq.addListener(handleChange);
-    return () => mq.removeListener(handleChange);
-  }, []);
+    if (!skipVideo) return;
+    const t = window.setTimeout(() => finishIntro(), 450);
+    return () => window.clearTimeout(t);
+  }, [finishIntro, skipVideo]);
 
+  // Scroll lock, visibility resume, and single-shot load safety timers (zero setInterval polling)
   useEffect(() => {
     const html = document.documentElement;
     const body = document.body;
@@ -202,48 +250,31 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
     window.addEventListener('wheel', preventMove, { passive: false });
     window.addEventListener('keydown', preventScrollKey, { passive: false });
 
-    const video = videoRef.current;
-    if (video && posterReady) {
-      enforceSilentInlineAttrs(video);
-      attemptPlay(video);
-    }
-
     const handleVisibility = () => {
-      if (document.visibilityState === 'visible' && !finishedRef.current && posterReady) {
+      if (document.visibilityState === 'visible' && !finishedRef.current) {
         attemptPlay(videoRef.current);
       }
     };
     document.addEventListener('visibilitychange', handleVisibility);
 
-    stallTimerRef.current = window.setTimeout(() => {
-      if (!hasPlayedFrameRef.current && !finishedRef.current) {
-        finishIntro();
-      }
-    }, INITIAL_LOAD_TIMEOUT_MS);
+    if (!skipVideo) {
+      attemptPlay(videoRef.current);
 
-    const maxTimer = window.setTimeout(() => {
-      finishIntro();
-    }, MAX_INTRO_DURATION_MS);
-
-    const watchdog = window.setInterval(() => {
-      if (finishedRef.current) return;
-      const el = videoRef.current;
-      if (!el || !hasPlayedFrameRef.current) return;
-      if (el.ended) {
-        finishIntro();
-        return;
-      }
-      if (!el.paused && el.currentTime === lastTimeRef.current) {
-        if (Date.now() - lastProgressAtRef.current > 3000) {
+      initialTimeoutRef.current = window.setTimeout(() => {
+        initialTimeoutRef.current = null;
+        if (!hasPlayedFrameRef.current && !finishedRef.current) {
           finishIntro();
         }
-      }
-    }, 800);
+      }, INITIAL_LOAD_TIMEOUT_MS);
+
+      maxTimerRef.current = window.setTimeout(() => {
+        maxTimerRef.current = null;
+        finishIntro();
+      }, MAX_INTRO_DURATION_MS);
+    }
 
     return () => {
       clearTimers();
-      window.clearTimeout(maxTimer);
-      window.clearInterval(watchdog);
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('touchmove', preventMove);
       window.removeEventListener('wheel', preventMove);
@@ -265,90 +296,69 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
 
       window.scrollTo(0, savedScrollY);
     };
-  }, [attemptPlay, clearTimers, enforceSilentInlineAttrs, finishIntro, posterReady]);
-
-  useEffect(() => {
-    let yieldTimer = 0;
-    const bootPosterImg = document.querySelector('#krypton-boot-poster img') as HTMLImageElement | null;
-    const onBootImgDone = () => {
-      if (yieldTimer) window.clearTimeout(yieldTimer);
-      yieldTimer = window.setTimeout(() => setPosterReady(true), 40);
-    };
-    if (bootPosterImg) {
-      if (bootPosterImg.complete && bootPosterImg.naturalWidth > 0) {
-        onBootImgDone();
-      } else {
-        bootPosterImg.addEventListener('load', onBootImgDone, { once: true });
-        bootPosterImg.addEventListener('error', onBootImgDone, { once: true });
-      }
-    }
-    const safetyTimer = window.setTimeout(() => {
-      setPosterReady(true);
-    }, bootPosterImg ? 350 : 180);
-
-    return () => {
-      window.clearTimeout(safetyTimer);
-      if (yieldTimer) window.clearTimeout(yieldTimer);
-      bootPosterImg?.removeEventListener('load', onBootImgDone);
-      bootPosterImg?.removeEventListener('error', onBootImgDone);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!posterReady) return;
-    const video = videoRef.current;
-    if (!video) return;
-    enforceSilentInlineAttrs(video);
-    video.load();
-    attemptPlay(video);
-  }, [attemptPlay, enforceSilentInlineAttrs, posterReady, videoSrc]);
+  }, [attemptPlay, clearTimers, finishIntro, skipVideo]);
 
   const markFrameReady = useCallback(() => {
+    clearStallTimer();
     if (!hasPlayedFrameRef.current) {
       hasPlayedFrameRef.current = true;
       setHasFrame(true);
-      if (stallTimerRef.current !== null) {
-        window.clearTimeout(stallTimerRef.current);
-        stallTimerRef.current = null;
+      if (initialTimeoutRef.current !== null) {
+        window.clearTimeout(initialTimeoutRef.current);
+        initialTimeoutRef.current = null;
       }
     }
-  }, []);
+  }, [clearStallTimer]);
 
-  const handleVideoError = () => {
+  const handleVideoError = useCallback(() => {
+    if (finishedRef.current) return;
+    clearStallTimer();
     if (fallbackStepRef.current === 0 && videoSrc === DESKTOP_INTRO_VIDEO_SRC) {
       fallbackStepRef.current = 1;
+      retryCountRef.current += 1;
       setVideoSrc(MOBILE_INTRO_VIDEO_SRC);
       return;
     }
-    if (fallbackStepRef.current <= 1 && videoSrc !== FALLBACK_INTRO_VIDEO_SRC) {
+    if (
+      fallbackStepRef.current <= 1 &&
+      videoSrc !== FALLBACK_INTRO_VIDEO_SRC &&
+      retryCountRef.current < 2
+    ) {
       fallbackStepRef.current = 2;
+      retryCountRef.current += 1;
       setVideoSrc(FALLBACK_INTRO_VIDEO_SRC);
       return;
     }
     finishIntro();
-  };
+  }, [clearStallTimer, finishIntro, videoSrc]);
 
-  const handleTimeUpdate = () => {
+  const handleTimeUpdate = useCallback(() => {
     const el = videoRef.current;
-    if (!el) return;
+    if (!el || finishedRef.current) return;
     if (el.currentTime > 0.02 || el.readyState >= 2) {
       markFrameReady();
     }
-    if (el.currentTime !== lastTimeRef.current) {
-      lastTimeRef.current = el.currentTime;
-      lastProgressAtRef.current = Date.now();
-    }
-    if (Number.isFinite(el.duration) && el.duration > 1 && el.currentTime >= el.duration - 0.1) {
+    if (
+      Number.isFinite(el.duration) &&
+      el.duration > 1 &&
+      el.currentTime >= el.duration - 0.1
+    ) {
       finishIntro();
     }
-  };
+  }, [finishIntro, markFrameReady]);
 
-  const handleManualStart = () => {
+  const handleManualStart = useCallback(() => {
     attemptPlay(videoRef.current, true);
-  };
+  }, [attemptPlay]);
 
-  const isPortraitFallbackOnDesktop = isDesktop && videoSrc !== DESKTOP_INTRO_VIDEO_SRC;
-  const videoFitClass = isPortraitFallbackOnDesktop ? 'object-contain' : 'object-cover';
+  const isPortraitFallbackOnDesktop =
+    initialIsDesktop && videoSrc !== DESKTOP_INTRO_VIDEO_SRC;
+  const videoFitClass = isPortraitFallbackOnDesktop
+    ? 'object-contain'
+    : 'object-cover';
+  const posterSrc = initialIsDesktop
+    ? DESKTOP_FALLBACK_IMAGE_SRC
+    : STATIC_FALLBACK_IMAGE_SRC;
 
   return (
     <div
@@ -362,12 +372,12 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
       {!hasBootPoster && (
         <picture className="pointer-events-none absolute inset-0 z-0 block h-full w-full opacity-100">
           <source
-            media="(min-width: 640px) and (orientation: landscape)"
+            media={DESKTOP_MEDIA_QUERY}
             srcSet={DESKTOP_FALLBACK_AVIF_SRC}
             type="image/avif"
           />
           <source
-            media="(min-width: 640px) and (orientation: landscape)"
+            media={DESKTOP_MEDIA_QUERY}
             srcSet={DESKTOP_FALLBACK_IMAGE_SRC}
             type="image/webp"
           />
@@ -377,52 +387,57 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
             alt="KRYPTON FF"
             fetchPriority="high"
             decoding="sync"
-            width={isDesktop ? 1280 : 540}
-            height={isDesktop ? 720 : 960}
-            onLoad={() => setPosterReady(true)}
-            onError={() => setPosterReady(true)}
+            width={initialIsDesktop ? 1280 : 540}
+            height={initialIsDesktop ? 720 : 960}
             className="h-full w-full object-cover object-center opacity-100"
           />
         </picture>
       )}
 
-      {/* Progressive silent H.264 MP4 intro matched to viewport orientation */}
-      <video
-        ref={videoRef}
-        src={posterReady ? videoSrc : undefined}
-        autoPlay
-        muted
-        playsInline
-        preload={posterReady ? 'auto' : 'none'}
-        controls={false}
-        draggable={false}
-        disablePictureInPicture
-        disableRemotePlayback
-        onLoadedMetadata={() => attemptPlay(videoRef.current)}
-        onLoadedData={() => {
-          markFrameReady();
-          attemptPlay(videoRef.current);
-        }}
-        onCanPlay={() => {
-          markFrameReady();
-          attemptPlay(videoRef.current);
-        }}
-        onCanPlayThrough={() => attemptPlay(videoRef.current)}
-        onPlaying={() => {
-          markFrameReady();
-          setAutoplayBlocked(false);
-          lastProgressAtRef.current = Date.now();
-        }}
-        onTimeUpdate={handleTimeUpdate}
-        onEnded={finishIntro}
-        onError={handleVideoError}
-        className={`pointer-events-none relative z-10 block h-full w-full select-none object-center transition-opacity duration-200 ${videoFitClass} ${
-          hasFrame ? 'opacity-100 bg-[#05080E]' : 'opacity-0'
-        }`}
-      />
+      {/* Faststart progressive H.264 HD MP4 (720x1280 mobile / 1280x720 desktop) — starts immediately without artificial boot delay */}
+      {!skipVideo && (
+        <video
+          ref={videoRef}
+          src={videoSrc}
+          poster={posterSrc}
+          autoPlay
+          muted
+          playsInline
+          preload="metadata"
+          controls={false}
+          draggable={false}
+          disablePictureInPicture
+          disableRemotePlayback
+          onLoadedMetadata={() => attemptPlay(videoRef.current)}
+          onLoadedData={() => {
+            markFrameReady();
+            attemptPlay(videoRef.current);
+          }}
+          onCanPlay={() => {
+            markFrameReady();
+            attemptPlay(videoRef.current);
+          }}
+          onCanPlayThrough={() => {
+            clearStallTimer();
+            attemptPlay(videoRef.current);
+          }}
+          onPlaying={() => {
+            markFrameReady();
+            setAutoplayBlocked(false);
+          }}
+          onWaiting={scheduleStallTimeout}
+          onStalled={scheduleStallTimeout}
+          onTimeUpdate={handleTimeUpdate}
+          onEnded={finishIntro}
+          onError={handleVideoError}
+          className={`pointer-events-none relative z-10 block h-full w-full select-none object-center transition-opacity duration-200 ${videoFitClass} ${
+            hasFrame ? 'opacity-100 bg-[#05080E]' : 'opacity-0'
+          }`}
+        />
+      )}
 
       {/* Tap-to-play overlay shown only if device policy strictly blocks muted autoplay */}
-      {autoplayBlocked && !fadingOut && (
+      {autoplayBlocked && !fadingOut && !skipVideo && (
         <button
           type="button"
           onClick={handleManualStart}
