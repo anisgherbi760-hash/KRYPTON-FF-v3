@@ -119,8 +119,8 @@ export function FeaturesAndFaqSection({
     profileUrl: string;
   }>({
     username: '@pixo.ff55',
-    displayName: 'Pixo',
-    avatarUrl: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='0%25' x2='100%25' y2='100%25'%3E%3Cstop offset='0%25' stop-color='%2325F4EE'/%3E%3Cstop offset='100%25' stop-color='%23FE2C55'/%3E%3C/linearGradient%3E%3C/defs%3E%3Ccircle cx='50' cy='50' r='50' fill='%23080B16'/%3E%3Ccircle cx='50' cy='50' r='46' fill='url(%23g)'/%3E%3Cpath d='M65.4 36.4c-3.1-1.6-5.4-4.5-6.3-8h-7.3v34c0 4.2-3.4 7.6-7.6 7.6s-7.6-3.4-7.6-7.6 3.4-7.6 7.6-7.6c.8 0 1.5.1 2.2.3v-7.6c-.7-.1-1.4-.2-2.2-.2-8.3 0-15 6.7-15 15s6.7 15 15 15 15-6.7 15-15V36.2c3.5 2.5 7.8 4 12.3 4v-7.3c-1.5 0-3-.3-4.1-.8z' fill='%23fff'/%3E%3C/svg%3E",
+    displayName: '𝙋𝙄𝙓𝙊  𝙁𝙁 ❶',
+    avatarUrl: '/api/tiktok/avatar',
     profileUrl: 'https://www.tiktok.com/@pixo.ff55',
   });
 
@@ -131,8 +131,8 @@ export function FeaturesAndFaqSection({
         if (data && data.ok && data.username) {
           setTiktokProfile({
             username: data.username,
-            displayName: data.displayName || 'Pixo',
-            avatarUrl: data.avatarUrl || '/assets/aistudio/6226f295-a2d7-4c88-8900-aaa2e7f466c5_64910f75.jpeg',
+            displayName: data.displayName || '𝙋𝙄𝙓𝙊  𝙁𝙁 ❶',
+            avatarUrl: data.avatarUrl || '/api/tiktok/avatar',
             profileUrl: data.profileUrl || 'https://www.tiktok.com/@pixo.ff55',
           });
         }
@@ -396,23 +396,30 @@ export function FeaturesAndFaqSection({
                 className="inline-flex items-center gap-2.5 px-3.5 py-2 rounded-full bg-[#121829] hover:bg-[#1a233d] border border-[#9333EA]/40 hover:border-[#00E5FF]/70 text-white transition-all shadow-sm group relative"
                 title={`TikTok ${tiktokProfile.displayName} (${tiktokProfile.username})`}
               >
-                <div className="relative w-6 h-6 rounded-full overflow-hidden border border-[#00E5FF]/60 flex-shrink-0 bg-[#080B16]">
+                <div className="relative w-9 h-9 rounded-full overflow-hidden border border-[#00E5FF]/70 flex-shrink-0 bg-[#080B16] shadow-[0_0_12px_rgba(0,229,255,0.28)]">
                   <img
                     src={tiktokProfile.avatarUrl}
-                    alt={tiktokProfile.username}
-                    width={24}
-                    height={24}
+                    alt={`${tiktokProfile.displayName} (${tiktokProfile.username})`}
+                    width={36}
+                    height={36}
                     loading="lazy"
                     decoding="async"
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                    onError={(e) => {
+                      const img = e.currentTarget;
+                      if (!img.dataset.fallbackApplied) {
+                        img.dataset.fallbackApplied = '1';
+                        img.src = '/assets/aistudio/tiktok-pixo-avatar.jpg';
+                      }
+                    }}
+                    className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform"
                   />
                 </div>
                 <div className="flex flex-col text-right">
                   <span className="text-[11px] font-bold text-white group-hover:text-[#00E5FF] transition-colors leading-tight">
                     {tiktokProfile.displayName}
                   </span>
-                  <div className="flex items-center gap-1">
-                    <svg className="w-3 h-3 fill-current text-[#00E5FF]" viewBox="0 0 24 24">
+                  <div className="flex items-center gap-1" dir="ltr">
+                    <svg className="w-3 h-3 fill-current text-[#00E5FF] shrink-0" viewBox="0 0 24 24">
                       <path d="M19.589 6.686a4.793 4.793 0 0 1-3.77-4.242V2h-3.445v13.672a2.896 2.896 0 0 1-5.201 1.743l-.002-.001.002.001a2.895 2.895 0 0 1 3.144-4.53v-3.48a6.342 6.342 0 0 0-5.405 6.262 6.34 6.34 0 0 0 9.255 5.611 6.31 6.31 0 0 0 3.322-5.584V9.691a8.18 8.18 0 0 0 4.675 1.484v-3.442a4.76 4.76 0 0 1-2.954-1.047z"/>
                     </svg>
                     <span className="text-[10px] text-[#94A3B8] group-hover:text-white transition-colors">{tiktokProfile.username}</span>

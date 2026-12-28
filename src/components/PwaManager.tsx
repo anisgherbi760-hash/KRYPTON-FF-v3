@@ -83,8 +83,8 @@ export function PwaManager(_props: { onOpenOfflineAi?: () => void } = {}) {
                 .filter(
                   (k) =>
                     k.startsWith('krypton-ff-') &&
-                    k !== 'krypton-ff-shell-v12' &&
-                    k !== 'krypton-ff-assets-v12'
+                    k !== 'krypton-ff-shell-v13' &&
+                    k !== 'krypton-ff-assets-v13'
                 )
                 .map((k) => window.caches.delete(k))
             );
@@ -106,8 +106,10 @@ export function PwaManager(_props: { onOpenOfflineAi?: () => void } = {}) {
           const reg = await navigator.serviceWorker.register('/sw.js', {
             scope: '/',
           });
-          await reg.update().catch(() => {});
-          if (!cancelled) {
+          if (reg && typeof reg.update === 'function') {
+            await reg.update().catch(() => {});
+          }
+          if (!cancelled && reg) {
             registrationRef.current = reg;
           }
         } catch (err) {

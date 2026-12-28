@@ -1693,9 +1693,10 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
   app.use('/api', (req, res, next) => {
     const isBinaryAvatarAsset =
-      req.path.startsWith('/avatars/') &&
-      req.path !== '/avatars/presets' &&
-      req.path !== '/avatars/library';
+      (req.path.startsWith('/avatars/') &&
+        req.path !== '/avatars/presets' &&
+        req.path !== '/avatars/library') ||
+      req.path === '/tiktok/avatar';
     const isClientSecurityScript = req.path.startsWith('/security/client/');
     if (!isBinaryAvatarAsset && !isClientSecurityScript) {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
@@ -1707,15 +1708,174 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
   app.use('/api', apiGeneralLimiter);
 
-  app.get('/api/tiktok/profile', (_req, res) => {
-    const tiktokAvatarSvg = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='0%25' x2='100%25' y2='100%25'%3E%3Cstop offset='0%25' stop-color='%2325F4EE'/%3E%3Cstop offset='100%25' stop-color='%23FE2C55'/%3E%3C/linearGradient%3E%3C/defs%3E%3Ccircle cx='50' cy='50' r='50' fill='%23080B16'/%3E%3Ccircle cx='50' cy='50' r='46' fill='url(%23g)'/%3E%3Cpath d='M65.4 36.4c-3.1-1.6-5.4-4.5-6.3-8h-7.3v34c0 4.2-3.4 7.6-7.6 7.6s-7.6-3.4-7.6-7.6 3.4-7.6 7.6-7.6c.8 0 1.5.1 2.2.3v-7.6c-.7-.1-1.4-.2-2.2-.2-8.3 0-15 6.7-15 15s6.7 15 15 15 15-6.7 15-15V36.2c3.5 2.5 7.8 4 12.3 4v-7.3c-1.5 0-3-.3-4.1-.8z' fill='%23fff'/%3E%3C/svg%3E";
+  const TIKTOK_HANDLE = 'pixo.ff55';
+  const TIKTOK_PROFILE_URL = `https://www.tiktok.com/@${TIKTOK_HANDLE}`;
+  const TIKTOK_FALLBACK_DISPLAY_NAME = '𝙋𝙄𝙓𝙊  𝙁𝙁 ❶';
+  const TIKTOK_LOCAL_FALLBACK_AVATAR = path.resolve(
+    process.cwd(),
+    'public/assets/aistudio/tiktok-pixo-avatar.jpg'
+  );
+  const TIKTOK_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+  let tiktokProfileCache: {
+    displayName: string;
+    avatarSourceUrl: string | null;
+    fetchedAt: number;
+  } | null = null;
+  let tiktokAvatarBytesCache: {
+    buffer: Buffer;
+    contentType: string;
+    fetchedAt: number;
+  } | null = null;
+
+  function isAllowedTikTokCdnUrl(rawUrl: string): boolean {
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol !== 'https:') return false;
+      const host = parsed.hostname.toLowerCase();
+      return (
+        host.endsWith('.tiktokcdn.com') ||
+        host.endsWith('.tiktokcdn-eu.com') ||
+        host.endsWith('.tiktokcdn-us.com') ||
+        host.endsWith('.byteimg.com')
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  async function resolveTikTokProfileLive(): Promise<{
+    displayName: string;
+    avatarSourceUrl: string | null;
+  }> {
+    const now = Date.now();
+    if (tiktokProfileCache && now - tiktokProfileCache.fetchedAt < TIKTOK_CACHE_TTL_MS) {
+      return {
+        displayName: tiktokProfileCache.displayName,
+        avatarSourceUrl: tiktokProfileCache.avatarSourceUrl,
+      };
+    }
+
+    let displayName = TIKTOK_FALLBACK_DISPLAY_NAME;
+    let avatarSourceUrl: string | null = null;
+    try {
+      const resp = await fetch(TIKTOK_PROFILE_URL, {
+        method: 'GET',
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          'Accept-Language': 'en-US,en;q=0.9',
+        },
+        signal: AbortSignal.timeout(5000),
+      });
+      if (resp.ok) {
+        const html = await resp.text();
+        const nickMatch = html.match(/"nickname":"((?:\\.|[^"\\])+)"/);
+        if (nickMatch?.[1]) {
+          try {
+            const parsedNick = JSON.parse(`"${nickMatch[1]}"`);
+            if (typeof parsedNick === 'string' && parsedNick.trim()) {
+              displayName = parsedNick.trim();
+            }
+          } catch {
+            // keep fallback display name
+          }
+        }
+        const avatarMatch =
+          html.match(/"avatarLarger":"((?:\\.|[^"\\])+)"/) ||
+          html.match(/"avatarMedium":"((?:\\.|[^"\\])+)"/);
+        if (avatarMatch?.[1]) {
+          try {
+            const decodedUrl = JSON.parse(`"${avatarMatch[1]}"`);
+            if (typeof decodedUrl === 'string' && isAllowedTikTokCdnUrl(decodedUrl)) {
+              avatarSourceUrl = decodedUrl;
+            }
+          } catch {
+            avatarSourceUrl = null;
+          }
+        }
+      }
+    } catch {
+      // Fall back to cached or local verified HD avatar file
+    }
+
+    tiktokProfileCache = {
+      displayName,
+      avatarSourceUrl,
+      fetchedAt: now,
+    };
+    return { displayName, avatarSourceUrl };
+  }
+
+  app.get('/api/tiktok/profile', async (_req, res) => {
+    const profile = await resolveTikTokProfileLive();
     res.json({
       ok: true,
-      username: '@pixo.ff55',
-      displayName: 'Pixo',
-      avatarUrl: tiktokAvatarSvg,
-      profileUrl: 'https://www.tiktok.com/@pixo.ff55',
+      username: `@${TIKTOK_HANDLE}`,
+      displayName: profile.displayName,
+      avatarUrl: '/api/tiktok/avatar',
+      profileUrl: TIKTOK_PROFILE_URL,
+      source: profile.avatarSourceUrl ? 'live' : 'cached-local',
     });
+  });
+
+  app.get('/api/tiktok/avatar', async (_req, res) => {
+    const now = Date.now();
+    if (
+      tiktokAvatarBytesCache &&
+      now - tiktokAvatarBytesCache.fetchedAt < TIKTOK_CACHE_TTL_MS
+    ) {
+      res.setHeader('Content-Type', tiktokAvatarBytesCache.contentType);
+      res.setHeader('Cache-Control', 'public, max-age=3600, stale-while-revalidate=86400');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.send(tiktokAvatarBytesCache.buffer);
+      return;
+    }
+
+    const profile = await resolveTikTokProfileLive();
+    if (profile.avatarSourceUrl && isAllowedTikTokCdnUrl(profile.avatarSourceUrl)) {
+      try {
+        const imgResp = await fetch(profile.avatarSourceUrl, {
+          method: 'GET',
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+            Referer: 'https://www.tiktok.com/',
+          },
+          signal: AbortSignal.timeout(5000),
+        });
+        const ct = String(imgResp.headers.get('content-type') || '').toLowerCase();
+        if (
+          imgResp.ok &&
+          (ct.startsWith('image/jpeg') ||
+            ct.startsWith('image/png') ||
+            ct.startsWith('image/webp'))
+        ) {
+          const arrayBuf = await imgResp.arrayBuffer();
+          if (arrayBuf.byteLength > 0 && arrayBuf.byteLength <= 2 * 1024 * 1024) {
+            const buffer = Buffer.from(arrayBuf);
+            const cleanType = ct.split(';')[0].trim();
+            tiktokAvatarBytesCache = { buffer, contentType: cleanType, fetchedAt: now };
+            res.setHeader('Content-Type', cleanType);
+            res.setHeader('Cache-Control', 'public, max-age=3600, stale-while-revalidate=86400');
+            res.setHeader('X-Content-Type-Options', 'nosniff');
+            res.send(buffer);
+            return;
+          }
+        }
+      } catch {
+        // fall through to local verified HD avatar file
+      }
+    }
+
+    if (fs.existsSync(TIKTOK_LOCAL_FALLBACK_AVATAR)) {
+      res.setHeader('Content-Type', 'image/jpeg');
+      res.setHeader('Cache-Control', 'public, max-age=3600, stale-while-revalidate=86400');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.sendFile(TIKTOK_LOCAL_FALLBACK_AVATAR);
+      return;
+    }
+
+    res.status(404).end();
   });
 
   app.get('/api/config/public', optionalAuth, async (req, res) => {

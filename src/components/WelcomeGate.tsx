@@ -6,17 +6,14 @@ const DESKTOP_INTRO_VIDEO_SRC = '/assets/aistudio/krypton-intro-desktop.mp4';
 const FALLBACK_INTRO_VIDEO_SRC =
   '/assets/aistudio/Krypton_logo_reveal_animation_1d7df2b2_813b6628.mp4';
 const STATIC_FALLBACK_IMAGE_SRC = '/assets/aistudio/krypton-intro-poster.webp';
-const STATIC_FALLBACK_AVIF_SRC = '/assets/aistudio/krypton-intro-poster.avif';
 const DESKTOP_FALLBACK_IMAGE_SRC =
   '/assets/aistudio/krypton-intro-poster-desktop.webp';
-const DESKTOP_FALLBACK_AVIF_SRC =
-  '/assets/aistudio/krypton-intro-poster-desktop.avif';
 
 const FADE_DURATION_MS = 320;
-const INITIAL_LOAD_TIMEOUT_MS = 5000;
-const STALL_TIMEOUT_MS = 3500;
-const MAX_INTRO_DURATION_MS = 11500;
-const BLOCKED_AUTOPLAY_GRACE_MS = 3500;
+const INITIAL_LOAD_TIMEOUT_MS = 7500;
+const STALL_TIMEOUT_MS = 4000;
+const MAX_INTRO_DURATION_MS = 12000;
+const BLOCKED_AUTOPLAY_GRACE_MS = 4500;
 const DESKTOP_MEDIA_QUERY = '(min-width: 640px) and (orientation: landscape)';
 
 function getInitialIsDesktop(): boolean {
@@ -31,8 +28,8 @@ function prefersReducedMotion(): boolean {
 
 function isDataSaverEnabled(): boolean {
   if (typeof navigator === 'undefined') return false;
-  const conn = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
-  return Boolean(conn?.saveData || conn?.effectiveType === 'slow-2g');
+  const conn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+  return Boolean(conn?.saveData);
 }
 
 interface WelcomeGateProps {
@@ -303,6 +300,10 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
     if (!hasPlayedFrameRef.current) {
       hasPlayedFrameRef.current = true;
       setHasFrame(true);
+      const bootPoster = document.getElementById('krypton-boot-poster');
+      if (bootPoster) {
+        bootPoster.style.opacity = '0';
+      }
       if (initialTimeoutRef.current !== null) {
         window.clearTimeout(initialTimeoutRef.current);
         initialTimeoutRef.current = null;
@@ -373,22 +374,16 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
         <picture className="pointer-events-none absolute inset-0 z-0 block h-full w-full opacity-100">
           <source
             media={DESKTOP_MEDIA_QUERY}
-            srcSet={DESKTOP_FALLBACK_AVIF_SRC}
-            type="image/avif"
-          />
-          <source
-            media={DESKTOP_MEDIA_QUERY}
             srcSet={DESKTOP_FALLBACK_IMAGE_SRC}
             type="image/webp"
           />
-          <source srcSet={STATIC_FALLBACK_AVIF_SRC} type="image/avif" />
           <img
             src={STATIC_FALLBACK_IMAGE_SRC}
             alt="KRYPTON FF"
             fetchPriority="high"
             decoding="sync"
-            width={initialIsDesktop ? 1280 : 540}
-            height={initialIsDesktop ? 720 : 960}
+            width={initialIsDesktop ? 1280 : 720}
+            height={initialIsDesktop ? 720 : 1280}
             className="h-full w-full object-cover object-center opacity-100"
           />
         </picture>
@@ -430,9 +425,7 @@ export function WelcomeGate({ onEnterPlatform }: WelcomeGateProps) {
           onTimeUpdate={handleTimeUpdate}
           onEnded={finishIntro}
           onError={handleVideoError}
-          className={`pointer-events-none relative z-10 block h-full w-full select-none object-center transition-opacity duration-200 ${videoFitClass} ${
-            hasFrame ? 'opacity-100 bg-[#05080E]' : 'opacity-0'
-          }`}
+          className={`pointer-events-none relative z-10 block h-full w-full select-none object-center bg-[#05080E] opacity-100 ${videoFitClass}`}
         />
       )}
 
