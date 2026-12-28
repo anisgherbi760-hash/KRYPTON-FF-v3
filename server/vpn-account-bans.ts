@@ -14,6 +14,8 @@ import {
   invalidateAppSettingCache,
   isSupabaseConfigured,
   persistAppSettingToSupabase,
+  updateAppSettingAtomicallyInSupabase,
+  withAppSettingLock,
 } from './supabase.ts';
 
 const SUPABASE_ACCOUNT_BANS_KEY = 'vpn_account_bans';
@@ -252,37 +254,81 @@ export async function getAccountVpnBansState(options?: {
   return state;
 }
 
+function pruneFallbackRecords(
+  records: Record<string, AccountVpnSecurityRecord>
+): Record<string, AccountVpnSecurityRecord> {
+  const keys = Object.keys(records);
+  if (keys.length <= MAX_TRACKED_ACCOUNTS) return records;
+  const sorted = Object.values(records).sort((a, b) => {
+    if (a.banned !== b.banned) return a.banned ? -1 : 1;
+    return Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
+  });
+  const pruned: Record<string, AccountVpnSecurityRecord> = {};
+  for (const item of sorted.slice(0, MAX_TRACKED_ACCOUNTS)) {
+    pruned[item.userId] = item;
+  }
+  return pruned;
+}
+
 async function saveAccountVpnBansState(
   state: StoredAccountVpnBansState
 ): Promise<StoredAccountVpnBansState> {
-  const keys = Object.keys(state.records);
-  if (keys.length > MAX_TRACKED_ACCOUNTS) {
-    const sorted = Object.values(state.records).sort((a, b) => {
-      if (a.banned !== b.banned) return a.banned ? -1 : 1;
-      return Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
-    });
-    const pruned: Record<string, AccountVpnSecurityRecord> = {};
-    for (const item of sorted.slice(0, MAX_TRACKED_ACCOUNTS)) {
-      pruned[item.userId] = item;
-    }
-    state.records = pruned;
-  }
+  return withAppSettingLock(SUPABASE_ACCOUNT_BANS_KEY, async () => {
+    state.records = pruneFallbackRecords(state.records);
+    const normalized = normalizeState(state);
+    normalized.updatedAt = new Date().toISOString();
 
-  const normalized = normalizeState(state);
-  normalized.updatedAt = new Date().toISOString();
-
-  if (isSupabaseConfigured()) {
-    const saved = await persistAppSettingToSupabase(SUPABASE_ACCOUNT_BANS_KEY, normalized);
-    if (!saved.ok) {
-      throw new Error(saved.error || 'تعذّر حفظ سجل حظر VPN في قاعدة البيانات.');
+    if (isSupabaseConfigured()) {
+      const saved = await persistAppSettingToSupabase(SUPABASE_ACCOUNT_BANS_KEY, normalized);
+      if (!saved.ok) {
+        throw new Error(saved.error || 'تعذّر حفظ سجل حظر VPN في قاعدة البيانات.');
+      }
+    } else {
+      const db = getDb() as unknown as { vpnAccountBans?: StoredAccountVpnBansState };
+      db.vpnAccountBans = normalized;
+      saveDb();
     }
-  } else {
-    const db = getDb() as unknown as { vpnAccountBans?: StoredAccountVpnBansState };
-    db.vpnAccountBans = normalized;
-    saveDb();
-  }
-  accountBansCache = { state: normalized, loadedAt: Date.now() };
-  return normalized;
+    accountBansCache = { state: normalized, loadedAt: Date.now() };
+    return normalized;
+  });
+}
+
+async function mutateFallbackStateAtomically<T>(
+  mutator: (state: StoredAccountVpnBansState) => { changed: boolean; result: T }
+): Promise<T> {
+  return enqueueMutation(async () => {
+    if (isSupabaseConfigured()) {
+      let captured!: { changed: boolean; result: T };
+      const res = await updateAppSettingAtomicallyInSupabase<StoredAccountVpnBansState>(
+        SUPABASE_ACCOUNT_BANS_KEY,
+        createEmptyState(),
+        (currentRaw) => {
+          const state = normalizeState(currentRaw);
+          captured = mutator(state);
+          if (!captured.changed) {
+            return state;
+          }
+          state.records = pruneFallbackRecords(state.records);
+          const next = normalizeState(state);
+          next.updatedAt = new Date().toISOString();
+          return next;
+        }
+      );
+      if (!res.ok) {
+        throw new Error(res.error || 'تعذّر حفظ سجل حظر VPN في قاعدة البيانات.');
+      }
+      const normalized = normalizeState(res.value);
+      accountBansCache = { state: normalized, loadedAt: Date.now() };
+      return captured.result;
+    }
+
+    const state = await readFallbackStateStrict();
+    const out = mutator(state);
+    if (out.changed) {
+      await saveAccountVpnBansState(state);
+    }
+    return out.result;
+  });
 }
 
 function enqueueMutation<T>(fn: () => Promise<T>): Promise<T> {
@@ -503,10 +549,12 @@ export async function recordVpnStrikeForAccount(params: {
   }
 
   // 4. Fallback path (local store or Supabase before new migration SQL is executed):
-  //    Serialized in-process + strict fresh DB read (never overwrites with empty state on error!)
+  //    Atomic CAS update in Supabase (or serialized in-process locally) — never overwrites other accounts!
   const dedupMs = dedupSeconds * 1000;
-  return enqueueMutation(async () => {
-    const state = await readFallbackStateStrict();
+  return mutateFallbackStateAtomically<{
+    outcome: VpnStrikeOutcome;
+    record: AccountVpnSecurityRecord | null;
+  }>((state) => {
     const existing = state.records[params.userId];
     const rec: AccountVpnSecurityRecord = existing
       ? {
@@ -537,17 +585,20 @@ export async function recordVpnStrikeForAccount(params: {
 
     if (rec.banned) {
       return {
-        outcome: {
-          action: 'banned',
-          strikes: rec.strikes,
-          maxStrikes,
-          warning: false,
-          banned: true,
-          banReason: rec.banReason,
-          bannedAt: rec.bannedAt,
-          deduplicated: true,
+        changed: false,
+        result: {
+          outcome: {
+            action: 'banned',
+            strikes: rec.strikes,
+            maxStrikes,
+            warning: false,
+            banned: true,
+            banReason: rec.banReason,
+            bannedAt: rec.bannedAt,
+            deduplicated: true,
+          },
+          record: rec,
         },
-        record: rec,
       };
     }
 
@@ -555,15 +606,18 @@ export async function recordVpnStrikeForAccount(params: {
       const elapsed = nowMs - Date.parse(rec.lastStrikeAt);
       if (Number.isFinite(elapsed) && elapsed >= 0 && elapsed < dedupMs) {
         return {
-          outcome: {
-            action: 'deduplicated',
-            strikes: rec.strikes,
-            maxStrikes,
-            warning: rec.warningPendingAck,
-            banned: false,
-            deduplicated: true,
+          changed: false,
+          result: {
+            outcome: {
+              action: 'deduplicated',
+              strikes: rec.strikes,
+              maxStrikes,
+              warning: rec.warningPendingAck,
+              banned: false,
+              deduplicated: true,
+            },
+            record: rec,
           },
-          record: rec,
         };
       }
     }
@@ -608,19 +662,21 @@ export async function recordVpnStrikeForAccount(params: {
     }
 
     state.records[rec.userId] = rec;
-    await saveAccountVpnBansState(state);
 
     return {
-      outcome: {
-        action,
-        strikes: rec.strikes,
-        maxStrikes,
-        warning,
-        banned: rec.banned,
-        banReason: rec.banReason,
-        bannedAt: rec.bannedAt,
+      changed: true,
+      result: {
+        outcome: {
+          action,
+          strikes: rec.strikes,
+          maxStrikes,
+          warning,
+          banned: rec.banned,
+          banReason: rec.banReason,
+          bannedAt: rec.bannedAt,
+        },
+        record: rec,
       },
-      record: rec,
     };
   });
 }
@@ -644,14 +700,14 @@ export async function acknowledgeAccountVpnWarning(userId: string): Promise<bool
     }
   }
 
-  return enqueueMutation(async () => {
-    const state = await readFallbackStateStrict();
+  return mutateFallbackStateAtomically((state) => {
     const existing = state.records[userId];
-    if (!existing || !existing.warningPendingAck) return false;
+    if (!existing || !existing.warningPendingAck) {
+      return { changed: false, result: false };
+    }
     existing.warningPendingAck = false;
     existing.updatedAt = new Date().toISOString();
-    await saveAccountVpnBansState(state);
-    return true;
+    return { changed: true, result: true };
   });
 }
 
@@ -705,8 +761,7 @@ export async function banAccountManually(params: {
     }
   }
 
-  return enqueueMutation(async () => {
-    const state = await readFallbackStateStrict();
+  return mutateFallbackStateAtomically((state) => {
     const existing = state.records[params.userId];
     const rec: AccountVpnSecurityRecord = existing
       ? {
@@ -741,8 +796,7 @@ export async function banAccountManually(params: {
     rec.warningPendingAck = false;
     rec.updatedAt = nowIso;
     state.records[rec.userId] = rec;
-    await saveAccountVpnBansState(state);
-    return { ok: true, record: rec };
+    return { changed: true, result: { ok: true as const, record: rec } };
   });
 }
 
@@ -781,32 +835,32 @@ export async function unbanAccountManually(params: {
         markRpcSchemaMissing();
       } else if (!error && data) {
         // Also clear any legacy fallback entry silently so it cannot re-ban the user
-        await enqueueMutation(async () => {
-          const state = await readFallbackStateStrict().catch(() => null);
-          if (state && state.records[params.userId]) {
-            const legacyRec = state.records[params.userId];
-            legacyRec.banned = false;
-            legacyRec.banReason = null;
-            legacyRec.bannedAt = null;
-            legacyRec.bannedBy = null;
-            legacyRec.warningPendingAck = false;
-            legacyRec.unbannedAt = nowIso;
-            legacyRec.unbannedBy = params.adminEmail;
-            if (shouldReset) legacyRec.strikes = 0;
-            legacyRec.updatedAt = nowIso;
-            await saveAccountVpnBansState(state).catch(() => {});
-          }
-        });
+        await mutateFallbackStateAtomically((state) => {
+          const legacyRec = state.records[params.userId];
+          if (!legacyRec) return { changed: false, result: undefined };
+          legacyRec.banned = false;
+          legacyRec.banReason = null;
+          legacyRec.bannedAt = null;
+          legacyRec.bannedBy = null;
+          legacyRec.warningPendingAck = false;
+          legacyRec.unbannedAt = nowIso;
+          legacyRec.unbannedBy = params.adminEmail;
+          if (shouldReset) legacyRec.strikes = 0;
+          legacyRec.updatedAt = nowIso;
+          return { changed: true, result: undefined };
+        }).catch(() => {});
         return { ok: true, record: mapDbAccountRow(data as Record<string, unknown>, []) };
       }
     }
   }
 
-  return enqueueMutation(async () => {
-    const state = await readFallbackStateStrict();
+  return mutateFallbackStateAtomically<{
+    ok: true;
+    record: AccountVpnSecurityRecord | null;
+  }>((state) => {
     const existing = state.records[params.userId];
     if (!existing) {
-      return { ok: true, record: null };
+      return { changed: false, result: { ok: true as const, record: null } };
     }
     existing.banned = false;
     existing.banReason = null;
@@ -819,8 +873,7 @@ export async function unbanAccountManually(params: {
       existing.strikes = 0;
     }
     existing.updatedAt = nowIso;
-    await saveAccountVpnBansState(state);
-    return { ok: true, record: { ...existing } };
+    return { changed: true, result: { ok: true as const, record: { ...existing } } };
   });
 }
 

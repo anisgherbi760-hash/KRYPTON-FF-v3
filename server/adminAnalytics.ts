@@ -48,8 +48,13 @@ import {
 import {
   appendAuditLogToSupabase,
   getAppSettingFromSupabase,
+  getAppSettingStrictFromSupabase,
   isSupabaseConfigured,
+  mergeAppSettingKeyInSupabase,
   persistAppSettingToSupabase,
+  prependAppSettingListInSupabase,
+  updateAppSettingAtomicallyInSupabase,
+  withAppSettingLock,
 } from './supabase.ts';
 import { getLatestTelemetryForUser } from './clientTelemetry.ts';
 import { maskIpAddress } from './security.ts';
@@ -282,21 +287,53 @@ export async function getProfileSettings(): Promise<ProfileSystemSettings> {
 export async function saveProfileSettings(
   settings: Partial<ProfileSystemSettings>
 ): Promise<ProfileSystemSettings> {
-  const current = await getProfileSettings();
-  const merged: ProfileSystemSettings = {
-    ...current,
-    ...settings,
-    maxAvatarSizeMb: Math.min(5, Math.max(1, Number(settings.maxAvatarSizeMb ?? current.maxAvatarSizeMb) || 3)),
-    maxBannerSizeMb: Math.min(5, Math.max(1, Number(settings.maxBannerSizeMb ?? current.maxBannerSizeMb) || 4)),
-  };
-  const db = getDb();
-  db.profileSettings = merged;
-  if (isSupabaseConfigured()) {
-    await persistSettingStrict('profile_settings_config', merged);
+  return withAppSettingLock('profile_settings_config', async () => {
+    const normalizeMerged = (current: ProfileSystemSettings): ProfileSystemSettings => ({
+      ...current,
+      ...settings,
+      defaultAvatarUrl: normalizeDefaultAvatarUrl(
+        settings.defaultAvatarUrl ?? current.defaultAvatarUrl
+      ),
+      maxAvatarSizeMb: Math.min(
+        5,
+        Math.max(1, Number(settings.maxAvatarSizeMb ?? current.maxAvatarSizeMb) || 3)
+      ),
+      maxBannerSizeMb: Math.min(
+        5,
+        Math.max(1, Number(settings.maxBannerSizeMb ?? current.maxBannerSizeMb) || 4)
+      ),
+    });
+
+    if (isSupabaseConfigured()) {
+      const res = await updateAppSettingAtomicallyInSupabase<ProfileSystemSettings>(
+        'profile_settings_config',
+        DEFAULT_PROFILE_SETTINGS,
+        (currentRaw) => {
+          const current: ProfileSystemSettings = {
+            ...DEFAULT_PROFILE_SETTINGS,
+            ...(currentRaw || {}),
+            defaultAvatarUrl: normalizeDefaultAvatarUrl(currentRaw?.defaultAvatarUrl),
+          };
+          return normalizeMerged(current);
+        }
+      );
+      if (!res.ok) {
+        const err = new Error(
+          res.error || 'تعذّر حفظ إعدادات الملف الشخصي (profile_settings_config) في قاعدة البيانات.'
+        ) as Error & { status?: number };
+        err.status = 500;
+        throw err;
+      }
+      getDb().profileSettings = res.value;
+      return res.value;
+    }
+
+    const current = await getProfileSettings();
+    const merged = normalizeMerged(current);
+    getDb().profileSettings = merged;
+    saveDb();
     return merged;
-  }
-  saveDb();
-  return merged;
+  });
 }
 
 const PROFILE_META_CACHE_TTL_MS = 15_000;
@@ -317,7 +354,8 @@ export async function getAllUserProfilesMeta(
     }
     const map = await getAppSettingFromSupabase<Record<string, UserProfileMeta>>(
       'user_profiles_meta',
-      {}
+      {},
+      { bypassCache: options?.bypassCache }
     );
     const safeMap = map && typeof map === 'object' && !Array.isArray(map) ? map : {};
     profileMetaCache = { expiresAt: now + PROFILE_META_CACHE_TTL_MS, data: safeMap };
@@ -342,23 +380,66 @@ export async function saveUserProfileMeta(
   if (!userId || FORBIDDEN_META_KEYS.has(userId)) {
     throw new Error('Invalid user profile key.');
   }
-  const map = await getAllUserProfilesMeta({ bypassCache: true });
-  const existing = Object.prototype.hasOwnProperty.call(map, userId) ? map[userId] || {} : {};
-  const next: UserProfileMeta = {
-    ...existing,
-    ...meta,
-    updatedAt: new Date().toISOString(),
-  };
-  const updatedMap: Record<string, UserProfileMeta> = { ...map, [userId]: next };
-  const db = getDb();
-  db.userProfilesMeta = updatedMap;
-  if (isSupabaseConfigured()) {
-    await persistSettingStrict('user_profiles_meta', updatedMap);
-    profileMetaCache = { expiresAt: Date.now() + PROFILE_META_CACHE_TTL_MS, data: updatedMap };
-  } else {
+  return withAppSettingLock('user_profiles_meta', async () => {
+    if (isSupabaseConfigured()) {
+      const strict = await getAppSettingStrictFromSupabase<Record<string, UserProfileMeta>>(
+        'user_profiles_meta'
+      );
+      if (!strict.ok) {
+        const err = new Error(
+          strict.error || 'تعذّر قراءة بيانات الملفات الشخصية من قاعدة البيانات.'
+        ) as Error & { status?: number };
+        err.status = 500;
+        throw err;
+      }
+      const existingMap =
+        strict.found && strict.value && typeof strict.value === 'object' && !Array.isArray(strict.value)
+          ? strict.value
+          : {};
+      const existing = Object.prototype.hasOwnProperty.call(existingMap, userId)
+        ? existingMap[userId] || {}
+        : {};
+      const next: UserProfileMeta = {
+        ...existing,
+        ...meta,
+        updatedAt: new Date().toISOString(),
+      };
+      const mergedRes = await mergeAppSettingKeyInSupabase<UserProfileMeta>(
+        'user_profiles_meta',
+        userId,
+        next
+      );
+      if (!mergedRes.ok) {
+        const err = new Error(
+          mergedRes.error || 'تعذّر حفظ بيانات الملف الشخصي (user_profiles_meta) في قاعدة البيانات.'
+        ) as Error & { status?: number };
+        err.status = 500;
+        throw err;
+      }
+      getDb().userProfilesMeta = mergedRes.value;
+      profileMetaCache = {
+        expiresAt: Date.now() + PROFILE_META_CACHE_TTL_MS,
+        data: mergedRes.value,
+      };
+      return next;
+    }
+
+    const db = getDb();
+    const map =
+      db.userProfilesMeta && typeof db.userProfilesMeta === 'object'
+        ? db.userProfilesMeta
+        : {};
+    const existing = Object.prototype.hasOwnProperty.call(map, userId) ? map[userId] || {} : {};
+    const next: UserProfileMeta = {
+      ...existing,
+      ...meta,
+      updatedAt: new Date().toISOString(),
+    };
+    const updatedMap: Record<string, UserProfileMeta> = { ...map, [userId]: next };
+    db.userProfilesMeta = updatedMap;
     saveDb();
-  }
-  return next;
+    return next;
+  });
 }
 
 export async function recordAvatarUploadLog(params: {
@@ -378,19 +459,32 @@ export async function recordAvatarUploadLog(params: {
     status: params.status,
     reason: params.reason ? String(params.reason).slice(0, 220) : null,
     mimeType: params.mimeType ? String(params.mimeType).slice(0, 40) : null,
-    sizeBytes: typeof params.sizeBytes === 'number' && Number.isFinite(params.sizeBytes) ? Math.round(params.sizeBytes) : null,
+    sizeBytes:
+      typeof params.sizeBytes === 'number' && Number.isFinite(params.sizeBytes)
+        ? Math.round(params.sizeBytes)
+        : null,
     createdAt: new Date().toISOString(),
   };
-  if (isSupabaseConfigured()) {
-    const existing = await getAppSettingFromSupabase<AvatarUploadLogEntry[]>('avatar_upload_logs', []);
-    const list = [entry, ...(Array.isArray(existing) ? existing : [])].slice(0, 200);
-    await persistAppSettingToSupabase('avatar_upload_logs', list).catch(() => {});
-  } else {
+  await withAppSettingLock('avatar_upload_logs', async () => {
     const db = getDb();
-    const list = [entry, ...(Array.isArray(db.avatarUploadLogs) ? db.avatarUploadLogs : [])].slice(0, 200);
+    if (isSupabaseConfigured()) {
+      const res = await prependAppSettingListInSupabase<AvatarUploadLogEntry>(
+        'avatar_upload_logs',
+        entry,
+        200
+      ).catch(() => ({ ok: false, value: [entry] as AvatarUploadLogEntry[] }));
+      if (res.ok && Array.isArray(res.value)) {
+        db.avatarUploadLogs = res.value;
+      }
+      return;
+    }
+    const list = [entry, ...(Array.isArray(db.avatarUploadLogs) ? db.avatarUploadLogs : [])].slice(
+      0,
+      200
+    );
     db.avatarUploadLogs = list;
     saveDb();
-  }
+  });
   return entry;
 }
 
@@ -767,49 +861,75 @@ export async function updateSingleFeatureFlag(
   if (!/^[a-z0-9_-]{2,48}$/.test(safeId)) {
     throw new Error('معرّف الميزة غير صالح (استخدم أحرف إنجليزية صغيرة أو أرقام أو _ فقط).');
   }
-  const current = await getFeatureFlags();
-  const existing = current[safeId];
-  const base: FeatureFlagConfig = existing || {
-    id: safeId,
-    label: sanitizeFeatureText(patch.label, safeId, 80),
-    description: sanitizeFeatureText(patch.description, 'ميزة مخصصة في المنصة.', 320),
-    category: VALID_FEATURE_CATEGORIES.includes(patch.category as FeatureFlagCategory)
-      ? (patch.category as FeatureFlagCategory)
-      : 'service',
-    enabled: true,
-    alertTitle: DEFAULT_ALERT_TITLE,
-    alertMessage: DEFAULT_ALERT_MESSAGE,
-    updatedAt: new Date().toISOString(),
-    updatedBy: actorEmail ?? null,
-  };
+  return withAppSettingLock('feature_flags', async () => {
+    const buildUpdatedMap = (currentRaw: FeatureFlagsMap): { nextMap: FeatureFlagsMap; nextEntry: FeatureFlagConfig } => {
+      const current = normalizeFeatureFlags(currentRaw);
+      const existing = current[safeId];
+      const base: FeatureFlagConfig = existing || {
+        id: safeId,
+        label: sanitizeFeatureText(patch.label, safeId, 80),
+        description: sanitizeFeatureText(patch.description, 'ميزة مخصصة في المنصة.', 320),
+        category: VALID_FEATURE_CATEGORIES.includes(patch.category as FeatureFlagCategory)
+          ? (patch.category as FeatureFlagCategory)
+          : 'service',
+        enabled: true,
+        alertTitle: DEFAULT_ALERT_TITLE,
+        alertMessage: DEFAULT_ALERT_MESSAGE,
+        updatedAt: new Date().toISOString(),
+        updatedBy: actorEmail ?? null,
+      };
 
-  const nextEntry: FeatureFlagConfig = {
-    ...base,
-    label: patch.label !== undefined ? sanitizeFeatureText(patch.label, base.label, 80) : base.label,
-    description:
-      patch.description !== undefined
-        ? sanitizeFeatureText(patch.description, base.description, 320)
-        : base.description,
-    category:
-      patch.category !== undefined && VALID_FEATURE_CATEGORIES.includes(patch.category)
-        ? patch.category
-        : base.category,
-    enabled: patch.enabled !== undefined ? parseBooleanSetting(patch.enabled, base.enabled) : base.enabled,
-    alertTitle:
-      patch.alertTitle !== undefined
-        ? sanitizeFeatureText(patch.alertTitle, DEFAULT_ALERT_TITLE, 120)
-        : base.alertTitle,
-    alertMessage:
-      patch.alertMessage !== undefined
-        ? sanitizeFeatureText(patch.alertMessage, DEFAULT_ALERT_MESSAGE, 400)
-        : base.alertMessage,
-    updatedAt: new Date().toISOString(),
-    updatedBy: actorEmail ?? base.updatedBy ?? null,
-  };
+      const nextEntry: FeatureFlagConfig = {
+        ...base,
+        label: patch.label !== undefined ? sanitizeFeatureText(patch.label, base.label, 80) : base.label,
+        description:
+          patch.description !== undefined
+            ? sanitizeFeatureText(patch.description, base.description, 320)
+            : base.description,
+        category:
+          patch.category !== undefined && VALID_FEATURE_CATEGORIES.includes(patch.category)
+            ? patch.category
+            : base.category,
+        enabled: patch.enabled !== undefined ? parseBooleanSetting(patch.enabled, base.enabled) : base.enabled,
+        alertTitle:
+          patch.alertTitle !== undefined
+            ? sanitizeFeatureText(patch.alertTitle, DEFAULT_ALERT_TITLE, 120)
+            : base.alertTitle,
+        alertMessage:
+          patch.alertMessage !== undefined
+            ? sanitizeFeatureText(patch.alertMessage, DEFAULT_ALERT_MESSAGE, 400)
+            : base.alertMessage,
+        updatedAt: new Date().toISOString(),
+        updatedBy: actorEmail ?? base.updatedBy ?? null,
+      };
 
-  const nextMap: FeatureFlagsMap = { ...current, [safeId]: nextEntry };
-  const saved = await saveFeatureFlags(nextMap, actorEmail);
-  return { flags: saved, updated: saved[safeId] };
+      const nextMap: FeatureFlagsMap = { ...current, [safeId]: nextEntry };
+      return { nextMap, nextEntry };
+    };
+
+    if (isSupabaseConfigured()) {
+      const res = await updateAppSettingAtomicallyInSupabase<FeatureFlagsMap>(
+        'feature_flags',
+        DEFAULT_FEATURE_FLAGS,
+        (currentRaw) => buildUpdatedMap(currentRaw).nextMap
+      );
+      if (!res.ok) {
+        const err = new Error(
+          res.error || 'تعذّر حفظ حالة الميزات (feature_flags) في قاعدة البيانات.'
+        ) as Error & { status?: number };
+        err.status = 500;
+        throw err;
+      }
+      const norm = normalizeFeatureFlags(res.value);
+      getDb().featureFlags = norm;
+      return { flags: norm, updated: norm[safeId] };
+    }
+
+    const current = normalizeFeatureFlags(getDb().featureFlags);
+    const { nextMap } = buildUpdatedMap(current);
+    const saved = await saveFeatureFlags(nextMap, actorEmail);
+    return { flags: saved, updated: saved[safeId] };
+  });
 }
 
 export async function checkFeatureGate(

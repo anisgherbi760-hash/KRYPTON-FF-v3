@@ -37,6 +37,8 @@ import {
   getAppSettingFromSupabase,
   isSupabaseConfigured,
   persistAppSettingToSupabase,
+  prependAppSettingListInSupabase,
+  withAppSettingLock,
 } from './supabase.ts';
 import { clearSystemStatusCache } from './system-status.ts';
 
@@ -337,26 +339,28 @@ async function loadStoredLikesConfig(): Promise<StoredLikesProviderConfig> {
 async function persistLikesConfig(
   cfg: StoredLikesProviderConfig
 ): Promise<{ ok: boolean; config: StoredLikesProviderConfig; error?: string }> {
-  const sanitized = sanitizeLikesProviderForPersistence(cfg);
-  const db = getDb();
-  db.likesProvider = sanitized;
+  return withAppSettingLock(LIKES_SETTING_KEY, async () => {
+    const sanitized = sanitizeLikesProviderForPersistence(cfg);
+    const db = getDb();
+    db.likesProvider = sanitized;
 
-  if (isSupabaseConfigured()) {
-    const saved = await persistAppSettingToSupabase(LIKES_SETTING_KEY, sanitized);
-    if (!saved.ok) {
-      // Save local fallback as well so preview does not lose state if DB table is unreachable
+    if (isSupabaseConfigured()) {
+      const saved = await persistAppSettingToSupabase(LIKES_SETTING_KEY, sanitized);
+      if (!saved.ok) {
+        // Save local fallback as well so preview does not lose state if DB table is unreachable
+        saveDb();
+        return {
+          ok: false,
+          config: sanitized,
+          error: saved.error || 'تعذّر حفظ إعدادات مزود الإعجابات في قاعدة البيانات.',
+        };
+      }
+    } else {
       saveDb();
-      return {
-        ok: false,
-        config: sanitized,
-        error: saved.error || 'تعذّر حفظ إعدادات مزود الإعجابات في قاعدة البيانات.',
-      };
     }
-  } else {
-    saveDb();
-  }
-  clearSystemStatusCache();
-  return { ok: true, config: sanitized };
+    clearSystemStatusCache();
+    return { ok: true, config: sanitized };
+  });
 }
 
 export async function resolveActiveLikesProviderConfig(): Promise<StoredLikesProviderConfig> {
@@ -631,20 +635,31 @@ export function clearLikesIdempotencyCacheForTests(): void {
   recentIdempotencyResults.clear();
 }
 
-async function appendLikesLog(entry: FreeFireLikesLog): Promise<void> {
-  const db = getDb();
-  if (!Array.isArray(db.likesLogs)) db.likesLogs = [];
-  db.likesLogs.unshift(entry);
-  if (db.likesLogs.length > 200) db.likesLogs.length = 200;
+export async function appendLikesLog(entry: FreeFireLikesLog): Promise<void> {
+  await withAppSettingLock(LIKES_LOGS_SETTING_KEY, async () => {
+    const db = getDb();
+    if (!Array.isArray(db.likesLogs)) db.likesLogs = [];
 
-  if (isSupabaseConfigured()) {
-    await persistAppSettingToSupabase(
-      LIKES_LOGS_SETTING_KEY,
-      db.likesLogs.slice(0, 100)
-    ).catch(() => {});
-  } else {
+    if (isSupabaseConfigured()) {
+      const res = await prependAppSettingListInSupabase<FreeFireLikesLog>(
+        LIKES_LOGS_SETTING_KEY,
+        entry,
+        100
+      ).catch(() => ({ ok: false, value: [entry] as FreeFireLikesLog[] }));
+
+      if (res.ok && Array.isArray(res.value)) {
+        db.likesLogs = res.value.slice(0, 100);
+      } else {
+        db.likesLogs.unshift(entry);
+        if (db.likesLogs.length > 200) db.likesLogs.length = 200;
+      }
+      return;
+    }
+
+    db.likesLogs.unshift(entry);
+    if (db.likesLogs.length > 200) db.likesLogs.length = 200;
     saveDb();
-  }
+  });
 }
 
 export async function listRecentLikesLogs(limit = 50): Promise<FreeFireLikesLog[]> {

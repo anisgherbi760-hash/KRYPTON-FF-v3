@@ -169,7 +169,7 @@ self.addEventListener('fetch', (event) => {
             (await cache.match('/')) ||
             (await cache.match('/index.html')) ||
             new Response(
-              `<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>KRYPTON FF</title></head><body style="background:#080B16;color:#F8FAFC;font-family:sans-serif;text-align:center;padding:60px 20px"><h1>KRYPTON FF</h1><p>أنت غير متصل بالإنترنت حالياً — افتح الموقع مرة واحدة بالإنترنت لحفظه وتشغيله أوفلاين.</p><button onclick="location.reload()" style="background:#00E5FF;color:#080B16;border:0;padding:12px 24px;border-radius:10px;font-weight:bold;cursor:pointer">إعادة المحاولة</button></body></html>`,
+              `<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>KRYPTON FF</title></head><body style="background:#080B16;color:#F8FAFC;font-family:sans-serif;text-align:center;padding:60px 20px"><h1>KRYPTON FF</h1><p>أنت غير متصل بالإنترنت حالياً — افتح الموقع مرة واحدة بالإنترنت لحفظه وتشغيله أوفلاين.</p><a href="/" style="display:inline-block;text-decoration:none;background:#00E5FF;color:#080B16;border:0;padding:12px 24px;border-radius:10px;font-weight:bold;cursor:pointer">إعادة المحاولة</a></body></html>`,
               { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
             )
           );

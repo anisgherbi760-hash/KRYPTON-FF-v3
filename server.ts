@@ -177,8 +177,8 @@ import {
   renderVpnBlockedHtml,
   resolveTrustedClientIp,
   resolveTrustedProxyHops,
-  saveVpnProtectionState,
   updateVpnProtectionConfig,
+  updateVpnProtectionStateAtomically,
 } from './server/vpn-protection.ts';
 import {
   buildUserActivityRecord,
@@ -196,6 +196,7 @@ import {
   ALL_ADMIN_PERMISSIONS,
   ALL_PROVIDER_REGIONS,
   ALL_PUBG_REGIONS,
+  DEFAULT_AI_SETTINGS,
   DEFAULT_ROLE_PERMISSIONS,
   getAvatarsDir,
   getDb,
@@ -236,18 +237,22 @@ import {
   markNotificationsReadInSupabase,
   persistAiConversationToSupabase,
   getAppSettingFromSupabase,
+  getAppSettingStrictFromSupabase,
   invalidateUserCache,
+  mergeAppSettingKeyInSupabase,
   persistAppSettingToSupabase,
   persistCheckLogToSupabase,
   persistComplaintToSupabase,
   persistNotificationToSupabase,
   persistPubgCheckLogToSupabase,
   persistUserActivityToSupabase,
+  updateAppSettingAtomicallyInSupabase,
   updateUserInSupabase,
   updateUserLastTelemetryInSupabase,
   uploadAvatarToSupabaseStorage,
   upsertAdminAllowlistInSupabase,
   upsertOAuthUserInSupabase,
+  withAppSettingLock,
   type SupabaseLookupErrorCode,
 } from './server/supabase.ts';
 import {
@@ -847,7 +852,16 @@ function isTikTokOAuthConfigured(): boolean {
   );
 }
 
-function renderOAuthPopupResultHtml(params: {
+function escapeHtmlAttr(val: string): string {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+export function renderOAuthPopupResultHtml(params: {
   ok: boolean;
   provider: string;
   error?: string;
@@ -856,12 +870,7 @@ function renderOAuthPopupResultHtml(params: {
     type: params.ok ? 'OAUTH_AUTH_SUCCESS' : 'OAUTH_AUTH_ERROR',
     provider: params.provider,
     error: params.error,
-  })
-    .replace(/</g, '\\u003c')
-    .replace(/>/g, '\\u003e')
-    .replace(/&/g, '\\u0026')
-    .replace(/\u2028/g, '\\u2028')
-    .replace(/\u2029/g, '\\u2029');
+  });
 
   const safeMsg = params.ok
     ? 'تم تسجيل الدخول بنجاح. جاري العودة إلى KRYPTON FF...'
@@ -874,17 +883,8 @@ function renderOAuthPopupResultHtml(params: {
   <div style="text-align:center;padding:24px;">
     <p>${safeMsg}</p>
   </div>
-  <script>
-    (function() {
-      var data = ${payload};
-      if (window.opener) {
-        try {
-          window.opener.postMessage(data, window.location.origin);
-        } catch (e) {}
-      }
-      window.close();
-    })();
-  </script>
+  <div id="oauth-result" data-payload="${escapeHtmlAttr(payload)}" hidden></div>
+  <script src="/api/security/client/oauth-popup.js" defer></script>
 </body>
 </html>`;
 }
@@ -1284,8 +1284,12 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   app.use(async (req, res, next) => {
     try {
       const reqPath = req.path || '/';
-      // Exempt container health check & logout so banned users can cleanly sign out
-      if (reqPath === '/api/health' || reqPath === '/api/auth/logout') {
+      // Exempt container health check, logout & CSP-safe static client guard scripts so blocked/banned pages remain interactive
+      if (
+        reqPath === '/api/health' ||
+        reqPath === '/api/auth/logout' ||
+        reqPath.startsWith('/api/security/client/')
+      ) {
         next();
         return;
       }
@@ -1444,7 +1448,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
   // IP Blocklist Enforcement for API routes
   app.use('/api', async (req, res, next) => {
-    if (req.path === '/health') {
+    if (req.path === '/health' || req.path.startsWith('/security/client/')) {
       next();
       return;
     }
@@ -1613,12 +1617,87 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     }
   );
 
+  // External CSP-compliant helper scripts for server-rendered HTML pages (no inline JS)
+  const GUARD_ACTIONS_CLIENT_JS = `(function () {
+  var retryBtn = document.querySelector('[data-action="retry-access-check"]');
+  if (retryBtn) {
+    retryBtn.addEventListener('click', async function () {
+      var statusEl = document.getElementById('retry-status');
+      retryBtn.disabled = true;
+      if (statusEl) statusEl.textContent = '';
+      try {
+        var res = await fetch('/api/security/access-check', { cache: 'no-store' });
+        if (res.ok) {
+          var data = await res.json().catch(function () { return {}; });
+          if (data && data.allowed && !data.blocked) {
+            window.location.reload();
+            return;
+          }
+        }
+        if (statusEl) {
+          statusEl.textContent = 'لا يزال اتصال VPN أو Proxy مفعلاً. يرجى إيقافه ثم المحاولة مرة أخرى.';
+        }
+      } catch (_err) {
+        if (statusEl) statusEl.textContent = 'تعذّر التحقق من الاتصال. يرجى المحاولة مجدداً.';
+      } finally {
+        retryBtn.disabled = false;
+      }
+    });
+  }
+
+  var signOutBtn = document.querySelector('[data-action="signout-banned"]');
+  if (signOutBtn) {
+    signOutBtn.addEventListener('click', async function () {
+      signOutBtn.disabled = true;
+      try {
+        await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+      } catch (_err) {
+        // Ignore network errors and navigate back to home
+      } finally {
+        window.location.href = '/';
+      }
+    });
+  }
+})();
+`;
+
+  const OAUTH_POPUP_CLIENT_JS = `(function () {
+  var el = document.getElementById('oauth-result');
+  if (!el) return;
+  try {
+    var raw = el.getAttribute('data-payload');
+    var data = raw ? JSON.parse(raw) : null;
+    if (data && window.opener) {
+      try {
+        window.opener.postMessage(data, window.location.origin);
+      } catch (_e) {}
+    }
+  } catch (_e) {}
+  window.close();
+})();
+`;
+
+  app.get('/api/security/client/guard-actions.js', (_req, res) => {
+    res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.send(GUARD_ACTIONS_CLIENT_JS);
+  });
+
+  app.get('/api/security/client/oauth-popup.js', (_req, res) => {
+    res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.send(OAUTH_POPUP_CLIENT_JS);
+  });
+
   app.use('/api', (req, res, next) => {
     const isBinaryAvatarAsset =
       req.path.startsWith('/avatars/') &&
       req.path !== '/avatars/presets' &&
       req.path !== '/avatars/library';
-    if (!isBinaryAvatarAsset) {
+    const isClientSecurityScript = req.path.startsWith('/security/client/');
+    if (!isBinaryAvatarAsset && !isClientSecurityScript) {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
       res.setHeader('Pragma', 'no-cache');
       res.setHeader('Expires', '0');
@@ -1906,10 +1985,22 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       return;
     }
     const enabled = req.body.enabled;
-    const updatedMap = setExternalBioSourceEnabled(rawId, enabled);
-    if (isSupabaseConfigured()) {
-      await persistAppSettingToSupabase('studio_bio_sources', updatedMap).catch(() => {});
-    }
+    await withAppSettingLock('studio_bio_sources', async () => {
+      if (isSupabaseConfigured()) {
+        const merged = await mergeAppSettingKeyInSupabase<boolean>(
+          'studio_bio_sources',
+          rawId,
+          enabled
+        ).catch(() => null);
+        if (merged?.ok && merged.value) {
+          hydrateExternalBioEnabledMap(merged.value as Partial<Record<ExternalBioSourceId, boolean>>);
+        } else {
+          setExternalBioSourceEnabled(rawId, enabled);
+        }
+      } else {
+        setExternalBioSourceEnabled(rawId, enabled);
+      }
+    });
     await recordAuditLog({
       actorUserId: req.userRecord?.id ?? null,
       actorEmail: req.userRecord?.email ?? 'admin',
@@ -6189,9 +6280,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   // Admin: AI Settings, Knowledge Base & Test
   app.patch('/api/admin/ai-settings', requirePermission('ai'), async (req, res) => {
     const db = getDb();
-    const current = isSupabaseConfigured() ? await getAiSettingsFromSupabase() : db.aiSettings;
 
-    let validatedBaseUrl = current.providerConfig?.baseUrl ?? 'https://api.openai.com/v1';
+    let validatedBaseUrlOverride: string | null = null;
     if (typeof req.body?.providerConfig?.baseUrl === 'string' && req.body.providerConfig.baseUrl.trim()) {
       const candidateUrl = req.body.providerConfig.baseUrl.trim();
       const urlCheck = await assertSafeExternalHttpsUrl(candidateUrl);
@@ -6210,44 +6300,81 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         res.status(400).json({ error: urlCheck.error });
         return;
       }
-      validatedBaseUrl = urlCheck.normalizedBase;
+      validatedBaseUrlOverride = urlCheck.normalizedBase;
     }
 
-    const nextProviderConfig = req.body?.providerConfig ? {
-      enabled: typeof req.body.providerConfig.enabled === 'boolean' ? req.body.providerConfig.enabled : (current.providerConfig?.enabled ?? false),
-      baseUrl: validatedBaseUrl,
-      apiKey: typeof req.body.providerConfig.apiKey === 'string' && req.body.providerConfig.apiKey.trim() && !req.body.providerConfig.apiKey.includes('****') ? req.body.providerConfig.apiKey.trim() : (current.providerConfig?.apiKey ?? ''),
-      model: typeof req.body.providerConfig.model === 'string' && req.body.providerConfig.model.trim() ? req.body.providerConfig.model.trim().slice(0, 100) : (current.providerConfig?.model ?? 'gpt-4o-mini'),
-    } : current.providerConfig;
+    const applyAiSettingsPatch = (current: typeof DEFAULT_AI_SETTINGS) => {
+      const normalized = {
+        ...DEFAULT_AI_SETTINGS,
+        ...(current || {}),
+      };
+      const baseUrl =
+        validatedBaseUrlOverride ??
+        normalized.providerConfig?.baseUrl ??
+        'https://api.openai.com/v1';
+      const nextProviderConfig = req.body?.providerConfig
+        ? {
+            enabled:
+              typeof req.body.providerConfig.enabled === 'boolean'
+                ? req.body.providerConfig.enabled
+                : normalized.providerConfig?.enabled ?? false,
+            baseUrl,
+            apiKey:
+              typeof req.body.providerConfig.apiKey === 'string' &&
+              req.body.providerConfig.apiKey.trim() &&
+              !req.body.providerConfig.apiKey.includes('****')
+                ? req.body.providerConfig.apiKey.trim()
+                : normalized.providerConfig?.apiKey ?? '',
+            model:
+              typeof req.body.providerConfig.model === 'string' &&
+              req.body.providerConfig.model.trim()
+                ? req.body.providerConfig.model.trim().slice(0, 100)
+                : normalized.providerConfig?.model ?? 'gpt-4o-mini',
+          }
+        : normalized.providerConfig;
 
-    const next = {
-      aiEnabled:
-        typeof req.body?.aiEnabled === 'boolean' ? req.body.aiEnabled : current.aiEnabled,
-      autoReplyEnabled:
-        typeof req.body?.autoReplyEnabled === 'boolean'
-          ? req.body.autoReplyEnabled
-          : current.autoReplyEnabled,
-      autoReplyTemplate:
-        typeof req.body?.autoReplyTemplate === 'string' && req.body.autoReplyTemplate.trim()
-          ? req.body.autoReplyTemplate.trim().slice(0, 1000)
-          : current.autoReplyTemplate,
-      rateLimitPerMinute:
-        typeof req.body?.rateLimitPerMinute === 'number' && req.body.rateLimitPerMinute >= 1
-          ? Math.min(200, Math.round(req.body.rateLimitPerMinute))
-          : current.rateLimitPerMinute,
-      knowledgeBase: Array.isArray(req.body?.knowledgeBase) ? req.body.knowledgeBase : current.knowledgeBase,
-      providerConfig: nextProviderConfig,
+      return {
+        aiEnabled:
+          typeof req.body?.aiEnabled === 'boolean' ? req.body.aiEnabled : normalized.aiEnabled,
+        autoReplyEnabled:
+          typeof req.body?.autoReplyEnabled === 'boolean'
+            ? req.body.autoReplyEnabled
+            : normalized.autoReplyEnabled,
+        autoReplyTemplate:
+          typeof req.body?.autoReplyTemplate === 'string' && req.body.autoReplyTemplate.trim()
+            ? req.body.autoReplyTemplate.trim().slice(0, 1000)
+            : normalized.autoReplyTemplate,
+        rateLimitPerMinute:
+          typeof req.body?.rateLimitPerMinute === 'number' && req.body.rateLimitPerMinute >= 1
+            ? Math.min(200, Math.round(req.body.rateLimitPerMinute))
+            : normalized.rateLimitPerMinute,
+        knowledgeBase: Array.isArray(req.body?.knowledgeBase)
+          ? req.body.knowledgeBase
+          : normalized.knowledgeBase,
+        providerConfig: nextProviderConfig,
+      };
     };
 
-    db.aiSettings = next;
+    let next: typeof DEFAULT_AI_SETTINGS;
     if (isSupabaseConfigured()) {
-      const saved = await persistAppSettingToSupabase('ai_settings', next);
+      const saved = await updateAppSettingAtomicallyInSupabase(
+        'ai_settings',
+        DEFAULT_AI_SETTINGS,
+        (current) => applyAiSettingsPatch(current)
+      );
       if (!saved.ok) {
         res.status(500).json({ error: saved.error || 'تعذّر حفظ إعدادات الذكاء الاصطناعي في قاعدة البيانات.' });
         return;
       }
+      next = saved.value;
+      db.aiSettings = next;
     } else {
-      saveDb();
+      next = await withAppSettingLock('ai_settings', async () => {
+        const updated = applyAiSettingsPatch(db.aiSettings);
+        db.aiSettings = updated;
+        saveDb();
+        return updated;
+      });
     }
 
     await recordAuditLog({
@@ -6282,15 +6409,18 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
   app.get('/api/admin/ai/kb', requirePermission('ai'), async (_req, res) => {
     const db = getDb();
-    const current = isSupabaseConfigured() ? await getAiSettingsFromSupabase() : db.aiSettings;
+    let current = db.aiSettings;
+    if (isSupabaseConfigured()) {
+      const strict = await getAppSettingStrictFromSupabase<typeof DEFAULT_AI_SETTINGS>('ai_settings');
+      current =
+        strict.ok && strict.found && strict.value
+          ? { ...DEFAULT_AI_SETTINGS, ...strict.value }
+          : await getAiSettingsFromSupabase();
+    }
     res.json({ knowledgeBase: current.knowledgeBase || [] });
   });
 
   app.post('/api/admin/ai/kb', requirePermission('ai'), async (req, res) => {
-    const db = getDb();
-    const current = isSupabaseConfigured() ? await getAiSettingsFromSupabase() : db.aiSettings;
-    const kb = Array.isArray(current.knowledgeBase) ? [...current.knowledgeBase] : [];
-
     const rawKeywords = req.body?.keywords;
     const keywords: string[] = Array.isArray(rawKeywords)
       ? rawKeywords.map((k) => String(k).trim()).filter(Boolean)
@@ -6317,97 +6447,149 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       return;
     }
 
-    kb.push(newItem);
-    const next = { ...current, knowledgeBase: kb };
-
-    db.aiSettings = next;
+    const db = getDb();
+    let next: typeof DEFAULT_AI_SETTINGS;
     if (isSupabaseConfigured()) {
-      const saved = await persistAppSettingToSupabase('ai_settings', next);
+      const saved = await updateAppSettingAtomicallyInSupabase(
+        'ai_settings',
+        DEFAULT_AI_SETTINGS,
+        (current) => {
+          const normalized = { ...DEFAULT_AI_SETTINGS, ...(current || {}) };
+          const kb = Array.isArray(normalized.knowledgeBase) ? [...normalized.knowledgeBase] : [];
+          kb.push(newItem);
+          return { ...normalized, knowledgeBase: kb };
+        }
+      );
       if (!saved.ok) {
         res.status(500).json({ error: saved.error || 'تعذّر حفظ قاعدة المعرفة في قاعدة البيانات.' });
         return;
       }
+      next = saved.value;
+      db.aiSettings = next;
     } else {
-      saveDb();
+      next = await withAppSettingLock('ai_settings', async () => {
+        const kb = Array.isArray(db.aiSettings.knowledgeBase) ? [...db.aiSettings.knowledgeBase] : [];
+        kb.push(newItem);
+        const updated = { ...db.aiSettings, knowledgeBase: kb };
+        db.aiSettings = updated;
+        saveDb();
+        return updated;
+      });
     }
 
-    res.status(201).json({ item: newItem, knowledgeBase: kb });
+    res.status(201).json({ item: newItem, knowledgeBase: next.knowledgeBase || [] });
   });
 
   app.put('/api/admin/ai/kb/:id', requirePermission('ai'), async (req, res) => {
     const id = String(req.params.id || '');
     const db = getDb();
-    const current = isSupabaseConfigured() ? await getAiSettingsFromSupabase() : db.aiSettings;
-    const kb = Array.isArray(current.knowledgeBase) ? [...current.knowledgeBase] : [];
-    const idx = kb.findIndex((i) => i.id === id);
+    let notFound = false;
+    let updatedItem: NonNullable<typeof DEFAULT_AI_SETTINGS.knowledgeBase>[number] | null = null;
 
-    if (idx === -1) {
-      res.status(404).json({ error: 'Knowledge base item not found.' });
-      return;
-    }
+    const applyUpdate = (current: typeof DEFAULT_AI_SETTINGS) => {
+      notFound = false;
+      updatedItem = null;
+      const normalized = { ...DEFAULT_AI_SETTINGS, ...(current || {}) };
+      const kb = Array.isArray(normalized.knowledgeBase) ? [...normalized.knowledgeBase] : [];
+      const idx = kb.findIndex((i) => i.id === id);
+      if (idx === -1) {
+        notFound = true;
+        return normalized;
+      }
+      const rawKeywords = req.body?.keywords;
+      const nextKeywords =
+        rawKeywords === undefined
+          ? kb[idx].keywords
+          : Array.isArray(rawKeywords)
+          ? rawKeywords.map((k) => String(k).trim()).filter(Boolean)
+          : typeof rawKeywords === 'string'
+          ? rawKeywords
+              .split(',')
+              .map((k) => k.trim())
+              .filter(Boolean)
+          : kb[idx].keywords;
 
-    const rawKeywords = req.body?.keywords;
-    const nextKeywords =
-      rawKeywords === undefined
-        ? kb[idx].keywords
-        : Array.isArray(rawKeywords)
-        ? rawKeywords.map((k) => String(k).trim()).filter(Boolean)
-        : typeof rawKeywords === 'string'
-        ? rawKeywords
-            .split(',')
-            .map((k) => k.trim())
-            .filter(Boolean)
-        : kb[idx].keywords;
-
-    const updated = {
-      ...kb[idx],
-      question: req.body?.question !== undefined ? String(req.body.question).trim() : kb[idx].question,
-      answer: req.body?.answer !== undefined ? String(req.body.answer).trim() : kb[idx].answer,
-      category: req.body?.category !== undefined ? String(req.body.category).trim() : kb[idx].category,
-      keywords: nextKeywords,
-      source: 'admin' as const,
-      updatedAt: new Date().toISOString(),
-      active: req.body?.active !== undefined ? Boolean(req.body.active) : kb[idx].active,
+      const updated = {
+        ...kb[idx],
+        question: req.body?.question !== undefined ? String(req.body.question).trim() : kb[idx].question,
+        answer: req.body?.answer !== undefined ? String(req.body.answer).trim() : kb[idx].answer,
+        category: req.body?.category !== undefined ? String(req.body.category).trim() : kb[idx].category,
+        keywords: nextKeywords,
+        source: 'admin' as const,
+        updatedAt: new Date().toISOString(),
+        active: req.body?.active !== undefined ? Boolean(req.body.active) : kb[idx].active,
+      };
+      kb[idx] = updated;
+      updatedItem = updated;
+      return { ...normalized, knowledgeBase: kb };
     };
 
-    kb[idx] = updated;
-    const next = { ...current, knowledgeBase: kb };
-
-    db.aiSettings = next;
+    let next: typeof DEFAULT_AI_SETTINGS;
     if (isSupabaseConfigured()) {
-      const saved = await persistAppSettingToSupabase('ai_settings', next);
+      const saved = await updateAppSettingAtomicallyInSupabase(
+        'ai_settings',
+        DEFAULT_AI_SETTINGS,
+        (current) => applyUpdate(current)
+      );
+      if (notFound) {
+        res.status(404).json({ error: 'Knowledge base item not found.' });
+        return;
+      }
       if (!saved.ok) {
         res.status(500).json({ error: saved.error || 'تعذّر تحديث قاعدة المعرفة في قاعدة البيانات.' });
         return;
       }
+      next = saved.value;
+      db.aiSettings = next;
     } else {
-      saveDb();
+      next = await withAppSettingLock('ai_settings', async () => {
+        const updated = applyUpdate(db.aiSettings);
+        if (!notFound) {
+          db.aiSettings = updated;
+          saveDb();
+        }
+        return updated;
+      });
+      if (notFound) {
+        res.status(404).json({ error: 'Knowledge base item not found.' });
+        return;
+      }
     }
 
-    res.json({ item: updated, knowledgeBase: kb });
+    res.json({ item: updatedItem, knowledgeBase: next.knowledgeBase || [] });
   });
 
   app.delete('/api/admin/ai/kb/:id', requirePermission('ai'), async (req, res) => {
     const id = String(req.params.id || '');
     const db = getDb();
-    const current = isSupabaseConfigured() ? await getAiSettingsFromSupabase() : db.aiSettings;
-    const kb = Array.isArray(current.knowledgeBase) ? [...current.knowledgeBase] : [];
-    const filtered = kb.filter((i) => i.id !== id);
-
-    const next = { ...current, knowledgeBase: filtered };
-
-    db.aiSettings = next;
+    let next: typeof DEFAULT_AI_SETTINGS;
     if (isSupabaseConfigured()) {
-      const saved = await persistAppSettingToSupabase('ai_settings', next);
+      const saved = await updateAppSettingAtomicallyInSupabase(
+        'ai_settings',
+        DEFAULT_AI_SETTINGS,
+        (current) => {
+          const normalized = { ...DEFAULT_AI_SETTINGS, ...(current || {}) };
+          const kb = Array.isArray(normalized.knowledgeBase) ? [...normalized.knowledgeBase] : [];
+          return { ...normalized, knowledgeBase: kb.filter((i) => i.id !== id) };
+        }
+      );
       if (!saved.ok) {
         res.status(500).json({ error: saved.error || 'تعذّر حذف العنصر من قاعدة المعرفة في قاعدة البيانات.' });
         return;
       }
+      next = saved.value;
+      db.aiSettings = next;
     } else {
-      saveDb();
+      next = await withAppSettingLock('ai_settings', async () => {
+        const kb = Array.isArray(db.aiSettings.knowledgeBase) ? [...db.aiSettings.knowledgeBase] : [];
+        const updated = { ...db.aiSettings, knowledgeBase: kb.filter((i) => i.id !== id) };
+        db.aiSettings = updated;
+        saveDb();
+        return updated;
+      });
     }
 
-    res.json({ ok: true, knowledgeBase: filtered });
+    res.json({ ok: true, knowledgeBase: next.knowledgeBase || [] });
   });
 
   app.post('/api/admin/ai/test', requirePermission('ai'), async (req, res) => {
@@ -8007,10 +8189,11 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       return;
     }
 
-    const state = await getVpnProtectionState();
-    state.config.whitelistedIps = Array.from(new Set([...state.config.whitelistedIps, cleanIp]));
-    state.config.manualBlockedIps = state.config.manualBlockedIps.filter((e) => e.ip !== cleanIp);
-    await saveVpnProtectionState(state);
+    await updateVpnProtectionStateAtomically((state) => {
+      state.config.whitelistedIps = Array.from(new Set([...state.config.whitelistedIps, cleanIp]));
+      state.config.manualBlockedIps = state.config.manualBlockedIps.filter((e) => e.ip !== cleanIp);
+      return state;
+    });
     clearVpnIpCache();
 
     await recordAuditLog({
@@ -8032,9 +8215,10 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       res.status(400).json({ error: 'Invalid IPv4 or IPv6 address format.' });
       return;
     }
-    const state = await getVpnProtectionState();
-    state.config.whitelistedIps = state.config.whitelistedIps.filter((ip) => ip !== cleanIp);
-    await saveVpnProtectionState(state);
+    await updateVpnProtectionStateAtomically((state) => {
+      state.config.whitelistedIps = state.config.whitelistedIps.filter((ip) => ip !== cleanIp);
+      return state;
+    });
     clearVpnIpCache();
 
     await recordAuditLog({
@@ -8071,19 +8255,20 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       return;
     }
 
-    const state = await getVpnProtectionState();
     const reason = parsed.data.reason || 'Manually blocked by administrator';
-    state.config.whitelistedIps = state.config.whitelistedIps.filter((ip) => ip !== cleanIp);
-    state.config.manualBlockedIps = [
-      {
-        ip: cleanIp,
-        reason,
-        addedBy: req.userRecord?.email ?? 'admin',
-        createdAt: new Date().toISOString(),
-      },
-      ...state.config.manualBlockedIps.filter((e) => e.ip !== cleanIp),
-    ];
-    await saveVpnProtectionState(state);
+    await updateVpnProtectionStateAtomically((state) => {
+      state.config.whitelistedIps = state.config.whitelistedIps.filter((ip) => ip !== cleanIp);
+      state.config.manualBlockedIps = [
+        {
+          ip: cleanIp,
+          reason,
+          addedBy: req.userRecord?.email ?? 'admin',
+          createdAt: new Date().toISOString(),
+        },
+        ...state.config.manualBlockedIps.filter((e) => e.ip !== cleanIp),
+      ];
+      return state;
+    });
     clearVpnIpCache();
 
     await recordAuditLog({
@@ -8106,9 +8291,10 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       res.status(400).json({ error: 'Invalid IPv4 or IPv6 address format.' });
       return;
     }
-    const state = await getVpnProtectionState();
-    state.config.manualBlockedIps = state.config.manualBlockedIps.filter((e) => e.ip !== cleanIp);
-    await saveVpnProtectionState(state);
+    await updateVpnProtectionStateAtomically((state) => {
+      state.config.manualBlockedIps = state.config.manualBlockedIps.filter((e) => e.ip !== cleanIp);
+      return state;
+    });
     clearVpnIpCache();
 
     await recordAuditLog({

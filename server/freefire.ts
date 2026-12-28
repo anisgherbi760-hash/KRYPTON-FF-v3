@@ -102,6 +102,8 @@ import {
   isSupabaseConfigured,
   resetProviderConfigInSupabase,
   saveApiProvidersRegistryToSupabase,
+  updateApiProvidersRegistryAtomicallyInSupabase,
+  withAppSettingLock,
 } from './supabase.ts';
 
 import { clearSystemStatusCache } from './system-status.ts';
@@ -215,41 +217,76 @@ async function loadRegistry(): Promise<StoredApiProvidersRegistry> {
 async function persistRegistry(
   registry: StoredApiProvidersRegistry
 ): Promise<{ ok: boolean; registry: StoredApiProvidersRegistry; error?: string }> {
-  const norm = normalizeStoredProvidersRegistry(registry);
-  const sanitizedProviders = norm.providers.map(sanitizeProviderForPersistence);
-  const cleanRegistry: StoredApiProvidersRegistry = {
-    activeProviderId: norm.activeProviderId,
-    fallbackProviderId: norm.fallbackProviderId,
-    providers: sanitizedProviders,
-    supplementaryMobileVerso: norm.supplementaryMobileVerso,
-    supplementaryNexff: norm.supplementaryNexff,
-    changeLogs: norm.changeLogs.slice(0, 200),
-  };
+  return withAppSettingLock('api_providers_registry', async () => {
+    const norm = normalizeStoredProvidersRegistry(registry);
+    const sanitizedProviders = norm.providers.map(sanitizeProviderForPersistence);
+    const cleanRegistry: StoredApiProvidersRegistry = {
+      activeProviderId: norm.activeProviderId,
+      fallbackProviderId: norm.fallbackProviderId,
+      providers: sanitizedProviders,
+      supplementaryMobileVerso: norm.supplementaryMobileVerso,
+      supplementaryNexff: norm.supplementaryNexff,
+      changeLogs: norm.changeLogs.slice(0, 200),
+    };
 
-  const active =
-    cleanRegistry.providers.find((p) => p.id === cleanRegistry.activeProviderId) ||
-    cleanRegistry.providers[0] ||
-    getEnvProviderConfig();
+    const active =
+      cleanRegistry.providers.find((p) => p.id === cleanRegistry.activeProviderId) ||
+      cleanRegistry.providers[0] ||
+      getEnvProviderConfig();
 
-  const db = getDb();
-  db.apiProvidersRegistry = cleanRegistry;
-  db.apiProvider = active;
+    const db = getDb();
+    db.apiProvidersRegistry = cleanRegistry;
+    db.apiProvider = active;
 
-  if (isSupabaseConfigured()) {
-    const saved = await saveApiProvidersRegistryToSupabase(cleanRegistry);
-    if (!saved.ok) {
-      return {
-        ok: false,
-        registry: cleanRegistry,
-        error: saved.error || 'تعذّر حفظ إعدادات مزودي API في قاعدة البيانات.',
-      };
+    if (isSupabaseConfigured()) {
+      const saved = await saveApiProvidersRegistryToSupabase(cleanRegistry);
+      if (!saved.ok) {
+        return {
+          ok: false,
+          registry: cleanRegistry,
+          error: saved.error || 'تعذّر حفظ إعدادات مزودي API في قاعدة البيانات.',
+        };
+      }
+    } else {
+      saveDb();
     }
-  } else {
-    saveDb();
+
+    clearSystemStatusCache();
+    return { ok: true, registry: cleanRegistry };
+  });
+}
+
+async function persistLookupTelemetryHooks(
+  localFallbackReg: StoredApiProvidersRegistry,
+  hooks: Array<(target: StoredApiProvidersRegistry) => void>
+): Promise<void> {
+  if (hooks.length === 0) return;
+  if (isSupabaseConfigured()) {
+    const res = await updateApiProvidersRegistryAtomicallyInSupabase((latest) => {
+      const next: StoredApiProvidersRegistry = {
+        ...latest,
+        providers: latest.providers.map((p) => ({ ...p })),
+        changeLogs: [...(latest.changeLogs || [])],
+      };
+      for (const applyHook of hooks) {
+        applyHook(next);
+      }
+      return next;
+    });
+    const db = getDb();
+    db.apiProvidersRegistry = res.registry;
+    db.apiProvider =
+      res.registry.providers.find((p) => p.id === res.registry.activeProviderId) ||
+      res.registry.providers[0] ||
+      getEnvProviderConfig();
+    clearSystemStatusCache();
+    return;
   }
 
-  clearSystemStatusCache();
-  return { ok: true, registry: cleanRegistry };
+  for (const applyHook of hooks) {
+    applyHook(localFallbackReg);
+  }
+  await persistRegistry(localFallbackReg).catch(() => {});
 }
 
 export async function getApiProvidersRegistry(): Promise<StoredApiProvidersRegistry> {
@@ -1460,8 +1497,23 @@ async function applySmartSupplementaryEnrichment(
     imageProbeImpl?: ImageProbeFn;
     skipImageLiveProbe?: boolean;
     bypassCache?: boolean;
+    telemetryHooks?: Array<(target: StoredApiProvidersRegistry) => void>;
   }
 ): Promise<FreeFireAccountProfile> {
+  const recordMv = (outcome: Parameters<typeof recordMobileVersoTelemetryOnRegistry>[1]) => {
+    if (options.telemetryHooks) {
+      options.telemetryHooks.push((target) => recordMobileVersoTelemetryOnRegistry(target, outcome));
+    } else {
+      recordMobileVersoTelemetryOnRegistry(reg, outcome);
+    }
+  };
+  const recordNexff = (outcome: Parameters<typeof recordNexffTelemetryOnRegistry>[1]) => {
+    if (options.telemetryHooks) {
+      options.telemetryHooks.push((target) => recordNexffTelemetryOnRegistry(target, outcome));
+    } else {
+      recordNexffTelemetryOnRegistry(reg, outcome);
+    }
+  };
   const skipImageLiveProbe =
     options.skipImageLiveProbe ?? Boolean(options.fetchImpl && !options.imageProbeImpl);
 
@@ -1500,7 +1552,7 @@ async function applySmartSupplementaryEnrichment(
           bypassCache: options.bypassCache,
         });
         if (mvRes.ok) {
-          recordMobileVersoTelemetryOnRegistry(reg, {
+          recordMv({
             ok: true,
             httpStatus: mvRes.data.httpStatus,
             contentType: mvRes.data.contentType,
@@ -1509,7 +1561,7 @@ async function applySmartSupplementaryEnrichment(
           });
           enriched = mergeMobileVersoIntoProfile(enriched, mvRes.data, primaryLabel);
         } else {
-          recordMobileVersoTelemetryOnRegistry(reg, {
+          recordMv({
             ok: false,
             httpStatus: mvRes.status,
             contentType: mvRes.contentType,
@@ -1520,7 +1572,7 @@ async function applySmartSupplementaryEnrichment(
           });
         }
       } catch (err) {
-        recordMobileVersoTelemetryOnRegistry(reg, {
+        recordMv({
           ok: false,
           httpStatus: 503,
           contentType: 'none',
@@ -1581,7 +1633,7 @@ async function applySmartSupplementaryEnrichment(
     );
 
     if (nexffRes.ok) {
-      recordNexffTelemetryOnRegistry(reg, {
+      recordNexff({
         ok: true,
         httpStatus: nexffRes.data.httpStatus,
         contentType: nexffRes.data.contentType,
@@ -1589,7 +1641,7 @@ async function applySmartSupplementaryEnrichment(
       });
       enriched = mergeNexffIntoProfile(enriched, nexffRes.data, primaryLabel);
     } else {
-      recordNexffTelemetryOnRegistry(reg, {
+      recordNexff({
         ok: false,
         httpStatus: nexffRes.status,
         contentType: nexffRes.contentType,
@@ -1599,7 +1651,7 @@ async function applySmartSupplementaryEnrichment(
       });
     }
   } catch (err) {
-    recordNexffTelemetryOnRegistry(reg, {
+    recordNexff({
       ok: false,
       httpStatus: 503,
       contentType: 'none',
@@ -1713,6 +1765,7 @@ export async function lookupFreeFireAccount(
     };
   }
 
+  const telemetryHooks: Array<(target: StoredApiProvidersRegistry) => void> = [];
   options.onProgress?.('fetching');
   const primaryExec = await executeProviderWithRetries(
     cleanUid,
@@ -1729,10 +1782,12 @@ export async function lookupFreeFireAccount(
   const primaryRes = primaryExec.result;
   const primaryLatency =
     primaryRes.latencyMs ?? Math.max(1, Date.now() - startedAt);
-  recordProviderTelemetryOnRegistry(reg, activeCfg.id, {
-    ...primaryRes,
-    latencyMs: primaryLatency,
-  });
+  telemetryHooks.push((target) =>
+    recordProviderTelemetryOnRegistry(target, activeCfg.id, {
+      ...primaryRes,
+      latencyMs: primaryLatency,
+    })
+  );
 
   if (primaryRes.ok) {
     options.onProgress?.('processing');
@@ -1744,9 +1799,9 @@ export async function lookupFreeFireAccount(
       cleanUid,
       cleanRegion,
       primaryLabel,
-      options
+      { ...options, telemetryHooks }
     );
-    await persistRegistry(reg).catch(() => {});
+    await persistLookupTelemetryHooks(reg, telemetryHooks).catch(() => {});
     const diagnostics: LookupProviderDiagnostics = {
       requestedUid: cleanUid,
       requestedRegion: cleanRegion,
@@ -1809,7 +1864,9 @@ export async function lookupFreeFireAccount(
       );
       allAttempts.push(...fbExec.attempts);
       const fbRes = fbExec.result;
-      recordProviderTelemetryOnRegistry(reg, fallbackCfg.id, fbRes);
+      telemetryHooks.push((target) =>
+        recordProviderTelemetryOnRegistry(target, fallbackCfg.id, fbRes)
+      );
 
       if (fbRes.ok) {
         options.onProgress?.('processing');
@@ -1819,19 +1876,21 @@ export async function lookupFreeFireAccount(
           cleanUid,
           cleanRegion,
           'fallback',
-          options
+          { ...options, telemetryHooks }
         );
-        appendChangeLog(reg, {
-          action: 'PROVIDER_FAILOVER_USED',
-          providerId: fallbackCfg.id,
-          providerName: fallbackCfg.name,
-          actorEmail: 'system-failover',
-          details: `Primary "${activeCfg.name}" failed (${primaryRes.errorCode} · HTTP ${primaryRes.status}); served via Fallback "${fallbackCfg.name}" with region "${cleanRegion}".`,
-          httpStatus: fbRes.httpStatus,
-          latencyMs: fbRes.latencyMs,
-          ok: true,
-        });
-        await persistRegistry(reg).catch(() => {});
+        telemetryHooks.push((target) =>
+          appendChangeLog(target, {
+            action: 'PROVIDER_FAILOVER_USED',
+            providerId: fallbackCfg.id,
+            providerName: fallbackCfg.name,
+            actorEmail: 'system-failover',
+            details: `Primary "${activeCfg.name}" failed (${primaryRes.errorCode} · HTTP ${primaryRes.status}); served via Fallback "${fallbackCfg.name}" with region "${cleanRegion}".`,
+            httpStatus: fbRes.httpStatus,
+            latencyMs: fbRes.latencyMs,
+            ok: true,
+          })
+        );
+        await persistLookupTelemetryHooks(reg, telemetryHooks).catch(() => {});
 
         const diagnostics: LookupProviderDiagnostics = {
           requestedUid: cleanUid,
@@ -1866,7 +1925,7 @@ export async function lookupFreeFireAccount(
   }
 
   options.onProgress?.('processing');
-  await persistRegistry(reg).catch(() => {});
+  await persistLookupTelemetryHooks(reg, telemetryHooks).catch(() => {});
 
   // Classify final aggregate error deterministically:
   const notFoundHit = failureRecords.find(

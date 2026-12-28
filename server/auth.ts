@@ -39,9 +39,37 @@ export function isProductionRuntime(): boolean {
   );
 }
 
+const KNOWN_PLACEHOLDER_SECRET_FRAGMENTS = [
+  'krypton_default_session_secret_change_in_production',
+  'change_in_production',
+  'change-in-production',
+  'default_session_secret',
+  'default_secret',
+  'replace_with_',
+  'your_session_secret',
+  'your_secret_here',
+  'changeme',
+];
+
+export function isWeakOrPlaceholderSessionSecret(raw: string | undefined): boolean {
+  const configured = raw?.trim() || '';
+  if (configured.length < 32) return true;
+  const lower = configured.toLowerCase();
+  if (KNOWN_PLACEHOLDER_SECRET_FRAGMENTS.some((frag) => lower.includes(frag))) {
+    return true;
+  }
+  const uniqueChars = new Set(configured).size;
+  if (uniqueChars < 8) {
+    return true;
+  }
+  if (/^(?:0123456789|1234567890|abcdefghij|qwertyuiop)/i.test(configured) && uniqueChars <= 10) {
+    return true;
+  }
+  return false;
+}
+
 export function isSessionSecretConfigured(): boolean {
-  const configured = process.env.SESSION_SECRET?.trim();
-  return Boolean(configured && configured.length >= 32);
+  return !isWeakOrPlaceholderSessionSecret(process.env.SESSION_SECRET);
 }
 
 let warnedWeakSessionSecret = false;
@@ -49,20 +77,20 @@ const ephemeralProcessSecret = crypto.randomBytes(32).toString('hex');
 
 export function getSessionSecret(): string {
   const configured = process.env.SESSION_SECRET?.trim();
-  if (configured && configured.length >= 32) {
+  if (configured && !isWeakOrPlaceholderSessionSecret(configured)) {
     return configured;
   }
-  if (isProductionRuntime() && !warnedWeakSessionSecret) {
+  if (!warnedWeakSessionSecret) {
     warnedWeakSessionSecret = true;
-    console.warn(
-      '[auth] SESSION_SECRET is missing or shorter than 32 characters in production. Using an ephemeral process key — set SESSION_SECRET in environment variables.'
+    const reason = !configured
+      ? 'missing'
+      : configured.length < 32
+      ? 'shorter than 32 characters'
+      : 'weak or known placeholder value';
+    const logger = isProductionRuntime() ? console.error : console.warn;
+    logger(
+      `[auth] SESSION_SECRET is ${reason}. Using an ephemeral cryptographic key for this process — configure a unique random 32+ char SESSION_SECRET in environment variables.`
     );
-  }
-  if (configured && configured.length > 0) {
-    return crypto
-      .createHash('sha256')
-      .update(`krypton-derived:${configured}`)
-      .digest('hex');
   }
   return ephemeralProcessSecret;
 }

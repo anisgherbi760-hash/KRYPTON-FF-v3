@@ -63,7 +63,55 @@ interface TtlEntry<T> {
 
 const appSettingsCache = new Map<string, CachedAppSetting>();
 const appSettingsInFlight = new Map<string, Promise<CachedAppSetting>>();
+const appSettingsLocks = new Map<string, Promise<unknown>>();
+const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 let supabaseSettingsUnreachableUntil = 0;
+let appSettingsAtomicRpcMissingUntil = 0;
+const APP_SETTINGS_RPC_MISSING_RETRY_MS = 60_000;
+
+function canUseAppSettingsAtomicRpc(): boolean {
+  return Date.now() >= appSettingsAtomicRpcMissingUntil;
+}
+
+function markAppSettingsAtomicRpcMissing(): void {
+  appSettingsAtomicRpcMissingUntil = Date.now() + APP_SETTINGS_RPC_MISSING_RETRY_MS;
+}
+
+export function withAppSettingLock<T>(
+  key: string,
+  fn: () => Promise<T>
+): Promise<T> {
+  const prev = appSettingsLocks.get(key) ?? Promise.resolve();
+  const next = prev.then(fn, fn);
+  const cleanup = next.then(
+    () => undefined,
+    () => undefined
+  );
+  appSettingsLocks.set(key, cleanup);
+  void cleanup.then(() => {
+    if (appSettingsLocks.get(key) === cleanup) {
+      appSettingsLocks.delete(key);
+    }
+  });
+  return next;
+}
+
+function isMissingRpcOrVersionColumnError(
+  error: { code?: string | null; message?: string | null } | null | undefined
+): boolean {
+  if (!error) return false;
+  const code = String(error.code || '').toUpperCase();
+  const msg = String(error.message || '').toLowerCase();
+  return (
+    code === '42883' ||
+    code === 'PGRST202' ||
+    code === '42703' ||
+    code === 'PGRST204' ||
+    msg.includes('could not find the function') ||
+    (msg.includes('function') && msg.includes('does not exist')) ||
+    (msg.includes('column') && msg.includes('version') && msg.includes('does not exist'))
+  );
+}
 
 const userByIdCache = new Map<string, TtlEntry<StoredUserRecord | null>>();
 const userByIdInFlight = new Map<
@@ -141,6 +189,7 @@ export function invalidateAppSettingCache(key?: string): void {
     appSettingsCache.clear();
     appSettingsInFlight.clear();
     supabaseSettingsUnreachableUntil = 0;
+    appSettingsAtomicRpcMissingUntil = 0;
   }
 }
 
@@ -1276,17 +1325,44 @@ export async function getPubgProvidersRegistryFromSupabase(): Promise<StoredPubg
 export async function savePubgProvidersRegistryToSupabase(
   registry: StoredPubgProvidersRegistry
 ): Promise<{ ok: boolean; error?: string }> {
-  const norm = normalizeStoredPubgProvidersRegistry(registry);
-  const sanitizedRegistry: StoredPubgProvidersRegistry = {
-    activeProviderId: norm.activeProviderId,
-    providers: norm.providers.map(sanitizePubgProviderForPersistence),
-    changeLogs: norm.changeLogs.slice(0, 200),
-  };
+  return withAppSettingLock('pubg_api_providers_registry', async () => {
+    const norm = normalizeStoredPubgProvidersRegistry(registry);
+    const sanitizedRegistry: StoredPubgProvidersRegistry = {
+      activeProviderId: norm.activeProviderId,
+      providers: norm.providers.map(sanitizePubgProviderForPersistence),
+      changeLogs: norm.changeLogs.slice(0, 200),
+    };
 
-  return persistAppSettingToSupabase(
+    return persistAppSettingToSupabase(
+      'pubg_api_providers_registry',
+      sanitizedRegistry
+    );
+  });
+}
+
+export async function updatePubgProvidersRegistryAtomicallyInSupabase(
+  mutator: (current: StoredPubgProvidersRegistry) => StoredPubgProvidersRegistry
+): Promise<{ ok: boolean; registry: StoredPubgProvidersRegistry; error?: string }> {
+  if (!isSupabaseConfigured()) {
+    const def = normalizeStoredPubgProvidersRegistry(mutator(createDefaultPubgProvidersRegistry()));
+    return { ok: false, registry: def, error: 'Supabase not configured.' };
+  }
+  const fallback = createDefaultPubgProvidersRegistry();
+  const res = await updateAppSettingAtomicallyInSupabase<StoredPubgProvidersRegistry>(
     'pubg_api_providers_registry',
-    sanitizedRegistry
+    fallback,
+    (currentRaw) => {
+      const current = normalizeStoredPubgProvidersRegistry(currentRaw);
+      const next = normalizeStoredPubgProvidersRegistry(mutator(current));
+      return {
+        activeProviderId: next.activeProviderId,
+        providers: next.providers.map(sanitizePubgProviderForPersistence),
+        changeLogs: next.changeLogs.slice(0, 200),
+      };
+    }
   );
+  const norm = normalizeStoredPubgProvidersRegistry(res.value);
+  return { ok: res.ok, registry: norm, error: res.error };
 }
 
 // ==================================================
@@ -1836,25 +1912,68 @@ export async function getApiProvidersRegistryFromSupabase(): Promise<StoredApiPr
 export async function saveApiProvidersRegistryToSupabase(
   registry: StoredApiProvidersRegistry
 ): Promise<{ ok: boolean; error?: string }> {
-  const norm = normalizeStoredProvidersRegistry(registry);
-  const sanitizedRegistry: StoredApiProvidersRegistry = {
-    activeProviderId: norm.activeProviderId,
-    fallbackProviderId: norm.fallbackProviderId,
-    providers: norm.providers.map(sanitizeProviderForPersistence),
-    supplementaryMobileVerso: norm.supplementaryMobileVerso,
-    supplementaryNexff: norm.supplementaryNexff,
-    changeLogs: norm.changeLogs.slice(0, 200),
-  };
-  const active =
-    sanitizedRegistry.providers.find(
-      (p) => p.id === sanitizedRegistry.activeProviderId
-    ) || sanitizedRegistry.providers[0];
+  return withAppSettingLock('api_providers_registry', async () => {
+    const norm = normalizeStoredProvidersRegistry(registry);
+    const sanitizedRegistry: StoredApiProvidersRegistry = {
+      activeProviderId: norm.activeProviderId,
+      fallbackProviderId: norm.fallbackProviderId,
+      providers: norm.providers.map(sanitizeProviderForPersistence),
+      supplementaryMobileVerso: norm.supplementaryMobileVerso,
+      supplementaryNexff: norm.supplementaryNexff,
+      changeLogs: norm.changeLogs.slice(0, 200),
+    };
+    const active =
+      sanitizedRegistry.providers.find(
+        (p) => p.id === sanitizedRegistry.activeProviderId
+      ) || sanitizedRegistry.providers[0];
 
-  const [regRes] = await Promise.all([
-    persistAppSettingToSupabase('api_providers_registry', sanitizedRegistry),
-    persistAppSettingToSupabase('api_provider', active).catch(() => ({ ok: true })),
-  ]);
-  return regRes;
+    const [regRes] = await Promise.all([
+      persistAppSettingToSupabase('api_providers_registry', sanitizedRegistry),
+      persistAppSettingToSupabase('api_provider', active).catch(() => ({ ok: true })),
+    ]);
+    return regRes;
+  });
+}
+
+export async function updateApiProvidersRegistryAtomicallyInSupabase(
+  mutator: (current: StoredApiProvidersRegistry) => StoredApiProvidersRegistry
+): Promise<{ ok: boolean; registry: StoredApiProvidersRegistry; error?: string }> {
+  if (!isSupabaseConfigured()) {
+    const def = normalizeStoredProvidersRegistry(mutator(createDefaultProvidersRegistry()));
+    return { ok: false, registry: def, error: 'Supabase not configured.' };
+  }
+  const legacyStrict = await getAppSettingStrictFromSupabase<Partial<StoredApiProviderConfig>>('api_provider').catch(() => null);
+  const legacyCfg =
+    legacyStrict && legacyStrict.ok && legacyStrict.found && legacyStrict.value && typeof legacyStrict.value === 'object'
+      ? legacyStrict.value
+      : undefined;
+  const fallback = createDefaultProvidersRegistry(legacyCfg);
+
+  const res = await updateAppSettingAtomicallyInSupabase<StoredApiProvidersRegistry>(
+    'api_providers_registry',
+    fallback,
+    (currentRaw) => {
+      const current = normalizeStoredProvidersRegistry(currentRaw, legacyCfg);
+      const next = normalizeStoredProvidersRegistry(mutator(current), legacyCfg);
+      return {
+        activeProviderId: next.activeProviderId,
+        fallbackProviderId: next.fallbackProviderId,
+        providers: next.providers.map(sanitizeProviderForPersistence),
+        supplementaryMobileVerso: next.supplementaryMobileVerso,
+        supplementaryNexff: next.supplementaryNexff,
+        changeLogs: next.changeLogs.slice(0, 200),
+      };
+    }
+  );
+  const norm = normalizeStoredProvidersRegistry(res.value, legacyCfg);
+  if (res.ok) {
+    const active =
+      norm.providers.find((p) => p.id === norm.activeProviderId) || norm.providers[0];
+    if (active) {
+      await persistAppSettingToSupabase('api_provider', active).catch(() => {});
+    }
+  }
+  return { ok: res.ok, registry: norm, error: res.error };
 }
 
 export async function getProviderConfigFromSupabase(): Promise<StoredApiProviderConfig> {
@@ -1869,15 +1988,18 @@ export async function getProviderConfigFromSupabase(): Promise<StoredApiProvider
 export async function saveProviderConfigToSupabase(
   cfg: StoredApiProviderConfig
 ): Promise<{ ok: boolean; error?: string }> {
-  const registry = await getApiProvidersRegistryFromSupabase();
   const sanitized = sanitizeProviderForPersistence(cfg);
-  const idx = registry.providers.findIndex((p) => p.id === sanitized.id);
-  if (idx >= 0) {
-    registry.providers[idx] = sanitized;
-  } else {
-    registry.providers.push(sanitized);
-  }
-  return saveApiProvidersRegistryToSupabase(registry);
+  const res = await updateApiProvidersRegistryAtomicallyInSupabase((registry) => {
+    const next = { ...registry, providers: [...registry.providers] };
+    const idx = next.providers.findIndex((p) => p.id === sanitized.id);
+    if (idx >= 0) {
+      next.providers[idx] = sanitized;
+    } else {
+      next.providers.push(sanitized);
+    }
+    return next;
+  });
+  return { ok: res.ok, error: res.error };
 }
 
 export async function resetProviderConfigInSupabase(): Promise<{
@@ -2191,6 +2313,274 @@ export async function getAppSettingStrictFromSupabase<T>(
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function getAppSettingVersionedStrictFromSupabase<T>(
+  key: string
+): Promise<
+  | {
+      ok: true;
+      found: boolean;
+      value: T | null;
+      version: number | null;
+      supportsVersion: boolean;
+    }
+  | { ok: false; error: string }
+> {
+  const client = getSupabaseAdmin();
+  if (!client) return { ok: false, error: 'Supabase not configured.' };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), APP_SETTING_TIMEOUT_MS);
+  try {
+    if (canUseAppSettingsAtomicRpc()) {
+      const { data, error } = await client
+        .from('app_settings')
+        .select('value, version')
+        .eq('key', key)
+        .abortSignal(controller.signal)
+        .maybeSingle();
+
+      if (!error) {
+        const row = data as { value?: unknown; version?: unknown } | null;
+        const found = row?.value !== undefined && row?.value !== null;
+        const version =
+          typeof row?.version === 'number' && Number.isFinite(row.version)
+            ? row.version
+            : 1;
+        appSettingsCache.set(key, {
+          hit: found,
+          value: found ? row?.value : null,
+          expiresAt: Date.now() + APP_SETTING_TTL_MS,
+        });
+        return {
+          ok: true,
+          found,
+          value: found ? (row?.value as T) : null,
+          version: found ? version : 0,
+          supportsVersion: true,
+        };
+      }
+
+      if (!isMissingRpcOrVersionColumnError(error)) {
+        return { ok: false, error: error.message || 'app_settings read failed' };
+      }
+      markAppSettingsAtomicRpcMissing();
+    }
+
+    const legacy = await getAppSettingStrictFromSupabase<T>(key);
+    if (!legacy.ok) return legacy;
+    return {
+      ok: true,
+      found: legacy.found,
+      value: legacy.value,
+      version: null,
+      supportsVersion: false,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'app_settings read timeout',
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function prependAppSettingListInSupabase<T>(
+  key: string,
+  item: T,
+  maxItems = 100
+): Promise<{ ok: boolean; value: T[]; error?: string }> {
+  const client = getSupabaseAdmin();
+  if (!client) {
+    return { ok: false, value: [item], error: 'Supabase not configured.' };
+  }
+  const limit = Math.min(Math.max(Math.floor(maxItems || 100), 1), 500);
+
+  if (canUseAppSettingsAtomicRpc()) {
+    try {
+      const { data, error } = await client.rpc('krypton_prepend_app_setting_list', {
+        p_key: key,
+        p_item: item,
+        p_max_items: limit,
+      });
+      if (!error && data && typeof data === 'object') {
+        const res = data as { ok?: boolean; value?: unknown; error?: string };
+        if (res.ok && Array.isArray(res.value)) {
+          const nextList = res.value as T[];
+          appSettingsCache.set(key, {
+            hit: true,
+            value: nextList,
+            expiresAt: Date.now() + APP_SETTING_TTL_MS,
+          });
+          appSettingsInFlight.delete(key);
+          return { ok: true, value: nextList };
+        }
+        return { ok: false, value: [item], error: res.error || 'List prepend RPC failed' };
+      }
+      if (isMissingRpcOrVersionColumnError(error)) {
+        markAppSettingsAtomicRpcMissing();
+      } else if (error) {
+        return { ok: false, value: [item], error: error.message };
+      }
+    } catch {
+      // Fall through to locked strict read-modify-write fallback
+    }
+  }
+
+  return withAppSettingLock(key, async () => {
+    const strict = await getAppSettingStrictFromSupabase<unknown>(key);
+    if (!strict.ok) {
+      return { ok: false, value: [item], error: strict.error };
+    }
+    const existing = strict.found && Array.isArray(strict.value) ? (strict.value as T[]) : [];
+    const nextList = [item, ...existing].slice(0, limit);
+    const saved = await persistAppSettingToSupabase(key, nextList);
+    if (!saved.ok) {
+      return { ok: false, value: nextList, error: saved.error };
+    }
+    return { ok: true, value: nextList };
+  });
+}
+
+export async function mergeAppSettingKeyInSupabase<T>(
+  key: string,
+  subkey: string,
+  subvalue: T
+): Promise<{ ok: boolean; value: Record<string, T>; error?: string }> {
+  if (!key || !subkey || FORBIDDEN_JSON_KEYS.has(subkey)) {
+    return { ok: false, value: {}, error: 'Invalid setting subkey.' };
+  }
+  const client = getSupabaseAdmin();
+  if (!client) {
+    return { ok: false, value: { [subkey]: subvalue }, error: 'Supabase not configured.' };
+  }
+
+  if (canUseAppSettingsAtomicRpc()) {
+    try {
+      const { data, error } = await client.rpc('krypton_merge_app_setting_key', {
+        p_key: key,
+        p_subkey: subkey,
+        p_subvalue: subvalue,
+      });
+      if (!error && data && typeof data === 'object') {
+        const res = data as { ok?: boolean; value?: unknown; error?: string };
+        if (res.ok && res.value && typeof res.value === 'object' && !Array.isArray(res.value)) {
+          const nextMap = res.value as Record<string, T>;
+          appSettingsCache.set(key, {
+            hit: true,
+            value: nextMap,
+            expiresAt: Date.now() + APP_SETTING_TTL_MS,
+          });
+          appSettingsInFlight.delete(key);
+          return { ok: true, value: nextMap };
+        }
+        return { ok: false, value: { [subkey]: subvalue }, error: res.error || 'Key merge RPC failed' };
+      }
+      if (isMissingRpcOrVersionColumnError(error)) {
+        markAppSettingsAtomicRpcMissing();
+      } else if (error) {
+        return { ok: false, value: { [subkey]: subvalue }, error: error.message };
+      }
+    } catch {
+      // Fall through to locked strict read-modify-write fallback
+    }
+  }
+
+  return withAppSettingLock(key, async () => {
+    const strict = await getAppSettingStrictFromSupabase<unknown>(key);
+    if (!strict.ok) {
+      return { ok: false, value: { [subkey]: subvalue }, error: strict.error };
+    }
+    const base =
+      strict.found && strict.value && typeof strict.value === 'object' && !Array.isArray(strict.value)
+        ? ({ ...(strict.value as Record<string, T>) })
+        : ({} as Record<string, T>);
+    base[subkey] = subvalue;
+    const saved = await persistAppSettingToSupabase(key, base);
+    if (!saved.ok) {
+      return { ok: false, value: base, error: saved.error };
+    }
+    return { ok: true, value: base };
+  });
+}
+
+export async function updateAppSettingAtomicallyInSupabase<T>(
+  key: string,
+  fallback: T,
+  mutator: (current: T) => T | Promise<T>
+): Promise<{ ok: boolean; value: T; error?: string }> {
+  const client = getSupabaseAdmin();
+  if (!client) {
+    return { ok: false, value: fallback, error: 'Supabase not configured.' };
+  }
+
+  return withAppSettingLock(key, async () => {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const strict = await getAppSettingVersionedStrictFromSupabase<T>(key);
+      if (!strict.ok) {
+        return { ok: false, value: fallback, error: strict.error };
+      }
+
+      const current = strict.found && strict.value !== null ? strict.value : fallback;
+      const nextValue = await mutator(current);
+
+      if (strict.supportsVersion && canUseAppSettingsAtomicRpc()) {
+        try {
+          const { data, error } = await client.rpc('krypton_compare_and_set_app_setting', {
+            p_key: key,
+            p_expected_version: strict.found ? (strict.version ?? 1) : 0,
+            p_value: nextValue,
+          });
+          if (!error && data && typeof data === 'object') {
+            const res = data as {
+              ok?: boolean;
+              conflict?: boolean;
+              value?: unknown;
+              error?: string;
+            };
+            if (res.ok) {
+              const savedVal = (res.value !== undefined ? res.value : nextValue) as T;
+              appSettingsCache.set(key, {
+                hit: savedVal !== undefined && savedVal !== null,
+                value: savedVal,
+                expiresAt: Date.now() + APP_SETTING_TTL_MS,
+              });
+              appSettingsInFlight.delete(key);
+              return { ok: true, value: savedVal };
+            }
+            if (res.conflict) {
+              continue;
+            }
+            return {
+              ok: false,
+              value: nextValue,
+              error: res.error || 'CAS update failed.',
+            };
+          }
+          if (isMissingRpcOrVersionColumnError(error)) {
+            markAppSettingsAtomicRpcMissing();
+          } else if (error) {
+            return { ok: false, value: nextValue, error: error.message };
+          }
+        } catch {
+          // Fall through to locked persistence if RPC call throws transiently
+        }
+      }
+
+      const saved = await persistAppSettingToSupabase(key, nextValue);
+      if (!saved.ok) {
+        return { ok: false, value: nextValue, error: saved.error };
+      }
+      return { ok: true, value: nextValue };
+    }
+
+    return {
+      ok: false,
+      value: fallback,
+      error: `Concurrent update conflict on app_settings(${key}).`,
+    };
+  });
 }
 
 // ==================================================

@@ -43,6 +43,8 @@ import {
   getPubgProvidersRegistryFromSupabase,
   isSupabaseConfigured,
   savePubgProvidersRegistryToSupabase,
+  updatePubgProvidersRegistryAtomicallyInSupabase,
+  withAppSettingLock,
 } from './supabase.ts';
 import { clearSystemStatusCache } from './system-status.ts';
 
@@ -102,31 +104,66 @@ async function loadPubgRegistry(): Promise<StoredPubgProvidersRegistry> {
 async function persistPubgRegistry(
   registry: StoredPubgProvidersRegistry
 ): Promise<{ ok: boolean; registry: StoredPubgProvidersRegistry; error?: string }> {
-  const norm = normalizeStoredPubgProvidersRegistry(registry);
-  const cleanRegistry: StoredPubgProvidersRegistry = {
-    activeProviderId: norm.activeProviderId,
-    providers: norm.providers.map(sanitizePubgProviderForPersistence),
-    changeLogs: norm.changeLogs.slice(0, 200),
-  };
+  return withAppSettingLock('pubg_api_providers_registry', async () => {
+    const norm = normalizeStoredPubgProvidersRegistry(registry);
+    const cleanRegistry: StoredPubgProvidersRegistry = {
+      activeProviderId: norm.activeProviderId,
+      providers: norm.providers.map(sanitizePubgProviderForPersistence),
+      changeLogs: norm.changeLogs.slice(0, 200),
+    };
 
-  const db = getDb();
-  db.pubgProvidersRegistry = cleanRegistry;
+    const db = getDb();
+    db.pubgProvidersRegistry = cleanRegistry;
 
-  if (isSupabaseConfigured()) {
-    const saved = await savePubgProvidersRegistryToSupabase(cleanRegistry);
-    if (!saved.ok) {
-      return {
-        ok: false,
-        registry: cleanRegistry,
-        error: saved.error || 'تعذّر حفظ مزودي PUBG API في قاعدة البيانات.',
-      };
+    if (isSupabaseConfigured()) {
+      const saved = await savePubgProvidersRegistryToSupabase(cleanRegistry);
+      if (!saved.ok) {
+        return {
+          ok: false,
+          registry: cleanRegistry,
+          error: saved.error || 'تعذّر حفظ مزودي PUBG API في قاعدة البيانات.',
+        };
+      }
+    } else {
+      saveDb();
     }
-  } else {
-    saveDb();
+
+    clearSystemStatusCache();
+    return { ok: true, registry: cleanRegistry };
+  });
+}
+
+async function persistPubgLookupTelemetry(
+  localFallbackReg: StoredPubgProvidersRegistry,
+  providerId: string,
+  outcome: {
+    ok: boolean;
+    status?: number;
+    httpStatus?: number;
+    contentType?: string;
+    latencyMs?: number;
+    error?: string;
+    diagnosticDetail?: string;
+  }
+): Promise<void> {
+  if (isSupabaseConfigured()) {
+    const res = await updatePubgProvidersRegistryAtomicallyInSupabase((latest) => {
+      const next: StoredPubgProvidersRegistry = {
+        ...latest,
+        providers: latest.providers.map((p) => ({ ...p })),
+        changeLogs: [...(latest.changeLogs || [])],
+      };
+      recordPubgTelemetryOnRegistry(next, providerId, outcome);
+      return next;
+    });
+    const db = getDb();
+    db.pubgProvidersRegistry = res.registry;
+    clearSystemStatusCache();
+    return;
   }
 
-  clearSystemStatusCache();
-  return { ok: true, registry: cleanRegistry };
+  recordPubgTelemetryOnRegistry(localFallbackReg, providerId, outcome);
+  await persistPubgRegistry(localFallbackReg).catch(() => {});
 }
 
 export async function getPubgProvidersOverview(): Promise<PubgProvidersOverview> {
@@ -873,11 +910,10 @@ export async function lookupPubgAccount(
   const latencyMs = res.latencyMs ?? Math.max(1, Date.now() - startedAt);
 
   options.onProgress?.('processing');
-  recordPubgTelemetryOnRegistry(reg, activeCfg.id, {
+  await persistPubgLookupTelemetry(reg, activeCfg.id, {
     ...res,
     latencyMs,
-  });
-  await persistPubgRegistry(reg).catch(() => {});
+  }).catch(() => {});
 
   if (!res.ok) {
     return {

@@ -32,6 +32,17 @@ export function resetRateLimiterForTests(): void {
   buckets.clear();
 }
 
+let lastSupabaseRpcWarnAt = 0;
+
+function warnSupabaseRateLimitOnce(reason: string): void {
+  const now = Date.now();
+  if (now - lastSupabaseRpcWarnAt < 5 * 60_000) return;
+  lastSupabaseRpcWarnAt = now;
+  console.warn(
+    `[rateLimit] Supabase check_rate_limit RPC unavailable (${reason}); falling back to process memory.`
+  );
+}
+
 export function createRateLimiter(options: {
   windowMs: number;
   maxRequests: number;
@@ -65,10 +76,10 @@ export function createRateLimiter(options: {
       const admin = getSupabaseAdmin();
       if (admin) {
         try {
-          const windowSec = Math.ceil(options.windowMs / 1000);
+          const windowSec = Math.max(1, Math.ceil(options.windowMs / 1000));
           const { data, error } = await admin.rpc('check_rate_limit', {
             p_key: key,
-            p_max_requests: effectiveMax,
+            p_max_requests: Math.max(1, Math.round(effectiveMax)),
             p_window_seconds: windowSec,
           });
           if (!error && data && typeof data === 'object') {
@@ -102,8 +113,13 @@ export function createRateLimiter(options: {
             next();
             return;
           }
-        } catch {
-          // fallback to memory
+          if (error) {
+            warnSupabaseRateLimitOnce(error.code || error.message || 'rpc_error');
+          }
+        } catch (err) {
+          warnSupabaseRateLimitOnce(
+            err instanceof Error ? err.message : 'unexpected_exception'
+          );
         }
       }
     }

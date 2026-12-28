@@ -24,6 +24,7 @@ const {
   createDefaultVpnConfig,
   createDefaultVpnStats,
   evaluateIpAccess,
+  renderAccountBannedHtml,
   renderVpnBlockedHtml,
   resolveTrustedClientIp,
   saveVpnProtectionState,
@@ -433,7 +434,7 @@ test('resolveTrustedClientIp prioritizes Vercel edge forwarded IP when running b
   }
 });
 
-test('renderVpnBlockedHtml renders required copy and escapes untrusted HTML', () => {
+test('renderVpnBlockedHtml and renderAccountBannedHtml render CSP-safe external scripts without inline JS and escape untrusted HTML', () => {
   const html = renderVpnBlockedHtml({
     ip: '198.51.100.44',
     blocked: true,
@@ -445,9 +446,19 @@ test('renderVpnBlockedHtml renders required copy and escapes untrusted HTML', ()
   });
   assert.match(html, /VPN DETECTED/);
   assert.match(html, /يرجى إيقاف تشغيل VPN للتمكن من الدخول إلى KRYPTON FF\./);
-  assert.match(html, /retryAccessCheck\(\)/);
+  assert.match(html, /data-action="retry-access-check"/);
+  assert.match(html, /<script src="\/api\/security\/client\/guard-actions\.js" defer><\/script>/);
+  assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)[^>]*>/i);
+  assert.doesNotMatch(html, /\son[a-z]+\s*=/i);
   assert.doesNotMatch(html, /<script>alert\(1\)<\/script>/);
   assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+
+  const bannedHtml = renderAccountBannedHtml();
+  assert.match(bannedHtml, /YOU ARE BANNED/);
+  assert.match(bannedHtml, /data-action="signout-banned"/);
+  assert.match(bannedHtml, /<script src="\/api\/security\/client\/guard-actions\.js" defer><\/script>/);
+  assert.doesNotMatch(bannedHtml, /<script(?![^>]*\bsrc=)[^>]*>/i);
+  assert.doesNotMatch(bannedHtml, /\son[a-z]+\s*=/i);
 });
 
 test('API key is encrypted and never returned in public config', async () => {
@@ -497,6 +508,17 @@ test('Express middleware enforces HTTP 403 on blocked HTML and API routes, keeps
   const htmlBody = await htmlRes.text();
   assert.match(htmlBody, /VPN DETECTED/);
   assert.match(htmlBody, /يرجى إيقاف تشغيل VPN للتمكن من الدخول إلى KRYPTON FF\./);
+  assert.match(htmlBody, /<script src="\/api\/security\/client\/guard-actions\.js" defer><\/script>/);
+
+  // Guard client script must remain reachable with HTTP 200 even for VPN-blocked IPs
+  const guardJsRes = await fetch(`${baseUrl}/api/security/client/guard-actions.js`, {
+    headers: { 'X-Forwarded-For': '203.0.113.55' },
+  });
+  assert.equal(guardJsRes.status, 200);
+  assert.match(String(guardJsRes.headers.get('content-type') || ''), /javascript/i);
+  const guardJsBody = await guardJsRes.text();
+  assert.match(guardJsBody, /retry-access-check/);
+  assert.match(guardJsBody, /signout-banned/);
 
   // Pre-render access-check endpoint blocks VPN IPs with HTTP 403 JSON
   const blockedAccessRes = await fetch(`${baseUrl}/api/security/access-check`, {

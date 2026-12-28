@@ -17,7 +17,7 @@ import { getDb, saveDb } from './store.ts';
 import {
   getAppSettingFromSupabase,
   isSupabaseConfigured,
-  persistAppSettingToSupabase,
+  updateAppSettingAtomicallyInSupabase,
 } from './supabase.ts';
 
 // ==================================================
@@ -342,6 +342,29 @@ const pairBruteForceMap = new Map<
 
 let lastPersistAt = 0;
 
+interface TelemetrySnapshot {
+  securityEvents?: SecurityEventRecord[];
+  loginAttempts?: LoginAttemptRecord[];
+  securityAlerts?: SecurityAlertRecord[];
+  lastSecurityScan?: SecuritySelfScanResult | null;
+}
+
+function mergeByIdPreservingOrder<T extends { id: string }>(
+  primary: T[],
+  secondary: T[],
+  limit: number
+): T[] {
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const item of [...primary, ...secondary]) {
+    if (!item || typeof item.id !== 'string' || seen.has(item.id)) continue;
+    seen.add(item.id);
+    out.push(item);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
 async function persistTelemetryIfConfigured(): Promise<void> {
   if (!isSupabaseConfigured()) {
     saveDb();
@@ -351,12 +374,21 @@ async function persistTelemetryIfConfigured(): Promise<void> {
   if (now - lastPersistAt < 3000) return;
   lastPersistAt = now;
   const db = getDb();
-  await persistAppSettingToSupabase('security_telemetry', {
-    securityEvents: db.securityEvents.slice(0, 200),
-    loginAttempts: db.loginAttempts.slice(0, 200),
-    securityAlerts: db.securityAlerts.slice(0, 100),
-    lastSecurityScan: db.lastSecurityScan,
-  }).catch(() => {});
+  await updateAppSettingAtomicallyInSupabase<TelemetrySnapshot>(
+    'security_telemetry',
+    {},
+    (remote) => {
+      const remoteEvents = Array.isArray(remote?.securityEvents) ? remote.securityEvents : [];
+      const remoteLogins = Array.isArray(remote?.loginAttempts) ? remote.loginAttempts : [];
+      const remoteAlerts = Array.isArray(remote?.securityAlerts) ? remote.securityAlerts : [];
+      return {
+        securityEvents: mergeByIdPreservingOrder(db.securityEvents, remoteEvents, 200),
+        loginAttempts: mergeByIdPreservingOrder(db.loginAttempts, remoteLogins, 200),
+        securityAlerts: mergeByIdPreservingOrder(db.securityAlerts, remoteAlerts, 100),
+        lastSecurityScan: db.lastSecurityScan ?? remote?.lastSecurityScan ?? null,
+      };
+    }
+  ).catch(() => {});
 }
 
 let telemetryHydratedFromSupabase = false;
@@ -675,13 +707,24 @@ export async function runSecuritySelfScan(params: {
 }): Promise<SecuritySelfScanResult> {
   const checks: SecurityScanCheck[] = [];
 
+  const isProdSessionCheck = Boolean(
+    process.env.NODE_ENV === 'production' ||
+      process.env.VERCEL ||
+      process.env.NETLIFY
+  );
   checks.push({
     id: 'session_secret',
     label: 'Session Signing Key Strength',
-    status: params.sessionSecretConfigured ? 'pass' : 'warn',
+    status: params.sessionSecretConfigured
+      ? 'pass'
+      : isProdSessionCheck
+      ? 'fail'
+      : 'warn',
     detail: params.sessionSecretConfigured
-      ? 'Strong SESSION_SECRET (>= 32 chars) configured in server environment.'
-      : 'Using dynamic per-process secret fallback; configure persistent 32+ char SESSION_SECRET in production.',
+      ? 'Strong unique SESSION_SECRET (>= 32 chars) configured in server environment.'
+      : isProdSessionCheck
+      ? 'SESSION_SECRET is missing, weak, or using a placeholder in production; falling back to ephemeral process key (sessions will reset across instances).'
+      : 'Using ephemeral per-process secret fallback in local dev; configure unique 32+ char SESSION_SECRET before production.',
   });
 
   checks.push({

@@ -23,6 +23,8 @@ import {
   getAppSettingFromSupabase,
   isSupabaseConfigured,
   persistAppSettingToSupabase,
+  updateAppSettingAtomicallyInSupabase,
+  withAppSettingLock,
 } from './supabase.ts';
 import { getAccountVpnSummaryCounts } from './vpn-account-bans.ts';
 
@@ -274,22 +276,61 @@ export async function getVpnProtectionState(
 export async function saveVpnProtectionState(
   state: StoredVpnProtectionState
 ): Promise<StoredVpnProtectionState> {
-  const normalized = normalizeState(state);
-  normalized.config.updatedAt = new Date().toISOString();
-  stateCache = { state: normalized, loadedAt: Date.now() };
+  return withAppSettingLock(SUPABASE_SETTINGS_KEY, async () => {
+    const normalized = normalizeState(state);
+    normalized.config.updatedAt = new Date().toISOString();
+    stateCache = { state: normalized, loadedAt: Date.now() };
 
-  const db = getDb() as unknown as { vpnProtection?: StoredVpnProtectionState };
-  db.vpnProtection = normalized;
+    const db = getDb() as unknown as { vpnProtection?: StoredVpnProtectionState };
+    db.vpnProtection = normalized;
 
-  if (isSupabaseConfigured()) {
-    const saved = await persistAppSettingToSupabase(SUPABASE_SETTINGS_KEY, normalized);
-    if (!saved.ok) {
-      throw new Error(saved.error || 'تعذّر حفظ إعدادات حماية VPN في قاعدة البيانات.');
+    if (isSupabaseConfigured()) {
+      const saved = await persistAppSettingToSupabase(SUPABASE_SETTINGS_KEY, normalized);
+      if (!saved.ok) {
+        throw new Error(saved.error || 'تعذّر حفظ إعدادات حماية VPN في قاعدة البيانات.');
+      }
+    } else {
+      saveDb();
     }
-  } else {
+    return normalized;
+  });
+}
+
+export async function updateVpnProtectionStateAtomically(
+  mutator: (current: StoredVpnProtectionState) => StoredVpnProtectionState
+): Promise<StoredVpnProtectionState> {
+  return withAppSettingLock(SUPABASE_SETTINGS_KEY, async () => {
+    if (isSupabaseConfigured()) {
+      const fallback = normalizeState(null);
+      const res = await updateAppSettingAtomicallyInSupabase<StoredVpnProtectionState>(
+        SUPABASE_SETTINGS_KEY,
+        fallback,
+        (raw) => {
+          const current = normalizeState(raw);
+          const next = normalizeState(mutator(current));
+          next.config.updatedAt = new Date().toISOString();
+          return next;
+        }
+      );
+      if (!res.ok) {
+        throw new Error(res.error || 'تعذّر حفظ إعدادات حماية VPN في قاعدة البيانات.');
+      }
+      const normalized = normalizeState(res.value);
+      stateCache = { state: normalized, loadedAt: Date.now() };
+      const db = getDb() as unknown as { vpnProtection?: StoredVpnProtectionState };
+      db.vpnProtection = normalized;
+      return normalized;
+    }
+
+    const current = await getVpnProtectionState({ bypassCache: true });
+    const next = normalizeState(mutator(current));
+    next.config.updatedAt = new Date().toISOString();
+    stateCache = { state: next, loadedAt: Date.now() };
+    const db = getDb() as unknown as { vpnProtection?: StoredVpnProtectionState };
+    db.vpnProtection = next;
     saveDb();
-  }
-  return normalized;
+    return next;
+  });
 }
 
 export function clearVpnIpCache(): number {
@@ -606,7 +647,21 @@ function appendLog(
     state.recentLogs.length = MAX_LOG_ENTRIES;
   }
   if (persist) {
-    void saveVpnProtectionState(state).catch(() => {});
+    if (isSupabaseConfigured()) {
+      void updateVpnProtectionStateAtomically((latest) => {
+        const logs = [full, ...latest.recentLogs.filter((l) => l.id !== full.id)].slice(
+          0,
+          MAX_LOG_ENTRIES
+        );
+        return {
+          ...latest,
+          stats: { ...state.stats },
+          recentLogs: logs,
+        };
+      }).catch(() => {});
+    } else {
+      void saveVpnProtectionState(state).catch(() => {});
+    }
   }
 }
 
@@ -1153,31 +1208,11 @@ export function renderVpnBlockedHtml(result: VpnCheckResult): string {
     </div>
     <div class="detail">${safeDetail}</div>
     <div id="retry-status" class="status" aria-live="polite"></div>
-    <button id="retry-btn" type="button" onclick="retryAccessCheck()">
+    <button id="retry-btn" type="button" data-action="retry-access-check">
       إعادة المحاولة · Retry
     </button>
   </main>
-  <script>
-    async function retryAccessCheck() {
-      var btn = document.getElementById('retry-btn');
-      var status = document.getElementById('retry-status');
-      if (btn) btn.disabled = true;
-      if (status) status.textContent = 'جاري التحقق من الاتصال...';
-      try {
-        var res = await fetch('/api/security/access-check', { cache: 'no-store' });
-        if (res.ok) {
-          window.location.reload();
-          return;
-        }
-        if (status) status.textContent = 'لا يزال اتصال VPN أو Proxy مفعلاً. أوقفه ثم أعد المحاولة.';
-      } catch (e) {
-        window.location.reload();
-        return;
-      } finally {
-        if (btn) btn.disabled = false;
-      }
-    }
-  </script>
+  <script src="/api/security/client/guard-actions.js" defer></script>
 </body>
 </html>`;
 }
@@ -1243,13 +1278,8 @@ export function renderAccountBannedHtml(): string {
     <h1>YOU ARE BANNED</h1>
     <p>This account has been suspended for repeated VPN/Proxy violations.</p>
   </main>
-  <button type="button" onclick="signOutBanned()">Sign out</button>
-  <script>
-    async function signOutBanned() {
-      try { await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }); } catch (e) {}
-      window.location.href = '/';
-    }
-  </script>
+  <button id="signout-banned-btn" type="button" data-action="signout-banned">Sign out</button>
+  <script src="/api/security/client/guard-actions.js" defer></script>
 </body>
 </html>`;
 }
@@ -1269,42 +1299,48 @@ export async function updateVpnProtectionConfig(patch: {
   maxVpnStrikes?: number;
   strikeCooldownMinutes?: number;
 }): Promise<VpnProtectionPublicConfig> {
-  const state = await getVpnProtectionState({ bypassCache: true });
-  const c = state.config;
+  const saved = await updateVpnProtectionStateAtomically((currentState) => {
+    const nextState: StoredVpnProtectionState = {
+      config: { ...currentState.config, whitelistedIps: [...currentState.config.whitelistedIps], manualBlockedIps: [...currentState.config.manualBlockedIps] },
+      stats: { ...currentState.stats },
+      recentLogs: [...currentState.recentLogs],
+    };
+    const c = nextState.config;
 
-  if (typeof patch.enabled === 'boolean') c.enabled = patch.enabled;
-  if (typeof patch.blockVpn === 'boolean') c.blockVpn = patch.blockVpn;
-  if (typeof patch.blockProxy === 'boolean') c.blockProxy = patch.blockProxy;
-  if (typeof patch.blockTor === 'boolean') c.blockTor = patch.blockTor;
-  if (typeof patch.blockDatacenter === 'boolean') c.blockDatacenter = patch.blockDatacenter;
-  if (typeof patch.blockAnonymizer === 'boolean') c.blockAnonymizer = patch.blockAnonymizer;
-  if (patch.provider && (ALLOWED_VPN_PROVIDERS as readonly string[]).includes(patch.provider)) {
-    c.provider = patch.provider;
-    clearVpnIpCache();
-  }
-  if (typeof patch.timeoutMs === 'number' && Number.isFinite(patch.timeoutMs)) {
-    c.timeoutMs = Math.min(Math.max(Math.floor(patch.timeoutMs), 1500), 6000);
-  }
-  if (typeof patch.cacheTtlSeconds === 'number' && Number.isFinite(patch.cacheTtlSeconds)) {
-    c.cacheTtlSeconds = Math.min(Math.max(Math.floor(patch.cacheTtlSeconds), 60), 86400);
-  }
-  if (typeof patch.maxVpnStrikes === 'number' && Number.isFinite(patch.maxVpnStrikes)) {
-    c.maxVpnStrikes = Math.min(Math.max(Math.floor(patch.maxVpnStrikes), 2), 10);
-  }
-  if (typeof patch.strikeCooldownMinutes === 'number' && Number.isFinite(patch.strikeCooldownMinutes)) {
-    c.strikeCooldownMinutes = Math.min(Math.max(Math.floor(patch.strikeCooldownMinutes), 1), 120);
-  }
-  if (patch.clearApiKey) {
-    c.encryptedApiKey = null;
-    c.apiKeyLast4 = null;
-    clearVpnIpCache();
-  } else if (typeof patch.apiKey === 'string' && patch.apiKey.trim()) {
-    const clean = patch.apiKey.trim();
-    c.encryptedApiKey = encryptSecret(clean);
-    c.apiKeyLast4 = extractApiKeyLast4(clean);
-    clearVpnIpCache();
-  }
+    if (typeof patch.enabled === 'boolean') c.enabled = patch.enabled;
+    if (typeof patch.blockVpn === 'boolean') c.blockVpn = patch.blockVpn;
+    if (typeof patch.blockProxy === 'boolean') c.blockProxy = patch.blockProxy;
+    if (typeof patch.blockTor === 'boolean') c.blockTor = patch.blockTor;
+    if (typeof patch.blockDatacenter === 'boolean') c.blockDatacenter = patch.blockDatacenter;
+    if (typeof patch.blockAnonymizer === 'boolean') c.blockAnonymizer = patch.blockAnonymizer;
+    if (patch.provider && (ALLOWED_VPN_PROVIDERS as readonly string[]).includes(patch.provider)) {
+      c.provider = patch.provider;
+      clearVpnIpCache();
+    }
+    if (typeof patch.timeoutMs === 'number' && Number.isFinite(patch.timeoutMs)) {
+      c.timeoutMs = Math.min(Math.max(Math.floor(patch.timeoutMs), 1500), 6000);
+    }
+    if (typeof patch.cacheTtlSeconds === 'number' && Number.isFinite(patch.cacheTtlSeconds)) {
+      c.cacheTtlSeconds = Math.min(Math.max(Math.floor(patch.cacheTtlSeconds), 60), 86400);
+    }
+    if (typeof patch.maxVpnStrikes === 'number' && Number.isFinite(patch.maxVpnStrikes)) {
+      c.maxVpnStrikes = Math.min(Math.max(Math.floor(patch.maxVpnStrikes), 2), 10);
+    }
+    if (typeof patch.strikeCooldownMinutes === 'number' && Number.isFinite(patch.strikeCooldownMinutes)) {
+      c.strikeCooldownMinutes = Math.min(Math.max(Math.floor(patch.strikeCooldownMinutes), 1), 120);
+    }
+    if (patch.clearApiKey) {
+      c.encryptedApiKey = null;
+      c.apiKeyLast4 = null;
+      clearVpnIpCache();
+    } else if (typeof patch.apiKey === 'string' && patch.apiKey.trim()) {
+      const clean = patch.apiKey.trim();
+      c.encryptedApiKey = encryptSecret(clean);
+      c.apiKeyLast4 = extractApiKeyLast4(clean);
+      clearVpnIpCache();
+    }
 
-  const saved = await saveVpnProtectionState(state);
+    return nextState;
+  });
   return toPublicVpnConfig(saved.config);
 }
