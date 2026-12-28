@@ -1757,7 +1757,7 @@ export function AuthModal({
             src={backdropVideoSrc}
             poster="/assets/aistudio/krypton-intro-poster.webp"
             preload="auto"
-            {...({ fetchpriority: 'low' } as Record<string, string>)}
+            {...({ fetchPriority: 'low' } as Record<string, string>)}
             autoPlay
             muted
             loop

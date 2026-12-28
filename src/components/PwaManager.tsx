@@ -76,6 +76,19 @@ export function PwaManager(_props: { onOpenOfflineAi?: () => void } = {}) {
     const timer = window.setTimeout(() => {
       void (async () => {
         try {
+          if ('caches' in window) {
+            const keys = await window.caches.keys();
+            await Promise.all(
+              keys
+                .filter(
+                  (k) =>
+                    k.startsWith('krypton-ff-') &&
+                    k !== 'krypton-ff-shell-v12' &&
+                    k !== 'krypton-ff-assets-v12'
+                )
+                .map((k) => window.caches.delete(k))
+            );
+          }
           const existing = await navigator.serviceWorker.getRegistrations();
           await Promise.all(
             existing
@@ -93,6 +106,7 @@ export function PwaManager(_props: { onOpenOfflineAi?: () => void } = {}) {
           const reg = await navigator.serviceWorker.register('/sw.js', {
             scope: '/',
           });
+          await reg.update().catch(() => {});
           if (!cancelled) {
             registrationRef.current = reg;
           }

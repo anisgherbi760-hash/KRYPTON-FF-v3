@@ -20,7 +20,7 @@ const {
   verifyAuthToken,
 } = await import('./auth.ts');
 const { runSecuritySelfScan } = await import('./security.ts');
-const { createRateLimiter } = await import('./rateLimit.ts');
+const { createRateLimiter, resetRateLimiterForTests } = await import('./rateLimit.ts');
 const {
   mergeAppSettingKeyInSupabase,
   prependAppSettingListInSupabase,
@@ -141,11 +141,84 @@ test('1b. Rate limiter clamps sub-second windows to >= 1s when calling Supabase 
     assert.equal(seenParams[0].p_window_seconds, 1);
     assert.equal(seenParams[0].p_max_requests, 5);
   } finally {
+    resetRateLimiterForTests();
     globalThis.fetch = originalFetch;
     if (prevUrl === undefined) delete process.env.SUPABASE_URL;
     else process.env.SUPABASE_URL = prevUrl;
     if (prevKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
     else process.env.SUPABASE_SERVICE_ROLE_KEY = prevKey;
+  }
+});
+
+test('1c. Rate limiter opens circuit breaker quietly on non-prod fetch failed and enforces in-memory 429', async () => {
+  resetRateLimiterForTests();
+  const originalFetch = globalThis.fetch;
+  const originalWarn = console.warn;
+  const prevUrl = process.env.SUPABASE_URL;
+  const prevKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const prevNodeEnv = process.env.NODE_ENV;
+  let fetchCalls = 0;
+  const warns: string[] = [];
+
+  process.env.NODE_ENV = 'development';
+  process.env.SUPABASE_URL = 'https://unreachable-rate-limit.supabase.co';
+  process.env.SUPABASE_SERVICE_ROLE_KEY = 'mock-service-role-key-for-testing-only-123456';
+  console.warn = (...args: unknown[]) => {
+    warns.push(args.map(String).join(' '));
+  };
+  globalThis.fetch = (async () => {
+    fetchCalls += 1;
+    throw new TypeError('fetch failed');
+  }) as typeof fetch;
+
+  try {
+    const limiter = createRateLimiter({
+      keyPrefix: 'circuit-test',
+      windowMs: 60_000,
+      maxRequests: 2,
+    });
+    const invoke = () =>
+      new Promise<number>((resolve) => {
+        const req = {
+          headers: {},
+          socket: { remoteAddress: '198.51.100.88' },
+          ip: '198.51.100.88',
+          method: 'GET',
+          originalUrl: '/api/test',
+        } as never;
+        let code = 200;
+        const res = {
+          setHeader() {},
+          status(c: number) {
+            code = c;
+            return this;
+          },
+          json() {
+            resolve(code);
+          },
+        } as never;
+        void limiter(req, res, () => resolve(code));
+      });
+
+    assert.equal(await invoke(), 200);
+    assert.equal(await invoke(), 200);
+    assert.equal(await invoke(), 429);
+    // Only the first request hit Supabase; subsequent requests used the open circuit breaker + memory.
+    assert.equal(fetchCalls, 1);
+    assert.equal(
+      warns.some((w) => w.includes('check_rate_limit')),
+      false
+    );
+  } finally {
+    resetRateLimiterForTests();
+    console.warn = originalWarn;
+    globalThis.fetch = originalFetch;
+    if (prevUrl === undefined) delete process.env.SUPABASE_URL;
+    else process.env.SUPABASE_URL = prevUrl;
+    if (prevKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    else process.env.SUPABASE_SERVICE_ROLE_KEY = prevKey;
+    if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = prevNodeEnv;
   }
 });
 

@@ -1,6 +1,6 @@
 const CACHE_PREFIX = 'krypton-ff-';
-const SHELL_CACHE = 'krypton-ff-shell-v11';
-const ASSET_CACHE = 'krypton-ff-assets-v11';
+const SHELL_CACHE = 'krypton-ff-shell-v12';
+const ASSET_CACHE = 'krypton-ff-assets-v12';
 
 const CORE_SHELL_ASSETS = [
   '/',
@@ -31,14 +31,27 @@ function isPrivateOrApiPath(pathname) {
   return blocked.some((p) => pathname.startsWith(p));
 }
 
-function isDevModulePath(pathname) {
-  return (
+function isDevModuleRequest(url) {
+  const pathname = url.pathname;
+  if (
     pathname.startsWith('/src/') ||
     pathname.startsWith('/@vite/') ||
     pathname.startsWith('/@id/') ||
     pathname.startsWith('/@fs/') ||
-    pathname.startsWith('/node_modules/.vite/') ||
+    pathname.startsWith('/node_modules/') ||
     pathname === '/@react-refresh'
+  ) {
+    return true;
+  }
+  const sp = url.searchParams;
+  return (
+    sp.has('import') ||
+    sp.has('t') ||
+    sp.has('v') ||
+    sp.has('html-proxy') ||
+    sp.has('direct') ||
+    sp.has('raw') ||
+    sp.has('url')
   );
 }
 
@@ -132,9 +145,11 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Never intercept API, auth, payment, or admin routes
+  // Never intercept API, auth, payment, admin routes, or Vite dev/module-transform requests
+  // (caching Vite ?v= pre-bundled deps across reloads splits React into two module instances).
   if (
     isPrivateOrApiPath(url.pathname) ||
+    isDevModuleRequest(url) ||
     request.headers.has('Authorization') ||
     request.cache === 'no-store'
   ) {
@@ -179,31 +194,8 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  const isDevMod = isDevModulePath(url.pathname);
   const isStatic = isStaticAssetPath(url.pathname);
-  if (!isDevMod && !isStatic) return;
-
-  // Dev source modules & Vite deps: Network-first (12s timeout) so large modules never abort prematurely,
-  // with cache fallback when genuinely offline.
-  if (isDevMod) {
-    event.respondWith(
-      (async () => {
-        const cache = await caches.open(ASSET_CACHE);
-        try {
-          const response = await fetchWithTimeout(request, 12000);
-          await cacheValidResponse(cache, request, response, true);
-          return response;
-        } catch {
-          return (
-            (await cache.match(request)) ||
-            (await cache.match(request, { ignoreSearch: true })) ||
-            new Response('', { status: 504, statusText: 'Offline' })
-          );
-        }
-      })()
-    );
-    return;
-  }
+  if (!isStatic) return;
 
   // Static assets (icons, images, fonts, CSS, JS, manifest): Cache-first with background refresh
   event.respondWith(

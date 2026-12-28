@@ -168,9 +168,25 @@ export default defineConfig(async () => {
       ...pwaPlugin,
     ],
     resolve: {
+      dedupe: ['react', 'react-dom', 'react/jsx-runtime', 'react/jsx-dev-runtime'],
       alias: {
         '@': ROOT_DIR,
       },
+    },
+    optimizeDeps: {
+      include: [
+        'react',
+        'react-dom',
+        'react-dom/client',
+        'react/jsx-runtime',
+        'react/jsx-dev-runtime',
+        'lucide-react',
+        'firebase/app',
+        'firebase/auth',
+        'firebase/firestore',
+        'three',
+        'three/examples/jsm/environments/RoomEnvironment.js',
+      ],
     },
     build: {
       target: 'es2022',

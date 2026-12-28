@@ -28,13 +28,37 @@ if (typeof cleanupTimer.unref === 'function') {
   cleanupTimer.unref();
 }
 
-export function resetRateLimiterForTests(): void {
-  buckets.clear();
-}
-
+const SUPABASE_RPC_TIMEOUT_MS = 1500;
+const SUPABASE_RPC_BACKOFF_MS = 60_000;
+let supabaseRpcUnreachableUntil = 0;
 let lastSupabaseRpcWarnAt = 0;
 
-function warnSupabaseRateLimitOnce(reason: string): void {
+export function resetRateLimiterForTests(): void {
+  buckets.clear();
+  supabaseRpcUnreachableUntil = 0;
+  lastSupabaseRpcWarnAt = 0;
+}
+
+function isProdEnv(): boolean {
+  return Boolean(
+    process.env.NODE_ENV === 'production' ||
+      process.env.VERCEL ||
+      process.env.NETLIFY
+  );
+}
+
+function isNetworkUnreachableError(reason: string): boolean {
+  return /abort|timeout|fetch failed|enotfound|econnrefused|econnreset|etimedout|network|socket|connect tunnel/i.test(
+    reason
+  );
+}
+
+function warnSupabaseRateLimitOnce(reason: string, isNetworkError: boolean): void {
+  if (isNetworkError && !isProdEnv()) {
+    // In local/sandbox preview environments without egress to Supabase,
+    // silently fall back to process memory instead of flooding logs.
+    return;
+  }
   const now = Date.now();
   if (now - lastSupabaseRpcWarnAt < 5 * 60_000) return;
   lastSupabaseRpcWarnAt = now;
@@ -71,18 +95,24 @@ export function createRateLimiter(options: {
       }
     }
 
-    // 1. Try Supabase shared rate limiter if configured
-    if (isSupabaseConfigured()) {
+    // 1. Try Supabase shared rate limiter if configured and circuit breaker is closed
+    if (isSupabaseConfigured() && supabaseRpcUnreachableUntil <= now) {
       const admin = getSupabaseAdmin();
       if (admin) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), SUPABASE_RPC_TIMEOUT_MS);
         try {
           const windowSec = Math.max(1, Math.ceil(options.windowMs / 1000));
-          const { data, error } = await admin.rpc('check_rate_limit', {
+          const rpcQuery = admin.rpc('check_rate_limit', {
             p_key: key,
             p_max_requests: Math.max(1, Math.round(effectiveMax)),
             p_window_seconds: windowSec,
           });
+          const { data, error } = await (typeof (rpcQuery as { abortSignal?: (s: AbortSignal) => unknown }).abortSignal === 'function'
+            ? (rpcQuery as unknown as { abortSignal: (s: AbortSignal) => typeof rpcQuery }).abortSignal(controller.signal)
+            : rpcQuery);
           if (!error && data && typeof data === 'object') {
+            supabaseRpcUnreachableUntil = 0;
             const allowed = Boolean((data as Record<string, unknown>).allowed);
             const remaining = Number(
               (data as Record<string, unknown>).remaining ?? 0
@@ -114,12 +144,22 @@ export function createRateLimiter(options: {
             return;
           }
           if (error) {
-            warnSupabaseRateLimitOnce(error.code || error.message || 'rpc_error');
+            const msg = String(error.message || error.code || 'rpc_error');
+            const isNetErr = isNetworkUnreachableError(msg);
+            if (isNetErr) {
+              supabaseRpcUnreachableUntil = Date.now() + SUPABASE_RPC_BACKOFF_MS;
+            }
+            warnSupabaseRateLimitOnce(error.code || error.message || 'rpc_error', isNetErr);
           }
         } catch (err) {
-          warnSupabaseRateLimitOnce(
-            err instanceof Error ? err.message : 'unexpected_exception'
-          );
+          const msg = err instanceof Error ? err.message : 'unexpected_exception';
+          const isNetErr = isNetworkUnreachableError(msg);
+          if (isNetErr) {
+            supabaseRpcUnreachableUntil = Date.now() + SUPABASE_RPC_BACKOFF_MS;
+          }
+          warnSupabaseRateLimitOnce(msg, isNetErr);
+        } finally {
+          clearTimeout(timer);
         }
       }
     }
