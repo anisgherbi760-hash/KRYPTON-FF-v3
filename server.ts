@@ -86,13 +86,17 @@ import {
   verifyFirebaseIdToken,
 } from './server/firebaseAuth.ts';
 import {
+  acknowledgeProviderAlertById,
   activateApiProviderById,
   adminTestAccountLookup,
+  clearProviderFailureLogs,
   createApiProvider,
   deleteApiProviderById,
   fetchActiveProviderImage,
   getApiManagerOverview,
   getAvailableCheckerRegions,
+  getProviderFailureLogs,
+  getProviderMonitoringOverview,
   isFreeFireApiConfiguredAsync,
   lookupFreeFireAccount,
   reconnectMobileVersoSupplementaryProvider,
@@ -100,11 +104,15 @@ import {
   removeMobileVersoSupplementaryProvider,
   removeNexffSupplementaryProvider,
   resetActiveProviderConfig,
+  resetApiProviderCircuitById,
   resolveActiveProviderConfig,
+  runProviderDiscovery,
+  runProviderMonitoringSweep,
   setApiProviderStatusById,
   setFallbackProviderById,
   setMobileVersoSupplementaryStatus,
   setNexffSupplementaryStatus,
+  startProviderMonitoringScheduler,
   testActiveProviderConnection,
   testApiProviderById,
   testMobileVersoSupplementaryConnection,
@@ -114,6 +122,8 @@ import {
   updateApiProviderById,
   updateMobileVersoSupplementaryConfig,
   updateNexffSupplementaryConfig,
+  updateProviderMonitoringConfig,
+  updateProviderPriorityOrder,
 } from './server/freefire.ts';
 import {
   ALLOWED_LIKES_COUNTS,
@@ -291,6 +301,7 @@ import type {
   PubgCheckLog,
   PubgRegionCode,
   UserNotification,
+  ApiRegionCode,
 } from './src/types/krypton.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -7072,6 +7083,223 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     res.json({ ok: true, manager: updated.overview });
   });
 
+  app.put('/api/admin/api-manager/priority', requireSuperAdmin, async (req, res) => {
+    const schema = z.object({
+      orderedIds: z.array(z.string().trim().min(1).max(120)).min(1).max(50),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'قائمة ترتيب أولويات المزودين غير صالحة.' });
+      return;
+    }
+    const actor = req.userRecord?.email ?? 'super_admin';
+    const updated = await updateProviderPriorityOrder(parsed.data.orderedIds, actor);
+    if (!updated.ok) {
+      res.status(400).json({ error: updated.error });
+      return;
+    }
+
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: actor,
+      actorRole: 'super_admin',
+      action: 'API_PROVIDER_PRIORITY_UPDATED',
+      targetType: 'api_provider',
+      targetId: 'priority-order',
+      details: { orderedIds: parsed.data.orderedIds },
+      ipAddress: getClientIp(req),
+    });
+
+    res.json({ ok: true, manager: updated.overview });
+  });
+
+  app.post('/api/admin/api-manager/providers/:id/reset-circuit', requireSuperAdmin, async (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const actor = req.userRecord?.email ?? 'super_admin';
+    const reset = await resetApiProviderCircuitById(id, actor);
+    if (!reset.ok) {
+      res.status(404).json({ error: reset.error });
+      return;
+    }
+
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: actor,
+      actorRole: 'super_admin',
+      action: 'API_PROVIDER_CIRCUIT_RESET',
+      targetType: 'api_provider',
+      targetId: id,
+      ipAddress: getClientIp(req),
+    });
+
+    res.json({
+      ok: true,
+      provider: reset.provider,
+      manager: reset.overview,
+    });
+  });
+
+  app.get('/api/admin/api-manager/failures', requireSuperAdmin, async (req, res) => {
+    const providerId = typeof req.query.providerId === 'string' ? req.query.providerId : undefined;
+    const status = typeof req.query.status === 'string' ? req.query.status : undefined;
+    const from = typeof req.query.from === 'string' ? req.query.from : undefined;
+    const to = typeof req.query.to === 'string' ? req.query.to : undefined;
+    const rawLimit = Number(req.query.limit);
+    const limit = Number.isFinite(rawLimit) ? rawLimit : 100;
+
+    const failures = await getProviderFailureLogs({ providerId, status, from, to, limit });
+    res.json({ ok: true, failures });
+  });
+
+  app.delete('/api/admin/api-manager/failures', requireSuperAdmin, async (req, res) => {
+    const actor = req.userRecord?.email ?? 'super_admin';
+    const cleared = await clearProviderFailureLogs(actor);
+    if (!cleared.ok) {
+      res.status(400).json({ error: cleared.error });
+      return;
+    }
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: actor,
+      actorRole: 'super_admin',
+      action: 'API_PROVIDER_FAILURE_LOGS_CLEARED',
+      targetType: 'api_provider',
+      targetId: 'failure-logs',
+      ipAddress: getClientIp(req),
+    });
+    res.json({ ok: true, manager: cleared.overview });
+  });
+
+  app.post('/api/admin/api-manager/discover', requireSuperAdmin, async (req, res) => {
+    const schema = z.object({
+      baseUrl: z.string().trim().min(4).max(300),
+      endpoint: z.string().trim().max(300).optional(),
+      httpMethod: z.enum(['GET', 'POST']).default('GET'),
+      authType: z.enum(['none', 'bearer', 'header', 'query']).default('none'),
+      authParamName: z.string().trim().max(80).optional(),
+      apiKey: z.string().trim().max(500).optional(),
+      headers: z.record(z.string(), z.string().max(500)).optional(),
+      uidParam: z.string().trim().max(80).optional(),
+      regionParam: z.string().trim().max(80).optional(),
+      extraParams: z.record(z.string(), z.string().max(300)).optional(),
+      testUid: z.string().trim().regex(/^\d{6,15}$/),
+      region: z.string().trim().min(2).max(16).default('AUTO'),
+      timeoutMs: z.number().finite().min(1500).max(15000).optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: 'بيانات اكتشاف المزوّد غير صالحة. تحقق من الرابط وUID الاختباري.',
+        details: parsed.error.issues.slice(0, 4).map((i) => `${i.path.join('.')}: ${i.message}`),
+      });
+      return;
+    }
+
+    const actor = req.userRecord?.email ?? 'super_admin';
+    const result = await runProviderDiscovery(
+      {
+        baseUrl: parsed.data.baseUrl,
+        endpoint: parsed.data.endpoint,
+        httpMethod: parsed.data.httpMethod,
+        authType: parsed.data.authType,
+        authParamName: parsed.data.authParamName,
+        apiKey: parsed.data.apiKey,
+        headers: parsed.data.headers,
+        uidParam: parsed.data.uidParam,
+        regionParam: parsed.data.regionParam,
+        extraParams: parsed.data.extraParams,
+        testUid: parsed.data.testUid,
+        region: parsed.data.region as ApiRegionCode,
+        timeoutMs: parsed.data.timeoutMs,
+      },
+      actor
+    );
+
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: actor,
+      actorRole: 'super_admin',
+      action: 'API_PROVIDER_DISCOVERED',
+      targetType: 'api_provider',
+      targetId: 'discovery',
+      details: {
+        baseUrl: parsed.data.baseUrl,
+        compatible: result.compatible,
+        httpStatus: result.httpStatus,
+        latencyMs: result.latencyMs,
+        fieldCount: result.discoveredFields.length,
+      },
+      ipAddress: getClientIp(req),
+    });
+
+    res.json({ ok: result.ok, discovery: result });
+  });
+
+  app.get('/api/admin/api-manager/monitoring', requireSuperAdmin, async (_req, res) => {
+    const overview = await getProviderMonitoringOverview();
+    res.json({ ok: true, ...overview });
+  });
+
+  app.put('/api/admin/api-manager/monitoring', requireSuperAdmin, async (req, res) => {
+    const schema = z.object({
+      enabled: z.boolean().optional(),
+      intervalMinutes: z.number().finite().min(5).max(180).optional(),
+      testUid: z.string().trim().regex(/^\d{6,15}$/).optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'إعدادات المراقبة التلقائية غير صالحة (الفاصل 5–180 دقيقة وUID صحيح).' });
+      return;
+    }
+    const actor = req.userRecord?.email ?? 'super_admin';
+    const updated = await updateProviderMonitoringConfig(parsed.data, actor);
+    if (!updated.ok) {
+      res.status(400).json({ error: updated.error });
+      return;
+    }
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: actor,
+      actorRole: 'super_admin',
+      action: 'API_PROVIDER_MONITORING_UPDATED',
+      targetType: 'api_provider',
+      targetId: 'monitoring',
+      details: {
+        enabled: updated.monitoring.enabled,
+        intervalMinutes: updated.monitoring.intervalMinutes,
+      },
+      ipAddress: getClientIp(req),
+    });
+    res.json({ ok: true, monitoring: updated.monitoring, manager: updated.overview });
+  });
+
+  app.post('/api/admin/api-manager/monitoring/run', requireSuperAdmin, async (req, res) => {
+    const actor = req.userRecord?.email ?? 'super_admin';
+    const run = await runProviderMonitoringSweep({ manual: true, actorEmail: actor });
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: actor,
+      actorRole: 'super_admin',
+      action: 'API_PROVIDER_MONITORING_RUN',
+      targetType: 'api_provider',
+      targetId: 'monitoring',
+      details: { checkedCount: run.checkedCount, skipped: Boolean(run.skipped) },
+      ipAddress: getClientIp(req),
+    });
+    res.json({ ok: true, checkedCount: run.checkedCount, skipped: run.skipped, results: run.results, manager: run.overview });
+  });
+
+  app.post('/api/admin/api-manager/alerts/:id/ack', requireSuperAdmin, async (req, res) => {
+    const alertId = String(req.params.id || '').trim();
+    const actor = req.userRecord?.email ?? 'super_admin';
+    const acked = await acknowledgeProviderAlertById(alertId, actor);
+    if (!acked.ok) {
+      res.status(404).json({ error: acked.error });
+      return;
+    }
+    res.json({ ok: true, manager: acked.overview });
+  });
+
   app.post(
     '/api/admin/api-manager/providers/:id/test-account',
     requireSuperAdmin,
@@ -9515,6 +9743,7 @@ if (isDirectExecution) {
     .then((app) => {
       app.listen(PORT, '0.0.0.0', () => {
         console.log(`KRYPTON FF server listening on http://0.0.0.0:${PORT}`);
+        startProviderMonitoringScheduler();
       });
     })
     .catch((err) => {

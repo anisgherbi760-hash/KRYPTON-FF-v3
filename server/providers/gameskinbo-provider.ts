@@ -11,6 +11,12 @@ import {
 } from '../security.ts';
 import type { StoredApiProviderConfig } from '../store.ts';
 import type { FetchLike } from './nftoken-provider.ts';
+import {
+  classifyProviderHealthStatus,
+  runDeduplicatedLookup,
+  sanitizeProviderErrorText,
+  type ProviderLookupResult,
+} from './adapter.ts';
 
 export const GAMESKINBO_DEFAULT_BASE_URL = 'https://gameskinbo.com';
 export const GAMESKINBO_REFERER_PATH = '/free_fire_id_checker';
@@ -196,13 +202,14 @@ async function safeReadJsonResponse(
     (obj.success === false ? asCleanOptionalString(obj.message) : undefined);
 
   if (!response.ok || errStr) {
-    const msg = errStr || `HTTP ${response.status}`;
+    const msg = sanitizeProviderErrorText(errStr || `HTTP ${response.status}`);
     const statusOut = response.ok ? (isOutageMessage(msg) ? 503 : 400) : response.status;
     let errorCode: LookupErrorCode = 'PROVIDER_UNAVAILABLE';
 
+    const isAuthFail = statusOut === 401 || statusOut === 403;
     if (statusOut === 504) {
       errorCode = 'TIMEOUT';
-    } else if (statusOut === 429 || isOutageMessage(msg) || statusOut >= 500) {
+    } else if (isAuthFail || statusOut === 429 || isOutageMessage(msg) || statusOut >= 500) {
       errorCode = 'PROVIDER_UNAVAILABLE';
     } else if (statusOut === 404 && /not found/i.test(msg)) {
       errorCode = 'ACCOUNT_NOT_FOUND';
@@ -214,12 +221,13 @@ async function safeReadJsonResponse(
       ok: false,
       status: statusOut === 429 ? 503 : statusOut,
       contentType,
-      error:
-        errorCode === 'ACCOUNT_NOT_FOUND'
-          ? `الحساب غير موجود لدى GameSkinbo (HTTP 404): ${msg}`
-          : errorCode === 'INVALID_UID'
-          ? 'أدخل معرف Free Fire UID صحيح (8 إلى 15 رقماً).'
-          : `مزود GameSkinbo غير متاح حالياً أو تحت ضغط (HTTP ${statusOut}): ${msg}`,
+      error: isAuthFail
+        ? `فشل التحقق أو المصادقة لدى GameSkinbo (HTTP ${statusOut}): ${msg}`
+        : errorCode === 'ACCOUNT_NOT_FOUND'
+        ? `الحساب غير موجود لدى GameSkinbo (HTTP 404): ${msg}`
+        : errorCode === 'INVALID_UID'
+        ? 'أدخل معرف Free Fire UID صحيح (8 إلى 15 رقماً).'
+        : `مزود GameSkinbo غير متاح حالياً أو تحت ضغط (HTTP ${statusOut}): ${msg}`,
       errorCode,
       diagnosticDetail: `HTTP ${statusOut} from ${endpointTested} [${errorCode}]: ${msg}`,
       upstreamOutage:
@@ -460,6 +468,7 @@ export async function lookupGameskinboAccount(
     Accept: 'application/json',
   };
 
+  const executeHandshake = async (): Promise<ProviderLookupResult> => {
   try {
     // Step 1: Fetch CSRF token & cookie
     const csrfResp = await doFetch(`${baseUrl}${GAMESKINBO_CSRF_ENDPOINT}`, {
@@ -598,8 +607,9 @@ export async function lookupGameskinboAccount(
         errWithCode?.code === 'ETIMEDOUT' ||
         errWithCode?.cause?.code === 'ETIMEDOUT' ||
         errWithCode?.cause?.code === 'UND_ERR_CONNECT_TIMEOUT');
-    const detail =
-      err instanceof Error ? err.message : 'Network error reaching GameSkinbo';
+    const detail = sanitizeProviderErrorText(
+      err instanceof Error ? err.message : 'Network error reaching GameSkinbo'
+    );
     return {
       ok: false,
       status: isTimeout ? 504 : 503,
@@ -615,6 +625,13 @@ export async function lookupGameskinboAccount(
       upstreamOutage: true,
     };
   }
+  };
+
+  return runDeduplicatedLookup(
+    `gameskinbo:${baseUrl}:${cleanUid}:${region}`,
+    !options.fetchImpl && !options.bypassCache,
+    executeHandshake
+  );
 }
 
 export async function testGameskinboConnection(
@@ -637,13 +654,26 @@ export async function testGameskinboConnection(
   });
 
   if (!res.ok) {
+    const classified = classifyProviderHealthStatus({
+      ok: false,
+      httpStatus: res.httpStatus,
+      latencyMs: res.latencyMs,
+      errorCode: res.errorCode,
+      error: res.error,
+      contentType: res.contentType,
+    });
     return {
       ok: false,
       status: 'error',
+      healthStatus: classified.healthStatus,
       statusLabel:
-        res.errorCode === 'TIMEOUT'
-          ? 'Timeout (504)'
-          : `Unavailable (${res.status})`,
+        classified.healthStatus === 'timeout'
+          ? 'Timeout'
+          : classified.healthStatus === 'auth_failed'
+          ? `Authentication Failed (${res.status})`
+          : classified.healthStatus === 'invalid_response'
+          ? 'Invalid Response'
+          : `Server Error (${res.status})`,
       httpStatus: res.httpStatus,
       contentType: res.contentType,
       latencyMs: res.latencyMs,
@@ -655,10 +685,17 @@ export async function testGameskinboConnection(
     };
   }
 
+  const okClass = classifyProviderHealthStatus({
+    ok: true,
+    httpStatus: res.httpStatus,
+    latencyMs: res.latencyMs,
+  });
+
   return {
     ok: true,
     status: 'ok',
-    statusLabel: 'Online (Connected)',
+    healthStatus: okClass.healthStatus,
+    statusLabel: okClass.statusLabel,
     httpStatus: res.httpStatus,
     contentType: res.contentType,
     latencyMs: res.latencyMs,

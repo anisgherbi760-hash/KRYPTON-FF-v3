@@ -10,6 +10,11 @@ import type {
   ProviderDiagnosticsResult,
 } from '../../src/types/krypton.ts';
 import type { StoredApiProviderConfig } from '../store.ts';
+import {
+  classifyProviderHealthStatus,
+  runDeduplicatedLookup,
+  sanitizeProviderErrorText,
+} from './adapter.ts';
 
 export const NFTOKEN_PROVIDER_NAME = 'NFTOKEN API';
 export const NFTOKEN_BASE_URL = 'https://api2.nftoken.info';
@@ -798,10 +803,10 @@ export async function lookupNftokenAccount(
   const requestUrl = `${NFTOKEN_BASE_URL}${NFTOKEN_PLAYER_ENDPOINT}?${params.toString()}`;
   const timeoutMs = config.timeoutMs || NFTOKEN_DEFAULT_TIMEOUT_MS;
 
-  const infoRes = await fetchNftokenJsonSafe(
-    requestUrl,
-    timeoutMs,
-    options.fetchImpl
+  const infoRes = await runDeduplicatedLookup(
+    `nftoken:${cleanUid}:${region}`,
+    !options.fetchImpl && !options.bypassCache,
+    () => fetchNftokenJsonSafe(requestUrl, timeoutMs, options.fetchImpl)
   );
 
   if (!infoRes.ok) {
@@ -1059,38 +1064,83 @@ export async function lookupNftokenAccount(
 
 export async function testNftokenConnection(
   config: StoredApiProviderConfig,
-  options: { fetchImpl?: FetchLike } = {}
+  options: { testUid?: string; fetchImpl?: FetchLike } = {}
 ): Promise<ProviderDiagnosticsResult> {
   const baseCheck = validateProviderBaseUrl(config.baseUrl || NFTOKEN_BASE_URL);
   if (!baseCheck.valid) {
     return {
       ok: false,
       status: 'error',
+      healthStatus: 'server_error',
       statusLabel: 'Configuration Error',
       httpStatus: 400,
       contentType: 'none',
       latencyMs: 0,
       endpointTested: config.baseUrl || NFTOKEN_BASE_URL,
-      message: baseCheck.error,
-      diagnosticDetail: baseCheck.error,
+      message: sanitizeProviderErrorText(baseCheck.error),
+      diagnosticDetail: sanitizeProviderErrorText(baseCheck.error),
       capabilities: [],
       testedAt: new Date().toISOString(),
     };
   }
 
   const timeoutMs = config.timeoutMs || NFTOKEN_DEFAULT_TIMEOUT_MS;
-  const testUid = '338277714';
-  const playerTestUrl = `${NFTOKEN_BASE_URL}${NFTOKEN_PLAYER_ENDPOINT}?uid=${testUid}`;
+  const testUid =
+    options.testUid && /^\d{6,12}$/.test(options.testUid.trim())
+      ? options.testUid.trim()
+      : config.testUid || '338277714';
+  const playerTestUrl = `${NFTOKEN_BASE_URL}${NFTOKEN_PLAYER_ENDPOINT}?uid=${encodeURIComponent(testUid)}`;
 
-  const [playerProbe, keyProbe, banProbe] = await Promise.all([
-    fetchNftokenJsonSafe(playerTestUrl, timeoutMs, options.fetchImpl),
+  const playerProbe = await fetchNftokenJsonSafe(
+    playerTestUrl,
+    timeoutMs,
+    options.fetchImpl
+  );
+  const testedAt = new Date().toISOString();
+
+  if (!playerProbe.ok) {
+    const classified = classifyProviderHealthStatus({
+      ok: false,
+      httpStatus: playerProbe.status,
+      latencyMs: playerProbe.latencyMs,
+      errorCode: playerProbe.errorCode,
+      error: playerProbe.error,
+      contentType: playerProbe.contentType,
+    });
+    const statusLabel =
+      classified.healthStatus === 'timeout'
+        ? 'Timeout'
+        : classified.healthStatus === 'auth_failed'
+        ? `Authentication Failed (${playerProbe.status})`
+        : classified.healthStatus === 'invalid_response'
+        ? 'Invalid Response'
+        : `Server Error (${playerProbe.status})`;
+
+    return {
+      ok: false,
+      status: 'error',
+      healthStatus: classified.healthStatus,
+      statusLabel,
+      httpStatus: playerProbe.status,
+      contentType: playerProbe.contentType,
+      latencyMs: playerProbe.latencyMs,
+      endpointTested: playerProbe.endpointTested,
+      message: sanitizeProviderErrorText(playerProbe.error),
+      diagnosticDetail: sanitizeProviderErrorText(playerProbe.diagnosticDetail),
+      capabilities: [],
+      testedAt,
+    };
+  }
+
+  // Only run secondary key/ban capability probes once primary player-info succeeded
+  const [keyProbe, banProbe] = await Promise.all([
     fetchNftokenJsonSafe(
       `${NFTOKEN_BASE_URL}${NFTOKEN_CHECK_KEY_ENDPOINT}`,
       Math.min(timeoutMs, 4000),
       options.fetchImpl
     ),
     fetchNftokenJsonSafe(
-      `${NFTOKEN_BASE_URL}${NFTOKEN_BAN_ENDPOINT}?id=${testUid}`,
+      `${NFTOKEN_BASE_URL}${NFTOKEN_BAN_ENDPOINT}?id=${encodeURIComponent(testUid)}`,
       Math.min(timeoutMs, 4000),
       options.fetchImpl
     ),
@@ -1100,35 +1150,6 @@ export async function testNftokenConnection(
     banEndpointCapability = {
       supported: banProbe.ok,
       checkedAt: Date.now(),
-    };
-  }
-
-  const testedAt = new Date().toISOString();
-
-  if (!playerProbe.ok) {
-    const statusLabel =
-      playerProbe.status === 504
-        ? 'Timeout (504)'
-        : playerProbe.status === 429
-        ? 'Rate Limited (429)'
-        : playerProbe.status === 404
-        ? 'Not Found (404)'
-        : playerProbe.isHtml
-        ? 'Invalid HTML Response'
-        : `HTTP Error (${playerProbe.status})`;
-
-    return {
-      ok: false,
-      status: 'error',
-      statusLabel,
-      httpStatus: playerProbe.status,
-      contentType: playerProbe.contentType,
-      latencyMs: playerProbe.latencyMs,
-      endpointTested: playerProbe.endpointTested,
-      message: playerProbe.error,
-      diagnosticDetail: playerProbe.diagnosticDetail,
-      capabilities: [],
-      testedAt,
     };
   }
 
@@ -1145,7 +1166,8 @@ export async function testNftokenConnection(
     return {
       ok: false,
       status: 'error',
-      statusLabel: 'Invalid JSON Payload',
+      healthStatus: 'invalid_response',
+      statusLabel: 'Invalid Response',
       httpStatus: 502,
       contentType: playerProbe.contentType,
       latencyMs: playerProbe.latencyMs,
@@ -1168,10 +1190,17 @@ export async function testNftokenConnection(
     banProbe.ok ? '/checkbanned active (200)' : `/checkbanned unavailable (HTTP ${banProbe.status})`,
   ].join(' · ');
 
+  const okClass = classifyProviderHealthStatus({
+    ok: true,
+    httpStatus: playerProbe.status,
+    latencyMs: playerProbe.latencyMs,
+  });
+
   return {
     ok: true,
     status: 'ok',
-    statusLabel: 'Online (Connected)',
+    healthStatus: okClass.healthStatus,
+    statusLabel: okClass.statusLabel,
     httpStatus: playerProbe.status,
     contentType: playerProbe.contentType,
     latencyMs: playerProbe.latencyMs,
@@ -1179,6 +1208,12 @@ export async function testNftokenConnection(
     message: `تم الاتصال بنجاح بمزوّد ${NFTOKEN_PROVIDER_NAME} بدون مفتاح API (${playerProbe.latencyMs}ms).`,
     diagnosticDetail: extraNotes,
     capabilities,
+    validatedFields: ['nickname', 'level', 'likes', 'region'],
+    sampleMappedFields: {
+      uid: testUid,
+      nickname,
+      level: typeof basic?.level === 'number' ? basic.level : null,
+    },
     testedAt,
   };
 }

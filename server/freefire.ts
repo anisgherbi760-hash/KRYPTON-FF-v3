@@ -15,8 +15,14 @@ import type {
   LookupProviderDiagnostics,
   MobileVersoSupplementaryConfig,
   NexffSupplementaryConfig,
+  ProviderAlertEntry,
   ProviderAttemptDiagnostic,
   ProviderDiagnosticsResult,
+  ProviderDiscoveryRequest,
+  ProviderDiscoveryResult,
+  ProviderFailureLogEntry,
+  ProviderHealthStatus,
+  ProviderMonitoringConfig,
   ProviderStatusType,
 } from '../src/types/krypton.ts';
 import {
@@ -24,6 +30,28 @@ import {
   extractApiKeyLast4,
   getProviderEncryptionStatus,
 } from './crypto.ts';
+import {
+  canAttemptProviderCircuit,
+  classifyProviderHealthStatus,
+  clearInFlightLookups,
+  consumeProviderRateLimit,
+  getProviderCircuitSnapshot,
+  isFailoverEligibleFailure,
+  isNonRetryableProviderFailure,
+  maskUidForLog,
+  recordProviderCircuitOutcome,
+  resetProviderCircuit,
+  resetProviderRateLimits,
+  runDeduplicatedLookup,
+  sanitizeProviderErrorText,
+  type FreeFireProviderAdapter,
+} from './providers/adapter.ts';
+import {
+  computeJsonSchemaFingerprint,
+  computeProviderQualityScore,
+  discoverProviderEndpoint,
+  redactJsonForPreview,
+} from './providers/discovery.ts';
 import {
   AURAFFX_FF_PROVIDER_ID,
 } from './providers/external-presets.ts';
@@ -65,6 +93,7 @@ import {
   NEXFF_DEFAULT_HEALTH_ENDPOINT,
   NEXFF_SUPPLEMENTARY_ID,
   testNexffConnection,
+  type NexffDiagnosticsResult,
 } from './providers/nexff-provider.ts';
 import {
   clearProviderCache as clearNftokenCache,
@@ -124,7 +153,9 @@ export function clearProviderCache(providerId?: string): void {
   }
   if (!providerId) {
     clearImageValidationCache();
+    clearInFlightLookups();
   }
+  resetProviderRateLimits(providerId);
   clearSystemStatusCache();
 }
 
@@ -184,9 +215,90 @@ function appendChangeLog(
   const log: ApiProviderChangeLogEntry = {
     id: `plog-${crypto.randomUUID()}`,
     ...entry,
+    details: sanitizeProviderErrorText(entry.details),
     createdAt: new Date().toISOString(),
   };
   registry.changeLogs = [log, ...(registry.changeLogs || [])].slice(0, 200);
+}
+
+function appendFailureLog(
+  registry: StoredApiProvidersRegistry,
+  entry: Omit<ProviderFailureLogEntry, 'id' | 'timestamp'> & { timestamp?: string }
+): void {
+  const log: ProviderFailureLogEntry = {
+    id: `flog-${crypto.randomUUID()}`,
+    timestamp: entry.timestamp || new Date().toISOString(),
+    providerId: entry.providerId,
+    providerName: entry.providerName,
+    httpStatus: entry.httpStatus,
+    errorCode: entry.errorCode,
+    healthStatus: entry.healthStatus,
+    errorMessage: sanitizeProviderErrorText(entry.errorMessage),
+    latencyMs: Math.max(0, Math.round(entry.latencyMs || 0)),
+    failureCount: Math.max(1, Math.round(entry.failureCount || 1)),
+    usedFallback: Boolean(entry.usedFallback),
+    fallbackProviderId: entry.fallbackProviderId ?? null,
+    fallbackProviderName: entry.fallbackProviderName ?? null,
+    region: entry.region,
+    uidMasked: entry.uidMasked,
+    source: entry.source,
+  };
+  registry.failureLogs = [log, ...(registry.failureLogs || [])].slice(0, 250);
+}
+
+function appendProviderAlert(
+  registry: StoredApiProvidersRegistry,
+  entry: Omit<ProviderAlertEntry, 'id' | 'acknowledged' | 'createdAt' | 'acknowledgedAt'>
+): void {
+  const existing = registry.alerts || [];
+  const tenMinAgo = Date.now() - 10 * 60_000;
+  // Deduplicate identical unacknowledged alerts within 10 minutes
+  const duplicate = existing.find(
+    (a) =>
+      !a.acknowledged &&
+      a.providerId === entry.providerId &&
+      a.kind === entry.kind &&
+      Date.parse(a.createdAt) >= tenMinAgo
+  );
+  if (duplicate) return;
+
+  const alert: ProviderAlertEntry = {
+    id: `palert-${crypto.randomUUID()}`,
+    ...entry,
+    message: sanitizeProviderErrorText(entry.message),
+    acknowledged: false,
+    createdAt: new Date().toISOString(),
+    acknowledgedAt: null,
+  };
+  registry.alerts = [alert, ...existing].slice(0, 50);
+}
+
+let isMonitorTickRunning = false;
+let monitorIntervalHandle: ReturnType<typeof setInterval> | null = null;
+const lastProviderMonitorAtMap = new Map<string, number>();
+
+function enrichPublicProviderRuntime(cfg: StoredApiProviderConfig): ApiProviderPublicConfig {
+  const pub = toPublicProviderConfig(cfg);
+  const circuit = getProviderCircuitSnapshot(cfg.id);
+  const resolvedHealth: ProviderHealthStatus =
+    cfg.status === 'disabled' || !cfg.enabled
+      ? 'disabled'
+      : pub.healthStatus ||
+        (pub.lastStatus === 'ok'
+          ? 'healthy'
+          : pub.lastStatus === 'error'
+          ? 'server_error'
+          : 'untested');
+  const quality = computeProviderQualityScore(pub, circuit.circuitState);
+  return {
+    ...pub,
+    healthStatus: resolvedHealth,
+    circuitState: circuit.circuitState,
+    circuitCooldownUntil: circuit.cooldownUntil,
+    consecutiveFailures: circuit.consecutiveFailures,
+    qualityScore: quality.score,
+    qualityBreakdown: quality.breakdown,
+  };
 }
 
 async function loadRegistry(): Promise<StoredApiProvidersRegistry> {
@@ -227,6 +339,9 @@ async function persistRegistry(
       supplementaryMobileVerso: norm.supplementaryMobileVerso,
       supplementaryNexff: norm.supplementaryNexff,
       changeLogs: norm.changeLogs.slice(0, 200),
+      failureLogs: (norm.failureLogs || []).slice(0, 250),
+      monitoring: norm.monitoring,
+      alerts: (norm.alerts || []).slice(0, 50),
     };
 
     const active =
@@ -267,6 +382,7 @@ async function persistLookupTelemetryHooks(
         ...latest,
         providers: latest.providers.map((p) => ({ ...p })),
         changeLogs: [...(latest.changeLogs || [])],
+        failureLogs: [...(latest.failureLogs || [])],
       };
       for (const applyHook of hooks) {
         applyHook(next);
@@ -297,16 +413,29 @@ export async function getApiManagerOverview(): Promise<ApiManagerOverview> {
   const reg = await loadRegistry();
   const enc = getProviderEncryptionStatus();
   const cooldownUntil = getNexffCooldownUntilIso();
+  const orderedProviders = [...reg.providers].sort(
+    (a, b) => (a.priority ?? 999) - (b.priority ?? 999)
+  );
   return {
     activeProviderId: reg.activeProviderId,
     fallbackProviderId: reg.fallbackProviderId,
-    providers: reg.providers.map((p) => toPublicProviderConfig(p)),
+    providers: orderedProviders.map((p) => enrichPublicProviderRuntime(p)),
     supplementaryMobileVerso: getDefaultMobileVersoConfig(reg.supplementaryMobileVerso),
     supplementaryNexff: {
       ...getDefaultNexffConfig(reg.supplementaryNexff),
       cooldownUntil,
     },
     changeLogs: (reg.changeLogs || []).slice(0, 100),
+    failureLogs: (reg.failureLogs || []).slice(0, 200),
+    monitoring: {
+      enabled: Boolean(reg.monitoring?.enabled),
+      intervalMinutes: reg.monitoring?.intervalMinutes ?? 15,
+      testUid: reg.monitoring?.testUid || '1633864660',
+      lastRunAt: reg.monitoring?.lastRunAt ?? null,
+      nextRunAt: reg.monitoring?.nextRunAt ?? null,
+      isRunning: isMonitorTickRunning,
+    },
+    alerts: (reg.alerts || []).slice(0, 50),
     encryptionConfigured: enc.encryptionConfigured,
     encryptionSource: enc.encryptionSource,
   };
@@ -730,6 +859,13 @@ export async function deleteApiProviderById(
       error: 'لا يمكن حذف المزود الأساسي النشط حالياً. فعّل مزوداً آخر أولاً.',
     };
   }
+  if (target.id === reg.fallbackProviderId) {
+    return {
+      ok: false,
+      error:
+        'لا يمكن حذف المزود الاحتياطي النشط حالياً. حدّد مزوداً احتياطياً بديلاً صالحاً أولاً.',
+    };
+  }
   if (
     target.isDefault ||
     target.id === NFTOKEN_PROVIDER_ID ||
@@ -742,9 +878,6 @@ export async function deleteApiProviderById(
   }
 
   reg.providers.splice(idx, 1);
-  if (reg.fallbackProviderId === target.id) {
-    reg.fallbackProviderId = null;
-  }
 
   appendChangeLog(reg, {
     action: 'PROVIDER_DELETED',
@@ -894,6 +1027,7 @@ export async function testApiProviderById(
 
   } else if (isNftokenNativeProvider(effectiveCfg) && !options.testUid) {
     result = await testNftokenConnection(effectiveCfg, {
+      testUid: options.testUid,
       fetchImpl: options.fetchImpl,
     });
   } else if (effectiveCfg.providerType === 'gameskinbo') {
@@ -911,11 +1045,102 @@ export async function testApiProviderById(
   }
 
   const testedAt = result.testedAt || new Date().toISOString();
+  const classified = classifyProviderHealthStatus({
+    ok: result.ok,
+    disabled: effectiveCfg.status === 'disabled' && !options.draft?.status && options.draft?.enabled !== true,
+    httpStatus: result.httpStatus,
+    latencyMs: result.latencyMs,
+    statusLabel: result.statusLabel,
+    error: result.message,
+    contentType: result.contentType,
+  });
+  result.healthStatus = result.healthStatus || classified.healthStatus;
+  result.message = sanitizeProviderErrorText(result.message);
+  if (result.diagnosticDetail) {
+    result.diagnosticDetail = sanitizeProviderErrorText(result.diagnosticDetail);
+  }
 
   if (idx >= 0 && !options.draft) {
+    const nextFailedCount = result.ok
+      ? stored.failedCount ?? 0
+      : (stored.failedCount ?? 0) + 1;
+    const circuitAfterTest = options.fetchImpl
+      ? getProviderCircuitSnapshot(stored.id)
+      : result.ok
+      ? recordProviderCircuitOutcome(stored.id, { ok: true })
+      : recordProviderCircuitOutcome(stored.id, {
+          ok: false,
+          httpStatus: result.httpStatus,
+          reason: result.message,
+          upstreamOutage: result.httpStatus >= 500 || result.httpStatus === 429 || result.httpStatus === 401 || result.httpStatus === 403,
+        });
+
+    const nextFingerprint =
+      result.schemaFingerprint ||
+      (result.ok && result.sampleMappedFields
+        ? computeJsonSchemaFingerprint(result.sampleMappedFields)
+        : null);
+    const previousFingerprint = stored.schemaFingerprint ?? null;
+    if (
+      result.ok &&
+      previousFingerprint &&
+      nextFingerprint &&
+      previousFingerprint !== nextFingerprint
+    ) {
+      appendProviderAlert(reg, {
+        providerId: stored.id,
+        providerName: stored.name,
+        severity: 'warning',
+        kind: 'schema_drift',
+        message: `تم اكتشاف تغيّر في بنية JSON للمزوّد "${stored.name}". تحقق من تعيين الحقول.`,
+        httpStatus: result.httpStatus,
+        latencyMs: result.latencyMs,
+      });
+    }
+    if (result.ok && result.healthStatus === 'slow') {
+      appendProviderAlert(reg, {
+        providerId: stored.id,
+        providerName: stored.name,
+        severity: 'warning',
+        kind: 'slow',
+        message: `استجابة بطيئة من "${stored.name}" (${result.latencyMs}ms).`,
+        httpStatus: result.httpStatus,
+        latencyMs: result.latencyMs,
+      });
+    }
+    if (!result.ok) {
+      appendProviderAlert(reg, {
+        providerId: stored.id,
+        providerName: stored.name,
+        severity: stored.id === reg.activeProviderId ? 'critical' : 'warning',
+        kind: result.healthStatus === 'auth_failed' ? 'auth_failed' : 'outage',
+        message: `تعطل "${stored.name}" (${result.statusLabel}): ${result.message}`,
+        httpStatus: result.httpStatus,
+        latencyMs: result.latencyMs,
+      });
+    } else if (stored.lastStatus === 'error') {
+      appendProviderAlert(reg, {
+        providerId: stored.id,
+        providerName: stored.name,
+        severity: 'info',
+        kind: 'recovered',
+        message: `عاد المزوّد "${stored.name}" للعمل بشكل طبيعي (${result.latencyMs}ms).`,
+        httpStatus: result.httpStatus,
+        latencyMs: result.latencyMs,
+      });
+    }
+
+    if (result.sanitizedResponsePreview) {
+      result.sanitizedResponsePreview = redactJsonForPreview(
+        result.sanitizedResponsePreview
+      ) as Record<string, unknown> | string;
+    }
+
     const updatedStored: StoredApiProviderConfig = {
       ...stored,
       lastStatus: result.ok ? 'ok' : 'error',
+      healthStatus: result.healthStatus,
+      schemaFingerprint: nextFingerprint ?? previousFingerprint,
       lastError: result.ok ? null : result.message,
       lastTestedAt: testedAt,
       lastSuccessAt: result.ok ? testedAt : stored.lastSuccessAt ?? null,
@@ -932,6 +1157,22 @@ export async function testApiProviderById(
 
     if (!result.ok) {
       updatedStored.errorsTotal = (updatedStored.errorsTotal ?? 0) + 1;
+      updatedStored.failedCount = nextFailedCount;
+      appendFailureLog(reg, {
+        timestamp: testedAt,
+        providerId: updatedStored.id,
+        providerName: updatedStored.name,
+        httpStatus: result.httpStatus,
+        errorCode: result.healthStatus === 'timeout' ? 'TIMEOUT' : 'PROVIDER_UNAVAILABLE',
+        healthStatus: result.healthStatus || 'server_error',
+        errorMessage: result.message,
+        latencyMs: result.latencyMs,
+        failureCount: Math.max(1, circuitAfterTest.consecutiveFailures || nextFailedCount),
+        usedFallback: false,
+        region: options.region || 'AUTO',
+        uidMasked: options.testUid ? maskUidForLog(options.testUid) : undefined,
+        source: 'test',
+      });
     }
 
     reg.providers[idx] = updatedStored;
@@ -943,8 +1184,8 @@ export async function testApiProviderById(
       providerName: updatedStored.name,
       actorEmail: options.actorEmail || 'super_admin',
       details: result.ok
-        ? `Live test passed (${result.httpStatus} · ${result.latencyMs}ms)`
-        : `Live test failed (${result.httpStatus} · ${result.statusLabel})`,
+        ? `Live test passed (${result.statusLabel} · HTTP ${result.httpStatus} · ${result.latencyMs}ms)`
+        : `Live test failed (${result.statusLabel} · HTTP ${result.httpStatus})`,
       httpStatus: result.httpStatus,
       latencyMs: result.latencyMs,
       ok: result.ok,
@@ -1103,6 +1344,408 @@ export async function setFallbackProviderById(
   return { ok: true, overview: await getApiManagerOverview() };
 }
 
+export async function updateProviderPriorityOrder(
+  orderedIds: string[],
+  actorEmail = 'super_admin'
+): Promise<
+  { ok: true; overview: ApiManagerOverview } | { ok: false; error: string }
+> {
+  if (!Array.isArray(orderedIds) || orderedIds.length === 0) {
+    return { ok: false, error: 'قائمة ترتيب الأولويات مطلوبة.' };
+  }
+  const reg = await loadRegistry();
+  const validIds = new Set(reg.providers.map((p) => p.id));
+  const cleanOrder: string[] = [];
+  const seen = new Set<string>();
+  for (const rawId of orderedIds) {
+    const id = String(rawId || '').trim();
+    if (!id || seen.has(id) || !validIds.has(id)) continue;
+    seen.add(id);
+    cleanOrder.push(id);
+  }
+  for (const prov of reg.providers) {
+    if (!seen.has(prov.id)) {
+      cleanOrder.push(prov.id);
+    }
+  }
+
+  const orderMap = new Map<string, number>();
+  cleanOrder.forEach((id, index) => orderMap.set(id, index + 1));
+
+  reg.providers = reg.providers
+    .map((prov) => ({
+      ...prov,
+      priority: orderMap.get(prov.id) ?? 999,
+      updatedAt: new Date().toISOString(),
+    }))
+    .sort((a, b) => (a.priority ?? 999) - (b.priority ?? 999));
+
+  appendChangeLog(reg, {
+    action: 'PROVIDER_PRIORITY_UPDATED',
+    providerId: reg.activeProviderId,
+    providerName: 'Priority Order',
+    actorEmail,
+    details: `Updated provider failover priority: ${reg.providers
+      .map((p, idx) => `${idx + 1}.${p.name}`)
+      .join(' → ')}`,
+    ok: true,
+  });
+
+  const saved = await persistRegistry(reg);
+  if (!saved.ok) {
+    return { ok: false, error: saved.error || 'تعذّر حفظ ترتيب أولويات المزودين.' };
+  }
+  return { ok: true, overview: await getApiManagerOverview() };
+}
+
+export async function resetApiProviderCircuitById(
+  id: string,
+  actorEmail = 'super_admin'
+): Promise<
+  { ok: true; provider: ApiProviderPublicConfig; overview: ApiManagerOverview } | { ok: false; error: string }
+> {
+  const reg = await loadRegistry();
+  const target = reg.providers.find((p) => p.id === id);
+  if (!target) {
+    return { ok: false, error: 'مزود API غير موجود.' };
+  }
+  resetProviderCircuit(target.id);
+  resetProviderRateLimits(target.id);
+  appendChangeLog(reg, {
+    action: 'PROVIDER_CIRCUIT_RESET',
+    providerId: target.id,
+    providerName: target.name,
+    actorEmail,
+    details: `Manually reset circuit breaker & rate-limit window for "${target.name}".`,
+    ok: true,
+  });
+  await persistRegistry(reg);
+  return {
+    ok: true,
+    provider: enrichPublicProviderRuntime(target),
+    overview: await getApiManagerOverview(),
+  };
+}
+
+export async function getProviderFailureLogs(filters: {
+  providerId?: string;
+  status?: string;
+  from?: string;
+  to?: string;
+  limit?: number;
+} = {}): Promise<ProviderFailureLogEntry[]> {
+  const reg = await loadRegistry();
+  let list = [...(reg.failureLogs || [])];
+
+  if (filters.providerId && filters.providerId.trim()) {
+    const target = filters.providerId.trim();
+    list = list.filter((entry) => entry.providerId === target);
+  }
+  if (filters.status && filters.status.trim()) {
+    const st = filters.status.trim().toLowerCase();
+    const numeric = /^\d{3}$/.test(st) ? Number(st) : null;
+    list = list.filter((entry) => {
+      if (numeric !== null) return entry.httpStatus === numeric;
+      return (
+        entry.healthStatus.toLowerCase() === st ||
+        entry.errorCode.toLowerCase() === st
+      );
+    });
+  }
+  if (filters.from && filters.from.trim()) {
+    const fromMs = Date.parse(filters.from.trim());
+    if (!Number.isNaN(fromMs)) {
+      list = list.filter((entry) => Date.parse(entry.timestamp) >= fromMs);
+    }
+  }
+  if (filters.to && filters.to.trim()) {
+    const rawTo = filters.to.trim();
+    const parsedTo = /^\d{4}-\d{2}-\d{2}$/.test(rawTo)
+      ? Date.parse(`${rawTo}T23:59:59.999Z`)
+      : Date.parse(rawTo);
+    if (!Number.isNaN(parsedTo)) {
+      list = list.filter((entry) => Date.parse(entry.timestamp) <= parsedTo);
+    }
+  }
+  const limit = Math.min(250, Math.max(1, Math.round(filters.limit || 100)));
+  return list.slice(0, limit);
+}
+
+export async function clearProviderFailureLogs(
+  actorEmail = 'super_admin'
+): Promise<{ ok: true; overview: ApiManagerOverview } | { ok: false; error: string }> {
+  const reg = await loadRegistry();
+  reg.failureLogs = [];
+  appendChangeLog(reg, {
+    action: 'PROVIDER_UPDATED',
+    providerId: reg.activeProviderId,
+    providerName: 'Failure Logs',
+    actorEmail,
+    details: 'Cleared structured provider failure logs.',
+    ok: true,
+  });
+  const saved = await persistRegistry(reg);
+  if (!saved.ok) {
+    return { ok: false, error: saved.error || 'تعذّر مسح سجلات الأخطاء.' };
+  }
+  return { ok: true, overview: await getApiManagerOverview() };
+}
+
+export async function runProviderDiscovery(
+  input: ProviderDiscoveryRequest,
+  actorEmail = 'super_admin',
+  fetchImpl?: FetchLike
+): Promise<ProviderDiscoveryResult> {
+  const result = await discoverProviderEndpoint(input, { fetchImpl });
+  try {
+    const reg = await loadRegistry();
+    appendChangeLog(reg, {
+      action: 'PROVIDER_DISCOVERED',
+      providerId: 'discovery',
+      providerName: input.baseUrl,
+      actorEmail,
+      details: result.compatible
+        ? `Discovery succeeded for ${result.endpointTested} (${result.discoveredFields.length} fields · ${result.latencyMs}ms)`
+        : `Discovery rejected ${result.endpointTested}: ${result.statusLabel}`,
+      httpStatus: result.httpStatus,
+      latencyMs: result.latencyMs,
+      ok: result.compatible,
+    });
+    await persistRegistry(reg);
+  } catch {
+    // Non-fatal if audit persistence fails
+  }
+  return result;
+}
+
+export async function getProviderMonitoringOverview(): Promise<{
+  monitoring: ProviderMonitoringConfig;
+  alerts: ProviderAlertEntry[];
+}> {
+  const reg = await loadRegistry();
+  return {
+    monitoring: {
+      enabled: Boolean(reg.monitoring?.enabled),
+      intervalMinutes: reg.monitoring?.intervalMinutes ?? 15,
+      testUid: reg.monitoring?.testUid || '1633864660',
+      lastRunAt: reg.monitoring?.lastRunAt ?? null,
+      nextRunAt: reg.monitoring?.nextRunAt ?? null,
+      isRunning: isMonitorTickRunning,
+    },
+    alerts: (reg.alerts || []).slice(0, 50),
+  };
+}
+
+export async function updateProviderMonitoringConfig(
+  patch: Partial<Pick<ProviderMonitoringConfig, 'enabled' | 'intervalMinutes' | 'testUid'>>,
+  actorEmail = 'super_admin'
+): Promise<
+  { ok: true; monitoring: ProviderMonitoringConfig; overview: ApiManagerOverview } | { ok: false; error: string }
+> {
+  const reg = await loadRegistry();
+  const prev = reg.monitoring || {
+    enabled: false,
+    intervalMinutes: 15,
+    testUid: '1633864660',
+    lastRunAt: null,
+    nextRunAt: null,
+  };
+  const nextUid =
+    typeof patch.testUid === 'string' && patch.testUid.trim()
+      ? patch.testUid.trim()
+      : prev.testUid;
+  if (!/^\d{6,15}$/.test(nextUid)) {
+    return {
+      ok: false,
+      error: 'أدخل معرّف UID اختباري صالح (6 إلى 15 رقماً) للمراقبة التلقائية.',
+    };
+  }
+  const intervalMinutes = Math.min(
+    180,
+    Math.max(5, Math.round(Number(patch.intervalMinutes ?? prev.intervalMinutes) || 15))
+  );
+  const enabled = typeof patch.enabled === 'boolean' ? patch.enabled : prev.enabled;
+  const nextRunAt = enabled
+    ? new Date(Date.now() + intervalMinutes * 60_000).toISOString()
+    : null;
+
+  reg.monitoring = {
+    enabled,
+    intervalMinutes,
+    testUid: nextUid,
+    lastRunAt: prev.lastRunAt,
+    nextRunAt,
+  };
+
+  appendChangeLog(reg, {
+    action: 'PROVIDER_MONITORING_UPDATED',
+    providerId: 'monitoring',
+    providerName: 'Server Monitor',
+    actorEmail,
+    details: enabled
+      ? `Enabled server monitoring every ${intervalMinutes}m (UID ${maskUidForLog(nextUid)})`
+      : 'Disabled server monitoring scheduler.',
+    ok: true,
+  });
+
+  const saved = await persistRegistry(reg);
+  if (!saved.ok) {
+    return { ok: false, error: saved.error || 'تعذّر حفظ إعدادات المراقبة.' };
+  }
+  return {
+    ok: true,
+    monitoring: { ...reg.monitoring, isRunning: isMonitorTickRunning },
+    overview: await getApiManagerOverview(),
+  };
+}
+
+export async function acknowledgeProviderAlertById(
+  alertId: string,
+  actorEmail = 'super_admin'
+): Promise<{ ok: true; overview: ApiManagerOverview } | { ok: false; error: string }> {
+  const reg = await loadRegistry();
+  const list = reg.alerts || [];
+  const target = list.find((a) => a.id === alertId);
+  if (!target) {
+    return { ok: false, error: 'التنبيه غير موجود.' };
+  }
+  target.acknowledged = true;
+  target.acknowledgedAt = new Date().toISOString();
+  appendChangeLog(reg, {
+    action: 'PROVIDER_ALERT_ACKED',
+    providerId: target.providerId,
+    providerName: target.providerName,
+    actorEmail,
+    details: `Acknowledged alert (${target.kind}) for ${target.providerName}.`,
+    ok: true,
+  });
+  await persistRegistry(reg);
+  return { ok: true, overview: await getApiManagerOverview() };
+}
+
+export async function runProviderMonitoringSweep(options: {
+  manual?: boolean;
+  actorEmail?: string;
+  fetchImpl?: FetchLike;
+} = {}): Promise<{
+  ok: boolean;
+  skipped?: boolean;
+  checkedCount: number;
+  results: Array<{
+    providerId: string;
+    providerName: string;
+    ok: boolean;
+    healthStatus: ProviderHealthStatus;
+    latencyMs: number;
+  }>;
+  overview: ApiManagerOverview;
+}> {
+  if (isMonitorTickRunning) {
+    return {
+      ok: true,
+      skipped: true,
+      checkedCount: 0,
+      results: [],
+      overview: await getApiManagerOverview(),
+    };
+  }
+  isMonitorTickRunning = true;
+  const results: Array<{
+    providerId: string;
+    providerName: string;
+    ok: boolean;
+    healthStatus: ProviderHealthStatus;
+    latencyMs: number;
+  }> = [];
+
+  try {
+    const reg = await loadRegistry();
+    const mon = reg.monitoring || {
+      enabled: false,
+      intervalMinutes: 15,
+      testUid: '1633864660',
+      lastRunAt: null,
+      nextRunAt: null,
+    };
+    const enabledProviders = reg.providers.filter(
+      (p) => p.status === 'active' && p.enabled
+    );
+    const nowMs = Date.now();
+    const minCooldownMs = options.manual ? 0 : 60_000;
+
+    for (const prov of enabledProviders) {
+      const lastTs = lastProviderMonitorAtMap.get(prov.id) || 0;
+      if (!options.manual && nowMs - lastTs < minCooldownMs) continue;
+      lastProviderMonitorAtMap.set(prov.id, nowMs);
+
+      const testOut = await testApiProviderById(prov.id, {
+        testUid: prov.testUid || mon.testUid,
+        region: prov.supportedRegions?.[0] || 'AUTO',
+        actorEmail: options.actorEmail || 'server_monitor',
+        fetchImpl: options.fetchImpl,
+      });
+      results.push({
+        providerId: prov.id,
+        providerName: prov.name,
+        ok: testOut.test.ok,
+        healthStatus: testOut.test.healthStatus || (testOut.test.ok ? 'healthy' : 'server_error'),
+        latencyMs: testOut.test.latencyMs,
+      });
+    }
+
+    const updatedReg = await loadRegistry();
+    const finishedAt = new Date().toISOString();
+    const interval = updatedReg.monitoring?.intervalMinutes ?? 15;
+    updatedReg.monitoring = {
+      enabled: Boolean(updatedReg.monitoring?.enabled),
+      intervalMinutes: interval,
+      testUid: updatedReg.monitoring?.testUid || '1633864660',
+      lastRunAt: finishedAt,
+      nextRunAt: updatedReg.monitoring?.enabled
+        ? new Date(Date.now() + interval * 60_000).toISOString()
+        : null,
+    };
+    await persistRegistry(updatedReg);
+  } finally {
+    isMonitorTickRunning = false;
+  }
+
+  return {
+    ok: true,
+    checkedCount: results.length,
+    results,
+    overview: await getApiManagerOverview(),
+  };
+}
+
+export function startProviderMonitoringScheduler(): void {
+  if (monitorIntervalHandle) return;
+  monitorIntervalHandle = setInterval(() => {
+    void (async () => {
+      try {
+        const reg = await loadRegistry();
+        const mon = reg.monitoring;
+        if (!mon?.enabled) return;
+        const nextMs = mon.nextRunAt ? Date.parse(mon.nextRunAt) : 0;
+        if (nextMs && Date.now() < nextMs) return;
+        await runProviderMonitoringSweep({ manual: false, actorEmail: 'server_monitor' });
+      } catch {
+        // Keep server scheduler resilient without crashing process
+      }
+    })();
+  }, 60_000);
+  if (typeof monitorIntervalHandle.unref === 'function') {
+    monitorIntervalHandle.unref();
+  }
+}
+
+export function stopProviderMonitoringScheduler(): void {
+  if (monitorIntervalHandle) {
+    clearInterval(monitorIntervalHandle);
+    monitorIntervalHandle = null;
+  }
+}
+
 export async function updateActiveProviderConfig(patch: {
   name?: string;
   baseUrl?: string;
@@ -1209,6 +1852,38 @@ function mapErrorCodeToProviderStatus(code: LookupErrorCode): ProviderStatusType
   }
 }
 
+// Unified Provider Adapter Registry — makes adding future verified free providers straightforward
+const PROVIDER_ADAPTERS: FreeFireProviderAdapter[] = [
+  {
+    id: 'nftoken-native',
+    providerType: 'nftoken',
+    matches: (cfg) => isNftokenNativeProvider(cfg),
+    lookup: (uid, region, cfg, options) => lookupNftokenAccount(uid, region, cfg, options),
+    testConnection: (cfg, options) => testNftokenConnection(cfg, options),
+    clearCache: () => clearNftokenCache(),
+  },
+  {
+    id: 'gameskinbo-session',
+    providerType: 'gameskinbo',
+    matches: (cfg) => cfg.providerType === 'gameskinbo',
+    lookup: (uid, region, cfg, options) => lookupGameskinboAccount(uid, region, cfg, options),
+    testConnection: (cfg, options) => testGameskinboConnection(cfg, options),
+    clearCache: () => clearGameskinboProviderCache(),
+  },
+  {
+    id: 'custom-json-rest',
+    providerType: 'custom_json',
+    matches: () => true,
+    lookup: (uid, region, cfg, options) => lookupGenericProviderAccount(uid, region, cfg, options),
+    testConnection: (cfg, options) => testGenericProviderConnection(cfg, options),
+    clearCache: (providerId) => clearGenericProviderCache(providerId),
+  },
+];
+
+function resolveProviderAdapter(cfg: StoredApiProviderConfig): FreeFireProviderAdapter {
+  return PROVIDER_ADAPTERS.find((adapter) => adapter.matches(cfg)) || PROVIDER_ADAPTERS[PROVIDER_ADAPTERS.length - 1];
+}
+
 async function executeSingleProviderLookup(
   uid: string,
   region: ApiRegionCode,
@@ -1221,13 +1896,8 @@ async function executeSingleProviderLookup(
       : cfg;
 
   // Always preserve the exact requested UID and region across primary and fallback attempts.
-  if (isNftokenNativeProvider(effectiveCfg)) {
-    return lookupNftokenAccount(uid, region, effectiveCfg, options);
-  }
-  if (effectiveCfg.providerType === 'gameskinbo') {
-    return lookupGameskinboAccount(uid, region, effectiveCfg, options);
-  }
-  return lookupGenericProviderAccount(uid, region, effectiveCfg, options);
+  const adapter = resolveProviderAdapter(effectiveCfg);
+  return adapter.lookup(uid, region, effectiveCfg, options);
 }
 
 function recordProviderTelemetryOnRegistry(
@@ -1254,16 +1924,36 @@ function recordProviderTelemetryOnRegistry(
   );
   const now = new Date().toISOString();
 
+  const classified = classifyProviderHealthStatus({
+    ok: res.ok,
+    disabled: prov.status === 'disabled' || !prov.enabled,
+    httpStatus: res.httpStatus ?? (res.ok ? 200 : res.status ?? null),
+    latencyMs: latency,
+    error: res.error,
+    contentType: res.contentType,
+  });
+
+  // Automatically recover lastStatus from 'error' -> 'ok' when live lookups succeed!
+  const nextLastStatus = res.ok
+    ? 'ok'
+    : res.upstreamOutage
+    ? 'error'
+    : prov.lastStatus;
+
   reg.providers[idx] = {
     ...prov,
-    lastStatus:
-      !res.ok && res.upstreamOutage ? 'error' : prov.lastStatus,
-    lastError: res.ok ? null : res.error || prov.lastError,
+    lastStatus: nextLastStatus,
+    healthStatus: res.ok
+      ? classified.healthStatus
+      : res.upstreamOutage
+      ? classified.healthStatus
+      : prov.healthStatus,
+    lastError: res.ok ? null : sanitizeProviderErrorText(res.error || prov.lastError),
     lastHttpStatus: res.httpStatus ?? (res.ok ? 200 : res.status ?? null),
     lastContentType: res.contentType ?? prov.lastContentType ?? null,
     lastDiagnosticDetail: res.ok
       ? null
-      : res.diagnosticDetail ?? res.error ?? null,
+      : sanitizeProviderErrorText(res.diagnosticDetail ?? res.error ?? null),
     requestsTotal: total,
     errorsTotal: res.ok ? prov.errorsTotal ?? 0 : (prov.errorsTotal ?? 0) + 1,
     successCount: res.ok
@@ -1304,6 +1994,78 @@ async function executeProviderWithRetries(
 
   let lastResult!: Awaited<ReturnType<typeof executeSingleProviderLookup>>;
 
+  const useLiveGuards = !options.fetchImpl;
+  const endpointFallback = `${(cfg.baseUrl || '').replace(/\/+$/, '')}${cfg.endpoint || ''}`;
+
+  // Circuit breaker & per-provider rate-limit guards protect upstream providers during outages/storms.
+  if (useLiveGuards) {
+    const circuitGate = canAttemptProviderCircuit(cfg.id);
+    if (!circuitGate.allowed) {
+      const remainSec = Math.max(1, Math.ceil(circuitGate.remainingMs / 1000));
+      const blockedRes = {
+        ok: false as const,
+        status: 503,
+        httpStatus: 503,
+        contentType: 'none',
+        latencyMs: 0,
+        endpointTested: endpointFallback,
+        error: `تم تخطي المزود (${cfg.name}) مؤقتاً بسبب أعطال متكررة (إعادة المحاولة خلال ${remainSec}s).`,
+        errorCode: 'PROVIDER_UNAVAILABLE' as const,
+        diagnosticDetail: `Circuit breaker ${circuitGate.state} for ${cfg.id} (${remainSec}s remaining).`,
+        upstreamOutage: true,
+      };
+      attempts.push({
+        providerId: cfg.id,
+        providerName: cfg.name,
+        endpoint: endpointFallback,
+        regionRequested: region,
+        uidRequested: uid,
+        attempt: 1,
+        maxAttempts: 1,
+        ok: false,
+        httpStatus: 503,
+        errorCode: 'PROVIDER_UNAVAILABLE',
+        providerStatus: 'unavailable',
+        latencyMs: 0,
+        detail: blockedRes.diagnosticDetail,
+      });
+      return { result: blockedRes, attempts };
+    }
+
+    const rateGate = consumeProviderRateLimit(cfg.id, cfg.rateLimitPerMinute || 30);
+    if (!rateGate.allowed) {
+      const retrySec = Math.max(1, Math.ceil(rateGate.retryAfterMs / 1000));
+      const limitedRes = {
+        ok: false as const,
+        status: 429,
+        httpStatus: 429,
+        contentType: 'none',
+        latencyMs: 0,
+        endpointTested: endpointFallback,
+        error: `تم الوصول مؤقتاً إلى حد الطلبات للمزود (${cfg.name}). يرجى الانتظار ${retrySec}s.`,
+        errorCode: 'PROVIDER_UNAVAILABLE' as const,
+        diagnosticDetail: `Local per-provider rate limit reached (${rateGate.currentCount}/${cfg.rateLimitPerMinute}/min).`,
+        upstreamOutage: true,
+      };
+      attempts.push({
+        providerId: cfg.id,
+        providerName: cfg.name,
+        endpoint: endpointFallback,
+        regionRequested: region,
+        uidRequested: uid,
+        attempt: 1,
+        maxAttempts: 1,
+        ok: false,
+        httpStatus: 429,
+        errorCode: 'PROVIDER_UNAVAILABLE',
+        providerStatus: 'unavailable',
+        latencyMs: 0,
+        detail: limitedRes.diagnosticDetail,
+      });
+      return { result: limitedRes, attempts };
+    }
+  }
+
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     lastResult = await executeSingleProviderLookup(uid, region, cfg, {
       fetchImpl: options.fetchImpl,
@@ -1318,9 +2080,7 @@ async function executeProviderWithRetries(
     attempts.push({
       providerId: cfg.id,
       providerName: cfg.name,
-      endpoint:
-        lastResult.endpointTested ||
-        `${(cfg.baseUrl || '').replace(/\/+$/, '')}${cfg.endpoint || ''}`,
+      endpoint: lastResult.endpointTested || endpointFallback,
       regionRequested: region,
       uidRequested: uid,
       attempt,
@@ -1334,16 +2094,34 @@ async function executeProviderWithRetries(
       latencyMs: lastResult.latencyMs ?? 1,
       detail: lastResult.ok
         ? 'OK'
-        : lastResult.diagnosticDetail || lastResult.error,
+        : sanitizeProviderErrorText(lastResult.diagnosticDetail || lastResult.error),
     });
 
     if (lastResult.ok) {
+      if (useLiveGuards) {
+        recordProviderCircuitOutcome(cfg.id, { ok: true });
+      }
       return { result: lastResult, attempts };
+    }
+
+    if (useLiveGuards) {
+      recordProviderCircuitOutcome(cfg.id, {
+        ok: false,
+        httpStatus: lastResult.httpStatus ?? lastResult.status,
+        errorCode: errCode,
+        reason: lastResult.error,
+        upstreamOutage: lastResult.upstreamOutage,
+      });
+    }
+
+    // Never retry auth failures (401/403), invalid UID, missing account (404), or client errors (400).
+    if (isNonRetryableProviderFailure(lastResult) || attempt >= maxAttempts) {
+      break;
     }
 
     const isRetryable =
       errCode === 'PROVIDER_UNAVAILABLE' || errCode === 'TIMEOUT';
-    if (!isRetryable || attempt >= maxAttempts) {
+    if (!isRetryable) {
       break;
     }
 
@@ -1376,19 +2154,24 @@ function buildFallbackCandidates(
     }
   }
 
-  // 2. Remaining enabled providers (skip providers marked failed in Admin tests unless untested/ok)
-  const others = reg.providers.filter(
-    (p) =>
-      !seen.has(p.id) &&
-      isConfigValidAndEnabled(p) &&
-      p.lastStatus !== 'error'
-  );
+  // 2. Remaining enabled providers (skip providers marked failed in Admin tests unless circuit cooldown elapsed)
+  const others = reg.providers.filter((p) => {
+    if (seen.has(p.id) || !isConfigValidAndEnabled(p)) return false;
+    if (p.lastStatus === 'error') {
+      const snap = getProviderCircuitSnapshot(p.id);
+      return snap.circuitState === 'half_open';
+    }
+    return true;
+  });
 
-  // Prioritize providers that explicitly support the requested region, and healthy ('ok') before 'untested'
+  // Prioritize providers that explicitly support the requested region, then admin-defined priority order, then health
   others.sort((a, b) => {
     const aSupports = a.supportedRegions?.includes(region) ? 1 : 0;
     const bSupports = b.supportedRegions?.includes(region) ? 1 : 0;
     if (aSupports !== bSupports) return bSupports - aSupports;
+    const aPrio = typeof a.priority === 'number' ? a.priority : 999;
+    const bPrio = typeof b.priority === 'number' ? b.priority : 999;
+    if (aPrio !== bPrio) return aPrio - bPrio;
     const aHealthy = a.lastStatus === 'ok' ? 1 : 0;
     const bHealthy = b.lastStatus === 'ok' ? 1 : 0;
     return bHealthy - aHealthy;
@@ -1765,6 +2548,30 @@ export async function lookupFreeFireAccount(
     };
   }
 
+  const runLookupFlow = async (): Promise<
+    | {
+        ok: true;
+        profile: FreeFireAccountProfile;
+        httpStatus?: number;
+        contentType?: string;
+        latencyMs?: number;
+        usedFallback?: boolean;
+        providerStatus: ProviderStatusType;
+        providerDiagnostics: LookupProviderDiagnostics;
+      }
+    | {
+        ok: false;
+        status: number;
+        error: string;
+        errorCode: LookupErrorCode;
+        providerStatus: ProviderStatusType;
+        providerDiagnostics: LookupProviderDiagnostics;
+        httpStatus?: number;
+        contentType?: string;
+        diagnosticDetail?: string;
+        latencyMs?: number;
+      }
+  > => {
   const telemetryHooks: Array<(target: StoredApiProvidersRegistry) => void> = [];
   options.onProgress?.('fetching');
   const primaryExec = await executeProviderWithRetries(
@@ -1829,11 +2636,8 @@ export async function lookupFreeFireAccount(
   }
 
   // Stop immediately only on invalid UID or a verified 404/PLAYER_NOT_FOUND JSON response.
-  // Never treat HTTP 503, timeouts, or unsupported regions as non-existent accounts — trigger fallback!
-  const shouldFallback =
-    primaryRes.errorCode === 'PROVIDER_UNAVAILABLE' ||
-    primaryRes.errorCode === 'TIMEOUT' ||
-    primaryRes.errorCode === 'REGION_UNSUPPORTED';
+  // Fail over on upstream outage, timeout, auth failures (401/403), rate limit (429), or unsupported region.
+  const shouldFallback = isFailoverEligibleFailure(primaryRes);
 
   const failureRecords: Array<{
     provider: StoredApiProviderConfig;
@@ -1878,7 +2682,31 @@ export async function lookupFreeFireAccount(
           'fallback',
           { ...options, telemetryHooks }
         );
-        telemetryHooks.push((target) =>
+        const primaryClass = classifyProviderHealthStatus({
+          ok: false,
+          httpStatus: primaryRes.httpStatus ?? primaryRes.status,
+          latencyMs: primaryLatency,
+          errorCode: primaryRes.errorCode,
+          error: primaryRes.error,
+          contentType: primaryRes.contentType,
+        });
+        telemetryHooks.push((target) => {
+          appendFailureLog(target, {
+            providerId: activeCfg.id,
+            providerName: activeCfg.name,
+            httpStatus: primaryRes.httpStatus ?? primaryRes.status,
+            errorCode: primaryRes.errorCode,
+            healthStatus: primaryClass.healthStatus,
+            errorMessage: primaryRes.error,
+            latencyMs: primaryLatency,
+            failureCount: Math.max(1, getProviderCircuitSnapshot(activeCfg.id).consecutiveFailures || (activeCfg.failedCount ?? 0) + 1),
+            usedFallback: true,
+            fallbackProviderId: fallbackCfg.id,
+            fallbackProviderName: fallbackCfg.name,
+            region: cleanRegion,
+            uidMasked: maskUidForLog(cleanUid),
+            source: 'lookup',
+          });
           appendChangeLog(target, {
             action: 'PROVIDER_FAILOVER_USED',
             providerId: fallbackCfg.id,
@@ -1888,8 +2716,8 @@ export async function lookupFreeFireAccount(
             httpStatus: fbRes.httpStatus,
             latencyMs: fbRes.latencyMs,
             ok: true,
-          })
-        );
+          });
+        });
         await persistLookupTelemetryHooks(reg, telemetryHooks).catch(() => {});
 
         const diagnostics: LookupProviderDiagnostics = {
@@ -1925,6 +2753,38 @@ export async function lookupFreeFireAccount(
   }
 
   options.onProgress?.('processing');
+  // Record structured failure logs for upstream failures (skip pure user INVALID_UID / ACCOUNT_NOT_FOUND)
+  for (const fr of failureRecords) {
+    if (fr.res.errorCode === 'INVALID_UID' || fr.res.errorCode === 'ACCOUNT_NOT_FOUND') continue;
+    const fClass = classifyProviderHealthStatus({
+      ok: false,
+      httpStatus: fr.res.httpStatus ?? fr.res.status,
+      latencyMs: fr.res.latencyMs ?? 0,
+      errorCode: fr.res.errorCode,
+      error: fr.res.error,
+      contentType: fr.res.contentType,
+    });
+    telemetryHooks.push((target) =>
+      appendFailureLog(target, {
+        providerId: fr.provider.id,
+        providerName: fr.provider.name,
+        httpStatus: fr.res.httpStatus ?? fr.res.status,
+        errorCode: fr.res.errorCode,
+        healthStatus: fClass.healthStatus,
+        errorMessage: fr.res.error,
+        latencyMs: fr.res.latencyMs ?? 0,
+        failureCount: Math.max(
+          1,
+          getProviderCircuitSnapshot(fr.provider.id).consecutiveFailures ||
+            (fr.provider.failedCount ?? 0) + 1
+        ),
+        usedFallback: failureRecords.length > 1,
+        region: cleanRegion,
+        uidMasked: maskUidForLog(cleanUid),
+        source: 'lookup',
+      })
+    );
+  }
   await persistLookupTelemetryHooks(reg, telemetryHooks).catch(() => {});
 
   // Classify final aggregate error deterministically:
@@ -2014,8 +2874,15 @@ export async function lookupFreeFireAccount(
     errorCode: finalErrorCode,
     providerStatus: finalProviderStatus,
     providerDiagnostics: diagnostics,
-    diagnosticDetail: finalDetail,
+    diagnosticDetail: sanitizeProviderErrorText(finalDetail),
   };
+  };
+
+  return runDeduplicatedLookup(
+    `ff-lookup:${cleanUid}:${cleanRegion}:${activeCfg.id}`,
+    !options.fetchImpl && !options.bypassCache,
+    runLookupFlow
+  );
 }
 
 export async function fetchActiveProviderImage(params: {
@@ -2272,7 +3139,7 @@ export async function testNexffSupplementaryConnection(
   } = {}
 ): Promise<{
   supplementaryNexff: NexffSupplementaryConfig;
-  test: ProviderDiagnosticsResult;
+  test: ProviderDiagnosticsResult | NexffDiagnosticsResult;
   overview: ApiManagerOverview;
 }> {
   const reg = await loadRegistry();

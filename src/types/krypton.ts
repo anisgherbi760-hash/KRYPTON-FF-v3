@@ -324,9 +324,117 @@ export interface ApiResponseMapping {
   creditScorePath?: string;
 }
 
+export type ProviderHealthStatus =
+  | 'connected'
+  | 'healthy'
+  | 'slow'
+  | 'auth_failed'
+  | 'invalid_response'
+  | 'timeout'
+  | 'server_error'
+  | 'disabled'
+  | 'untested';
+
+export type ProviderCircuitState = 'closed' | 'open' | 'half_open';
+
+export interface ProviderFailureLogEntry {
+  id: string;
+  timestamp: string;
+  providerId: string;
+  providerName: string;
+  httpStatus: number;
+  errorCode: LookupErrorCode;
+  healthStatus: ProviderHealthStatus;
+  errorMessage: string;
+  latencyMs: number;
+  failureCount: number;
+  usedFallback: boolean;
+  fallbackProviderId?: string | null;
+  fallbackProviderName?: string | null;
+  region?: string;
+  uidMasked?: string;
+  source: 'lookup' | 'test';
+}
+
+export interface ProviderQualityBreakdown {
+  reliability: number; // 0-35
+  dataAccuracy: number; // 0-25
+  latency: number; // 0-15
+  stability: number; // 0-15
+  regionCoverage: number; // 0-10
+}
+
+export interface ProviderMonitoringConfig {
+  enabled: boolean;
+  intervalMinutes: number; // 5..180
+  testUid: string;
+  lastRunAt: string | null;
+  nextRunAt: string | null;
+  isRunning?: boolean;
+}
+
+export interface ProviderAlertEntry {
+  id: string;
+  providerId: string;
+  providerName: string;
+  severity: 'info' | 'warning' | 'critical';
+  kind: 'outage' | 'slow' | 'schema_drift' | 'auth_failed' | 'recovered';
+  message: string;
+  httpStatus?: number | null;
+  latencyMs?: number | null;
+  acknowledged: boolean;
+  createdAt: string;
+  acknowledgedAt?: string | null;
+}
+
+export interface ProviderDiscoveryFieldCandidate {
+  path: string;
+  type: 'string' | 'number' | 'boolean' | 'null' | 'array' | 'object';
+  sample: string | number | boolean | null;
+}
+
+export interface ProviderDiscoveryRequest {
+  baseUrl: string;
+  endpoint?: string;
+  httpMethod: ApiHttpMethod;
+  authType: ApiAuthType;
+  authParamName?: string;
+  apiKey?: string;
+  headers?: Record<string, string>;
+  uidParam?: string;
+  regionParam?: string;
+  extraParams?: Record<string, string>;
+  testUid: string;
+  region: ApiRegionCode;
+  timeoutMs?: number;
+}
+
+export interface ProviderDiscoveryResult {
+  ok: boolean;
+  compatible: boolean;
+  healthStatus: ProviderHealthStatus;
+  statusLabel: string;
+  httpStatus: number;
+  contentType: string;
+  latencyMs: number;
+  endpointTested: string;
+  message: string;
+  diagnosticDetail?: string | null;
+  authVerified: boolean;
+  regionSupported: boolean;
+  discoveredFields: ProviderDiscoveryFieldCandidate[];
+  suggestedMapping: ApiResponseMapping;
+  missingCoreFields: string[];
+  extractedPreview: Record<string, string | number | null>;
+  sanitizedResponsePreview: Record<string, unknown> | string | null;
+  schemaFingerprint: string | null;
+  testedAt: string;
+}
+
 export interface ApiProviderPublicConfig {
   id: string;
   isDefault?: boolean;
+  priority?: number;
   providerType: FreeFireProviderType;
   name: string;
   baseUrl: string;
@@ -352,6 +460,13 @@ export interface ApiProviderPublicConfig {
   cacheTtlSeconds: number;
   rateLimitPerMinute: number;
   lastStatus: 'untested' | 'ok' | 'degraded' | 'error';
+  healthStatus?: ProviderHealthStatus;
+  circuitState?: ProviderCircuitState;
+  circuitCooldownUntil?: string | null;
+  consecutiveFailures?: number;
+  qualityScore?: number;
+  qualityBreakdown?: ProviderQualityBreakdown;
+  schemaFingerprint?: string | null;
   lastError: string | null;
   lastTestedAt: string | null;
   lastSuccessAt?: string | null;
@@ -372,6 +487,7 @@ export interface ApiProviderPublicConfig {
 export interface ProviderDiagnosticsResult {
   ok: boolean;
   status: 'ok' | 'degraded' | 'error';
+  healthStatus?: ProviderHealthStatus;
   statusLabel: string;
   httpStatus: number;
   contentType: string;
@@ -382,6 +498,8 @@ export interface ProviderDiagnosticsResult {
   capabilities?: string[];
   validatedFields?: string[];
   sampleMappedFields?: Record<string, string | number | null>;
+  sanitizedResponsePreview?: Record<string, unknown> | string | null;
+  schemaFingerprint?: string | null;
   testedAt?: string;
 }
 
@@ -453,6 +571,12 @@ export interface ApiProviderChangeLogEntry {
     | 'PROVIDER_TESTED'
     | 'PROVIDER_ACTIVATED'
     | 'PROVIDER_FALLBACK_SET'
+    | 'PROVIDER_PRIORITY_UPDATED'
+    | 'PROVIDER_CIRCUIT_RESET'
+    | 'PROVIDER_DISCOVERED'
+    | 'PROVIDER_MONITORING_UPDATED'
+    | 'PROVIDER_ALERT_CREATED'
+    | 'PROVIDER_ALERT_ACKED'
     | 'PROVIDER_DISABLED'
     | 'PROVIDER_ENABLED'
     | 'PROVIDER_DELETED'
@@ -487,6 +611,9 @@ export interface ApiManagerOverview {
   supplementaryMobileVerso: MobileVersoSupplementaryConfig;
   supplementaryNexff: NexffSupplementaryConfig;
   changeLogs: ApiProviderChangeLogEntry[];
+  failureLogs?: ProviderFailureLogEntry[];
+  monitoring?: ProviderMonitoringConfig;
+  alerts?: ProviderAlertEntry[];
   encryptionConfigured: boolean;
   encryptionSource: 'provider_env' | 'session_fallback';
 }

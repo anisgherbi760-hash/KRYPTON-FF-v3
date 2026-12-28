@@ -35,6 +35,10 @@ import type {
   LoginAttemptRecord,
   MobileVersoSupplementaryConfig,
   NexffSupplementaryConfig,
+  ProviderAlertEntry,
+  ProviderFailureLogEntry,
+  ProviderHealthStatus,
+  ProviderMonitoringConfig,
   PubgApiProviderPublicConfig,
   PubgCheckLog,
   PubgProviderChangeLogEntry,
@@ -77,6 +81,9 @@ export interface StoredApiProvidersRegistry {
   supplementaryMobileVerso: MobileVersoSupplementaryConfig;
   supplementaryNexff: NexffSupplementaryConfig;
   changeLogs: ApiProviderChangeLogEntry[];
+  failureLogs?: ProviderFailureLogEntry[];
+  monitoring?: ProviderMonitoringConfig;
+  alerts?: ProviderAlertEntry[];
 }
 
 export interface StoredPubgProviderConfig extends PubgApiProviderPublicConfig {
@@ -1218,12 +1225,36 @@ export function normalizeStoredProviderConfig(
       typeof raw?.rateLimitPerMinute === 'number' && Number.isFinite(raw.rateLimitPerMinute)
         ? Math.min(300, Math.max(1, Math.round(raw.rateLimitPerMinute)))
         : 30,
+    priority:
+      typeof raw?.priority === 'number' && Number.isFinite(raw.priority)
+        ? Math.min(999, Math.max(0, Math.round(raw.priority)))
+        : undefined,
     lastStatus:
       raw?.lastStatus === 'ok' ||
       raw?.lastStatus === 'degraded' ||
       raw?.lastStatus === 'error'
         ? raw.lastStatus
         : 'untested',
+    healthStatus: (() => {
+      const validHealth = new Set<ProviderHealthStatus>([
+        'connected',
+        'healthy',
+        'slow',
+        'auth_failed',
+        'invalid_response',
+        'timeout',
+        'server_error',
+        'disabled',
+        'untested',
+      ]);
+      if (raw?.healthStatus && validHealth.has(raw.healthStatus)) {
+        return raw.healthStatus;
+      }
+      if (raw?.status === 'disabled' || raw?.enabled === false) return 'disabled';
+      if (raw?.lastStatus === 'ok') return 'healthy';
+      if (raw?.lastStatus === 'error') return 'server_error';
+      return 'untested';
+    })(),
     lastError: raw?.lastError ?? null,
     lastTestedAt: raw?.lastTestedAt ?? null,
     lastSuccessAt: raw?.lastSuccessAt ?? null,
@@ -1261,10 +1292,25 @@ export function createDefaultProvidersRegistry(
   return {
     activeProviderId: AURAFFX_FF_PROVIDER_ID,
     fallbackProviderId: GAMESKINBO_FF_PROVIDER_ID,
-    providers: [auraffxProv, gameskinboProv, nftokenProv, anshProv, jinix6Prov],
+    providers: [
+      { ...auraffxProv, priority: 1 },
+      { ...gameskinboProv, priority: 2 },
+      { ...nftokenProv, priority: 3 },
+      { ...anshProv, priority: 4 },
+      { ...jinix6Prov, priority: 5 },
+    ],
     supplementaryMobileVerso: getDefaultMobileVersoConfig(),
     supplementaryNexff: getDefaultNexffConfig(),
     changeLogs: [],
+    failureLogs: [],
+    monitoring: {
+      enabled: false,
+      intervalMinutes: 15,
+      testUid: '1633864660',
+      lastRunAt: null,
+      nextRunAt: null,
+    },
+    alerts: [],
   };
 }
 
@@ -1359,14 +1405,48 @@ export function normalizeStoredProvidersRegistry(
   const changeLogs = Array.isArray(raw?.changeLogs)
     ? raw.changeLogs.slice(0, 200)
     : [];
+  const failureLogs = Array.isArray(raw?.failureLogs)
+    ? raw.failureLogs.slice(0, 250)
+    : [];
+
+  // Ensure every provider has a deterministic priority number
+  const normalizedProviders = providers.map((prov, index) => ({
+    ...prov,
+    priority:
+      typeof prov.priority === 'number' && Number.isFinite(prov.priority)
+        ? prov.priority
+        : index + 1,
+  }));
+
+  const rawMon = (raw as Partial<StoredApiProvidersRegistry> | undefined)?.monitoring;
+  const monitoring: ProviderMonitoringConfig = {
+    enabled: Boolean(rawMon?.enabled),
+    intervalMinutes: Math.min(
+      180,
+      Math.max(5, Math.round(Number(rawMon?.intervalMinutes) || 15))
+    ),
+    testUid:
+      typeof rawMon?.testUid === 'string' && /^\d{6,15}$/.test(rawMon.testUid.trim())
+        ? rawMon.testUid.trim()
+        : '1633864660',
+    lastRunAt: typeof rawMon?.lastRunAt === 'string' ? rawMon.lastRunAt : null,
+    nextRunAt: typeof rawMon?.nextRunAt === 'string' ? rawMon.nextRunAt : null,
+  };
+  const rawAlerts = (raw as Partial<StoredApiProvidersRegistry> | undefined)?.alerts;
+  const alerts: ProviderAlertEntry[] = Array.isArray(rawAlerts)
+    ? rawAlerts.slice(0, 50)
+    : [];
 
   return {
     activeProviderId,
     fallbackProviderId,
-    providers,
+    providers: normalizedProviders,
     supplementaryMobileVerso,
     supplementaryNexff,
     changeLogs,
+    failureLogs,
+    monitoring,
+    alerts,
   };
 }
 

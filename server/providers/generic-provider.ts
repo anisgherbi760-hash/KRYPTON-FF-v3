@@ -21,6 +21,14 @@ import {
   parseExactTimestamp,
 } from './mobileverso-provider.ts';
 import { normalizeBanStatus, type FetchLike } from './nftoken-provider.ts';
+import {
+  computeJsonSchemaFingerprint,
+  redactJsonForPreview,
+} from './discovery.ts';
+import {
+  classifyProviderHealthStatus,
+  sanitizeProviderErrorText,
+} from './adapter.ts';
 
 interface CachedGenericEntry {
   profile: FreeFireAccountProfile;
@@ -131,13 +139,7 @@ function sanitizeEndpointForDisplay(rawUrl: string): string {
 }
 
 function redactSecretStrings(text: string, secret?: string | null): string {
-  let clean = text;
-  if (secret && secret.length >= 4) {
-    clean = clean.split(secret).join('[REDACTED]');
-  }
-  return clean
-    .replace(/Bearer\s+\S+/gi, 'Bearer [REDACTED]')
-    .replace(/([?&](?:api[_-]?key|token|key|secret|auth)=)[^&\s]+/gi, '$1[REDACTED]');
+  return sanitizeProviderErrorText(text, secret);
 }
 
 const FORBIDDEN_PATH_SEGMENTS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -1338,8 +1340,9 @@ export async function testGenericProviderConnection(
       return {
         ok: false,
         status: 'error',
-        statusLabel: 'Missing API Key',
-        httpStatus: 400,
+        healthStatus: 'auth_failed',
+        statusLabel: 'Authentication Failed',
+        httpStatus: 401,
         contentType: 'none',
         latencyMs: 0,
         endpointTested: `${config.baseUrl}${epCheck.normalizedEndpoint}`,
@@ -1368,20 +1371,31 @@ export async function testGenericProviderConnection(
   );
 
   if (!fetchRes.ok) {
+    const classified = classifyProviderHealthStatus({
+      ok: false,
+      httpStatus: fetchRes.status,
+      latencyMs: fetchRes.latencyMs,
+      errorCode: fetchRes.errorCode,
+      error: fetchRes.error,
+      contentType: fetchRes.contentType,
+    });
     const statusLabel =
-      fetchRes.status === 504
-        ? 'Timeout (504)'
-        : fetchRes.status === 401 || fetchRes.status === 403
-        ? `Auth Failed (${fetchRes.status})`
+      classified.healthStatus === 'timeout'
+        ? 'Timeout'
+        : classified.healthStatus === 'auth_failed'
+        ? `Authentication Failed (${fetchRes.status})`
+        : classified.healthStatus === 'invalid_response'
+        ? 'Invalid Response'
         : fetchRes.status === 429
-        ? 'Rate Limited (429)'
+        ? 'Server Error (429)'
         : fetchRes.status === 404
-        ? 'Not Found (404)'
-        : `HTTP Error (${fetchRes.status})`;
+        ? 'Server Error (404)'
+        : `Server Error (${fetchRes.status})`;
 
     return {
       ok: false,
       status: 'error',
+      healthStatus: classified.healthStatus,
       statusLabel,
       httpStatus: fetchRes.status,
       contentType: fetchRes.contentType,
@@ -1399,7 +1413,8 @@ export async function testGenericProviderConnection(
     return {
       ok: false,
       status: 'error',
-      statusLabel: 'JSON Schema Mismatch',
+      healthStatus: 'invalid_response',
+      statusLabel: 'Invalid Response',
       httpStatus: 502,
       contentType: fetchRes.contentType,
       latencyMs: fetchRes.latencyMs,
@@ -1419,10 +1434,17 @@ export async function testGenericProviderConnection(
   }
   if (mapped.profile.banStatus !== 'Unknown') capabilities.push('banCheck');
 
+  const okClass = classifyProviderHealthStatus({
+    ok: true,
+    httpStatus: fetchRes.status,
+    latencyMs: fetchRes.latencyMs,
+  });
+
   return {
     ok: true,
     status: 'ok',
-    statusLabel: 'Online (Connected)',
+    healthStatus: okClass.healthStatus,
+    statusLabel: okClass.statusLabel,
     httpStatus: fetchRes.status,
     contentType: fetchRes.contentType,
     latencyMs: fetchRes.latencyMs,
@@ -1432,6 +1454,8 @@ export async function testGenericProviderConnection(
     capabilities,
     validatedFields: mapped.validatedFields,
     sampleMappedFields: mapped.sampleMappedFields,
+    sanitizedResponsePreview: redactJsonForPreview(fetchRes.json) as Record<string, unknown>,
+    schemaFingerprint: computeJsonSchemaFingerprint(fetchRes.json),
     testedAt,
   };
 }

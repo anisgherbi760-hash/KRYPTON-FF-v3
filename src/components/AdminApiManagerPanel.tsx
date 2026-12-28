@@ -1,8 +1,11 @@
 import {
   Activity,
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   CheckCircle2,
   Edit3,
+  Filter,
   Image as ImageIcon,
   KeyRound,
   Layers,
@@ -20,6 +23,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
+import { ProviderDiscoverySection } from './ProviderDiscoverySection.tsx';
 import type {
   ApiAuthType,
   ApiHttpMethod,
@@ -32,7 +36,64 @@ import type {
   MobileVersoSupplementaryConfig,
   NexffSupplementaryConfig,
   ProviderDiagnosticsResult,
+  ProviderFailureLogEntry,
+  ProviderHealthStatus,
 } from '../types/krypton.ts';
+
+const HEALTH_STATUS_META: Record<
+  ProviderHealthStatus,
+  { label: string; className: string }
+> = {
+  connected: {
+    label: 'Connected',
+    className: 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300',
+  },
+  healthy: {
+    label: 'Healthy',
+    className: 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300',
+  },
+  slow: {
+    label: 'Slow',
+    className: 'border-amber-400/40 bg-amber-500/15 text-amber-200',
+  },
+  auth_failed: {
+    label: 'Authentication Failed',
+    className: 'border-red-400/45 bg-red-500/15 text-red-300',
+  },
+  invalid_response: {
+    label: 'Invalid Response',
+    className: 'border-orange-400/45 bg-orange-500/15 text-orange-200',
+  },
+  timeout: {
+    label: 'Timeout',
+    className: 'border-amber-400/45 bg-amber-500/15 text-amber-200',
+  },
+  server_error: {
+    label: 'Server Error',
+    className: 'border-red-400/45 bg-red-500/15 text-red-300',
+  },
+  disabled: {
+    label: 'Disabled',
+    className: 'border-white/15 bg-white/5 text-[#94A3B8]',
+  },
+  untested: {
+    label: 'Untested',
+    className: 'border-slate-500/30 bg-slate-500/10 text-slate-300',
+  },
+};
+
+function resolveHealthBadge(prov: ApiProviderPublicConfig) {
+  if (prov.status === 'disabled' || !prov.enabled) {
+    return HEALTH_STATUS_META.disabled;
+  }
+  const key = prov.healthStatus;
+  if (key && HEALTH_STATUS_META[key]) {
+    return HEALTH_STATUS_META[key];
+  }
+  if (prov.lastStatus === 'ok') return HEALTH_STATUS_META.healthy;
+  if (prov.lastStatus === 'error') return HEALTH_STATUS_META.server_error;
+  return HEALTH_STATUS_META.untested;
+}
 
 interface AdminApiManagerPanelProps {
   authToken: string | null;
@@ -236,6 +297,52 @@ export function AdminApiManagerPanel({
   } | null>(null);
   const [bannerImgErr, setBannerImgErr] = useState(false);
 
+  // Structured Provider Failure Reports & Filters
+  const [failureLogs, setFailureLogs] = useState<ProviderFailureLogEntry[]>([]);
+  const [failureFilterProvider, setFailureFilterProvider] = useState('');
+  const [failureFilterStatus, setFailureFilterStatus] = useState('');
+  const [failureFilterFrom, setFailureFilterFrom] = useState('');
+  const [failureFilterTo, setFailureFilterTo] = useState('');
+  const [failuresLoading, setFailuresLoading] = useState(false);
+
+  const loadFailureLogs = useCallback(
+    async (overrides?: {
+      providerId?: string;
+      status?: string;
+      from?: string;
+      to?: string;
+    }) => {
+      setFailuresLoading(true);
+      try {
+        const params = new URLSearchParams();
+        const pId = overrides?.providerId ?? failureFilterProvider;
+        const st = overrides?.status ?? failureFilterStatus;
+        const from = overrides?.from ?? failureFilterFrom;
+        const to = overrides?.to ?? failureFilterTo;
+        if (pId) params.set('providerId', pId);
+        if (st) params.set('status', st);
+        if (from) params.set('from', from);
+        if (to) params.set('to', to);
+        params.set('limit', '150');
+        const res = await fetch(
+          apiUrl(`/api/admin/api-manager/failures?${params.toString()}`),
+          {
+            cache: 'no-store',
+            headers: getAuthHeaders(authToken),
+            credentials: 'include',
+          }
+        );
+        const parsed = await readJsonSafe<{ failures?: ProviderFailureLogEntry[] }>(res);
+        if (parsed.ok && Array.isArray(parsed.data?.failures)) {
+          setFailureLogs(parsed.data.failures);
+        }
+      } finally {
+        setFailuresLoading(false);
+      }
+    },
+    [authToken, failureFilterProvider, failureFilterStatus, failureFilterFrom, failureFilterTo]
+  );
+
   const loadManager = useCallback(async () => {
     setLoading(true);
     try {
@@ -250,6 +357,9 @@ export function AdminApiManagerPanel({
         return;
       }
       setManager(parsed.data.manager);
+      if (Array.isArray(parsed.data.manager.failureLogs)) {
+        setFailureLogs(parsed.data.manager.failureLogs);
+      }
       if (parsed.data.manager.supplementaryMobileVerso) {
         const mv = parsed.data.manager.supplementaryMobileVerso;
         setMvDraft({
@@ -575,6 +685,88 @@ export function AdminApiManagerPanel({
       await loadManager();
       onProviderChanged();
       onNotice('تمت إعادة تعيين نظام المزودات إلى الإعداد الافتراضي (AuraFFX Primary).');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleMovePriority = async (providerId: string, direction: 'up' | 'down') => {
+    if (!manager) return;
+    const list = [...manager.providers];
+    const idx = list.findIndex((p) => p.id === providerId);
+    if (idx === -1) return;
+    const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+    if (swapIdx < 0 || swapIdx >= list.length) return;
+    const temp = list[idx];
+    list[idx] = list[swapIdx];
+    list[swapIdx] = temp;
+    const orderedIds = list.map((p) => p.id);
+
+    onError(null);
+    setBusyAction(`priority:${providerId}`);
+    try {
+      const res = await fetch(apiUrl('/api/admin/api-manager/priority'), {
+        method: 'PUT',
+        cache: 'no-store',
+        headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
+        credentials: 'include',
+        body: JSON.stringify({ orderedIds }),
+      });
+      const parsed = await readJsonSafe<{ manager?: ApiManagerOverview; error?: string }>(res);
+      if (!parsed.ok || !parsed.data?.manager) {
+        onError(parsed.error || 'تعذّر تحديث ترتيب أولويات المزودين.');
+        return;
+      }
+      setManager(parsed.data.manager);
+      onNotice('تم تحديث ترتيب أولوية المزودين بنجاح.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleResetCircuit = async (p: ApiProviderPublicConfig) => {
+    onError(null);
+    setBusyAction(`circuit:${p.id}`);
+    try {
+      const res = await fetch(
+        apiUrl(`/api/admin/api-manager/providers/${encodeURIComponent(p.id)}/reset-circuit`),
+        {
+          method: 'POST',
+          cache: 'no-store',
+          headers: getAuthHeaders(authToken),
+          credentials: 'include',
+        }
+      );
+      const parsed = await readJsonSafe<{ manager?: ApiManagerOverview; error?: string }>(res);
+      if (!parsed.ok || !parsed.data?.manager) {
+        onError(parsed.error || 'تعذّر إعادة ضبط حماية المزود.');
+        return;
+      }
+      setManager(parsed.data.manager);
+      onNotice(`تم إعادة ضبط حالة الاتصال المؤقتة للمزود (${p.name}).`);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleClearFailureLogs = async () => {
+    onError(null);
+    setBusyAction('clear-failures');
+    try {
+      const res = await fetch(apiUrl('/api/admin/api-manager/failures'), {
+        method: 'DELETE',
+        cache: 'no-store',
+        headers: getAuthHeaders(authToken),
+        credentials: 'include',
+      });
+      const parsed = await readJsonSafe<{ manager?: ApiManagerOverview; error?: string }>(res);
+      if (!parsed.ok || !parsed.data?.manager) {
+        onError(parsed.error || 'تعذّر مسح سجلات الأخطاء.');
+        return;
+      }
+      setManager(parsed.data.manager);
+      setFailureLogs([]);
+      onNotice('تم مسح سجلات أخطاء المزودين بنجاح.');
     } finally {
       setBusyAction(null);
     }
@@ -1740,8 +1932,66 @@ export function AdminApiManagerPanel({
                 .join(' · ')}
             </div>
           )}
+          {diagResult.sanitizedResponsePreview && (
+            <div className="space-y-1">
+              <div className="text-[10px] text-[#94A3B8]">
+                Sanitized Response Preview (Secrets Redacted)
+              </div>
+              <pre className="max-h-40 overflow-auto rounded-lg border border-white/10 bg-black/40 p-2.5 text-[10px] text-emerald-200 whitespace-pre-wrap break-all">
+                {typeof diagResult.sanitizedResponsePreview === 'string'
+                  ? diagResult.sanitizedResponsePreview
+                  : JSON.stringify(diagResult.sanitizedResponsePreview, null, 2)}
+              </pre>
+            </div>
+          )}
         </div>
       )}
+
+      {/* Phase 3: Server-Side Monitoring, Alerts & Provider Discovery Engine */}
+      <ProviderDiscoverySection
+        authToken={authToken}
+        monitoring={manager?.monitoring}
+        alerts={manager?.alerts}
+        onManagerUpdated={(next) => {
+          setManager(next);
+          onProviderChanged();
+        }}
+        onNotice={onNotice}
+        onError={onError}
+        onImportDiscovered={(discovered) => {
+          setEditorDraft({
+            id: null,
+            name: '',
+            baseUrl: discovered.baseUrl,
+            endpoint: discovered.endpoint,
+            apiKey: discovered.apiKey,
+            clearApiKey: false,
+            hasExistingKey: false,
+            existingKeyLast4: null,
+            httpMethod: discovered.httpMethod,
+            authType: discovered.authType,
+            authParamName: discovered.authParamName || 'X-API-Key',
+            headersJson: discovered.headersJson,
+            uidParam: discovered.uidParam || 'uid',
+            regionParam: discovered.regionParam,
+            extraParamsJson: discovered.extraParamsJson,
+            responseMapping: {
+              ...DEFAULT_MAPPING_DRAFT,
+              ...discovered.mapping,
+            },
+            timeoutMs: 8000,
+            cacheTtlSeconds: 300,
+            rateLimitPerMinute: 30,
+            supportedRegions:
+              discovered.region === 'AUTO'
+                ? ['AUTO']
+                : [discovered.region, 'AUTO'],
+            status: 'disabled',
+            testUid: discovered.testUid || '1633864660',
+          });
+          onNotice('تم استيراد بيانات المزوّد المكتشف إلى نموذج الإنشاء. راجع الاسم واضغط حفظ.');
+        }}
+      />
 
       {/* Create / Edit Provider Form */}
       {editorDraft && (
@@ -2172,13 +2422,19 @@ export function AdminApiManagerPanel({
 
       {/* Providers List */}
       <div className="space-y-3">
-        {(manager?.providers || []).map((prov) => {
+        {(manager?.providers || []).map((prov, index, allProvs) => {
           const isActive = prov.id === manager?.activeProviderId;
           const isFallback = prov.id === manager?.fallbackProviderId;
           const canActivate =
             !isActive && prov.status === 'active' && prov.lastStatus === 'ok';
           const canSetFallback =
             !isActive && !isFallback && prov.status === 'active' && prov.lastStatus === 'ok';
+          const badge = resolveHealthBadge(prov);
+          const isCircuitOpen =
+            prov.circuitState === 'open' || prov.circuitState === 'half_open';
+          const lastFailureEntry = (manager?.failureLogs || []).find(
+            (entry) => entry.providerId === prov.id
+          );
 
           return (
             <div
@@ -2192,17 +2448,25 @@ export function AdminApiManagerPanel({
               }`}
             >
               <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                <div className="space-y-1 min-w-0">
+                <div className="space-y-1.5 min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2 font-mono-tabular">
+                    <span className="rounded border border-white/15 bg-[#080B16] px-1.5 py-0.5 text-[10px] font-bold text-[#94A3B8]">
+                      #{prov.priority ?? index + 1}
+                    </span>
                     <span className="font-display text-sm font-bold text-[#F8FAFC]">
                       {prov.name}
                     </span>
                     <span className="text-[10px] text-[#94A3B8]">
-                      · {prov.providerType === 'nftoken' ? 'NFTOKEN Native' : 'Custom REST'}
+                      · {prov.providerType === 'nftoken' ? 'NFTOKEN Native' : prov.providerType === 'gameskinbo' ? 'GameSkinbo Session' : 'Custom REST'}
+                    </span>
+                    <span
+                      className={`rounded border px-2 py-0.5 text-[10px] font-bold ${badge.className}`}
+                    >
+                      {badge.label}
                     </span>
                     {isActive && (
                       <span className="rounded bg-[#00E5FF]/15 px-2 py-0.5 text-[10px] font-bold text-[#00E5FF]">
-                        ACTIVE PRIMARY
+                        PRIMARY
                       </span>
                     )}
                     {isFallback && (
@@ -2210,9 +2474,28 @@ export function AdminApiManagerPanel({
                         FALLBACK
                       </span>
                     )}
-                    {prov.status === 'disabled' && (
-                      <span className="rounded bg-white/10 px-2 py-0.5 text-[10px] font-bold text-[#94A3B8]">
-                        DISABLED
+                    {isCircuitOpen && (
+                      <span className="rounded border border-amber-400/45 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                        {prov.circuitState === 'open' ? 'CIRCUIT OPEN' : 'HALF-OPEN'}
+                        {prov.consecutiveFailures ? ` (${prov.consecutiveFailures} fails)` : ''}
+                      </span>
+                    )}
+                    {typeof prov.qualityScore === 'number' && (
+                      <span
+                        title={
+                          prov.qualityBreakdown
+                            ? `Reliability ${prov.qualityBreakdown.reliability}/35 · Data ${prov.qualityBreakdown.dataAccuracy}/25 · Latency ${prov.qualityBreakdown.latency}/15 · Stability ${prov.qualityBreakdown.stability}/15 · Regions ${prov.qualityBreakdown.regionCoverage}/10`
+                            : 'Quality Score (informational only)'
+                        }
+                        className={`rounded border px-2 py-0.5 text-[10px] font-bold ${
+                          prov.qualityScore >= 75
+                            ? 'border-emerald-400/40 bg-emerald-500/10 text-emerald-300'
+                            : prov.qualityScore >= 45
+                            ? 'border-amber-400/40 bg-amber-500/10 text-amber-200'
+                            : 'border-red-400/40 bg-red-500/10 text-red-300'
+                        }`}
+                      >
+                        Q: {prov.qualityScore}/100
                       </span>
                     )}
                   </div>
@@ -2225,47 +2508,91 @@ export function AdminApiManagerPanel({
                     <span className="inline-flex items-center gap-1">
                       <KeyRound className="h-3 w-3" />
                       {prov.authType === 'none'
-                        ? 'Keyless'
-                        : `${prov.authType.toUpperCase()} · ${
-                            prov.hasApiKey ? `****${prov.apiKeyLast4 || '••••'}` : 'Missing Key'
+                        ? 'Auth: None (Keyless)'
+                        : `Auth: ${prov.authType.toUpperCase()} · ${
+                            prov.hasApiKey ? `••••${prov.apiKeyLast4 || '••••'}` : 'Missing Key'
                           }`}
                     </span>
                     <span>Regions: {prov.supportedRegions.join(', ')}</span>
                     <span>Timeout: {prov.timeoutMs}ms</span>
+                    <span>Rate: {prov.rateLimitPerMinute}/min</span>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono-tabular text-[11px]">
-                    <span
-                      className={
-                        prov.lastStatus === 'ok'
-                          ? 'text-[#00E5FF] font-semibold'
-                          : prov.lastStatus === 'error'
-                          ? 'text-red-400 font-semibold'
-                          : 'text-amber-300'
-                      }
-                    >
-                      Test Status:{' '}
-                      {prov.lastStatus === 'ok'
-                        ? `Online (HTTP ${prov.lastHttpStatus ?? 200} · ${prov.lastLatencyMs ?? 0}ms)`
-                        : prov.lastStatus === 'error'
-                        ? `Failed (${prov.lastHttpStatus ?? 'ERR'})`
-                        : 'Untested — Run Test Connection'}
+                    <span className="text-[#E2E8F0]">
+                      Latency: <strong>{prov.lastLatencyMs ?? '—'}ms</strong> (Avg {prov.avgLatencyMs ?? 0}ms)
                     </span>
-                    {prov.lastTestedAt && (
-                      <span className="text-[#64748B]">
-                        Tested: {prov.lastTestedAt.slice(0, 19).replace('T', ' ')}
-                      </span>
-                    )}
-                    {prov.lastError && (
-                      <span className="text-red-300 break-words max-w-full sm:max-w-md">
-                        Error: {prov.lastError}
-                      </span>
-                    )}
+                    <span className="text-emerald-300">
+                      OK: <strong>{prov.successCount ?? 0}</strong>
+                    </span>
+                    <span className="text-red-300">
+                      Failed: <strong>{prov.failedCount ?? 0}</strong>
+                    </span>
+                    {prov.lastHttpStatus ? (
+                      <span className="text-[#94A3B8]">HTTP: {prov.lastHttpStatus}</span>
+                    ) : null}
+                    <span className="text-[#64748B]">
+                      Last Check:{' '}
+                      {prov.lastTestedAt
+                        ? prov.lastTestedAt.slice(0, 19).replace('T', ' ')
+                        : 'Never'}
+                    </span>
+                    <span className="text-emerald-300/90">
+                      Last Success:{' '}
+                      {prov.lastSuccessAt
+                        ? prov.lastSuccessAt.slice(0, 19).replace('T', ' ')
+                        : 'Never'}
+                    </span>
+                    <span className="text-red-300/90">
+                      Last Failure:{' '}
+                      {lastFailureEntry?.timestamp
+                        ? lastFailureEntry.timestamp.slice(0, 19).replace('T', ' ')
+                        : prov.lastError && prov.lastTestedAt
+                        ? prov.lastTestedAt.slice(0, 19).replace('T', ' ')
+                        : 'None'}
+                    </span>
                   </div>
+
+                  {isCircuitOpen && prov.circuitCooldownUntil && (
+                    <div className="text-[11px] font-mono-tabular text-amber-200">
+                      Cooldown until {prov.circuitCooldownUntil.slice(11, 19)} UTC
+                    </div>
+                  )}
+
+                  {(prov.lastError || lastFailureEntry?.errorMessage) && (
+                    <div className="rounded-lg border border-red-400/25 bg-red-500/10 px-2.5 py-1.5 text-[11px] font-mono-tabular text-red-200 break-words">
+                      Last Error: {prov.lastError || lastFailureEntry?.errorMessage}
+                    </div>
+                  )}
                 </div>
 
                 {/* Action Controls */}
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                  <div className="inline-flex items-center rounded-lg border border-white/10 bg-[#080B16] overflow-hidden">
+                    <button
+                      type="button"
+                      disabled={index === 0 || busyAction === `priority:${prov.id}`}
+                      onClick={() => void handleMovePriority(prov.id, 'up')}
+                      title="Move priority up"
+                      aria-label={`Move ${prov.name} priority up`}
+                      className="px-2 py-1.5 text-[#94A3B8] hover:text-[#00E5FF] disabled:opacity-30 cursor-pointer"
+                    >
+                      <ArrowUp className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={
+                        index === allProvs.length - 1 || busyAction === `priority:${prov.id}`
+                      }
+                      onClick={() => void handleMovePriority(prov.id, 'down')}
+                      title="Move priority down"
+                      aria-label={`Move ${prov.name} priority down`}
+                      className="px-2 py-1.5 text-[#94A3B8] hover:text-[#00E5FF] disabled:opacity-30 border-s border-white/10 cursor-pointer"
+                    >
+                      <ArrowDown className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+
                   <button
                     type="button"
                     disabled={busyAction === `test:${prov.id}`}
@@ -2277,8 +2604,20 @@ export function AdminApiManagerPanel({
                     ) : (
                       <Activity className="h-3.5 w-3.5" />
                     )}
-                    <span>Test Connection</span>
+                    <span>Test Provider</span>
                   </button>
+
+                  {isCircuitOpen && (
+                    <button
+                      type="button"
+                      disabled={busyAction === `circuit:${prov.id}`}
+                      onClick={() => void handleResetCircuit(prov)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-amber-400/40 bg-amber-500/10 px-2.5 py-1.5 font-semibold text-amber-200 hover:bg-amber-500/20 disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      <span>Reset Circuit</span>
+                    </button>
+                  )}
 
                   <button
                     type="button"
@@ -2296,7 +2635,7 @@ export function AdminApiManagerPanel({
                       title={
                         canActivate
                           ? 'Activate this provider immediately'
-                          : 'Run & pass Test Connection while provider is active first'
+                          : 'Run & pass Test Provider while enabled first'
                       }
                       onClick={() => void handleActivateProvider(prov)}
                       className="inline-flex items-center gap-1 rounded-lg bg-[#00E5FF] px-3 py-1.5 font-bold text-[#080B16] hover:bg-[#38EEFF] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap shrink-0"
@@ -2313,7 +2652,7 @@ export function AdminApiManagerPanel({
                       title={
                         canSetFallback
                           ? 'Set as automatic Fallback Provider'
-                          : 'Test Connection must pass before assigning fallback'
+                          : 'Test Provider must pass before assigning fallback'
                       }
                       onClick={() => void handleSetFallback(prov.id)}
                       className="rounded-lg border border-[#E2E8F0]/35 px-2.5 py-1.5 text-[#E2E8F0] hover:bg-[#E2E8F0]/10 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap shrink-0"
@@ -2490,6 +2829,158 @@ export function AdminApiManagerPanel({
         )}
       </form>
 
+      {/* Structured Provider Failure Reports (Filterable) */}
+      <div className="rounded-xl border border-white/10 bg-[#0E1326] p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 text-amber-300" />
+            <h4 className="font-display text-sm font-bold text-[#F8FAFC]">
+              Provider Failure Reports ({failureLogs.length})
+            </h4>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={failuresLoading}
+              onClick={() => void loadFailureLogs()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#080B16] px-3 py-1.5 text-[11px] text-[#F8FAFC] hover:bg-white/5 cursor-pointer"
+            >
+              <Filter className="h-3 w-3" />
+              <span>{failuresLoading ? 'Loading...' : 'Apply Filters'}</span>
+            </button>
+            {failureLogs.length > 0 && (
+              <button
+                type="button"
+                disabled={busyAction === 'clear-failures'}
+                onClick={() => void handleClearFailureLogs()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-red-400/35 px-3 py-1.5 text-[11px] text-red-300 hover:bg-red-500/10 cursor-pointer"
+              >
+                <Trash2 className="h-3 w-3" />
+                <span>Clear Logs</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+          <select
+            aria-label="Filter failures by provider"
+            value={failureFilterProvider}
+            onChange={(e) => {
+              const next = e.target.value;
+              setFailureFilterProvider(next);
+              void loadFailureLogs({ providerId: next });
+            }}
+            className="rounded-lg border border-white/10 bg-[#080B16] px-2.5 py-2 text-[11px] text-[#F8FAFC]"
+          >
+            <option value="">All Providers</option>
+            {(manager?.providers || []).map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filter failures by status"
+            value={failureFilterStatus}
+            onChange={(e) => {
+              const next = e.target.value;
+              setFailureFilterStatus(next);
+              void loadFailureLogs({ status: next });
+            }}
+            className="rounded-lg border border-white/10 bg-[#080B16] px-2.5 py-2 text-[11px] text-[#F8FAFC]"
+          >
+            <option value="">All Statuses</option>
+            <option value="auth_failed">Authentication Failed</option>
+            <option value="timeout">Timeout</option>
+            <option value="invalid_response">Invalid Response</option>
+            <option value="server_error">Server Error</option>
+            <option value="401">HTTP 401</option>
+            <option value="403">HTTP 403</option>
+            <option value="404">HTTP 404</option>
+            <option value="429">HTTP 429</option>
+            <option value="500">HTTP 500</option>
+            <option value="502">HTTP 502</option>
+            <option value="503">HTTP 503</option>
+            <option value="504">HTTP 504</option>
+          </select>
+
+          <input
+            type="date"
+            aria-label="Filter failures from date"
+            value={failureFilterFrom}
+            onChange={(e) => {
+              const next = e.target.value;
+              setFailureFilterFrom(next);
+              void loadFailureLogs({ from: next });
+            }}
+            className="rounded-lg border border-white/10 bg-[#080B16] px-2.5 py-2 text-[11px] font-mono-tabular text-[#F8FAFC]"
+          />
+
+          <input
+            type="date"
+            aria-label="Filter failures to date"
+            value={failureFilterTo}
+            onChange={(e) => {
+              const next = e.target.value;
+              setFailureFilterTo(next);
+              void loadFailureLogs({ to: next });
+            }}
+            className="rounded-lg border border-white/10 bg-[#080B16] px-2.5 py-2 text-[11px] font-mono-tabular text-[#F8FAFC]"
+          />
+        </div>
+
+        <div className="space-y-2 max-h-80 overflow-y-auto font-mono-tabular">
+          {failureLogs.length === 0 ? (
+            <div className="rounded-lg border border-white/10 bg-[#080B16] px-3 py-3 text-[11px] text-[#94A3B8]">
+              لا توجد تقارير أخطاء مطابقة للفلاتر الحالية.
+            </div>
+          ) : (
+            failureLogs.map((entry) => {
+              const hMeta =
+                HEALTH_STATUS_META[entry.healthStatus] || HEALTH_STATUS_META.server_error;
+              return (
+                <div
+                  key={entry.id}
+                  className="rounded-lg border border-white/10 bg-[#080B16] px-3 py-2.5 space-y-1 text-[11px]"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-bold text-[#F8FAFC]">{entry.providerName}</span>
+                      <span
+                        className={`rounded border px-1.5 py-0.5 text-[10px] font-bold ${hMeta.className}`}
+                      >
+                        {hMeta.label}
+                      </span>
+                      <span className="text-red-300">HTTP {entry.httpStatus}</span>
+                      <span className="text-[#94A3B8]">{entry.latencyMs}ms</span>
+                      <span className="text-[#94A3B8]">Fails: {entry.failureCount}</span>
+                      {entry.usedFallback ? (
+                        <span className="rounded border border-[#00E5FF]/40 bg-[#00E5FF]/10 px-1.5 py-0.5 text-[10px] font-bold text-[#00E5FF]">
+                          Fallback{entry.fallbackProviderName ? `: ${entry.fallbackProviderName}` : ' Used'}
+                        </span>
+                      ) : (
+                        <span className="text-[10px] text-[#64748B]">No Fallback</span>
+                      )}
+                    </div>
+                    <span className="text-[10px] text-[#64748B]">
+                      {entry.timestamp.slice(0, 19).replace('T', ' ')}
+                    </span>
+                  </div>
+                  <div className="text-red-200 break-words">{entry.errorMessage}</div>
+                  <div className="text-[10px] text-[#64748B] flex flex-wrap gap-3">
+                    <span>Source: {entry.source}</span>
+                    {entry.region && <span>Region: {entry.region}</span>}
+                    {entry.uidMasked && <span>UID: {entry.uidMasked}</span>}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </div>
+
       {/* Provider Change Log History */}
       <div className="rounded-xl border border-white/10 bg-[#0E1326] p-5 space-y-3">
         <h4 className="font-display text-sm font-bold text-[#F8FAFC]">
@@ -2511,9 +3002,11 @@ export function AdminApiManagerPanel({
                     <span
                       className={`font-bold ${
                         log.action === 'PROVIDER_ACTIVATED' ||
-                        log.action === 'PROVIDER_CREATED'
+                        log.action === 'PROVIDER_CREATED' ||
+                        log.action === 'PROVIDER_PRIORITY_UPDATED'
                           ? 'text-[#00E5FF]'
-                          : log.action === 'PROVIDER_FAILOVER_USED'
+                          : log.action === 'PROVIDER_FAILOVER_USED' ||
+                            log.action === 'PROVIDER_CIRCUIT_RESET'
                           ? 'text-amber-300'
                           : log.ok === false
                           ? 'text-red-400'

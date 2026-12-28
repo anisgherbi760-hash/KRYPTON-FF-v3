@@ -399,7 +399,8 @@ function isMockNexffBannerPayload(data: Record<string, unknown>, uid: string): b
   return false;
 }
 
-export interface NexffDiagnosticsResult extends ProviderDiagnosticsResult {
+export interface NexffDiagnosticsResult
+  extends Omit<ProviderDiagnosticsResult, 'healthStatus'> {
   healthStatus: 'ok' | 'error';
   lookupStatus: 'ok' | 'timeout' | 'error' | 'skipped';
 }
