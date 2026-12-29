@@ -96,10 +96,10 @@ export function HeroSection({
               {/* Headline — second span intentionally lowered with clean vertical breathing room */}
               <h1 className="font-display text-[clamp(2rem,4.9vw,3.75rem)] font-black leading-[1.12] tracking-tight text-balance break-words">
                 <span className="block text-[#F8FAFC]">
-                  {isDefaultEnHeadline ? 'UNLOCK YOUR' : titlePrefix}
+                  KRYPTON FF
                 </span>
                 <span className="block mt-3 sm:mt-4 krypton-gradient-cyan-purple">
-                  {isDefaultEnHeadline ? 'GAMING IDENTITY' : titleHighlight}
+                  Free Fire & PUBG Account Checker
                 </span>
               </h1>
 

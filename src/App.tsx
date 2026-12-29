@@ -198,12 +198,12 @@ const SEO_METADATA_BY_LANG: Record<
 > = {
   ar: {
     home: {
-      title: 'KRYPTON FF — فحص حسابات فري فاير UID وزيادة الإعجابات',
+      title: 'KRYPTON FF – Free Fire & PUBG Account Checker',
       description: 'منصة KRYPTON FF الاحترافية لفحص حسابات Free Fire وPUBG Mobile عبر UID، معرفة المستوى، الإعجابات، وتفاصيل الحساب بدقة عالية.',
       canonicalPath: '/',
     },
     checker: {
-      title: 'KRYPTON FF — فحص حسابات فري فاير UID وزيادة الإعجابات',
+      title: 'KRYPTON FF – Free Fire & PUBG Account Checker',
       description: 'منصة KRYPTON FF الاحترافية لفحص حسابات Free Fire وPUBG Mobile عبر UID، معرفة المستوى، الإعجابات، وتفاصيل الحساب بدقة عالية.',
       canonicalPath: '/',
     },
@@ -230,12 +230,12 @@ const SEO_METADATA_BY_LANG: Record<
   },
   en: {
     home: {
-      title: 'KRYPTON FF — Free Fire Account UID Checker & Stats',
+      title: 'KRYPTON FF – Free Fire & PUBG Account Checker',
       description: 'Professional KRYPTON FF platform to check Free Fire account stats, player levels, likes, and region details via UID securely.',
       canonicalPath: '/',
     },
     checker: {
-      title: 'KRYPTON FF — Free Fire Account UID Checker & Stats',
+      title: 'KRYPTON FF – Free Fire & PUBG Account Checker',
       description: 'Professional KRYPTON FF platform to check Free Fire account stats, player levels, likes, and region details via UID securely.',
       canonicalPath: '/',
     },
@@ -262,12 +262,12 @@ const SEO_METADATA_BY_LANG: Record<
   },
   fr: {
     home: {
-      title: 'KRYPTON FF — Vérificateur de Compte Free Fire UID & Statistiques',
+      title: 'KRYPTON FF – Free Fire & PUBG Account Checker',
       description: 'Plateforme professionnelle KRYPTON FF pour vérifier les statistiques des comptes Free Fire, niveau et likes par UID.',
       canonicalPath: '/',
     },
     checker: {
-      title: 'KRYPTON FF — Vérificateur de Compte Free Fire UID & Statistiques',
+      title: 'KRYPTON FF – Free Fire & PUBG Account Checker',
       description: 'Plateforme professionnelle KRYPTON FF pour vérifier les statistiques des comptes Free Fire, niveau et likes par UID.',
       canonicalPath: '/',
     },
