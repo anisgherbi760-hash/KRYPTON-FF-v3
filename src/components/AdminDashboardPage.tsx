@@ -30,6 +30,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sliders,
+  Sparkles,
   Users,
   X,
 } from 'lucide-react';
@@ -68,6 +69,7 @@ import type {
 import { NFTOKEN_SUPPORTED_REGIONS } from '../types/krypton.ts';
 import { AdminAdminsManager } from './AdminAdminsManager.tsx';
 import { AdminAiAssistantPanel } from './AdminAiAssistantPanel.tsx';
+import { AdminAiIntegrationsPanel } from './AdminAiIntegrationsPanel.tsx';
 import { AdminApiGatewayPanel } from './AdminApiGatewayPanel.tsx';
 import { AdminApiManagerPanel } from './AdminApiManagerPanel.tsx';
 import { AdminCharts } from './AdminCharts.tsx';
@@ -119,7 +121,7 @@ const ADMIN_CATEGORIES: AdminCategory[] = [
   {
     id: 'content_ai',
     label: { ar: 'المحتوى والذكاء الاصطناعي', en: 'Content & AI', fr: 'Contenu & IA' },
-    sections: ['ai', 'gallery', 'faqs', 'content', 'notifications'],
+    sections: ['ai', 'ai_integrations', 'gallery', 'faqs', 'content', 'notifications'],
   },
   {
     id: 'system_security',
@@ -140,6 +142,7 @@ const SIDEBAR_ITEMS: {
   { id: 'complaints', label: { ar: 'الشكاوى والدعم', en: 'Complaints & Support', fr: 'Support & Plaintes' }, icon: MessageSquare },
   { id: 'dna', label: { ar: 'بطاقات DNA', en: 'DNA Cards', fr: 'Cartes DNA' }, icon: Dna },
   { id: 'ai', label: { ar: 'الذكاء الاصطناعي', en: 'AI Management', fr: 'Gestion IA' }, icon: Bot },
+  { id: 'ai_integrations', label: { ar: 'AI Integrations', en: 'AI Integrations', fr: 'AI Integrations' }, icon: Sparkles },
   { id: 'providers', label: { ar: 'مزودو فحص Free Fire', en: 'FF API Manager', fr: 'Gestionnaire API FF' }, icon: Server },
   { id: 'pubg_providers', label: { ar: 'مزودو فحص PUBG', en: 'PUBG API Providers', fr: 'Fournisseurs PUBG API' }, icon: Crosshair },
   { id: 'likes_provider', label: { ar: 'مفتاح ومزود الإعجابات', en: 'Likes API Provider', fr: 'Clé API Likes' }, icon: Heart },
@@ -2705,7 +2708,16 @@ export function AdminDashboardPage({
           {/* 7. AI MANAGEMENT */}
           {activeSection === 'ai' && overview && (
             <div className="space-y-6 text-xs">
-              <AdminAiAssistantPanel authToken={authToken} overview={overview} lang={lang} />
+              <AdminAiAssistantPanel
+                authToken={authToken}
+                overview={overview}
+                lang={lang}
+                onOpenIntegrations={
+                  hasPerm('ai_integrations')
+                    ? () => setActiveSection('ai_integrations')
+                    : undefined
+                }
+              />
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 font-mono-tabular">
                 <div className="rounded-xl border border-white/10 bg-[#0E1326] p-4">
                   <div className="text-[#94A3B8]">KRYPTON AI Engine</div>
@@ -3251,6 +3263,19 @@ export function AdminDashboardPage({
                 </div>
               </div>
             </div>
+          )}
+
+          {/* 7B. AI INTEGRATIONS (OpenAI ChatGPT & Anthropic Claude) */}
+          {activeSection === 'ai_integrations' && hasPerm('ai_integrations') && (
+            <AdminAiIntegrationsPanel
+              authToken={authToken}
+              lang={lang}
+              onUpdated={(next) => {
+                setOverview((prev) =>
+                  prev ? { ...prev, aiIntegrations: next } : prev
+                );
+              }}
+            />
           )}
 
           {/* 8. FREE FIRE ADVANCED API MANAGER (SUPER ADMIN ONLY) */}

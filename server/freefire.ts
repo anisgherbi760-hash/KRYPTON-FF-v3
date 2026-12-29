@@ -352,6 +352,7 @@ export async function persistRegistry(
       failureLogs: (norm.failureLogs || []).slice(0, 250),
       monitoring: norm.monitoring,
       alerts: (norm.alerts || []).slice(0, 50),
+      registryInitialized: true,
     };
 
     const active =
@@ -885,12 +886,23 @@ export async function deleteApiProviderById(
   id: string,
   actorEmail = 'super_admin'
 ): Promise<
-  { ok: true; overview: ApiManagerOverview } | { ok: false; error: string }
+  | { ok: true; overview: ApiManagerOverview; clearedFallback?: boolean }
+  | { ok: false; error: string; notFound?: boolean }
 > {
   const reg = await loadRegistry();
   const idx = reg.providers.findIndex((p) => p.id === id);
   if (idx === -1) {
-    return { ok: false, error: 'المزود المطلوب حذفه غير موجود.' };
+    return {
+      ok: false,
+      notFound: true,
+      error: 'المزود المطلوب حذفه غير موجود.',
+    };
+  }
+  if (reg.providers.length <= 1) {
+    return {
+      ok: false,
+      error: 'لا يمكن حذف آخر مزود متبقٍ في النظام. أضف مزوداً بديلاً أولاً.',
+    };
   }
   const target = reg.providers[idx];
   if (target.id === reg.activeProviderId) {
@@ -899,38 +911,39 @@ export async function deleteApiProviderById(
       error: 'لا يمكن حذف المزود الأساسي النشط حالياً. فعّل مزوداً آخر أولاً.',
     };
   }
+
+  let clearedFallback = false;
   if (target.id === reg.fallbackProviderId) {
-    return {
-      ok: false,
-      error:
-        'لا يمكن حذف المزود الاحتياطي النشط حالياً. حدّد مزوداً احتياطياً بديلاً صالحاً أولاً.',
-    };
-  }
-  if (target.isDefault || target.id === NFTOKEN_PROVIDER_ID) {
-    return {
-      ok: false,
-      error: `لا يمكن حذف مزود النظام الأساسي (${target.name}). يمكنك تعطيله بعد تفعيل مزود بديل.`,
-    };
+    reg.fallbackProviderId = null;
+    clearedFallback = true;
   }
 
   reg.providers.splice(idx, 1);
+
+  if (Array.isArray(reg.alerts) && reg.alerts.length > 0) {
+    reg.alerts = reg.alerts.filter((a) => a.providerId !== target.id);
+  }
 
   appendChangeLog(reg, {
     action: 'PROVIDER_DELETED',
     providerId: target.id,
     providerName: target.name,
     actorEmail,
-    details: `Deleted provider ${target.baseUrl}${target.endpoint || ''}`,
+    details: clearedFallback
+      ? `Deleted fallback provider ${target.baseUrl}${target.endpoint || ''} (fallback cleared automatically).`
+      : `Deleted provider ${target.baseUrl}${target.endpoint || ''}`,
     ok: true,
   });
 
   const saved = await persistRegistry(reg);
   if (!saved.ok) {
-    return { ok: false, error: saved.error || 'تعذّر حذف المزود.' };
+    return { ok: false, error: saved.error || 'تعذّر حذف المزود من قاعدة البيانات.' };
   }
 
   clearProviderCache(target.id);
-  return { ok: true, overview: await getApiManagerOverview() };
+  resetProviderCircuit(target.id);
+  resetProviderRateLimits(target.id);
+  return { ok: true, overview: await getApiManagerOverview(), clearedFallback };
 }
 
 export async function setApiProviderStatusById(

@@ -67,6 +67,13 @@ import {
   testKryptonAiConnection,
   type AdminAiContextReport,
 } from './server/ai.ts';
+import {
+  getAiIntegrationsOverview,
+  setDefaultAiIntegrationProvider,
+  testAiIntegrationConnection,
+  updateAiIntegrationProvider,
+} from './server/ai-integrations.ts';
+import { sanitizeProviderErrorText } from './server/providers/adapter.ts';
 import { aiStylizeAvatar } from './server/avatarStylizer.ts';
 import {
   activatePendingAdminInviteForVerifiedUser,
@@ -345,6 +352,7 @@ const economyLimiter = createRateLimiter({
   keyByUser: true,
 });
 const aiLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 25, keyPrefix: 'ai', keyByUser: true });
+const aiIntegrationsLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 20, keyPrefix: 'ai_integrations', keyByUser: true });
 const checkerLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 30, keyPrefix: 'checker', keyByUser: true });
 const likesLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 15, keyPrefix: 'ff_likes', keyByUser: true });
 const pubgCheckerLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 30, keyPrefix: 'pubg_checker', keyByUser: true });
@@ -5736,7 +5744,10 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     );
 
     const aiMetrics = getAiRuntimeMetrics();
-    const apiManager = await getApiManagerOverview().catch(() => null);
+    const [apiManager, aiIntegrations] = await Promise.all([
+      getApiManagerOverview().catch(() => null),
+      getAiIntegrationsOverview().catch(() => undefined),
+    ]);
     const testedProviders = (apiManager?.providers || []).filter(
       (p) => (p.avgLatencyMs ?? 0) > 0 || (p.lastLatencyMs ?? 0) > 0
     );
@@ -5798,6 +5809,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
           : undefined,
         metrics: aiMetrics,
       },
+      aiIntegrations,
       apiProvider: toPublicProviderConfig(providerCfg, { includeKeyMeta: true }),
       pubgProvider: pubgProviderCfg
         ? toPublicPubgProviderConfig(pubgProviderCfg)
@@ -6936,38 +6948,253 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     res.json({ test, metrics: getAiRuntimeMetrics() });
   });
 
-  app.post('/api/admin/ai/chat', requirePermission('ai'), async (req, res) => {
-    const db = getDb();
-    const current = isSupabaseConfigured() ? await getAiSettingsFromSupabase() : db.aiSettings;
-    const sys = await getSystemSettings();
-    const metrics = getAiRuntimeMetrics();
+  // Admin: AI Integrations (OpenAI ChatGPT & Anthropic Claude)
+  const AiIntegrationProviderParamSchema = z.enum(['openai', 'anthropic']);
+  const AiIntegrationUpdateSchema = z
+    .object({
+      enabled: z.boolean().optional(),
+      apiKey: z.string().trim().min(8).max(512).optional(),
+      clearApiKey: z.boolean().optional(),
+      model: z.string().trim().min(2).max(120).optional(),
+      baseUrl: z.string().trim().url().max(300).optional(),
+    })
+    .strict();
 
-    const message = String(req.body?.message || '').trim();
-    const history = Array.isArray(req.body?.history) ? req.body.history : [];
+  app.get('/api/admin/ai-integrations', requirePermission('ai_integrations'), aiIntegrationsLimiter, async (_req, res) => {
+    const overview = await getAiIntegrationsOverview();
+    res.json({ integrations: overview });
+  });
 
-    if (!message) {
-      res.status(400).json({ error: 'Message is required.' });
+  app.put('/api/admin/ai-integrations/providers/:provider', requirePermission('ai_integrations'), aiIntegrationsLimiter, async (req, res) => {
+    const provParsed = AiIntegrationProviderParamSchema.safeParse(String(req.params.provider || '').trim().toLowerCase());
+    if (!provParsed.success) {
+      res.status(400).json({ error: 'Invalid AI provider. Expected "openai" or "anthropic".' });
       return;
     }
+    const bodyParsed = AiIntegrationUpdateSchema.safeParse(req.body);
+    if (!bodyParsed.success) {
+      res.status(400).json({
+        error: 'Invalid AI integration settings.',
+        details: bodyParsed.error.issues.slice(0, 4).map((i) => `${i.path.join('.')}: ${i.message}`),
+      });
+      return;
+    }
+    const updated = await updateAiIntegrationProvider(provParsed.data, bodyParsed.data);
+    if (!updated.ok) {
+      res.status(400).json({ error: updated.error });
+      return;
+    }
+
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'admin',
+      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      action: 'AI_INTEGRATION_UPDATED',
+      targetType: 'ai_integration',
+      targetId: provParsed.data,
+      details: {
+        provider: provParsed.data,
+        enabled: updated.overview.providers[provParsed.data].enabled,
+        model: updated.overview.providers[provParsed.data].model,
+        configured: updated.overview.providers[provParsed.data].configured,
+        keyCleared: Boolean(bodyParsed.data.clearApiKey),
+        keyUpdated: Boolean(bodyParsed.data.apiKey),
+      },
+      ipAddress: getClientIp(req),
+    });
+
+    res.json({ ok: true, integrations: updated.overview });
+  });
+
+  app.post('/api/admin/ai-integrations/providers/:provider/test', requirePermission('ai_integrations'), aiIntegrationsLimiter, async (req, res) => {
+    const provParsed = AiIntegrationProviderParamSchema.safeParse(String(req.params.provider || '').trim().toLowerCase());
+    if (!provParsed.success) {
+      res.status(400).json({ error: 'Invalid AI provider. Expected "openai" or "anthropic".' });
+      return;
+    }
+    const draftSchema = z
+      .object({
+        apiKey: z.string().trim().min(8).max(512).optional(),
+        model: z.string().trim().min(2).max(120).optional(),
+        baseUrl: z.string().trim().url().max(300).optional(),
+      })
+      .strict();
+    const draftParsed = draftSchema.safeParse(req.body || {});
+    if (!draftParsed.success) {
+      res.status(400).json({ error: 'Invalid test parameters.' });
+      return;
+    }
+
+    const result = await testAiIntegrationConnection(provParsed.data, {
+      draftApiKey: draftParsed.data.apiKey,
+      draftModel: draftParsed.data.model,
+      draftBaseUrl: draftParsed.data.baseUrl,
+    });
+
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'admin',
+      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      action: 'AI_INTEGRATION_TESTED',
+      targetType: 'ai_integration',
+      targetId: provParsed.data,
+      details: {
+        provider: provParsed.data,
+        ok: result.test.ok,
+        httpStatus: result.test.httpStatus,
+        latencyMs: result.test.latencyMs,
+        model: result.test.model,
+      },
+      ipAddress: getClientIp(req),
+    });
+
+    res.json({ test: result.test, integrations: result.overview });
+  });
+
+  app.post('/api/admin/ai-integrations/default', requirePermission('ai_integrations'), aiIntegrationsLimiter, async (req, res) => {
+    const parsed = z.object({ provider: AiIntegrationProviderParamSchema }).strict().safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid default provider. Expected "openai" or "anthropic".' });
+      return;
+    }
+    const updated = await setDefaultAiIntegrationProvider(parsed.data.provider);
+    if (!updated.ok) {
+      res.status(400).json({ error: updated.error });
+      return;
+    }
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'admin',
+      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      action: 'AI_INTEGRATION_DEFAULT_CHANGED',
+      targetType: 'ai_integration',
+      targetId: parsed.data.provider,
+      details: { defaultProvider: parsed.data.provider },
+      ipAddress: getClientIp(req),
+    });
+    res.json({ ok: true, integrations: updated.overview });
+  });
+
+  const AdminAiChatSchema = z.object({
+    message: z.string().trim().min(1).max(3000),
+    provider: z.enum(['auto', 'openai', 'anthropic']).optional(),
+    history: z
+      .array(
+        z.object({
+          role: z.enum(['user', 'assistant']),
+          text: z.string().max(3000),
+          createdAt: z.string().optional(),
+        })
+      )
+      .max(20)
+      .optional(),
+  });
+
+  app.post('/api/admin/ai/chat', requirePermission('ai'), aiLimiter, async (req, res) => {
+    const bodyParsed = AdminAiChatSchema.safeParse(req.body);
+    if (!bodyParsed.success) {
+      res.status(400).json({ error: 'Message is required (max 3000 chars).' });
+      return;
+    }
+
+    const db = getDb();
+    const [current, sys, apiManager, pubgManager, failuresPage] = await Promise.all([
+      isSupabaseConfigured() ? getAiSettingsFromSupabase() : Promise.resolve(db.aiSettings),
+      getSystemSettings(),
+      getApiManagerOverview().catch(() => null),
+      getPubgProvidersOverview().catch(() => null),
+      getProviderFailureLogsPaginated({ limit: 15, status: 'open' }).catch(() => ({
+        items: [],
+        total: 0,
+        hasMore: false,
+        nextCursor: null,
+      })),
+    ]);
+    const metrics = getAiRuntimeMetrics();
+    const message = bodyParsed.data.message;
+    const history = (bodyParsed.data.history || []).map((t) => ({
+      role: t.role,
+      text: t.text,
+      createdAt: t.createdAt || new Date().toISOString(),
+    }));
+
+    const ffProviders = (apiManager?.providers || []).map((p) => ({
+      name: p.name,
+      role:
+        p.id === apiManager?.activeProviderId
+          ? ('primary' as const)
+          : p.id === apiManager?.fallbackProviderId
+          ? ('fallback' as const)
+          : ('standby' as const),
+      status: p.status,
+      healthStatus: p.healthStatus,
+      lastHttpStatus: p.lastHttpStatus,
+      lastLatencyMs: p.lastLatencyMs,
+      lastError: p.lastError ? sanitizeProviderErrorText(p.lastError) : null,
+    }));
+
+    const pubgProviders = (pubgManager?.providers || []).map((p) => ({
+      name: p.name,
+      role:
+        p.id === pubgManager?.activeProviderId
+          ? ('primary' as const)
+          : ('standby' as const),
+      status: p.status,
+      lastHttpStatus: p.lastHttpStatus,
+      lastLatencyMs: p.lastLatencyMs,
+      lastError: p.lastError ? sanitizeProviderErrorText(p.lastError) : null,
+    }));
+
+    const recentErrors: AdminAiContextReport['recentErrors'] = failuresPage.items.map((f) => ({
+      provider: f.providerName || f.providerId,
+      httpStatus: f.httpStatus,
+      code: f.errorCode || f.healthStatus,
+      error: sanitizeProviderErrorText(f.errorMessage),
+      time: f.timestamp,
+    }));
+    if (metrics.lastError) {
+      recentErrors.unshift({
+        provider: 'KRYPTON AI',
+        error: sanitizeProviderErrorText(metrics.lastError),
+        time: metrics.lastErrorAt || new Date().toISOString(),
+      });
+    }
+
+    const activeAlerts = (db.securityAlerts || []).filter((a) => !a.acknowledged);
+    const failedAuth24h = (db.loginAttempts || []).filter(
+      (l) => !l.success && Date.now() - Date.parse(l.createdAt) < 24 * 60 * 60 * 1000
+    ).length;
 
     const adminContext: AdminAiContextReport = {
       systemHealth: {
         maintenanceMode: sys.maintenanceMode,
         aiEnabled: sys.aiEnabled && current.aiEnabled,
-        activeProvidersCount: 2,
+        activeProvidersCount:
+          ffProviders.filter((p) => p.status === 'active').length +
+          pubgProviders.filter((p) => p.status === 'active').length,
+        databaseMode: isSupabaseConfigured() ? 'supabase' : 'local',
         metrics,
       },
-      recentErrors: metrics.lastError ? [{ error: metrics.lastError, time: metrics.lastErrorAt || new Date().toISOString() }] : [],
-      failedApiRequests: metrics.externalErrorsTotal || 0,
-      authFailures24h: 0,
+      freeFireProviders: ffProviders,
+      pubgProviders,
+      recentErrors: recentErrors.slice(0, 15),
+      recentSecurityAlerts: activeAlerts.slice(0, 10).map((a) => ({
+        severity: a.severity,
+        category: a.title,
+        message: sanitizeProviderErrorText(a.description),
+        time: a.createdAt,
+      })),
+      failedApiRequests: failuresPage.total || (metrics.externalErrorsTotal || 0),
+      authFailures24h: failedAuth24h,
       databaseWarnings: isSupabaseConfigured() ? [] : ['Running on local JSON DB state'],
-      securityAlertsCount: 0,
+      securityAlertsCount: activeAlerts.length,
     };
 
     const replyRes = await generateKryptonAdminAiReply({
       message,
       history,
       adminContext,
+      providerOverride: bodyParsed.data.provider || 'auto',
       providerConfig: current.providerConfig,
     });
 
@@ -6982,7 +7209,12 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       actorRole: req.adminAccess?.adminRole ?? 'admin',
       action: 'AI_ADMIN_CHAT_USED',
       targetType: 'ai',
-      details: { querySnippet: message.slice(0, 100), severity: replyRes.severity },
+      details: {
+        querySnippet: message.slice(0, 100),
+        severity: replyRes.severity,
+        providerUsed: replyRes.providerUsed,
+        modelUsed: replyRes.modelUsed,
+      },
       ipAddress: getClientIp(req),
     });
 
@@ -6991,6 +7223,11 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       severity: replyRes.severity,
       suggestedFixes: replyRes.suggestedFixes,
       dataSource: replyRes.dataSource,
+      providerUsed: replyRes.providerUsed,
+      modelUsed: replyRes.modelUsed,
+      httpStatus: replyRes.httpStatus,
+      latencyMs: replyRes.latencyMs,
+      llmError: replyRes.llmError,
     });
   });
 
@@ -7085,7 +7322,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     const actor = req.userRecord?.email ?? 'super_admin';
     const deleted = await deleteApiProviderById(id, actor);
     if (!deleted.ok) {
-      res.status(400).json({ error: deleted.error });
+      res.status(deleted.notFound ? 404 : 400).json({ error: deleted.error });
       return;
     }
 
@@ -7096,10 +7333,15 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       action: 'API_PROVIDER_DELETED',
       targetType: 'api_provider',
       targetId: id,
+      details: { clearedFallback: Boolean(deleted.clearedFallback) },
       ipAddress: getClientIp(req),
     });
 
-    res.json({ ok: true, manager: deleted.overview });
+    res.json({
+      ok: true,
+      clearedFallback: Boolean(deleted.clearedFallback),
+      manager: deleted.overview,
+    });
   });
 
   app.post('/api/admin/api-manager/providers/:id/test', requireSuperAdmin, async (req, res) => {
@@ -8141,7 +8383,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     const actor = req.userRecord?.email ?? 'super_admin';
     const deleted = await deletePubgProviderById(id, actor);
     if (!deleted.ok) {
-      res.status(400).json({ error: deleted.error });
+      res.status(deleted.notFound ? 404 : 400).json({ error: deleted.error });
       return;
     }
 

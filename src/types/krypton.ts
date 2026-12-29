@@ -634,6 +634,7 @@ export type AdminPermission =
   | 'complaints'
   | 'dna'
   | 'ai'
+  | 'ai_integrations'
   | 'providers'
   | 'pubg_providers'
   | 'likes_provider'
@@ -795,6 +796,46 @@ export interface AiSystemSettings {
   knowledgeBase?: KnowledgeBaseItem[];
   providerConfig?: OpenAiCompatibleProviderConfig;
   metrics?: AiRuntimeMetrics;
+}
+
+export type AiIntegrationProviderId = 'openai' | 'anthropic';
+
+export interface AiIntegrationPublicProvider {
+  provider: AiIntegrationProviderId;
+  label: string;
+  enabled: boolean;
+  configured: boolean;
+  keySource: 'stored_encrypted' | 'env' | 'none';
+  envVarName: 'OPENAI_API_KEY' | 'ANTHROPIC_API_KEY';
+  envConfigured: boolean;
+  model: string;
+  defaultModels: string[];
+  baseUrl: string;
+  lastTestOk: boolean | null;
+  lastTestHttpStatus: number | null;
+  lastTestLatencyMs: number | null;
+  lastTestMessage: string | null;
+  lastTestError: string | null;
+  lastTestedAt: string | null;
+  updatedAt: string;
+}
+
+export interface AiIntegrationsOverview {
+  defaultProvider: AiIntegrationProviderId;
+  providers: Record<AiIntegrationProviderId, AiIntegrationPublicProvider>;
+  encryptionConfigured: boolean;
+  encryptionSource: 'provider_env' | 'session_fallback';
+}
+
+export interface AiIntegrationTestResult {
+  ok: boolean;
+  provider: AiIntegrationProviderId;
+  model: string;
+  httpStatus: number | null;
+  latencyMs: number;
+  message: string;
+  error?: string;
+  testedAt: string;
 }
 
 export type ProfileThemeId = 'cyber_cyan' | 'neon_purple' | 'emerald_core' | 'solar_gold' | 'crimson_edge';
@@ -1606,6 +1647,7 @@ export interface AdminOverviewData {
   complaints: Complaint[];
   aiConversations: AiConversationRecord[];
   aiSettings: AiSystemSettings;
+  aiIntegrations?: AiIntegrationsOverview;
   apiProvider?: ApiProviderPublicConfig;
   pubgProvider?: PubgApiProviderPublicConfig | null;
   systemSettings?: SystemSettings;

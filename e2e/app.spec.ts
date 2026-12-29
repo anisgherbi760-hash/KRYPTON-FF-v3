@@ -185,5 +185,81 @@ test.describe('KRYPTON FF Responsive, Comparison Modal & Admin E2E', () => {
     await expect(page.getByText(/FREEFIRE_COMMUNITY_API_KEY/).first()).toBeVisible();
     const bodyText = await page.locator('body').innerText();
     expect(bodyText).not.toContain('ffc_e2e_test_placeholder_key');
+
+    // Create a temporary non-active provider via real API, then delete it through the confirmation modal
+    const tempName = 'E2E Temp Deletable Provider';
+    const createdProvider = await page.evaluate(async (name) => {
+      const res = await fetch('/api/admin/api-manager/providers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          name,
+          baseUrl: 'https://example.org',
+          endpoint: '/info',
+          httpMethod: 'GET',
+          authType: 'none',
+          requestParams: { uidParam: 'uid', regionParam: 'region', extraParams: {} },
+          responseMapping: { nicknamePath: 'basicInfo.nickname' },
+          supportedRegions: ['ME'],
+          timeoutMs: 5000,
+          cacheTtlSeconds: 0,
+          rateLimitPerMinute: 10,
+          status: 'disabled',
+          enabled: false,
+          testUid: '338277714',
+        }),
+      });
+      return { status: res.status, body: await res.json() };
+    }, tempName);
+    expect(createdProvider.status).toBe(201);
+
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.getByRole('button', { name: 'en', exact: true }).click();
+    await page.getByRole('button', { name: 'FF API Manager', exact: true }).click();
+    await expect(page.getByText(tempName).first()).toBeVisible();
+
+    await page.getByRole('button', { name: `Delete ${tempName}`, exact: true }).click();
+    const deleteDialog = page.getByRole('dialog');
+    await expect(deleteDialog).toBeVisible();
+    await expect(deleteDialog.getByText('Confirm Provider Deletion')).toBeVisible();
+    await deleteDialog.getByRole('button', { name: 'Confirm Delete', exact: true }).click();
+    await expect(deleteDialog).toBeHidden();
+    await expect(page.getByRole('status').filter({ hasText: tempName }).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: `Delete ${tempName}`, exact: true })).toHaveCount(0);
+
+    // Reload and confirm deleted provider stays gone from persistent storage
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.getByRole('button', { name: 'en', exact: true }).click();
+    await page.getByRole('button', { name: 'FF API Manager', exact: true }).click();
+    await expect(page.getByRole('button', { name: `Delete ${tempName}`, exact: true })).toHaveCount(0);
+
+    // Check AI Integrations tab across desktop 1440px and mobile 390px with zero horizontal overflow
+    await page.getByRole('button', { name: 'AI Integrations', exact: true }).click();
+    await expect(page.getByText(/ChatGPT \(OpenAI\)/i).first()).toBeVisible();
+    await expect(page.getByText(/Claude \(Anthropic\)/i).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: /Test Connection/i }).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: /Save Settings/i }).first()).toBeVisible();
+    const aiDesktopOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth <= document.documentElement.clientWidth
+    );
+    expect(aiDesktopOverflow).toBe(true);
+    const aiBodyText = await page.locator('body').innerText();
+    expect(aiBodyText).not.toMatch(/sk-(ant-|proj-)?[A-Za-z0-9_-]{12,}/);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForTimeout(200);
+    const aiMobileOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth <= document.documentElement.clientWidth
+    );
+    expect(aiMobileOverflow).toBe(true);
+
+    // Back to desktop 1440px and verify Admin AI Assistant provider selector & AI Integrations shortcut
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByRole('button', { name: 'AI Management', exact: true }).click();
+    const providerSelect = page.locator('select').filter({ hasText: 'OpenAI (ChatGPT)' }).first();
+    await expect(providerSelect).toBeVisible();
+    await expect(page.getByRole('button', { name: 'AI Integrations', exact: true }).last()).toBeVisible();
   });
 });
+

@@ -235,8 +235,28 @@ export function AdminApiManagerPanel({
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
   const [editorDraft, setEditorDraft] = useState<ProviderFormDraft | null>(null);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmDeleteTarget, setConfirmDeleteTarget] = useState<ApiProviderPublicConfig | null>(null);
   const [confirmResetDefault, setConfirmResetDefault] = useState(false);
+  const [localError, setLocalError] = useState<string | null>(null);
+  const [localNotice, setLocalNotice] = useState<string | null>(null);
+
+  const reportError = useCallback(
+    (msg: string | null) => {
+      setLocalError(msg);
+      if (msg) setLocalNotice(null);
+      onError(msg);
+    },
+    [onError]
+  );
+
+  const reportNotice = useCallback(
+    (msg: string) => {
+      setLocalNotice(msg);
+      setLocalError(null);
+      onNotice(msg);
+    },
+    [onNotice]
+  );
 
   const [diagProviderName, setDiagProviderName] = useState<string | null>(null);
   const [diagResult, setDiagResult] = useState<ProviderDiagnosticsResult | null>(null);
@@ -519,12 +539,12 @@ export function AdminApiManagerPanel({
   const handleSaveDraft = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editorDraft) return;
-    onError(null);
+    reportError(null);
     let payload: ReturnType<typeof buildPayloadFromDraft>;
     try {
       payload = buildPayloadFromDraft(editorDraft);
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'Invalid JSON in Headers or Params.');
+      reportError(err instanceof Error ? err.message : 'Invalid JSON in Headers or Params.');
       return;
     }
 
@@ -547,17 +567,19 @@ export function AdminApiManagerPanel({
         error?: string;
       }>(res);
       if (!parsed.ok || !parsed.data?.manager) {
-        onError(parsed.error || 'تعذّر حفظ إعدادات المزود.');
+        reportError(parsed.data?.error || parsed.error || 'تعذّر حفظ إعدادات المزود.');
         return;
       }
       setManager(parsed.data.manager);
       setEditorDraft(null);
       onProviderChanged();
-      onNotice(
+      reportNotice(
         isCreate
           ? `تمت إضافة المزود (${parsed.data.provider?.name}) بنجاح. شغّل Test Connection قبل تفعيله.`
           : `تم تحديث إعدادات (${parsed.data.provider?.name}) بنجاح.`
       );
+    } catch (err) {
+      reportError(err instanceof Error ? err.message : 'تعذّر الاتصال بالخادم لحفظ المزود.');
     } finally {
       setBusyAction(null);
     }
@@ -751,8 +773,8 @@ export function AdminApiManagerPanel({
   };
 
   const handleDeleteProvider = async (id: string, name: string) => {
-    onError(null);
-    setConfirmDeleteId(null);
+    reportError(null);
+    setConfirmDeleteTarget(null);
     setBusyAction(`delete:${id}`);
     try {
       const res = await fetch(
@@ -764,16 +786,30 @@ export function AdminApiManagerPanel({
           credentials: 'include',
         }
       );
-      const parsed = await readJsonSafe<{ manager?: ApiManagerOverview; error?: string }>(res);
-      if (!parsed.ok || !parsed.data?.manager) {
-        onError(parsed.error || 'تعذّر حذف المزود.');
+      const parsed = await readJsonSafe<{
+        manager?: ApiManagerOverview;
+        clearedFallback?: boolean;
+        error?: string;
+      }>(res);
+      if (!res.ok || !parsed.ok || !parsed.data?.manager) {
+        reportError(
+          parsed.data?.error ||
+            parsed.error ||
+            `تعذّر حذف المزود ${name} (HTTP ${res.status}).`
+        );
         return;
       }
       setManager(parsed.data.manager);
       onProviderChanged();
-      onNotice(`تم حذف المزود ${name}.`);
+      reportNotice(
+        parsed.data.clearedFallback
+          ? `تم حذف المزود الاحتياطي (${name}) من قاعدة البيانات بنجاح وتم تفريغ خانة الاحتياطي تلقائياً.`
+          : `تم حذف المزود (${name}) من قاعدة البيانات بنجاح.`
+      );
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'تعذّر الاتصال بالخادم لحذف المزود.');
+      reportError(
+        err instanceof Error ? err.message : 'تعذّر الاتصال بالخادم لحذف المزود.'
+      );
     } finally {
       setBusyAction(null);
     }
@@ -1356,6 +1392,44 @@ export function AdminApiManagerPanel({
 
   return (
     <div className="space-y-5 text-xs">
+      {/* Inline Panel Error / Notice Banner */}
+      {localError && (
+        <div
+          role="alert"
+          className="rounded-xl border border-red-400/40 bg-red-500/12 px-4 py-3 text-xs text-red-200 flex items-start justify-between gap-3"
+        >
+          <div className="flex items-start gap-2">
+            <AlertTriangle className="h-4 w-4 text-red-400 shrink-0 mt-0.5" />
+            <span className="break-words">{localError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setLocalError(null)}
+            className="text-red-300 hover:text-white text-[11px] shrink-0 cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+      {localNotice && (
+        <div
+          role="status"
+          className="rounded-xl border border-emerald-400/35 bg-emerald-500/12 px-4 py-3 text-xs text-emerald-200 flex items-start justify-between gap-3"
+        >
+          <div className="flex items-start gap-2">
+            <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" />
+            <span className="break-words">{localNotice}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setLocalNotice(null)}
+            className="text-emerald-300 hover:text-white text-[11px] shrink-0 cursor-pointer"
+          >
+            OK
+          </button>
+        </div>
+      )}
+
       {/* Top Runtime Overview Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 font-mono-tabular">
         <div className="rounded-xl border border-white/10 bg-[#0E1326] p-4 space-y-1">
@@ -3070,35 +3144,21 @@ export function AdminApiManagerPanel({
                     </button>
                   )}
 
-                  {!isActive && !prov.isDefault && (
-                    confirmDeleteId === prov.id ? (
-                      <div className="inline-flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          disabled={busyAction === `delete:${prov.id}`}
-                          onClick={() => void handleDeleteProvider(prov.id, prov.name)}
-                          className="rounded-lg bg-red-500 px-2.5 py-1.5 font-bold text-white disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
-                        >
-                          {busyAction === `delete:${prov.id}` ? 'Deleting...' : 'Confirm Delete'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteId(null)}
-                          className="rounded-lg border border-white/15 px-2 py-1.5 text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer whitespace-nowrap shrink-0"
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteId(prov.id)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-red-400/35 px-2.5 py-1.5 text-red-300 hover:bg-red-500/10 cursor-pointer whitespace-nowrap shrink-0"
-                      >
+                  {!isActive && (manager?.providers.length || 0) > 1 && (
+                    <button
+                      type="button"
+                      disabled={busyAction === `delete:${prov.id}`}
+                      onClick={() => setConfirmDeleteTarget(prov)}
+                      aria-label={`Delete ${prov.name}`}
+                      className="inline-flex items-center gap-1 rounded-lg border border-red-400/35 px-2.5 py-1.5 text-red-300 hover:bg-red-500/10 disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      {busyAction === `delete:${prov.id}` ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
                         <Trash2 className="h-3 w-3" />
-                        <span>Delete</span>
-                      </button>
-                    )
+                      )}
+                      <span>Delete</span>
+                    </button>
                   )}
                 </div>
               </div>
@@ -3509,6 +3569,62 @@ export function AdminApiManagerPanel({
           )}
         </div>
       </div>
+
+      {/* Delete Provider Confirmation Modal */}
+      {confirmDeleteTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-ff-provider-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-red-400/35 bg-[#0E1326] p-5 space-y-4 shadow-2xl">
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle className="h-5 w-5 text-red-400 shrink-0 mt-0.5" />
+              <div>
+                <h4
+                  id="delete-ff-provider-title"
+                  className="font-display text-sm font-bold text-[#F8FAFC]"
+                >
+                  Confirm Provider Deletion
+                </h4>
+                <p className="mt-1 text-xs leading-relaxed text-[#CBD5E1]">
+                  Are you sure you want to permanently delete{' '}
+                  <strong className="text-white">{confirmDeleteTarget.name}</strong> from the
+                  database?
+                  {manager?.fallbackProviderId === confirmDeleteTarget.id && (
+                    <span className="mt-2 block text-amber-300">
+                      This provider is currently assigned as the Fallback Provider. Deleting it
+                      will clear the fallback slot automatically.
+                    </span>
+                  )}
+                </p>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteTarget(null)}
+                className="min-h-[40px] rounded-xl border border-white/15 px-4 py-2 text-xs text-[#CBD5E1] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={busyAction === `delete:${confirmDeleteTarget.id}`}
+                onClick={() =>
+                  void handleDeleteProvider(confirmDeleteTarget.id, confirmDeleteTarget.name)
+                }
+                className="min-h-[40px] rounded-xl bg-red-500 px-4 py-2 text-xs font-bold text-white hover:bg-red-400 disabled:opacity-50 cursor-pointer"
+              >
+                {busyAction === `delete:${confirmDeleteTarget.id}`
+                  ? 'Deleting...'
+                  : 'Confirm Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

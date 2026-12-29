@@ -23,6 +23,7 @@ import {
   normalizeAdminPermissions,
   normalizeStoredProviderConfig,
   normalizeStoredProvidersRegistry,
+  type StoredAiIntegrationsRegistry,
   normalizeStoredPubgProvidersRegistry,
   sanitizeProviderForPersistence,
   sanitizePubgProviderForPersistence,
@@ -1921,6 +1922,10 @@ export async function saveApiProvidersRegistryToSupabase(
       supplementaryMobileVerso: norm.supplementaryMobileVerso,
       supplementaryNexff: norm.supplementaryNexff,
       changeLogs: norm.changeLogs.slice(0, 200),
+      failureLogs: (norm.failureLogs || []).slice(0, 250),
+      monitoring: norm.monitoring,
+      alerts: (norm.alerts || []).slice(0, 50),
+      registryInitialized: true,
     };
     const active =
       sanitizedRegistry.providers.find(
@@ -1931,6 +1936,10 @@ export async function saveApiProvidersRegistryToSupabase(
       persistAppSettingToSupabase('api_providers_registry', sanitizedRegistry),
       persistAppSettingToSupabase('api_provider', active).catch(() => ({ ok: true })),
     ]);
+    if (!regRes.ok) {
+      invalidateAppSettingCache('api_providers_registry');
+      invalidateAppSettingCache('api_provider');
+    }
     return regRes;
   });
 }
@@ -1962,6 +1971,10 @@ export async function updateApiProvidersRegistryAtomicallyInSupabase(
         supplementaryMobileVerso: next.supplementaryMobileVerso,
         supplementaryNexff: next.supplementaryNexff,
         changeLogs: next.changeLogs.slice(0, 200),
+        failureLogs: (next.failureLogs || []).slice(0, 250),
+        monitoring: next.monitoring,
+        alerts: (next.alerts || []).slice(0, 50),
+        registryInitialized: true,
       };
     }
   );
@@ -1972,8 +1985,32 @@ export async function updateApiProvidersRegistryAtomicallyInSupabase(
     if (active) {
       await persistAppSettingToSupabase('api_provider', active).catch(() => {});
     }
+  } else {
+    invalidateAppSettingCache('api_providers_registry');
+    invalidateAppSettingCache('api_provider');
   }
   return { ok: res.ok, registry: norm, error: res.error };
+}
+
+export async function getAiIntegrationsFromSupabase(): Promise<StoredAiIntegrationsRegistry | null> {
+  if (!isSupabaseConfigured()) return null;
+  const cached = await readAppSettingRawCached('ai_integrations_settings');
+  if (!cached.hit || !cached.value || typeof cached.value !== 'object') {
+    return null;
+  }
+  return cached.value as StoredAiIntegrationsRegistry;
+}
+
+export async function saveAiIntegrationsToSupabase(
+  value: StoredAiIntegrationsRegistry
+): Promise<{ ok: boolean; error?: string }> {
+  return withAppSettingLock('ai_integrations_settings', async () => {
+    const res = await persistAppSettingToSupabase('ai_integrations_settings', value);
+    if (!res.ok) {
+      invalidateAppSettingCache('ai_integrations_settings');
+    }
+    return res;
+  });
 }
 
 export async function getProviderConfigFromSupabase(): Promise<StoredApiProviderConfig> {

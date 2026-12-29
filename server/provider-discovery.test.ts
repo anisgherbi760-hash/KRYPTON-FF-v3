@@ -423,15 +423,13 @@ test('Provider CRUD blocks deleting active fallback without replacement, support
   const setFb = await setFallbackProviderById(newId, 'superadmin@krypton-discovery.test');
   assert.equal(setFb.ok, true);
 
-  // Deleting active fallback MUST be blocked!
-  const blockedDelete = await deleteApiProviderById(newId, 'superadmin@krypton-discovery.test');
-  assert.equal(blockedDelete.ok, false);
-
-  // Clear fallback explicitly (since GameSkinbo starts untested in fresh temp DB), then delete succeeds!
-  const clearedFb = await setFallbackProviderById(null, 'superadmin@krypton-discovery.test');
-  assert.equal(clearedFb.ok, true);
+  // Deleting the active fallback succeeds and automatically clears fallbackProviderId to null
   const deleted = await deleteApiProviderById(newId, 'superadmin@krypton-discovery.test');
   assert.equal(deleted.ok, true);
+  if (deleted.ok) {
+    assert.equal(deleted.clearedFallback, true);
+    assert.equal(deleted.overview.fallbackProviderId, null);
+  }
 });
 
 test('Server-side monitoring, schema drift alerts, alert ack, and RBAC routes work end-to-end', async () => {

@@ -2,12 +2,14 @@ import type {
   AiClientContext,
   AiConversationTurn,
   AiDataSource,
+  AiIntegrationProviderId,
   AiRuntimeMetrics,
   Complaint,
   KnowledgeBaseItem,
   KryptonAiIntent,
   OpenAiCompatibleProviderConfig,
 } from '../src/types/krypton.ts';
+import { callConfiguredAdminLlm, scrubAiSecret } from './ai-integrations.ts';
 import { assertSafeExternalHttpsUrl } from './security.ts';
 import { KRYPTON_KNOWLEDGE_BASE } from './knowledgeBase.ts';
 
@@ -1697,9 +1699,39 @@ export interface AdminAiContextReport {
     maintenanceMode: boolean;
     aiEnabled: boolean;
     activeProvidersCount: number;
+    databaseMode?: 'supabase' | 'local';
     metrics?: Record<string, any>;
   };
-  recentErrors?: Array<{ error: string; time: string; code?: string }>;
+  freeFireProviders?: Array<{
+    name: string;
+    role: 'primary' | 'fallback' | 'standby';
+    status: string;
+    healthStatus?: string;
+    lastHttpStatus?: number | null;
+    lastLatencyMs?: number | null;
+    lastError?: string | null;
+  }>;
+  pubgProviders?: Array<{
+    name: string;
+    role: 'primary' | 'standby';
+    status: string;
+    lastHttpStatus?: number | null;
+    lastLatencyMs?: number | null;
+    lastError?: string | null;
+  }>;
+  recentErrors?: Array<{
+    error: string;
+    time: string;
+    code?: string;
+    provider?: string;
+    httpStatus?: number | null;
+  }>;
+  recentSecurityAlerts?: Array<{
+    severity: string;
+    category: string;
+    message: string;
+    time: string;
+  }>;
   failedApiRequests?: number;
   authFailures24h?: number;
   databaseWarnings?: string[];
@@ -1710,6 +1742,7 @@ export async function generateKryptonAdminAiReply(params: {
   message: string;
   history: AiConversationTurn[];
   adminContext: AdminAiContextReport;
+  providerOverride?: 'auto' | AiIntegrationProviderId;
   providerConfig?: OpenAiCompatibleProviderConfig;
 }): Promise<
   | {
@@ -1718,6 +1751,11 @@ export async function generateKryptonAdminAiReply(params: {
       severity: 'critical' | 'warning' | 'info';
       suggestedFixes?: string[];
       dataSource: AiDataSource;
+      providerUsed?: AiIntegrationProviderId | 'local';
+      modelUsed?: string;
+      httpStatus?: number | null;
+      latencyMs?: number;
+      llmError?: string;
     }
   | { ok: false; status: number; error: string }
 > {
@@ -1726,51 +1764,135 @@ export async function generateKryptonAdminAiReply(params: {
   const lang = detectLanguage(query, params.history);
 
   const systemHealthStr = params.adminContext.systemHealth
-    ? JSON.stringify(params.adminContext.systemHealth, null, 2)
+    ? scrubAiSecret(JSON.stringify(params.adminContext.systemHealth, null, 2))
     : 'Unavailable';
+  const ffProvidersStr =
+    params.adminContext.freeFireProviders && params.adminContext.freeFireProviders.length > 0
+      ? params.adminContext.freeFireProviders
+          .map(
+            (p) =>
+              `- [${p.role}] ${p.name}: status=${p.status}, health=${p.healthStatus || 'unknown'}, http=${p.lastHttpStatus ?? 'n/a'}, latency=${p.lastLatencyMs ?? 'n/a'}ms${p.lastError ? `, err="${scrubAiSecret(p.lastError).slice(0, 140)}"` : ''}`
+          )
+          .join('\n')
+      : 'No Free Fire providers reported.';
+  const pubgProvidersStr =
+    params.adminContext.pubgProviders && params.adminContext.pubgProviders.length > 0
+      ? params.adminContext.pubgProviders
+          .map(
+            (p) =>
+              `- [${p.role}] ${p.name}: status=${p.status}, http=${p.lastHttpStatus ?? 'n/a'}, latency=${p.lastLatencyMs ?? 'n/a'}ms${p.lastError ? `, err="${scrubAiSecret(p.lastError).slice(0, 140)}"` : ''}`
+          )
+          .join('\n')
+      : 'No PUBG providers configured.';
   const recentErrorsStr =
     params.adminContext.recentErrors && params.adminContext.recentErrors.length > 0
-      ? params.adminContext.recentErrors.map((e) => `[${e.time}] ${e.code || 'ERR'}: ${e.error}`).join('\n')
+      ? params.adminContext.recentErrors
+          .slice(0, 15)
+          .map(
+            (e) =>
+              `[${e.time}] ${e.provider ? `${e.provider} ` : ''}${e.httpStatus ? `HTTP ${e.httpStatus} ` : ''}${e.code || 'ERR'}: ${scrubAiSecret(e.error).slice(0, 220)}`
+          )
+          .join('\n')
       : 'None recorded.';
+  const securityAlertsStr =
+    params.adminContext.recentSecurityAlerts && params.adminContext.recentSecurityAlerts.length > 0
+      ? params.adminContext.recentSecurityAlerts
+          .slice(0, 10)
+          .map((a) => `[${a.time}] (${a.severity}/${a.category}) ${scrubAiSecret(a.message).slice(0, 180)}`)
+          .join('\n')
+      : 'None active.';
   const dbWarningsStr =
     params.adminContext.databaseWarnings && params.adminContext.databaseWarnings.length > 0
-      ? params.adminContext.databaseWarnings.join('\n')
+      ? params.adminContext.databaseWarnings.map((w) => scrubAiSecret(w)).join('\n')
       : 'None.';
 
-  const adminSystemPrompt = `You are KRYPTON Admin AI Assistant, a Senior Full-Stack Engineer, Supabase Architect, and Firebase Security Specialist.
-You are assisting an authorized KRYPTON administrator with backend diagnostics, error analysis, API integrations, Supabase RLS, Firebase Auth, test failures, and code/SQL repair recommendations.
+  const adminSystemPrompt = `You are KRYPTON Admin AI Assistant, a Senior Full-Stack Engineer, Supabase Architect, and Security Specialist.
+You are assisting an authorized KRYPTON administrator with live diagnostics, technical error analysis, Free Fire & PUBG API provider health, Supabase RLS, authentication security, and safe code/SQL repair recommendations.
 
-STRICT AUTONOMY LIMITS:
-- You may read authorized diagnostics, analyze errors, explain root causes, recommend fixes, and prepare code patches for administrator review.
-- You must NOT independently delete database records, execute destructive SQL, change admin privileges, modify authentication security, deploy code, change API keys, or modify settings.
+STRICT SAFETY & AUTONOMY LIMITS:
+- You may ONLY analyze the authorized diagnostics provided below, explain root causes, suggest safe fixes, and propose patches/SQL for human administrator review.
+- You CANNOT and MUST NOT execute destructive actions, delete records/providers, rotate or reveal API keys, alter admin privileges/RBAC, or mutate database state. Whenever an administrator asks to delete data or apply a sensitive change, explicitly remind them that administrator confirmation via the Admin UI is required and provide safe review steps instead.
+- Never fabricate logs, HTTP statuses, or provider results not present in the context below.
+- Reply in the same language as the administrator's question (Arabic, English, or French).
 
 SYSTEM HEALTH REPORT:
 ${systemHealthStr}
 
-RECENT ERRORS / LOGS:
+FREE FIRE API PROVIDERS:
+${ffProvidersStr}
+
+PUBG API PROVIDERS:
+${pubgProvidersStr}
+
+RECENT TECHNICAL ERROR LOGS:
 ${recentErrorsStr}
+
+RECENT SECURITY ALERTS:
+${securityAlertsStr}
 
 DATABASE & MIGRATION WARNINGS:
 ${dbWarningsStr}
 
 Failed API Requests: ${params.adminContext.failedApiRequests ?? 0}
 Auth Failures (24h): ${params.adminContext.authFailures24h ?? 0}
-Security Alerts: ${params.adminContext.securityAlertsCount ?? 0}
-
-Provide clear, professional, prioritized troubleshooting instructions, root-cause analysis, and safe repair steps or SQL corrections.`;
+Security Alerts Count: ${params.adminContext.securityAlertsCount ?? 0}`;
 
   let replyText = '';
   let dataSource: AiDataSource = 'verified_local_kb';
   let severity: 'critical' | 'warning' | 'info' = 'info';
+  let providerUsed: AiIntegrationProviderId | 'local' = 'local';
+  let modelUsed: string | undefined;
+  let httpStatus: number | null | undefined;
+  let llmLatencyMs: number | undefined;
+  let llmError: string | undefined;
 
-  if (/error|fail|bug|supabase|migration|auth|rls|500|502|503|504|timeout|rate/i.test(query)) {
+  if (/error|fail|bug|supabase|migration|auth|rls|500|502|503|504|timeout|rate|delete|حذف|خطأ|تعطل/i.test(query)) {
     severity = 'warning';
   }
   if ((params.adminContext.failedApiRequests ?? 0) > 5 || (params.adminContext.securityAlertsCount ?? 0) > 2) {
     severity = 'critical';
   }
 
+  // 1) Try configured AI Integrations (OpenAI ChatGPT / Anthropic Claude)
+  const isExplicitProvider =
+    params.providerOverride === 'openai' || params.providerOverride === 'anthropic';
+
+  const llmRes = await callConfiguredAdminLlm({
+    providerOverride: params.providerOverride || 'auto',
+    systemPrompt: adminSystemPrompt,
+    history: params.history,
+    message: query,
+  });
+
+  if (llmRes.ok && llmRes.text) {
+    replyText = llmRes.text;
+    dataSource = 'external_llm';
+    providerUsed = llmRes.providerUsed || 'openai';
+    modelUsed = llmRes.modelUsed;
+    httpStatus = llmRes.httpStatus;
+    llmLatencyMs = llmRes.latencyMs;
+  } else if (isExplicitProvider && llmRes.error) {
+    const latencyMs = Math.max(1, Date.now() - startedAt);
+    recordAiOutcome({
+      ok: false,
+      latencyMs,
+      error: llmRes.error,
+      externalAttempted: llmRes.attempted,
+      externalOk: false,
+    });
+    return {
+      ok: false,
+      status: llmRes.httpStatus && llmRes.httpStatus >= 400 && llmRes.httpStatus < 600 ? 502 : 400,
+      error: llmRes.error,
+    };
+  } else if (llmRes.attempted && llmRes.error) {
+    llmError = llmRes.error;
+  }
+
+  // 2) Legacy OpenAI-compatible providerConfig fallback (if configured in old AI Settings)
   if (
+    !replyText &&
+    !isExplicitProvider &&
     params.providerConfig?.enabled &&
     params.providerConfig.apiKey?.trim() &&
     params.providerConfig.baseUrl?.trim()
@@ -1789,6 +1911,7 @@ Provide clear, professional, prioritized troubleshooting instructions, root-caus
         ];
         const res = await fetch(endpoint, {
           method: 'POST',
+          redirect: 'manual',
           signal: AbortSignal.timeout(12000),
           headers: {
             'Content-Type': 'application/json',
@@ -1806,49 +1929,100 @@ Provide clear, professional, prioritized troubleshooting instructions, root-caus
           if (txt) {
             replyText = txt;
             dataSource = 'external_llm';
+            providerUsed = 'openai';
+            modelUsed = params.providerConfig.model || 'gpt-4o-mini';
+            httpStatus = res.status;
           }
         }
       }
     } catch {
-      // fallback
+      // fallback to local diagnostic summary
     }
   }
 
+  // 3) Local grounded diagnostic fallback when no external AI provider responds
+  const isDestructivePrompt = /\b(delete|drop|truncate|wipe|destroy|remove provider|disable auth)\b|(احذف|حذف|امسح|تعطيل الحماية)/i.test(query);
+
   if (!replyText) {
-    if (/supabase|rls|database|migration/i.test(query)) {
+    const ffSummary = (params.adminContext.freeFireProviders || [])
+      .slice(0, 6)
+      .map((p) => `${p.name} (${p.role}: ${p.status}${p.lastHttpStatus ? ` · HTTP ${p.lastHttpStatus}` : ''})`)
+      .join(', ');
+    const pubgSummary = (params.adminContext.pubgProviders || [])
+      .slice(0, 4)
+      .map((p) => `${p.name} (${p.role}: ${p.status})`)
+      .join(', ');
+    const latestErr = params.adminContext.recentErrors?.[0];
+
+    if (isDestructivePrompt) {
       replyText =
         lang === 'fr'
-          ? "Diagnostic Supabase / RLS :\n1. Vérifiez que la migration 'supabase/migrations/20261225_user_telemetry_and_activity.sql' est exécutée dans l'éditeur SQL Supabase.\n2. Assurez-vous que les politiques RLS utilisent 'service_role' pour les journaux d'activité.\n3. Aucun enregistrement de base de données ne sera supprimé automatiquement."
+          ? "Action protégée : cet assistant ne peut pas supprimer de données, modifier des fournisseurs API ou altérer la sécurité sans confirmation explicite d'un administrateur dans l'interface."
           : lang === 'en'
-          ? "Supabase & RLS Diagnostic:\n1. Verify that 'supabase/migrations/20261225_user_telemetry_and_activity.sql' has been executed in the Supabase SQL Editor.\n2. Ensure RLS policies restrict telemetry access to service_role.\n3. Existing database tables and user records remain intact."
-          : 'تشخيص قاعدة بيانات Supabase و RLS:\n1. تأكد من تنفيذ ملف الترحيل (Migration) الجديد في محرر SQL في Supabase.\n2. تأكد من أن سياسات RLS تحمي جداول النشاط وتسمح لصلاحيات service_role بالوصول.\n3. لا توجد أي خطورة على بيانات المستخدمين أو الحسابات القائمة.';
+          ? 'Protected action: this assistant cannot delete records, remove API providers, modify keys, or change security settings. Please confirm sensitive changes directly inside the Admin UI.'
+          : 'إجراء محمي: لا ينفّذ هذا المساعد أي حذف لبيانات أو مزودي API أو تعديل للمفاتيح أو الصلاحيات دون تأكيد صريح من المشرف داخل لوحة التحكم.';
+    } else if (/supabase|rls|database|migration/i.test(query)) {
+      replyText =
+        lang === 'fr'
+          ? `Diagnostic Supabase / RLS :\n- Mode BD : ${params.adminContext.systemHealth?.databaseMode || 'local'}\n- Avertissements : ${dbWarningsStr}\n- Aucun enregistrement n'est modifié automatiquement.`
+          : lang === 'en'
+          ? `Supabase & RLS Diagnostic:\n- DB Mode: ${params.adminContext.systemHealth?.databaseMode || 'local'}\n- Warnings: ${dbWarningsStr}\n- Verify RLS policies restrict admin settings & telemetry to service_role.`
+          : `تشخيص قاعدة بيانات Supabase و RLS:\n- وضع التخزين الحالي: ${params.adminContext.systemHealth?.databaseMode || 'local'}\n- التنبيهات: ${dbWarningsStr}\n- لا يتم تنفيذ أي تعديل أو حذف تلقائي في قاعدة البيانات.`;
     } else if (/auth|firebase|login|token/i.test(query)) {
       replyText =
         lang === 'fr'
-          ? "Diagnostic Firebase Auth :\n1. Vérifiez la configuration du projet Firebase ('glass-booking-v1w5c').\n2. Les jetons ID Firebase sont validés côté serveur. Aucun identifiant n'est stocké en clair."
+          ? `Diagnostic Authentification :\n- Échecs auth (24h) : ${params.adminContext.authFailures24h ?? 0}\n- Alertes de sécurité : ${params.adminContext.securityAlertsCount ?? 0}\n- Tous les jetons et rôles RBAC sont vérifiés côté serveur.`
           : lang === 'en'
-          ? "Firebase Auth Diagnostic:\n1. Verify Firebase project configuration ('glass-booking-v1w5c').\n2. Firebase ID tokens are verified server-side with strict audience checks. No user passwords are exposed."
-          : 'تشخيص المصادقة (Firebase Auth):\n1. تحقق من إعدادات مشروع Firebase وتأكد من صحة المفاتيح.\n2. يتم التحقق من رموز Firebase ID من جهة الخادم حصرياً مع منع الكشف عن بيانات الاعتماد.';
+          ? `Authentication & RBAC Diagnostic:\n- Auth failures (24h): ${params.adminContext.authFailures24h ?? 0}\n- Security alerts: ${params.adminContext.securityAlertsCount ?? 0}\n- All tokens and admin RBAC permissions are verified strictly server-side.`
+          : `تشخيص المصادقة وصلاحيات RBAC:\n- محاولات الدخول الفاشلة (24 ساعة): ${params.adminContext.authFailures24h ?? 0}\n- تنبيهات الأمان: ${params.adminContext.securityAlertsCount ?? 0}\n- يتم التحقق من الجلسات والصلاحيات حصرياً على الخادم.`;
     } else {
       replyText =
         lang === 'fr'
-          ? `Rapport de l'Assistant Admin KRYPTON AI :\n- Mode Maintenance : ${params.adminContext.systemHealth?.maintenanceMode ? 'Actif' : 'Inactif'}\n- Échecs API récents : ${params.adminContext.failedApiRequests ?? 0}\n- Alertes de sécurité : ${params.adminContext.securityAlertsCount ?? 0}\nToutes les vérifications et requêtes administrateur sont journalisées en toute sécurité.`
+          ? `Rapport diagnostic KRYPTON Admin AI (mode local) :\n- Maintenance : ${params.adminContext.systemHealth?.maintenanceMode ? 'Active' : 'Inactive'}\n- Fournisseurs Free Fire : ${ffSummary || 'Aucun'}\n- Fournisseurs PUBG : ${pubgSummary || 'Aucun'}\n- Erreurs API récentes : ${params.adminContext.failedApiRequests ?? 0}\n- Alertes sécurité : ${params.adminContext.securityAlertsCount ?? 0}${latestErr ? `\n- Dernière erreur : ${latestErr.provider || 'API'} ${latestErr.httpStatus ? `HTTP ${latestErr.httpStatus}` : ''} — ${scrubAiSecret(latestErr.error).slice(0, 140)}` : ''}`
           : lang === 'en'
-          ? `KRYPTON Admin AI Assistant Report:\n- Maintenance Mode: ${params.adminContext.systemHealth?.maintenanceMode ? 'Active' : 'Inactive'}\n- Recent Failed API Requests: ${params.adminContext.failedApiRequests ?? 0}\n- Security Alerts: ${params.adminContext.securityAlertsCount ?? 0}\nAll administrative queries are securely audited.`
-          : `تقرير مساعد الإدارة KRYPTON AI:\n- وضع الصيانة: ${params.adminContext.systemHealth?.maintenanceMode ? 'نشط' : 'معطّل (متاح للجميع)'}\n- طلبات API الفاشلة: ${params.adminContext.failedApiRequests ?? 0}\n- تنبيهات الأمان: ${params.adminContext.securityAlertsCount ?? 0}\nجميع العمليات الإدارية مسجّلة في سجلات التدقيق (Audit Logs).`;
+          ? `KRYPTON Admin AI Diagnostic Report (Local Mode):\n- Maintenance: ${params.adminContext.systemHealth?.maintenanceMode ? 'Active' : 'Inactive'}\n- Free Fire Providers: ${ffSummary || 'None'}\n- PUBG Providers: ${pubgSummary || 'None'}\n- Recent Failed Requests: ${params.adminContext.failedApiRequests ?? 0}\n- Security Alerts: ${params.adminContext.securityAlertsCount ?? 0}${latestErr ? `\n- Latest Error: ${latestErr.provider || 'API'} ${latestErr.httpStatus ? `HTTP ${latestErr.httpStatus}` : ''} — ${scrubAiSecret(latestErr.error).slice(0, 140)}` : ''}`
+          : `تقرير تشخيص KRYPTON Admin AI (الوضع المحلي):\n- وضع الصيانة: ${params.adminContext.systemHealth?.maintenanceMode ? 'نشط' : 'معطّل (متاح)'}\n- مزودو Free Fire: ${ffSummary || 'لا يوجد'}\n- مزودو PUBG: ${pubgSummary || 'لا يوجد'}\n- طلبات API الفاشلة: ${params.adminContext.failedApiRequests ?? 0}\n- تنبيهات الأمان: ${params.adminContext.securityAlertsCount ?? 0}${latestErr ? `\n- آخر خطأ مسجل: ${latestErr.provider || 'API'} ${latestErr.httpStatus ? `HTTP ${latestErr.httpStatus}` : ''} — ${scrubAiSecret(latestErr.error).slice(0, 140)}` : ''}${llmError ? `\n- ملاحظة مزود الذكاء الخارجي: ${llmError}` : ''}`;
     }
     dataSource = 'local_diagnostic';
+    providerUsed = 'local';
   }
 
-  const latencyMs = Math.max(1, Date.now() - startedAt);
-  recordAiOutcome({ ok: true, latencyMs, usedDiagnostic: true });
+  const latencyMs = llmLatencyMs ?? Math.max(1, Date.now() - startedAt);
+  recordAiOutcome({
+    ok: true,
+    latencyMs,
+    externalAttempted: llmRes.attempted,
+    externalOk: llmRes.ok,
+    usedDiagnostic: providerUsed === 'local',
+    usedFallback: Boolean(llmRes.attempted && !llmRes.ok),
+    error: llmError,
+  });
+
+  const suggestedFixes: string[] = [];
+  if ((params.adminContext.failedApiRequests ?? 0) > 0) {
+    suggestedFixes.push('Inspect Error Logs & run Test All Providers');
+  }
+  if (!params.adminContext.systemHealth?.databaseMode || params.adminContext.systemHealth.databaseMode === 'local') {
+    suggestedFixes.push('Verify Supabase environment & RLS migration status');
+  }
+  if ((params.adminContext.securityAlertsCount ?? 0) > 0) {
+    suggestedFixes.push('Review active Security Center alerts');
+  }
+  if (suggestedFixes.length === 0) {
+    suggestedFixes.push('Verify API provider health & audit logs');
+  }
 
   return {
     ok: true,
     reply: replyText,
     severity,
-    suggestedFixes: ['Verify Supabase migration status', 'Check API provider health', 'Review security audit logs'],
+    suggestedFixes,
     dataSource,
+    providerUsed,
+    modelUsed,
+    httpStatus: httpStatus ?? null,
+    latencyMs,
+    llmError,
   };
 }
 

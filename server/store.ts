@@ -8,6 +8,7 @@ import type {
   AdminPermission,
   AdminRole,
   AiConversationRecord,
+  AiIntegrationProviderId,
   AiSystemSettings,
   ApiAuthType,
   ApiHttpMethod,
@@ -86,6 +87,27 @@ export interface StoredApiProvidersRegistry {
   failureLogs?: ProviderFailureLogEntry[];
   monitoring?: ProviderMonitoringConfig;
   alerts?: ProviderAlertEntry[];
+  registryInitialized?: boolean;
+}
+
+export interface StoredAiIntegrationProvider {
+  provider: AiIntegrationProviderId;
+  enabled: boolean;
+  encryptedApiKey: string | null;
+  model: string;
+  baseUrl: string;
+  lastTestOk: boolean | null;
+  lastTestHttpStatus: number | null;
+  lastTestLatencyMs: number | null;
+  lastTestMessage: string | null;
+  lastTestError: string | null;
+  lastTestedAt: string | null;
+  updatedAt: string;
+}
+
+export interface StoredAiIntegrationsRegistry {
+  defaultProvider: AiIntegrationProviderId;
+  providers: Record<AiIntegrationProviderId, StoredAiIntegrationProvider>;
 }
 
 export interface StoredPubgProviderConfig extends PubgApiProviderPublicConfig {
@@ -177,6 +199,7 @@ export interface KryptonDatabase {
   notifications: UserNotification[];
   aiConversations: AiConversationRecord[];
   aiSettings: AiSystemSettings;
+  aiIntegrations?: StoredAiIntegrationsRegistry;
   apiProvider: StoredApiProviderConfig;
   apiProvidersRegistry: StoredApiProvidersRegistry;
   pubgProvidersRegistry: StoredPubgProvidersRegistry;
@@ -210,6 +233,7 @@ export const ALL_ADMIN_PERMISSIONS: AdminPermission[] = [
   'complaints',
   'dna',
   'ai',
+  'ai_integrations',
   'providers',
   'pubg_providers',
   'likes_provider',
@@ -234,6 +258,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<AdminRole, AdminPermission[]> = {
     'complaints',
     'dna',
     'ai',
+    'ai_integrations',
     'providers',
     'pubg_providers',
     'likes_provider',
@@ -1321,6 +1346,7 @@ export function createDefaultProvidersRegistry(
       nextRunAt: null,
     },
     alerts: [],
+    registryInitialized: true,
   };
 }
 
@@ -1378,11 +1404,18 @@ export function normalizeStoredProvidersRegistry(
     };
   }
 
-  // Upgrade legacy single-provider snapshots (only nftoken-default with no fallback configured)
+  const hasBeenInitialized = Boolean(
+    raw &&
+      (raw.registryInitialized === true ||
+        (Array.isArray(raw.changeLogs) &&
+          raw.changeLogs.some((l) => l && l.action === 'PROVIDER_DELETED')))
+  );
+
+  // Upgrade legacy single-provider snapshots ONLY if never initialized/migrated before
   if (
+    !hasBeenInitialized &&
     providers.length === 1 &&
-    providers[0].id === NFTOKEN_PROVIDER_ID &&
-    !raw?.fallbackProviderId
+    providers[0].id === NFTOKEN_PROVIDER_ID
   ) {
     const recoveredDefaults = createDefaultProvidersRegistry(providers[0]);
     const changeLogs = Array.isArray(raw?.changeLogs)
@@ -1393,6 +1426,7 @@ export function normalizeStoredProvidersRegistry(
       supplementaryMobileVerso,
       supplementaryNexff,
       changeLogs,
+      registryInitialized: true,
     };
   }
 
@@ -1419,8 +1453,15 @@ export function normalizeStoredProvidersRegistry(
     ? raw.failureLogs.slice(0, 250)
     : [];
 
-  // Ensure official Free Fire Community preset is visible in existing registries (disabled until API key is set)
-  if (!seenIds.has(FREEFIRE_COMMUNITY_PROVIDER_ID)) {
+  // Only seed official Free Fire Community preset into pre-initialized legacy registries
+  const ffcExplicitlyDeleted = changeLogs.some(
+    (l) => l.action === 'PROVIDER_DELETED' && l.providerId === FREEFIRE_COMMUNITY_PROVIDER_ID
+  );
+  if (
+    !raw?.registryInitialized &&
+    !ffcExplicitlyDeleted &&
+    !seenIds.has(FREEFIRE_COMMUNITY_PROVIDER_ID)
+  ) {
     const ffcPreset = normalizeStoredProviderConfig(getFreeFireCommunityProviderPreset());
     seenIds.add(ffcPreset.id);
     providers.push(ffcPreset);
@@ -1464,6 +1505,7 @@ export function normalizeStoredProvidersRegistry(
     failureLogs,
     monitoring,
     alerts,
+    registryInitialized: true,
   };
 }
 
@@ -2042,6 +2084,10 @@ export function getDb(): KryptonDatabase {
           ...DEFAULT_AI_SETTINGS,
           ...(parsed.aiSettings || {}),
         },
+        aiIntegrations:
+          parsed.aiIntegrations && typeof parsed.aiIntegrations === 'object'
+            ? (parsed.aiIntegrations as StoredAiIntegrationsRegistry)
+            : undefined,
         apiProvider: safeSingleProvider,
         apiProvidersRegistry: normalizedRegistry,
         pubgProvidersRegistry: normalizeStoredPubgProvidersRegistry(

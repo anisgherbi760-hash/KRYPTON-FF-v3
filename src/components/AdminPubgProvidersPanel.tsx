@@ -214,7 +214,28 @@ export function AdminPubgProvidersPanel({
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
   const [editorDraft, setEditorDraft] = useState<PubgProviderDraft | null>(null);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmDeleteTarget, setConfirmDeleteTarget] =
+    useState<PubgApiProviderPublicConfig | null>(null);
+  const [localError, setLocalError] = useState<string | null>(null);
+  const [localNotice, setLocalNotice] = useState<string | null>(null);
+
+  const reportError = useCallback(
+    (msg: string | null) => {
+      setLocalError(msg);
+      if (msg) setLocalNotice(null);
+      onError(msg);
+    },
+    [onError]
+  );
+
+  const reportNotice = useCallback(
+    (msg: string) => {
+      setLocalNotice(msg);
+      setLocalError(null);
+      onNotice(msg);
+    },
+    [onNotice]
+  );
 
   const [diagProviderName, setDiagProviderName] = useState<string | null>(null);
   const [diagResult, setDiagResult] = useState<PubgProviderDiagnosticsResult | null>(null);
@@ -475,8 +496,8 @@ export function AdminPubgProvidersPanel({
   };
 
   const handleDeleteProvider = async (id: string, name: string) => {
-    onError(null);
-    setConfirmDeleteId(null);
+    reportError(null);
+    setConfirmDeleteTarget(null);
     setBusyAction(`delete:${id}`);
     try {
       const res = await fetch(
@@ -492,13 +513,21 @@ export function AdminPubgProvidersPanel({
         manager?: PubgProvidersOverview;
         error?: string;
       }>(res);
-      if (!parsed.ok || !parsed.data?.manager) {
-        onError(parsed.error || 'تعذّر حذف مزود PUBG.');
+      if (!res.ok || !parsed.ok || !parsed.data?.manager) {
+        reportError(
+          parsed.data?.error ||
+            parsed.error ||
+            `تعذّر حذف مزود PUBG (${name}).`
+        );
         return;
       }
       setManager(parsed.data.manager);
       onProviderChanged();
-      onNotice(`تم حذف مزود PUBG: ${name}.`);
+      reportNotice(`تم حذف مزود PUBG (${name}) من قاعدة البيانات بنجاح.`);
+    } catch (err) {
+      reportError(
+        err instanceof Error ? err.message : 'تعذّر الاتصال بالخادم لحذف مزود PUBG.'
+      );
     } finally {
       setBusyAction(null);
     }
@@ -573,6 +602,43 @@ export function AdminPubgProvidersPanel({
 
   return (
     <div className="space-y-6 text-xs">
+      {localError && (
+        <div
+          role="alert"
+          className="rounded-xl border border-red-400/40 bg-red-500/12 px-4 py-3 text-xs text-red-200 flex items-start justify-between gap-3"
+        >
+          <div className="flex items-start gap-2">
+            <AlertTriangle className="h-4 w-4 text-red-400 shrink-0 mt-0.5" />
+            <span className="break-words">{localError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setLocalError(null)}
+            className="text-red-300 hover:text-white text-[11px] shrink-0 cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+      {localNotice && (
+        <div
+          role="status"
+          className="rounded-xl border border-emerald-400/35 bg-emerald-500/12 px-4 py-3 text-xs text-emerald-200 flex items-start justify-between gap-3"
+        >
+          <div className="flex items-start gap-2">
+            <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" />
+            <span className="break-words">{localNotice}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setLocalNotice(null)}
+            className="text-emerald-300 hover:text-white text-[11px] shrink-0 cursor-pointer"
+          >
+            OK
+          </button>
+        </div>
+      )}
+
       {/* Header Bar */}
       <div className="rounded-xl border border-amber-400/25 bg-[#0E1326] p-5 flex flex-wrap items-center justify-between gap-4">
         <div className="space-y-1">
@@ -1236,33 +1302,16 @@ export function AdminPubgProvidersPanel({
                       <span>Edit</span>
                     </button>
 
-                    {confirmDeleteId === p.id ? (
-                      <div className="inline-flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => void handleDeleteProvider(p.id, p.name)}
-                          className="min-h-[36px] rounded-lg bg-red-500 px-2.5 py-1.5 text-xs font-bold text-white cursor-pointer"
-                        >
-                          Confirm
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteId(null)}
-                          className="min-h-[36px] rounded-lg border border-white/10 px-2.5 py-1.5 text-xs text-[#94A3B8] cursor-pointer"
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteId(p.id)}
-                        aria-label={`Delete ${p.name}`}
-                        className="min-h-[36px] rounded-lg border border-red-400/30 bg-red-500/10 px-2.5 py-1.5 text-xs text-red-300 hover:border-red-400 cursor-pointer"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => setConfirmDeleteTarget(p)}
+                      aria-label={`Delete ${p.name}`}
+                      className="min-h-[36px] rounded-lg border border-red-400/30 bg-red-500/10 px-2.5 py-1.5 text-xs text-red-300 hover:border-red-400 disabled:opacity-50 inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>Delete</span>
+                    </button>
                   </div>
                 </div>
 
@@ -1426,6 +1475,56 @@ export function AdminPubgProvidersPanel({
                 </span>
               </div>
             ))}
+          </div>
+        </div>
+      )}
+
+      {/* Delete PUBG Provider Confirmation Modal */}
+      {confirmDeleteTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-pubg-provider-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-red-400/35 bg-[#0E1326] p-5 space-y-4 shadow-2xl">
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle className="h-5 w-5 text-red-400 shrink-0 mt-0.5" />
+              <div>
+                <h4
+                  id="delete-pubg-provider-title"
+                  className="font-display text-sm font-bold text-[#F8FAFC]"
+                >
+                  Confirm PUBG Provider Deletion
+                </h4>
+                <p className="mt-1 text-xs leading-relaxed text-[#CBD5E1]">
+                  Are you sure you want to permanently delete{' '}
+                  <strong className="text-white">{confirmDeleteTarget.name}</strong> from the
+                  database?
+                </p>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteTarget(null)}
+                className="min-h-[40px] rounded-xl border border-white/15 px-4 py-2 text-xs text-[#CBD5E1] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={busyAction === `delete:${confirmDeleteTarget.id}`}
+                onClick={() =>
+                  void handleDeleteProvider(confirmDeleteTarget.id, confirmDeleteTarget.name)
+                }
+                className="min-h-[40px] rounded-xl bg-red-500 px-4 py-2 text-xs font-bold text-white hover:bg-red-400 disabled:opacity-50 cursor-pointer"
+              >
+                {busyAction === `delete:${confirmDeleteTarget.id}`
+                  ? 'Deleting...'
+                  : 'Confirm Delete'}
+              </button>
+            </div>
           </div>
         </div>
       )}

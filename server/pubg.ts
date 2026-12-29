@@ -513,11 +513,18 @@ export async function updatePubgProviderById(
 export async function deletePubgProviderById(
   id: string,
   actorEmail = 'super_admin'
-): Promise<{ ok: true; overview: PubgProvidersOverview } | { ok: false; error: string }> {
+): Promise<
+  | { ok: true; overview: PubgProvidersOverview }
+  | { ok: false; error: string; notFound?: boolean }
+> {
   const reg = await loadPubgRegistry();
   const idx = reg.providers.findIndex((p) => p.id === id);
   if (idx === -1) {
-    return { ok: false, error: 'مزود PUBG المطلوب حذفه غير موجود.' };
+    return {
+      ok: false,
+      notFound: true,
+      error: 'مزود PUBG المطلوب حذفه غير موجود.',
+    };
   }
 
   const target = reg.providers[idx];
