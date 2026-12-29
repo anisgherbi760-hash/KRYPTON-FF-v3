@@ -523,7 +523,6 @@ export function AccountCheckerSection({
   }, [likesRetryAfterSec]);
 
   const runCheck = async (targetUid: string, targetRegion: ApiRegionCode) => {
-    if (loading) return;
     {
       const uiFlag = publicConfig?.featureFlags?.freefire_ui;
       const checkerFlag = publicConfig?.featureFlags?.freefire_checker;
@@ -687,8 +686,8 @@ export function AccountCheckerSection({
     } finally {
       if (lookupAbortRef.current === controller) {
         lookupAbortRef.current = null;
+        setLoading(false);
       }
-      setLoading(false);
     }
   };
 

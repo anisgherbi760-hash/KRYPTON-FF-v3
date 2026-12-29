@@ -2,6 +2,11 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ensureDataDirs, isWritableLocalFs } from './store.ts';
+import {
+  getAppSettingFromSupabase,
+  isSupabaseConfigured,
+  persistAppSettingToSupabase,
+} from './supabase.ts';
 
 export type GatewayScope = 'freefire:read' | 'pubg:read' | 'stats:read';
 
@@ -63,10 +68,32 @@ interface GatewayStoreFile {
 }
 
 const DATA_FILE = path.join(process.cwd(), 'data', 'api-gateway.json');
+const SUPABASE_GATEWAY_KEY = 'api_gateway_store';
 const MAX_LOGS = 250;
 
 let memoryStore: GatewayStoreFile | null = null;
+let supabaseHydrated = false;
 const rateWindows = new Map<string, number[]>();
+
+export async function hydrateGatewayStoreFromSupabase(): Promise<void> {
+  if (supabaseHydrated || !isSupabaseConfigured()) return;
+  supabaseHydrated = true;
+  try {
+    const remote = await getAppSettingFromSupabase<Partial<GatewayStoreFile> | null>(
+      SUPABASE_GATEWAY_KEY,
+      null
+    );
+    if (remote && (Array.isArray(remote.keys) || Array.isArray(remote.logs))) {
+      memoryStore = {
+        version: 1,
+        keys: Array.isArray(remote.keys) ? remote.keys : [],
+        logs: Array.isArray(remote.logs) ? remote.logs.slice(0, MAX_LOGS) : [],
+      };
+    }
+  } catch {
+    // Non-fatal fallback to local JSON
+  }
+}
 
 function loadStore(): GatewayStoreFile {
   if (memoryStore) return memoryStore;
@@ -91,7 +118,11 @@ function loadStore(): GatewayStoreFile {
 }
 
 function saveStore(): void {
-  if (!memoryStore || !isWritableLocalFs()) return;
+  if (!memoryStore) return;
+  if (isSupabaseConfigured()) {
+    void persistAppSettingToSupabase(SUPABASE_GATEWAY_KEY, memoryStore).catch(() => {});
+  }
+  if (!isWritableLocalFs()) return;
   try {
     ensureDataDirs();
     const tmp = `${DATA_FILE}.${process.pid}.tmp`;

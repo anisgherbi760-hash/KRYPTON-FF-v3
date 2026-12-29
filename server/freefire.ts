@@ -172,6 +172,7 @@ export interface ApiProviderMutationInput {
   baseUrl?: string;
   endpoint?: string;
   apiKey?: string;
+  apiKeyEnvVar?: string | null;
   clearApiKey?: boolean;
   httpMethod?: ApiHttpMethod;
   authType?: ApiAuthType;
@@ -221,13 +222,18 @@ function appendChangeLog(
   registry.changeLogs = [log, ...(registry.changeLogs || [])].slice(0, 200);
 }
 
-function appendFailureLog(
+export function appendFailureLog(
   registry: StoredApiProvidersRegistry,
   entry: Omit<ProviderFailureLogEntry, 'id' | 'timestamp'> & { timestamp?: string }
-): void {
+): ProviderFailureLogEntry {
   const log: ProviderFailureLogEntry = {
     id: `flog-${crypto.randomUUID()}`,
     timestamp: entry.timestamp || new Date().toISOString(),
+    path:
+      entry.path ||
+      (entry.source === 'test'
+        ? '/api/admin/api-manager/providers/test'
+        : '/api/freefire/check-account'),
     providerId: entry.providerId,
     providerName: entry.providerName,
     httpStatus: entry.httpStatus,
@@ -242,8 +248,12 @@ function appendFailureLog(
     region: entry.region,
     uidMasked: entry.uidMasked,
     source: entry.source,
+    resolved: Boolean(entry.resolved),
+    resolvedAt: entry.resolvedAt ?? null,
+    resolvedBy: entry.resolvedBy ?? null,
   };
   registry.failureLogs = [log, ...(registry.failureLogs || [])].slice(0, 250);
+  return log;
 }
 
 function appendProviderAlert(
@@ -301,7 +311,7 @@ function enrichPublicProviderRuntime(cfg: StoredApiProviderConfig): ApiProviderP
   };
 }
 
-async function loadRegistry(): Promise<StoredApiProvidersRegistry> {
+export async function loadRegistry(): Promise<StoredApiProvidersRegistry> {
   if (isSupabaseConfigured()) {
     const supReg = await getApiProvidersRegistryFromSupabase();
     const db = getDb();
@@ -326,7 +336,7 @@ async function loadRegistry(): Promise<StoredApiProvidersRegistry> {
   return norm;
 }
 
-async function persistRegistry(
+export async function persistRegistry(
   registry: StoredApiProvidersRegistry
 ): Promise<{ ok: boolean; registry: StoredApiProvidersRegistry; error?: string }> {
   return withAppSettingLock('api_providers_registry', async () => {
@@ -566,6 +576,19 @@ function applyMutationToProvider(
   let encryptedApiKey = base.encryptedApiKey ?? null;
   let apiKeyLast4 = base.apiKeyLast4 ?? null;
   let apiKeyUpdatedAt = base.apiKeyUpdatedAt ?? null;
+  let apiKeyEnvVar = base.apiKeyEnvVar ?? null;
+
+  if (input.apiKeyEnvVar !== undefined) {
+    const cleanEnvVar =
+      typeof input.apiKeyEnvVar === 'string' ? input.apiKeyEnvVar.trim() : '';
+    if (!cleanEnvVar) {
+      apiKeyEnvVar = null;
+      connectionChanged = true;
+    } else if (/^[A-Z][A-Z0-9_]{1,63}$/.test(cleanEnvVar)) {
+      apiKeyEnvVar = cleanEnvVar;
+      connectionChanged = true;
+    }
+  }
 
   if (input.clearApiKey) {
     encryptedApiKey = null;
@@ -580,7 +603,8 @@ function applyMutationToProvider(
     connectionChanged = true;
   }
 
-  const hasKey = Boolean(encryptedApiKey);
+  const hasEnvKey = Boolean(apiKeyEnvVar && process.env[apiKeyEnvVar]?.trim());
+  const hasKey = Boolean(encryptedApiKey || hasEnvKey);
   const nextStatus: ApiProviderStatus =
     input.status !== undefined
       ? input.status
@@ -630,7 +654,7 @@ function applyMutationToProvider(
       nextRegions.length > 0 ? nextRegions : base.supportedRegions || ['AUTO'],
     timeoutMs:
       typeof input.timeoutMs === 'number'
-        ? Math.min(30_000, Math.max(1500, Math.round(input.timeoutMs)))
+        ? Math.min(8000, Math.max(1500, Math.round(input.timeoutMs)))
         : base.timeoutMs,
     retryCount:
       typeof input.retryCount === 'number'
@@ -646,11 +670,12 @@ function applyMutationToProvider(
         : base.rateLimitPerMinute,
     apiKey: null,
     encryptedApiKey,
+    apiKeyEnvVar,
     hasApiKey: hasKey,
-    apiKeyLast4,
+    apiKeyLast4: encryptedApiKey ? apiKeyLast4 : null,
     apiKeyUpdatedAt,
-    apiKeyDisabled: nextAuthType === 'none' && !hasKey,
-    apiKeySource: hasKey ? 'encrypted_db' : 'none',
+    apiKeyDisabled: nextAuthType === 'none' && !hasKey && !apiKeyEnvVar,
+    apiKeySource: encryptedApiKey ? 'encrypted_db' : hasEnvKey ? 'env' : 'none',
     lastStatus: connectionChanged ? 'untested' : base.lastStatus,
     lastError: connectionChanged ? null : base.lastError,
     lastHttpStatus: connectionChanged ? null : base.lastHttpStatus,
@@ -697,10 +722,18 @@ export async function createApiProvider(
     return { ok: false, error: epCheck.error };
   }
 
-  if (input.authType && input.authType !== 'none' && !input.apiKey?.trim()) {
+  const cleanEnvVar =
+    typeof input.apiKeyEnvVar === 'string' ? input.apiKeyEnvVar.trim() : '';
+  if (cleanEnvVar && !/^[A-Z][A-Z0-9_]{1,63}$/.test(cleanEnvVar)) {
     return {
       ok: false,
-      error: `نوع المصادقة (${input.authType}) يتطلب إدخال API Key.`,
+      error: 'اسم متغير البيئة غير صالح. استخدم حروفاً إنجليزية كبيرة وأرقاماً و _ فقط (مثال: MY_PROVIDER_API_KEY).',
+    };
+  }
+  if (input.authType && input.authType !== 'none' && !input.apiKey?.trim() && !cleanEnvVar) {
+    return {
+      ok: false,
+      error: `نوع المصادقة (${input.authType}) يتطلب تحديد اسم متغير البيئة (process.env) أو مفتاح API.`,
     };
   }
 
@@ -796,12 +829,19 @@ export async function updateApiProviderById(
     }
   }
 
-  const { next, connectionChanged } = applyMutationToProvider(existing, input);
-
-  if (next.authType !== 'none' && !next.encryptedApiKey) {
+  if (input.apiKeyEnvVar !== undefined && input.apiKeyEnvVar !== null && input.apiKeyEnvVar.trim() && !/^[A-Z][A-Z0-9_]{1,63}$/.test(input.apiKeyEnvVar.trim())) {
     return {
       ok: false,
-      error: `نوع المصادقة (${next.authType}) يتطلب وجود API Key محفوظ أو إدخال مفتاح جديد.`,
+      error: 'اسم متغير البيئة غير صالح. استخدم حروفاً إنجليزية كبيرة وأرقاماً و _ فقط.',
+    };
+  }
+
+  const { next, connectionChanged } = applyMutationToProvider(existing, input);
+
+  if (next.authType !== 'none' && !next.encryptedApiKey && !next.apiKeyEnvVar) {
+    return {
+      ok: false,
+      error: `نوع المصادقة (${next.authType}) يتطلب تحديد اسم متغير البيئة (process.env) أو وجود مفتاح محفوظ.`,
     };
   }
 
@@ -1156,6 +1196,7 @@ export async function testApiProviderById(
       updatedStored.failedCount = nextFailedCount;
       appendFailureLog(reg, {
         timestamp: testedAt,
+        path: `/api/admin/api-manager/providers/${updatedStored.id}/test`,
         providerId: updatedStored.id,
         providerName: updatedStored.name,
         httpStatus: result.httpStatus,
@@ -1423,13 +1464,24 @@ export async function resetApiProviderCircuitById(
   };
 }
 
-export async function getProviderFailureLogs(filters: {
+export interface PaginatedFailureLogsResult {
+  items: ProviderFailureLogEntry[];
+  failures: ProviderFailureLogEntry[];
+  nextCursor: string | null;
+  hasMore: boolean;
+  total: number;
+}
+
+export async function getProviderFailureLogsPaginated(filters: {
   providerId?: string;
   status?: string;
+  resolved?: 'all' | 'open' | 'resolved';
+  search?: string;
   from?: string;
   to?: string;
+  cursor?: string;
   limit?: number;
-} = {}): Promise<ProviderFailureLogEntry[]> {
+} = {}): Promise<PaginatedFailureLogsResult> {
   const reg = await loadRegistry();
   let list = [...(reg.failureLogs || [])];
 
@@ -1448,6 +1500,19 @@ export async function getProviderFailureLogs(filters: {
       );
     });
   }
+  if (filters.resolved === 'open') {
+    list = list.filter((entry) => !entry.resolved);
+  } else if (filters.resolved === 'resolved') {
+    list = list.filter((entry) => Boolean(entry.resolved));
+  }
+  if (filters.search && filters.search.trim()) {
+    const q = filters.search.trim().toLowerCase();
+    list = list.filter((entry) =>
+      `${entry.providerName} ${entry.providerId} ${entry.errorCode} ${entry.errorMessage} ${entry.path || ''} ${entry.httpStatus}`
+        .toLowerCase()
+        .includes(q)
+    );
+  }
   if (filters.from && filters.from.trim()) {
     const fromMs = Date.parse(filters.from.trim());
     if (!Number.isNaN(fromMs)) {
@@ -1463,8 +1528,79 @@ export async function getProviderFailureLogs(filters: {
       list = list.filter((entry) => Date.parse(entry.timestamp) <= parsedTo);
     }
   }
-  const limit = Math.min(250, Math.max(1, Math.round(filters.limit || 100)));
-  return list.slice(0, limit);
+
+  const total = list.length;
+  const limit = Math.min(100, Math.max(1, Math.round(Number(filters.limit) || 25)));
+  let startIndex = 0;
+  if (filters.cursor && filters.cursor.trim()) {
+    const cleanCursor = filters.cursor.trim();
+    const idx = list.findIndex((entry) => entry.id === cleanCursor);
+    if (idx >= 0) {
+      startIndex = idx + 1;
+    }
+  }
+  const page = list.slice(startIndex, startIndex + limit);
+  const hasMore = startIndex + limit < total;
+  const nextCursor = hasMore && page.length > 0 ? page[page.length - 1].id : null;
+
+  return {
+    items: page,
+    failures: page,
+    nextCursor,
+    hasMore,
+    total,
+  };
+}
+
+export async function getProviderFailureLogs(filters: {
+  providerId?: string;
+  status?: string;
+  resolved?: 'all' | 'open' | 'resolved';
+  search?: string;
+  from?: string;
+  to?: string;
+  limit?: number;
+} = {}): Promise<ProviderFailureLogEntry[]> {
+  const res = await getProviderFailureLogsPaginated({
+    ...filters,
+    limit: Math.min(100, Math.max(1, Math.round(filters.limit || 25))),
+  });
+  return res.items;
+}
+
+export async function resolveProviderFailureLogById(
+  logId: string,
+  resolved: boolean,
+  actorEmail = 'super_admin'
+): Promise<
+  | { ok: true; entry: ProviderFailureLogEntry; overview: ApiManagerOverview }
+  | { ok: false; error: string }
+> {
+  const reg = await loadRegistry();
+  const list = reg.failureLogs || [];
+  const idx = list.findIndex((entry) => entry.id === logId);
+  if (idx === -1) {
+    return { ok: false, error: 'سجل الخطأ المطلوب غير موجود.' };
+  }
+  const now = new Date().toISOString();
+  const updated: ProviderFailureLogEntry = {
+    ...list[idx],
+    resolved,
+    resolvedAt: resolved ? now : null,
+    resolvedBy: resolved ? actorEmail : null,
+  };
+  list[idx] = updated;
+  reg.failureLogs = list;
+
+  const saved = await persistRegistry(reg);
+  if (!saved.ok) {
+    return { ok: false, error: saved.error || 'تعذّر تحديث حالة سجل الخطأ.' };
+  }
+  return {
+    ok: true,
+    entry: updated,
+    overview: await getApiManagerOverview(),
+  };
 }
 
 export async function clearProviderFailureLogs(
@@ -2454,6 +2590,7 @@ export async function lookupFreeFireAccount(
     timeoutMs?: number;
     retryCount?: number;
     bypassCache?: boolean;
+    requestPath?: string;
   } = {}
 ): Promise<
   | {
@@ -2688,6 +2825,7 @@ export async function lookupFreeFireAccount(
         });
         telemetryHooks.push((target) => {
           appendFailureLog(target, {
+            path: options.requestPath || '/api/freefire/check-account',
             providerId: activeCfg.id,
             providerName: activeCfg.name,
             httpStatus: primaryRes.httpStatus ?? primaryRes.status,
@@ -2762,6 +2900,7 @@ export async function lookupFreeFireAccount(
     });
     telemetryHooks.push((target) =>
       appendFailureLog(target, {
+        path: options.requestPath || '/api/freefire/check-account',
         providerId: fr.provider.id,
         providerName: fr.provider.name,
         httpStatus: fr.res.httpStatus ?? fr.res.status,

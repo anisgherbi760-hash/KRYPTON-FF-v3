@@ -1122,6 +1122,7 @@ export function buildAdminUserSummaries(params: {
       status: u.status || 'active',
       authProvider: u.authProvider,
       adminRole: allowMap.get(u.email.toLowerCase()) ?? null,
+      pluginAllowed: Boolean(meta?.pluginAllowed),
       complaintsCount: userComplaints.length,
       createdAt: u.createdAt,
       lastLoginAt: u.lastLoginAt ?? null,
@@ -1163,6 +1164,7 @@ export function computeOverviewStats(params: {
   aiRequestsTotal: number;
   providerAvailable: boolean;
   pubgProviderAvailable: boolean;
+  avgResponseTimeMs?: number;
 }): AdminOverviewData['stats'] {
   const nowMs = Date.now();
   const ms24h = 24 * 60 * 60 * 1000;
@@ -1172,6 +1174,13 @@ export function computeOverviewStats(params: {
   const failedChecks = params.checkLogs.filter((c) => c.success === false);
   const successfulPubgChecks = params.pubgCheckLogs.filter((c) => c.success !== false);
   const failedPubgChecks = params.pubgCheckLogs.filter((c) => c.success === false);
+
+  const totalCombinedChecks = params.checkLogs.length + params.pubgCheckLogs.length;
+  const totalCombinedSuccess = successfulChecks.length + successfulPubgChecks.length;
+  const successRate =
+    totalCombinedChecks > 0
+      ? Math.round((totalCombinedSuccess / totalCombinedChecks) * 1000) / 10
+      : 0;
 
   return {
     totalAccountChecks: params.checkLogs.length,
@@ -1197,5 +1206,7 @@ export function computeOverviewStats(params: {
     aiRequestsTotal: params.aiRequestsTotal,
     providerAvailable: params.providerAvailable,
     pubgProviderAvailable: params.pubgProviderAvailable,
+    successRate,
+    avgResponseTimeMs: Math.max(0, Math.round(params.avgResponseTimeMs || 0)),
   };
 }

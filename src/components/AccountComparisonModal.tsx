@@ -10,7 +10,8 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { apiUrl, readJsonSafe } from '../lib/api.ts';
 import type { ApiRegionCode, FreeFireAccountProfile } from '../types/krypton.ts';
 
@@ -251,6 +252,7 @@ function formatUpdatedTimestamp(iso: string | null, lang: 'ar' | 'en' | 'fr'): s
 export function AccountComparisonModal({ isOpen, onClose, lang }: AccountComparisonModalProps) {
   const [slots, setSlots] = useState<CompareSlot[]>(() => [createEmptySlot(1), createEmptySlot(2)]);
   const [hasCompared, setHasCompared] = useState(false);
+  const compareAbortRef = useRef<AbortController | null>(null);
 
   const isAr = lang === 'ar';
   const isFr = lang === 'fr';
@@ -307,12 +309,20 @@ export function AccountComparisonModal({ isOpen, onClose, lang }: AccountCompari
   );
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      compareAbortRef.current?.abort();
+      compareAbortRef.current = null;
+      return;
+    }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      compareAbortRef.current?.abort();
+      compareAbortRef.current = null;
+    };
   }, [isOpen, onClose]);
 
   if (!isOpen) return null;
@@ -321,7 +331,7 @@ export function AccountComparisonModal({ isOpen, onClose, lang }: AccountCompari
     setSlots((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
   };
 
-  const fetchSingleSlot = async (slot: CompareSlot) => {
+  const fetchSingleSlot = async (slot: CompareSlot, signal?: AbortSignal) => {
     const cleanUid = slot.uid.trim().replace(/[^\d]/g, '');
     if (!/^\d{6,12}$/.test(cleanUid)) {
       updateSlot(slot.id, { loading: false, profile: null, error: txt.invalidUid });
@@ -335,6 +345,7 @@ export function AccountComparisonModal({ isOpen, onClose, lang }: AccountCompari
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ uid: cleanUid, region: slot.region }),
+        signal,
       });
       const parsed = await readJsonSafe<{
         profile?: FreeFireAccountProfile;
@@ -356,7 +367,11 @@ export function AccountComparisonModal({ isOpen, onClose, lang }: AccountCompari
         checkedAt: fetchedProfile.checkedAt || new Date().toISOString(),
         bannerFailed: false,
       });
-    } catch {
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError' || signal?.aborted) {
+        updateSlot(slot.id, { loading: false });
+        return;
+      }
       updateSlot(slot.id, { loading: false, profile: null, error: txt.fetchFailed });
     }
   };
@@ -370,8 +385,11 @@ export function AccountComparisonModal({ isOpen, onClose, lang }: AccountCompari
   const handleCompare = async (e: React.FormEvent) => {
     e.preventDefault();
     if (anyLoading || hasDuplicateUids) return;
+    compareAbortRef.current?.abort();
+    const controller = new AbortController();
+    compareAbortRef.current = controller;
     setHasCompared(true);
-    await Promise.allSettled(slots.map((slot) => fetchSingleSlot(slot)));
+    await Promise.allSettled(slots.map((slot) => fetchSingleSlot(slot, controller.signal)));
   };
 
   const handleAddSlot = () => {
@@ -398,17 +416,27 @@ export function AccountComparisonModal({ isOpen, onClose, lang }: AccountCompari
     .filter((v): v is string => Boolean(v))
     .sort((a, b) => new Date(b).getTime() - new Date(a).getTime())[0] || null;
 
-  return (
+  const modalContent = (
     <div
       role="dialog"
       aria-modal="true"
       aria-label={txt.title}
+      dir={isAr ? 'rtl' : 'ltr'}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md overflow-y-auto"
+      className="fixed inset-0 z-[900] overflow-y-auto bg-black/80 backdrop-blur-md p-3 sm:p-6"
     >
-      <div className="relative w-full max-w-6xl rounded-3xl border border-[#00E5FF]/30 bg-[#080B16] p-4 sm:p-6 shadow-2xl shadow-[#00E5FF]/10 text-[#F8FAFC] my-4 sm:my-8">
+      <div
+        onClick={(e) => {
+          if (e.target === e.currentTarget) onClose();
+        }}
+        className="min-h-full flex items-center justify-center"
+      >
+        <div
+          data-testid="account-comparison-dialog"
+          className="relative w-full max-w-6xl rounded-3xl border border-[#00E5FF]/30 bg-[#080B16] p-4 sm:p-6 shadow-2xl shadow-[#00E5FF]/10 text-[#F8FAFC]"
+        >
         {/* Header */}
         <div className="flex items-start justify-between gap-3 border-b border-white/10 pb-4 mb-5">
           <div className="flex items-center gap-3 min-w-0">
@@ -517,23 +545,23 @@ export function AccountComparisonModal({ isOpen, onClose, lang }: AccountCompari
               </div>
             )}
 
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 pt-1">
               <button
                 type="button"
                 disabled={slots.length >= 4}
                 onClick={handleAddSlot}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-4 py-2.5 text-xs font-semibold text-[#F8FAFC] hover:bg-white/10 disabled:opacity-40 cursor-pointer"
+                className="flex h-12 w-full items-center justify-center gap-2 rounded-xl border border-slate-700 font-bold text-slate-200 hover:bg-white/10 disabled:opacity-40 cursor-pointer transition-colors"
               >
-                <Plus className="h-3.5 w-3.5" />
+                <Plus className="h-4 w-4 shrink-0" />
                 <span>{txt.addPlayer} ({slots.length}/4)</span>
               </button>
 
               <button
                 type="submit"
                 disabled={!canSubmit || anyLoading}
-                className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#00E5FF] px-6 py-2.5 text-sm font-bold text-[#080B16] hover:bg-[#38EEFF] disabled:opacity-50 transition-all cursor-pointer shadow-lg shadow-[#00E5FF]/20"
+                className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-cyan-400 font-bold text-slate-950 hover:bg-cyan-300 disabled:opacity-50 transition-all cursor-pointer shadow-lg shadow-cyan-400/20"
               >
-                {anyLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <GitCompare className="h-4 w-4" />}
+                {anyLoading ? <Loader2 className="h-4 w-4 animate-spin shrink-0" /> : <GitCompare className="h-4 w-4 shrink-0" />}
                 <span>{txt.startCompare}</span>
               </button>
             </div>
@@ -872,7 +900,10 @@ export function AccountComparisonModal({ isOpen, onClose, lang }: AccountCompari
             </p>
           </div>
         )}
+        </div>
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 }

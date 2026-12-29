@@ -12,6 +12,7 @@ import {
   createGatewayKey,
   deleteGatewayKey,
   getGatewayAnalytics,
+  hydrateGatewayStoreFromSupabase,
   listGatewayKeys,
   recordGatewayRequest,
   revokeGatewayKey,
@@ -112,6 +113,7 @@ import {
   getApiManagerOverview,
   getAvailableCheckerRegions,
   getProviderFailureLogs,
+  getProviderFailureLogsPaginated,
   getProviderMonitoringOverview,
   isFreeFireApiConfiguredAsync,
   lookupFreeFireAccount,
@@ -122,6 +124,7 @@ import {
   resetActiveProviderConfig,
   resetApiProviderCircuitById,
   resolveActiveProviderConfig,
+  resolveProviderFailureLogById,
   runProviderDiscovery,
   runProviderMonitoringSweep,
   setApiProviderStatusById,
@@ -428,6 +431,13 @@ const ApiProviderMutationSchema = z.object({
   baseUrl: z.string().trim().min(8).max(400).optional(),
   endpoint: z.string().trim().max(200).optional(),
   apiKey: z.string().max(500).optional(),
+  apiKeyEnvVar: z
+    .string()
+    .trim()
+    .max(64)
+    .regex(/^([A-Z][A-Z0-9_]{1,63})?$/, 'Environment variable name must use uppercase letters, digits, and underscores')
+    .nullable()
+    .optional(),
   clearApiKey: z.boolean().optional(),
   httpMethod: z.enum(['GET', 'POST']).optional(),
   authType: z.enum(['none', 'bearer', 'header', 'query']).optional(),
@@ -468,7 +478,7 @@ const ApiProviderMutationSchema = z.object({
     })
     .optional(),
   supportedRegions: z.array(ApiRegionEnum).min(1).max(9).optional(),
-  timeoutMs: z.number().min(1500).max(30_000).optional(),
+  timeoutMs: z.number().min(1500).max(8000).optional(),
   retryCount: z.number().int().min(0).max(3).optional(),
   cacheTtlSeconds: z.number().min(0).max(3600).optional(),
   rateLimitPerMinute: z.number().min(1).max(300).optional(),
@@ -2551,6 +2561,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
     const { uid, region } = parsed.data;
     const result = await lookupFreeFireAccount(uid, region, {
+      requestPath: '/api/freefire/check-account',
       onProgress: (stage) => {
         emitEvent({
           type: 'progress',
@@ -5725,6 +5736,20 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     );
 
     const aiMetrics = getAiRuntimeMetrics();
+    const apiManager = await getApiManagerOverview().catch(() => null);
+    const testedProviders = (apiManager?.providers || []).filter(
+      (p) => (p.avgLatencyMs ?? 0) > 0 || (p.lastLatencyMs ?? 0) > 0
+    );
+    const avgResponseTimeMs =
+      testedProviders.length > 0
+        ? Math.round(
+            testedProviders.reduce(
+              (acc, p) => acc + ((p.avgLatencyMs && p.avgLatencyMs > 0 ? p.avgLatencyMs : p.lastLatencyMs) || 0),
+              0
+            ) / testedProviders.length
+          )
+        : liveStatus.primaryProvider.latencyMs ?? 0;
+
     const stats = computeOverviewStats({
       users,
       checkLogs: recentChecks,
@@ -5735,6 +5760,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       aiRequestsTotal: aiMetrics.requestsTotal,
       providerAvailable: liveStatus.primaryProvider.status === 'ONLINE',
       pubgProviderAvailable: liveStatus.pubgProvider.status === 'ONLINE',
+      avgResponseTimeMs,
     });
 
     const charts = buildChartsPayload({
@@ -5871,8 +5897,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     res.json(report);
   });
 
-  // Admin: Users
-  app.get('/api/admin/users', requirePermission('users'), async (_req, res) => {
+  // Admin: Users (cursor-based pagination, default 25, max 100)
+  app.get('/api/admin/users', requirePermission('users'), async (req, res) => {
     const db = getDb();
     const [users, complaints, allowlist, dnaCards] = await Promise.all([
       isSupabaseConfigured() ? listAllUsersFromSupabase(500) : Promise.resolve(db.users),
@@ -5884,14 +5910,43 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         ? listDnaCardsInSupabase({ limit: 500 })
         : Promise.resolve(db.dnaCards),
     ]);
-    const summaries = buildAdminUserSummaries({
+    let summaries = buildAdminUserSummaries({
       users,
       complaints,
       allowlist,
       dnaCards,
       profilesMeta: await getAllUserProfilesMeta({ bypassCache: true }),
-    });
-    res.json({ users: summaries });
+    }).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || a.id.localeCompare(b.id));
+
+    const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
+    if (search) {
+      summaries = summaries.filter((u) =>
+        `${u.username} ${u.fullName || ''} ${u.email} ${u.phone || ''} ${u.favoriteUid || ''}`
+          .toLowerCase()
+          .includes(search)
+      );
+    }
+    const statusFilter = typeof req.query.status === 'string' ? req.query.status.trim().toLowerCase() : '';
+    if (statusFilter === 'active' || statusFilter === 'suspended') {
+      summaries = summaries.filter((u) => u.status === statusFilter);
+    } else if (statusFilter === 'plugin_allowed') {
+      summaries = summaries.filter((u) => Boolean(u.pluginAllowed));
+    }
+
+    const total = summaries.length;
+    const rawLimit = Number(req.query.limit);
+    const limit = Math.min(100, Math.max(1, Number.isFinite(rawLimit) && rawLimit > 0 ? Math.round(rawLimit) : 25));
+    const cursor = typeof req.query.cursor === 'string' ? req.query.cursor.trim() : '';
+    let startIdx = 0;
+    if (cursor) {
+      const idx = summaries.findIndex((u) => u.id === cursor);
+      if (idx >= 0) startIdx = idx + 1;
+    }
+    const page = summaries.slice(startIdx, startIdx + limit);
+    const hasMore = startIdx + limit < total;
+    const nextCursor = hasMore && page.length > 0 ? page[page.length - 1].id : null;
+
+    res.json({ users: page, items: page, nextCursor, hasMore, total });
   });
 
   app.get('/api/admin/users/:id/detail', requirePermission('users'), async (req, res) => {
@@ -6034,6 +6089,56 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     });
 
     res.json({ ok: true, status: nextStatus });
+  });
+
+  app.patch('/api/admin/users/:id/plugin', requirePermission('users'), async (req, res) => {
+    const userId = String(req.params.id || '').trim();
+    const pluginSchema = z.object({
+      allowed: z.boolean(),
+    });
+    const parsedPlugin = pluginSchema.safeParse(req.body);
+    if (!userId || !parsedPlugin.success) {
+      res.status(400).json({ error: 'قيمة صلاحية الـ plugin المطلوبة غير صالحة.' });
+      return;
+    }
+    const db = getDb();
+    let user: StoredUserRecord | null = null;
+    if (isSupabaseConfigured()) {
+      const lookup = await lookupUserByIdInSupabase(userId);
+      if (!lookup.ok) {
+        respondSupabaseUserError(
+          res,
+          lookup,
+          'تعذّر الاتصال بقاعدة البيانات للتحقق من المستخدم.'
+        );
+        return;
+      }
+      user = lookup.user;
+    } else {
+      user = db.users.find((u) => u.id === userId) ?? null;
+    }
+
+    if (!user) {
+      res.status(404).json({ error: 'المستخدم غير موجود.' });
+      return;
+    }
+
+    const allowed = parsedPlugin.data.allowed;
+    await saveUserProfileMeta(user.id, { pluginAllowed: allowed });
+
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'admin',
+      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      action: allowed ? 'USER_PLUGIN_ENABLED' : 'USER_PLUGIN_DISABLED',
+      targetType: 'user',
+      targetId: user.id,
+      targetEmail: user.email,
+      details: { pluginAllowed: allowed },
+      ipAddress: getClientIp(req),
+    });
+
+    res.json({ ok: true, userId: user.id, pluginAllowed: allowed });
   });
 
   // Admin: Allowlist & RBAC (Super Admin Only)
@@ -6364,7 +6469,43 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     res.json({ dnaCards });
   });
 
-  // Admin: Complaints
+  // Admin: Complaints (cursor-based pagination, default 25, max 100)
+  app.get('/api/admin/complaints', requirePermission('complaints'), async (req, res) => {
+    const db = getDb();
+    let list = isSupabaseConfigured()
+      ? await listAllComplaintsInSupabase()
+      : [...db.complaints];
+    list.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || a.id.localeCompare(b.id));
+
+    const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
+    if (search) {
+      list = list.filter((c) =>
+        `${c.complaintCode} ${c.title || ''} ${c.details || ''} ${c.userEmail} ${c.userName || ''} ${c.category || ''}`
+          .toLowerCase()
+          .includes(search)
+      );
+    }
+    const status = typeof req.query.status === 'string' ? req.query.status.trim().toLowerCase() : '';
+    if (status && ['new', 'in_progress', 'replied', 'closed'].includes(status)) {
+      list = list.filter((c) => c.status === status);
+    }
+
+    const total = list.length;
+    const rawLimit = Number(req.query.limit);
+    const limit = Math.min(100, Math.max(1, Number.isFinite(rawLimit) && rawLimit > 0 ? Math.round(rawLimit) : 25));
+    const cursor = typeof req.query.cursor === 'string' ? req.query.cursor.trim() : '';
+    let startIdx = 0;
+    if (cursor) {
+      const idx = list.findIndex((c) => c.id === cursor);
+      if (idx >= 0) startIdx = idx + 1;
+    }
+    const page = list.slice(startIdx, startIdx + limit);
+    const hasMore = startIdx + limit < total;
+    const nextCursor = hasMore && page.length > 0 ? page[page.length - 1].id : null;
+
+    res.json({ complaints: page, items: page, nextCursor, hasMore, total });
+  });
+
   app.post('/api/admin/complaints/:id/reply', requirePermission('complaints'), async (req, res) => {
     const complaintId = String(req.params.id || '');
     const reply = String(req.body?.reply ?? '').trim();
@@ -7158,13 +7299,89 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   app.get('/api/admin/api-manager/failures', requireSuperAdmin, async (req, res) => {
     const providerId = typeof req.query.providerId === 'string' ? req.query.providerId : undefined;
     const status = typeof req.query.status === 'string' ? req.query.status : undefined;
+    const resolvedParam =
+      req.query.resolved === 'open' || req.query.resolved === 'resolved'
+        ? req.query.resolved
+        : 'all';
+    const search = typeof req.query.search === 'string' ? req.query.search : undefined;
     const from = typeof req.query.from === 'string' ? req.query.from : undefined;
     const to = typeof req.query.to === 'string' ? req.query.to : undefined;
+    const cursor = typeof req.query.cursor === 'string' ? req.query.cursor : undefined;
     const rawLimit = Number(req.query.limit);
-    const limit = Number.isFinite(rawLimit) ? rawLimit : 100;
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(100, rawLimit) : 25;
 
-    const failures = await getProviderFailureLogs({ providerId, status, from, to, limit });
-    res.json({ ok: true, failures });
+    const paged = await getProviderFailureLogsPaginated({
+      providerId,
+      status,
+      resolved: resolvedParam,
+      search,
+      from,
+      to,
+      cursor,
+      limit,
+    });
+    res.json({ ok: true, ...paged });
+  });
+
+  app.patch('/api/admin/api-manager/failures/:id/resolve', requireSuperAdmin, async (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const resolved = req.body?.resolved !== false;
+    const actor = req.userRecord?.email ?? 'super_admin';
+    const result = await resolveProviderFailureLogById(id, resolved, actor);
+    if (!result.ok) {
+      res.status(404).json({ error: result.error });
+      return;
+    }
+    res.json({ ok: true, entry: result.entry, manager: result.overview });
+  });
+
+  app.get('/api/admin/error-logs', requirePermission('logs'), async (req, res) => {
+    const providerId = typeof req.query.providerId === 'string' ? req.query.providerId : undefined;
+    const status = typeof req.query.status === 'string' ? req.query.status : undefined;
+    const resolvedParam =
+      req.query.resolved === 'open' || req.query.resolved === 'resolved'
+        ? req.query.resolved
+        : 'all';
+    const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+    const from = typeof req.query.from === 'string' ? req.query.from : undefined;
+    const to = typeof req.query.to === 'string' ? req.query.to : undefined;
+    const cursor = typeof req.query.cursor === 'string' ? req.query.cursor : undefined;
+    const rawLimit = Number(req.query.limit);
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(100, rawLimit) : 25;
+
+    const paged = await getProviderFailureLogsPaginated({
+      providerId,
+      status,
+      resolved: resolvedParam,
+      search,
+      from,
+      to,
+      cursor,
+      limit,
+    });
+    res.json({ ok: true, ...paged });
+  });
+
+  app.patch('/api/admin/error-logs/:id/resolve', requirePermission('logs'), async (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const resolved = req.body?.resolved !== false;
+    const actor = req.userRecord?.email ?? 'admin';
+    const result = await resolveProviderFailureLogById(id, resolved, actor);
+    if (!result.ok) {
+      res.status(404).json({ error: result.error });
+      return;
+    }
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: actor,
+      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      action: resolved ? 'ERROR_LOG_RESOLVED' : 'ERROR_LOG_REOPENED',
+      targetType: 'error_log',
+      targetId: id,
+      details: { providerId: result.entry.providerId, resolved },
+      ipAddress: getClientIp(req),
+    });
+    res.json({ ok: true, entry: result.entry });
   });
 
   app.delete('/api/admin/api-manager/failures', requireSuperAdmin, async (req, res) => {
@@ -10108,6 +10325,7 @@ if (isDirectExecution) {
       app.listen(PORT, '0.0.0.0', () => {
         console.log(`KRYPTON FF server listening on http://0.0.0.0:${PORT}`);
         startProviderMonitoringScheduler();
+        void hydrateGatewayStoreFromSupabase().catch(() => {});
       });
     })
     .catch((err) => {

@@ -703,19 +703,6 @@ async function authenticateRequest(
   next: NextFunction,
   unauthorizedStatus: 401 | 403
 ): Promise<void> {
-  const usesBearer = Boolean(req.headers.authorization?.startsWith('Bearer '));
-  if (!usesBearer && !verifySameOriginForCookieMutation(req)) {
-    void recordSecurityEvent({
-      category: 'csrf_failure',
-      severity: 'high',
-      message: `Blocked cookie mutation with invalid or missing Origin (${req.method} ${req.originalUrl})`,
-      ip: req.ip || req.socket.remoteAddress,
-      method: req.method,
-      path: req.originalUrl,
-    });
-    res.status(403).json({ error: 'فشل التحقق من مصدر الطلب (CSRF).' });
-    return;
-  }
   const token = extractUserToken(req);
   if (!token) {
     if (unauthorizedStatus === 403) {
@@ -734,6 +721,19 @@ async function authenticateRequest(
           ? 'غير مصرح لك بالوصول إلى لوحة تحكم الإدارة.'
           : 'يجب تسجيل الدخول أولاً.',
     });
+    return;
+  }
+  const usesBearer = Boolean(req.headers.authorization?.startsWith('Bearer '));
+  if (!usesBearer && !verifySameOriginForCookieMutation(req)) {
+    void recordSecurityEvent({
+      category: 'csrf_failure',
+      severity: 'high',
+      message: `Blocked cookie mutation with invalid or missing Origin (${req.method} ${req.originalUrl})`,
+      ip: req.ip || req.socket.remoteAddress,
+      method: req.method,
+      path: req.originalUrl,
+    });
+    res.status(403).json({ error: 'فشل التحقق من مصدر الطلب (CSRF).' });
     return;
   }
   const verified = verifyAuthToken(token);
@@ -876,7 +876,7 @@ export async function requireAdmin(
       req.adminAccess = adminAccess;
       next();
     },
-    403
+    401
   );
 }
 

@@ -47,6 +47,7 @@ import type {
   AvatarPresetItem,
   CheckerRegion,
   CmsFaqItem,
+  Complaint,
   ComplaintStatus,
   DnaCardRecord,
   FreeFireAccountProfile,
@@ -55,6 +56,7 @@ import type {
   HumanVerificationSettings,
   KnowledgeBaseItem,
   OpenAiCompatibleProviderConfig,
+  ProviderFailureLogEntry,
   PublicAppConfig,
   SecurityCenterOverview,
   SecuritySelfScanResult,
@@ -81,6 +83,7 @@ import { BrandLogo } from './BrandLogo.tsx';
 import { UserAvatar } from './UserAvatar.tsx';
 
 export type AdminSectionId = AdminPermission;
+export type AdminNavId = AdminSectionId | 'error_logs';
 
 interface AdminDashboardPageProps {
   currentUser: AuthUser;
@@ -94,14 +97,14 @@ interface AdminDashboardPageProps {
 interface AdminCategory {
   id: string;
   label: { ar: string; en: string; fr: string };
-  sections: AdminSectionId[];
+  sections: AdminNavId[];
 }
 
 const ADMIN_CATEGORIES: AdminCategory[] = [
   {
     id: 'core',
     label: { ar: 'الرئيسية والتحليلات', en: 'Core & Analytics', fr: 'Principal & Analytique' },
-    sections: ['overview', 'analytics', 'logs'],
+    sections: ['overview', 'analytics', 'logs', 'error_logs'],
   },
   {
     id: 'operations',
@@ -126,7 +129,7 @@ const ADMIN_CATEGORIES: AdminCategory[] = [
 ];
 
 const SIDEBAR_ITEMS: {
-  id: AdminSectionId;
+  id: AdminNavId;
   label: { ar: string; en: string; fr: string };
   icon: typeof LayoutDashboard;
 }[] = [
@@ -147,6 +150,7 @@ const SIDEBAR_ITEMS: {
   { id: 'notifications', label: { ar: 'بث الإشعارات', en: 'Broadcast Notifications', fr: 'Notifications' }, icon: Bell },
   { id: 'analytics', label: { ar: 'التحليلات والمخططات', en: 'Analytics & Charts', fr: 'Analytiques' }, icon: BarChart3 },
   { id: 'logs', label: { ar: 'سجلات النشاط والرقابة', en: 'Audit Logs', fr: "Journaux d'activité" }, icon: FileText },
+  { id: 'error_logs', label: { ar: 'سجل الأخطاء التقنية', en: 'Error Logs', fr: 'Journaux erreurs' }, icon: AlertTriangle },
   { id: 'security', label: { ar: 'مركز الأمان والحماية', en: 'Security Center', fr: 'Sécurité' }, icon: Lock },
   { id: 'features', label: { ar: 'إدارة الخدمات والميزات', en: 'Services & Features', fr: 'Services & Fonctionnalités' }, icon: Sliders },
   { id: 'settings', label: { ar: 'إعدادات النظام والصيانة', en: 'System Settings', fr: 'Paramètres' }, icon: Settings },
@@ -174,12 +178,16 @@ export function AdminDashboardPage({
   const sectionCacheAtRef = useRef<Record<string, number>>({});
   const OVERVIEW_CACHE_TTL_MS = 45_000;
 
-  const visibleSections = SIDEBAR_ITEMS.filter((item) =>
-    item.id === 'providers' || item.id === 'pubg_providers' || item.id === 'likes_provider'
-      ? isSuperAdmin
-      : hasPerm(item.id)
-  );
-  const [activeSection, setActiveSection] = useState<AdminSectionId>(
+  const visibleSections = SIDEBAR_ITEMS.filter((item) => {
+    if (item.id === 'providers' || item.id === 'pubg_providers' || item.id === 'likes_provider') {
+      return isSuperAdmin;
+    }
+    if (item.id === 'error_logs') {
+      return hasPerm('logs');
+    }
+    return hasPerm(item.id);
+  });
+  const [activeSection, setActiveSection] = useState<AdminNavId>(
     visibleSections[0]?.id || 'overview'
   );
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -195,14 +203,32 @@ export function AdminDashboardPage({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  // Users section state
+  // Users section state (cursor pagination: 25/page + plugin toggle + AbortController)
   const [usersList, setUsersList] = useState<AdminUserSummary[]>([]);
   const [loadingUsers, setLoadingUsers] = useState(false);
+  const [loadingMoreUsers, setLoadingMoreUsers] = useState(false);
   const [userSearch, setUserSearch] = useState('');
-  const [userStatusFilter, setUserStatusFilter] = useState<'all' | 'active' | 'suspended'>('all');
+  const [userStatusFilter, setUserStatusFilter] = useState<'all' | 'active' | 'suspended' | 'plugin_allowed'>('all');
+  const [userNextCursor, setUserNextCursor] = useState<string | null>(null);
+  const [userHasMore, setUserHasMore] = useState(false);
+  const [userTotal, setUserTotal] = useState<number | null>(null);
+  const [pluginSavingId, setPluginSavingId] = useState<string | null>(null);
   const [confirmUserToggle, setConfirmUserToggle] = useState<AdminUserSummary | null>(null);
   const [userDetail, setUserDetail] = useState<AdminUserDetail | null>(null);
   const [loadingUserDetail, setLoadingUserDetail] = useState(false);
+  const usersAbortRef = useRef<AbortController | null>(null);
+
+  // Error logs state (cursor pagination: 25/page + resolve toggle + AbortController)
+  const [errorLogs, setErrorLogs] = useState<ProviderFailureLogEntry[]>([]);
+  const [errorLogsLoading, setErrorLogsLoading] = useState(false);
+  const [errorLogsLoadingMore, setErrorLogsLoadingMore] = useState(false);
+  const [errorLogSearch, setErrorLogSearch] = useState('');
+  const [errorLogResolvedFilter, setErrorLogResolvedFilter] = useState<'all' | 'open' | 'resolved'>('all');
+  const [errorLogNextCursor, setErrorLogNextCursor] = useState<string | null>(null);
+  const [errorLogHasMore, setErrorLogHasMore] = useState(false);
+  const [errorLogTotal, setErrorLogTotal] = useState<number | null>(null);
+  const [resolvingErrorId, setResolvingErrorId] = useState<string | null>(null);
+  const errorLogsAbortRef = useRef<AbortController | null>(null);
 
   // UID checker section state
   const [testUid, setTestUid] = useState('');
@@ -211,7 +237,16 @@ export function AdminDashboardPage({
   const [uidCheckProfile, setUidCheckProfile] = useState<FreeFireAccountProfile | null>(null);
   const [uidLogFilter, setUidLogFilter] = useState<'all' | 'success' | 'failed'>('all');
 
-  // Complaints & DNA state
+  // Complaints & DNA state (cursor pagination: 25/page + AbortController)
+  const [complaintsList, setComplaintsList] = useState<Complaint[]>([]);
+  const [complaintsLoading, setComplaintsLoading] = useState(false);
+  const [complaintsLoadingMore, setComplaintsLoadingMore] = useState(false);
+  const [complaintSearch, setComplaintSearch] = useState('');
+  const [complaintStatusFilter, setComplaintStatusFilter] = useState<'all' | ComplaintStatus>('all');
+  const [complaintNextCursor, setComplaintNextCursor] = useState<string | null>(null);
+  const [complaintHasMore, setComplaintHasMore] = useState(false);
+  const [complaintTotal, setComplaintTotal] = useState<number | null>(null);
+  const complaintsAbortRef = useRef<AbortController | null>(null);
   const [complaintReplyMap, setComplaintReplyMap] = useState<Record<string, string>>({});
   const [dnaCardsList, setDnaCardsList] = useState<DnaCardRecord[]>([]);
   const [dnaGameFilter, setDnaGameFilter] = useState<'all' | GameType>('all');
@@ -381,6 +416,164 @@ export function AdminDashboardPage({
     };
   }, [activeSection, fetchLiveStatus, hasPerm]);
 
+  useEffect(() => {
+    return () => {
+      usersAbortRef.current?.abort();
+      complaintsAbortRef.current?.abort();
+      errorLogsAbortRef.current?.abort();
+    };
+  }, []);
+
+  const fetchUsersPage = useCallback(
+    async (opts?: { search?: string; status?: string; cursor?: string | null; append?: boolean }) => {
+      usersAbortRef.current?.abort();
+      const controller = new AbortController();
+      usersAbortRef.current = controller;
+      if (opts?.append) setLoadingMoreUsers(true);
+      else setLoadingUsers(true);
+      try {
+        const params = new URLSearchParams();
+        params.set('limit', '25');
+        const q = (opts?.search ?? userSearch).trim();
+        const st = opts?.status ?? userStatusFilter;
+        if (q) params.set('search', q);
+        if (st && st !== 'all') params.set('status', st);
+        if (opts?.cursor) params.set('cursor', opts.cursor);
+
+        const res = await fetch(apiUrl(`/api/admin/users?${params.toString()}`), {
+          cache: 'no-store',
+          credentials: 'include',
+          headers: getAuthHeaders(authToken),
+          signal: controller.signal,
+        });
+        const p = await readJsonSafe<{
+          users?: AdminUserSummary[];
+          items?: AdminUserSummary[];
+          nextCursor?: string | null;
+          hasMore?: boolean;
+          total?: number;
+        }>(res);
+        if (p.ok && p.data) {
+          const list = p.data.items || p.data.users || [];
+          setUsersList((prev) => (opts?.append ? [...prev, ...list] : list));
+          setUserNextCursor(p.data.nextCursor ?? null);
+          setUserHasMore(Boolean(p.data.hasMore));
+          setUserTotal(typeof p.data.total === 'number' ? p.data.total : list.length);
+          usersLoadedRef.current = true;
+        }
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
+      } finally {
+        if (usersAbortRef.current === controller) {
+          setLoadingUsers(false);
+          setLoadingMoreUsers(false);
+        }
+      }
+    },
+    [authToken, userSearch, userStatusFilter]
+  );
+
+  const fetchComplaintsPage = useCallback(
+    async (opts?: { search?: string; status?: string; cursor?: string | null; append?: boolean }) => {
+      complaintsAbortRef.current?.abort();
+      const controller = new AbortController();
+      complaintsAbortRef.current = controller;
+      if (opts?.append) setComplaintsLoadingMore(true);
+      else setComplaintsLoading(true);
+      try {
+        const params = new URLSearchParams();
+        params.set('limit', '25');
+        const q = (opts?.search ?? complaintSearch).trim();
+        const st = opts?.status ?? complaintStatusFilter;
+        if (q) params.set('search', q);
+        if (st && st !== 'all') params.set('status', st);
+        if (opts?.cursor) params.set('cursor', opts.cursor);
+
+        const res = await fetch(apiUrl(`/api/admin/complaints?${params.toString()}`), {
+          cache: 'no-store',
+          credentials: 'include',
+          headers: getAuthHeaders(authToken),
+          signal: controller.signal,
+        });
+        const p = await readJsonSafe<{
+          complaints?: Complaint[];
+          items?: Complaint[];
+          nextCursor?: string | null;
+          hasMore?: boolean;
+          total?: number;
+        }>(res);
+        if (p.ok && p.data) {
+          const list = p.data.items || p.data.complaints || [];
+          setComplaintsList((prev) => (opts?.append ? [...prev, ...list] : list));
+          setComplaintNextCursor(p.data.nextCursor ?? null);
+          setComplaintHasMore(Boolean(p.data.hasMore));
+          setComplaintTotal(typeof p.data.total === 'number' ? p.data.total : list.length);
+        }
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
+      } finally {
+        if (complaintsAbortRef.current === controller) {
+          setComplaintsLoading(false);
+          setComplaintsLoadingMore(false);
+        }
+      }
+    },
+    [authToken, complaintSearch, complaintStatusFilter]
+  );
+
+  const fetchErrorLogsPage = useCallback(
+    async (opts?: {
+      search?: string;
+      resolved?: 'all' | 'open' | 'resolved';
+      cursor?: string | null;
+      append?: boolean;
+    }) => {
+      errorLogsAbortRef.current?.abort();
+      const controller = new AbortController();
+      errorLogsAbortRef.current = controller;
+      if (opts?.append) setErrorLogsLoadingMore(true);
+      else setErrorLogsLoading(true);
+      try {
+        const params = new URLSearchParams();
+        params.set('limit', '25');
+        const q = (opts?.search ?? errorLogSearch).trim();
+        const rf = opts?.resolved ?? errorLogResolvedFilter;
+        if (q) params.set('search', q);
+        if (rf && rf !== 'all') params.set('resolved', rf);
+        if (opts?.cursor) params.set('cursor', opts.cursor);
+
+        const res = await fetch(apiUrl(`/api/admin/error-logs?${params.toString()}`), {
+          cache: 'no-store',
+          credentials: 'include',
+          headers: getAuthHeaders(authToken),
+          signal: controller.signal,
+        });
+        const p = await readJsonSafe<{
+          items?: ProviderFailureLogEntry[];
+          failures?: ProviderFailureLogEntry[];
+          nextCursor?: string | null;
+          hasMore?: boolean;
+          total?: number;
+        }>(res);
+        if (p.ok && p.data) {
+          const list = p.data.items || p.data.failures || [];
+          setErrorLogs((prev) => (opts?.append ? [...prev, ...list] : list));
+          setErrorLogNextCursor(p.data.nextCursor ?? null);
+          setErrorLogHasMore(Boolean(p.data.hasMore));
+          setErrorLogTotal(typeof p.data.total === 'number' ? p.data.total : list.length);
+        }
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
+      } finally {
+        if (errorLogsAbortRef.current === controller) {
+          setErrorLogsLoading(false);
+          setErrorLogsLoadingMore(false);
+        }
+      }
+    },
+    [authToken, errorLogSearch, errorLogResolvedFilter]
+  );
+
   // Lazy load per-section endpoints cleanly on tab switch with short-lived 45s cache for instant feel
   useEffect(() => {
     const now = Date.now();
@@ -393,17 +586,11 @@ export function AdminDashboardPage({
     };
     const hdrs = getAuthHeaders(authToken);
     if (activeSection === 'users' && hasPerm('users')) {
-      setLoadingUsers(true);
-      fetch(apiUrl('/api/admin/users'), { cache: 'no-store', credentials: 'include', headers: hdrs })
-        .then((r) => readJsonSafe<{ users?: AdminUserSummary[] }>(r))
-        .then((p) => {
-          if (p.ok && p.data?.users) {
-            setUsersList(p.data.users);
-            usersLoadedRef.current = true;
-            markFresh();
-          }
-        })
-        .finally(() => setLoadingUsers(false));
+      void fetchUsersPage({ cursor: null, append: false }).then(markFresh);
+    } else if (activeSection === 'complaints' && hasPerm('complaints')) {
+      void fetchComplaintsPage({ cursor: null, append: false }).then(markFresh);
+    } else if (activeSection === 'error_logs' && hasPerm('logs')) {
+      void fetchErrorLogsPage({ cursor: null, append: false }).then(markFresh);
     } else if (activeSection === 'dna' && hasPerm('dna')) {
       fetch(apiUrl('/api/admin/dna'), { cache: 'no-store', credentials: 'include', headers: hdrs })
         .then((r) => readJsonSafe<{ dnaCards?: DnaCardRecord[] }>(r))
@@ -486,11 +673,73 @@ export function AdminDashboardPage({
           }
         });
     }
-  }, [activeSection, authToken, hasPerm]);
+  }, [activeSection, authToken, hasPerm, fetchUsersPage, fetchComplaintsPage, fetchErrorLogsPage]);
 
   const showNotice = (msg: string) => {
     setError(null);
     setNotice(msg);
+  };
+
+  const handleToggleUserPlugin = async (user: AdminUserSummary) => {
+    setPluginSavingId(user.id);
+    setError(null);
+    try {
+      const nextAllowed = !user.pluginAllowed;
+      const res = await fetch(
+        apiUrl(`/api/admin/users/${encodeURIComponent(user.id)}/plugin`),
+        {
+          method: 'PATCH',
+          cache: 'no-store',
+          headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
+          credentials: 'include',
+          body: JSON.stringify({ allowed: nextAllowed }),
+        }
+      );
+      const parsed = await readJsonSafe<{ ok?: boolean; pluginAllowed?: boolean; error?: string }>(res);
+      if (!parsed.ok) {
+        setError(parsed.error || 'تعذّر تحديث صلاحية الـ plugin.');
+        return;
+      }
+      setUsersList((prev) =>
+        prev.map((u) => (u.id === user.id ? { ...u, pluginAllowed: nextAllowed } : u))
+      );
+      showNotice(
+        nextAllowed
+          ? `Plugin access enabled for ${user.email}.`
+          : `Plugin access revoked for ${user.email}.`
+      );
+    } finally {
+      setPluginSavingId(null);
+    }
+  };
+
+  const handleResolveErrorLog = async (entry: ProviderFailureLogEntry) => {
+    setResolvingErrorId(entry.id);
+    setError(null);
+    try {
+      const nextResolved = !entry.resolved;
+      const res = await fetch(
+        apiUrl(`/api/admin/error-logs/${encodeURIComponent(entry.id)}/resolve`),
+        {
+          method: 'PATCH',
+          cache: 'no-store',
+          headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
+          credentials: 'include',
+          body: JSON.stringify({ resolved: nextResolved }),
+        }
+      );
+      const parsed = await readJsonSafe<{ entry?: ProviderFailureLogEntry; error?: string }>(res);
+      if (!parsed.ok || !parsed.data?.entry) {
+        setError(parsed.error || 'تعذّر تحديث حالة سجل الخطأ.');
+        return;
+      }
+      setErrorLogs((prev) =>
+        prev.map((item) => (item.id === entry.id ? parsed.data!.entry! : item))
+      );
+      showNotice(nextResolved ? 'تم تعليم السجل كـ (تم الحل).' : 'تمت إعادة فتح السجل.');
+    } finally {
+      setResolvingErrorId(null);
+    }
   };
 
   const handleToggleUserStatus = async (user: AdminUserSummary) => {
@@ -628,7 +877,10 @@ export function AdminDashboardPage({
       }
       setComplaintReplyMap((prev) => ({ ...prev, [complaintId]: '' }));
       showNotice('Reply sent & player notified.');
-      await loadOverview();
+      await Promise.all([
+        loadOverview(),
+        fetchComplaintsPage({ cursor: null, append: false }),
+      ]);
     } finally {
       setSavingFlag(false);
     }
@@ -1285,21 +1537,30 @@ export function AdminDashboardPage({
                     : s === 'DEGRADED'
                     ? 'text-amber-300'
                     : s === 'CHECKING'
-                    ? 'text-[#00FF87]'
-                    : 'text-[#00FF87]';
+                    ? 'text-[#94A3B8]'
+                    : 'text-red-400';
+                const totalAllChecks = stats.totalAccountChecks + stats.totalPubgChecks;
+                const successRateVal = typeof stats.successRate === 'number'
+                  ? `${stats.successRate}%`
+                  : totalAllChecks > 0
+                  ? `${Math.round(((stats.successfulAccountChecks + stats.successfulPubgChecks) / totalAllChecks) * 100)}%`
+                  : '100%';
+                const avgLatencyVal = `${stats.avgResponseTimeMs ?? 0}ms`;
                 const kpis = [
+                  { label: lang === 'ar' ? 'إجمالي الفحوصات' : lang === 'fr' ? 'Total vérifications' : 'Total Checks', value: totalAllChecks, tone: 'text-[#00E5FF]', accent: 'border-t-[#00E5FF]/85' },
+                  { label: lang === 'ar' ? 'نسبة النجاح' : lang === 'fr' ? 'Taux de réussite' : 'Success Rate', value: successRateVal, tone: 'text-[#00FF87]', accent: 'border-t-[#00FF87]/85' },
+                  { label: lang === 'ar' ? 'متوسط زمن الاستجابة' : lang === 'fr' ? 'Temps de réponse moy.' : 'Avg Response Time', value: avgLatencyVal, tone: 'text-[#E2E8F0]', accent: 'border-t-[#00E5FF]/80' },
                   { label: lang === 'ar' ? 'إجمالي المستخدمين' : lang === 'fr' ? 'Utilisateurs totaux' : 'Total Users', value: stats.totalUsers, tone: 'text-[#F8FAFC]', accent: 'border-t-[#00E5FF]/75' },
                   { label: lang === 'ar' ? 'المستخدمون النشطون' : lang === 'fr' ? 'Utilisateurs actifs' : 'Active Users', value: stats.activeUsers, tone: 'text-[#00E5FF]', accent: 'border-t-[#00E5FF]/75' },
                   { label: lang === 'ar' ? 'جدد (24 ساعة)' : lang === 'fr' ? 'Nouveaux (24h)' : 'New Users (24h)', value: stats.newRegistrations24h, tone: 'text-[#00FF87]', accent: 'border-t-[#00E5FF]/80' },
                   { label: lang === 'ar' ? 'إجمالي فحوصات FF' : lang === 'fr' ? 'Vérif. FF totales' : 'FF Checks Total', value: stats.totalAccountChecks, tone: 'text-[#60A5FA]', accent: 'border-t-[#00E5FF]/75' },
                   { label: lang === 'ar' ? 'فحوصات FF الناجحة' : lang === 'fr' ? 'Vérif. FF OK' : 'FF Checks OK', value: stats.successfulAccountChecks, tone: 'text-[#00E5FF]', accent: 'border-t-[#00E5FF]/75' },
                   { label: lang === 'ar' ? 'إجمالي فحوصات PUBG' : lang === 'fr' ? 'Vérif. PUBG totales' : 'PUBG Checks Total', value: stats.totalPubgChecks, tone: 'text-[#E2E8F0]', accent: 'border-t-[#00E5FF]/60' },
-                  { label: lang === 'ar' ? 'فحوصات PUBG الناجحة' : lang === 'fr' ? 'Vérif. PUBG OK' : 'PUBG Checks OK', value: stats.successfulPubgChecks, tone: 'text-[#00FF87]', accent: 'border-t-[#00E5FF]/70' },
                   { label: lang === 'ar' ? 'بطاقات DNA المنشأة' : lang === 'fr' ? 'Cartes DNA' : 'DNA Cards Minted', value: stats.totalDnaCards, tone: 'text-[#00E5FF]', accent: 'border-t-[#00E5FF]/75' },
                   { label: lang === 'ar' ? 'طلبات الذكاء الاصطناعي' : lang === 'fr' ? 'Requêtes IA' : 'AI Requests', value: stats.aiRequestsTotal, tone: 'text-[#00FF87]', accent: 'border-t-[#00E5FF]/75' },
-                  { label: lang === 'ar' ? 'الشكاوى المفتوحة' : lang === 'fr' ? 'Plaintes ouvertes' : 'Open Complaints', value: stats.openComplaints, tone: stats.openComplaints > 0 ? 'text-[#00FF87]' : 'text-[#E2E8F0]', accent: 'border-t-[#00FF87]/75' },
-                  { label: lang === 'ar' ? 'مزود AuraFFX الرئيسي' : lang === 'fr' ? 'AuraFFX (Principal)' : 'AuraFFX (Primary)', value: effAura, tone: stateColor(effAura), accent: effAura === 'ONLINE' ? 'border-t-[#00E5FF]' : 'border-t-[#00FF87]' },
-                  { label: lang === 'ar' ? 'مزود فحص PUBG' : lang === 'fr' ? 'API PUBG' : 'PUBG API Provider', value: effPubg, tone: stateColor(effPubg), accent: 'border-t-[#00E5FF]/80' },
+                  { label: lang === 'ar' ? 'الشكاوى المفتوحة' : lang === 'fr' ? 'Plaintes ouvertes' : 'Open Complaints', value: stats.openComplaints, tone: stats.openComplaints > 0 ? 'text-amber-300' : 'text-[#E2E8F0]', accent: 'border-t-amber-400/75' },
+                  { label: lang === 'ar' ? 'مزود AuraFFX الرئيسي' : lang === 'fr' ? 'AuraFFX (Principal)' : 'AuraFFX (Primary)', value: effAura, tone: stateColor(effAura), accent: effAura === 'ONLINE' ? 'border-t-[#00E5FF]' : 'border-t-red-400' },
+                  { label: lang === 'ar' ? 'مزود فحص PUBG' : lang === 'fr' ? 'API PUBG' : 'PUBG API Provider', value: effPubg, tone: stateColor(effPubg), accent: effPubg === 'ONLINE' ? 'border-t-[#00E5FF]/80' : 'border-t-red-400' },
                 ];
                 return (
                   <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
@@ -1338,8 +1599,8 @@ export function AdminDashboardPage({
                             : v === 'degraded'
                             ? 'text-amber-300 font-bold'
                             : v === 'error'
-                            ? 'text-[#00FF87] font-bold'
-                            : 'text-[#00FF87]'
+                            ? 'text-red-400 font-bold'
+                            : 'text-[#94A3B8]'
                         }
                       >
                         {v}
@@ -1451,23 +1712,35 @@ export function AdminDashboardPage({
                   <input
                     type="text"
                     value={userSearch}
-                    onChange={(e) => setUserSearch(e.target.value)}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setUserSearch(next);
+                      void fetchUsersPage({ search: next, cursor: null, append: false });
+                    }}
                     placeholder="Search by email, name, phone, or UID..."
                     className="w-full sm:flex-1 sm:min-w-[200px] min-w-0 max-w-md rounded-xl border border-white/10 bg-[#080B16] px-3.5 py-2 text-xs text-[#F8FAFC] min-h-[40px]"
                   />
                   <select
                     value={userStatusFilter}
-                    onChange={(e) =>
-                      setUserStatusFilter(e.target.value as 'all' | 'active' | 'suspended')
-                    }
+                    onChange={(e) => {
+                      const next = e.target.value as 'all' | 'active' | 'suspended' | 'plugin_allowed';
+                      setUserStatusFilter(next);
+                      void fetchUsersPage({ status: next, cursor: null, append: false });
+                    }}
                     className="w-full sm:w-auto rounded-xl border border-white/10 bg-[#080B16] px-3 py-2 text-xs text-[#F8FAFC] min-h-[40px]"
                   >
                     <option value="all">All Statuses</option>
                     <option value="active">Active</option>
                     <option value="suspended">Suspended</option>
+                    <option value="plugin_allowed">Plugin Allowed</option>
                   </select>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
+                  {userTotal !== null && (
+                    <span className="text-[11px] font-mono-tabular text-[#94A3B8]">
+                      Total: {userTotal}
+                    </span>
+                  )}
                   <button
                     type="button"
                     onClick={() =>
@@ -1503,37 +1776,113 @@ export function AdminDashboardPage({
                     <Loader2 className="h-4 w-4 animate-spin inline mr-2 text-[#00E5FF]" />
                     Loading registered users...
                   </div>
+                ) : usersList.length === 0 ? (
+                  <div className="p-8 text-center text-xs text-[#94A3B8]">
+                    No users match your search or filter.
+                  </div>
                 ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs">
-                      <thead className="border-b border-white/10 bg-[#080B16] text-[#94A3B8]">
-                        <tr>
-                          <th className="px-4 py-3">User</th>
-                          <th className="px-4 py-3">Verified / Role</th>
-                          <th className="px-4 py-3">DNA Cards</th>
-                          <th className="px-4 py-3">Status</th>
-                          <th className="px-4 py-3 text-right">Action</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-white/10">
-                        {usersList
-                          .filter((u) => {
-                            if (
-                              userStatusFilter !== 'all' &&
-                              u.status !== userStatusFilter
-                            ) {
-                              return false;
-                            }
-                            if (!userSearch.trim()) return true;
-                            const q = userSearch.trim().toLowerCase();
-                            return (
-                              u.email.toLowerCase().includes(q) ||
-                              (u.fullName || u.username).toLowerCase().includes(q) ||
-                              u.phone.includes(q) ||
-                              (u.favoriteUid || '').includes(q)
-                            );
-                          })
-                          .map((u) => (
+                  <>
+                    {/* Mobile Cards (< md) */}
+                    <div className="md:hidden divide-y divide-white/10">
+                      {usersList.map((u) => (
+                        <div key={u.id} className="p-4 space-y-3 text-xs">
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <UserAvatar
+                                src={u.avatarUrl}
+                                name={u.fullName || u.username}
+                                size="sm"
+                              />
+                              <div className="min-w-0">
+                                <div className="font-semibold text-[#F8FAFC] truncate">
+                                  {u.fullName || u.username}
+                                </div>
+                                <div className="text-[11px] text-[#94A3B8] font-mono-tabular truncate">
+                                  {u.email}
+                                </div>
+                              </div>
+                            </div>
+                            <span
+                              className={`shrink-0 rounded-md px-2 py-0.5 font-mono-tabular text-[10px] font-bold ${
+                                u.status === 'active'
+                                  ? 'bg-[#00E5FF]/15 text-[#00E5FF]'
+                                  : 'bg-red-500/15 text-red-300'
+                              }`}
+                            >
+                              {u.status}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 font-mono-tabular text-[11px] text-[#94A3B8]">
+                            <span className={u.emailVerified ? 'text-[#00E5FF]' : 'text-amber-300'}>
+                              {u.emailVerified ? 'Verified' : 'Unverified'} ({u.authProvider})
+                            </span>
+                            <span>·</span>
+                            <span>{u.adminRole || 'player'}</span>
+                            <span>·</span>
+                            <span className="text-[#00E5FF]">{u.dnaCardsCount} DNA</span>
+                            <span>·</span>
+                            <span className={u.pluginAllowed ? 'text-[#00FF87]' : 'text-[#64748B]'}>
+                              Plugin: {u.pluginAllowed ? 'Allowed' : 'Restricted'}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              disabled={pluginSavingId === u.id}
+                              onClick={() => void handleToggleUserPlugin(u)}
+                              className={`min-h-[36px] rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                                u.pluginAllowed
+                                  ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300'
+                                  : 'border-white/15 bg-[#080B16] text-[#94A3B8]'
+                              }`}
+                            >
+                              {pluginSavingId === u.id
+                                ? '...'
+                                : u.pluginAllowed
+                                ? 'Revoke Plugin'
+                                : 'Allow Plugin'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleOpenUserDetail(u.id)}
+                              className="min-h-[36px] rounded-lg border border-[#E2E8F0]/35 px-2.5 py-1 text-[11px] text-[#E2E8F0] hover:bg-[#E2E8F0]/10 cursor-pointer inline-flex items-center gap-1"
+                            >
+                              <Eye className="h-3 w-3" />
+                              <span>Details</span>
+                            </button>
+                            {u.id !== currentUser.id && (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmUserToggle(u)}
+                                className={`min-h-[36px] rounded-lg border px-2.5 py-1 text-[11px] cursor-pointer ${
+                                  u.status === 'active'
+                                    ? 'border-red-400/35 text-red-300'
+                                    : 'border-[#00E5FF]/35 text-[#00E5FF]'
+                                }`}
+                              >
+                                {u.status === 'active' ? 'Suspend' : 'Reactivate'}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Desktop Table (>= md) */}
+                    <div className="hidden md:block overflow-x-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead className="border-b border-white/10 bg-[#080B16] text-[#94A3B8]">
+                          <tr>
+                            <th className="px-4 py-3">User</th>
+                            <th className="px-4 py-3">Verified / Role</th>
+                            <th className="px-4 py-3">DNA Cards</th>
+                            <th className="px-4 py-3">Plugin Access</th>
+                            <th className="px-4 py-3">Status</th>
+                            <th className="px-4 py-3 text-right">Action</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-white/10">
+                          {usersList.map((u) => (
                             <tr key={u.id} className="hover:bg-white/[0.02]">
                               <td className="px-4 py-3">
                                 <div className="flex items-center gap-2.5 min-w-0">
@@ -1568,6 +1917,24 @@ export function AdminDashboardPage({
                                 <div className="text-[#00E5FF]">
                                   {u.dnaCardsCount} DNA
                                 </div>
+                              </td>
+                              <td className="px-4 py-3 font-mono-tabular text-[11px]">
+                                <button
+                                  type="button"
+                                  disabled={pluginSavingId === u.id}
+                                  onClick={() => void handleToggleUserPlugin(u)}
+                                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                                    u.pluginAllowed
+                                      ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300'
+                                      : 'border-white/15 bg-[#080B16] text-[#94A3B8] hover:text-[#F8FAFC]'
+                                  }`}
+                                >
+                                  {pluginSavingId === u.id
+                                    ? '...'
+                                    : u.pluginAllowed
+                                    ? 'Allowed'
+                                    : 'Restricted'}
+                                </button>
                               </td>
                               <td className="px-4 py-3 font-mono-tabular">
                                 <span
@@ -1607,11 +1974,25 @@ export function AdminDashboardPage({
                               </td>
                             </tr>
                           ))}
-                      </tbody>
-                    </table>
-                  </div>
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
                 )}
               </div>
+
+              {userHasMore && userNextCursor && (
+                <div className="flex justify-center">
+                  <button
+                    type="button"
+                    disabled={loadingMoreUsers}
+                    onClick={() => void fetchUsersPage({ cursor: userNextCursor, append: true })}
+                    className="rounded-xl border border-[#00E5FF]/40 bg-[#080B16] px-5 py-2 text-xs font-semibold text-[#00E5FF] hover:bg-[#00E5FF]/10 disabled:opacity-50 cursor-pointer"
+                  >
+                    {loadingMoreUsers ? 'Loading...' : 'Load More Users (25)'}
+                  </button>
+                </div>
+              )}
 
               {(loadingUserDetail || userDetail) && (
                 <div
@@ -2078,96 +2459,145 @@ export function AdminDashboardPage({
           )}
 
           {/* 5. COMPLAINTS & SUPPORT */}
-          {activeSection === 'complaints' && overview && (
+          {activeSection === 'complaints' && (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <h3 className="font-display text-sm font-bold text-[#F8FAFC]">
-                  Player Complaints Desk ({overview.complaints.length})
+                  Player Complaints Desk ({complaintTotal ?? complaintsList.length})
                 </h3>
-                <button
-                  type="button"
-                  onClick={() => void loadOverview()}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#080B16] px-3 py-2 text-xs text-[#F8FAFC] cursor-pointer"
-                >
-                  <RefreshCw className="h-3.5 w-3.5" />
-                  <span>Refresh</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                  <input
+                    type="text"
+                    value={complaintSearch}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setComplaintSearch(next);
+                      void fetchComplaintsPage({ search: next, cursor: null, append: false });
+                    }}
+                    placeholder="Search code, email, title..."
+                    className="flex-1 sm:w-56 rounded-xl border border-white/10 bg-[#080B16] px-3 py-2 text-xs text-[#F8FAFC] min-h-[38px]"
+                  />
+                  <select
+                    value={complaintStatusFilter}
+                    onChange={(e) => {
+                      const next = e.target.value as 'all' | ComplaintStatus;
+                      setComplaintStatusFilter(next);
+                      void fetchComplaintsPage({ status: next, cursor: null, append: false });
+                    }}
+                    className="rounded-xl border border-white/10 bg-[#080B16] px-3 py-2 text-xs text-[#F8FAFC] min-h-[38px]"
+                  >
+                    <option value="all">All Statuses</option>
+                    <option value="new">New</option>
+                    <option value="in_progress">In Progress</option>
+                    <option value="replied">Replied</option>
+                    <option value="closed">Closed</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => void fetchComplaintsPage({ cursor: null, append: false })}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#080B16] px-3 py-2 text-xs text-[#F8FAFC] cursor-pointer min-h-[38px]"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${complaintsLoading ? 'animate-spin' : ''}`} />
+                    <span>Refresh</span>
+                  </button>
+                </div>
               </div>
-              {overview.complaints.length === 0 ? (
+              {complaintsLoading && complaintsList.length === 0 ? (
                 <div className="rounded-xl border border-white/10 bg-[#0E1326] p-6 text-center text-xs text-[#94A3B8]">
-                  No complaints recorded yet.
+                  <Loader2 className="h-4 w-4 animate-spin inline mr-2 text-[#00E5FF]" />
+                  Loading complaints...
+                </div>
+              ) : complaintsList.length === 0 ? (
+                <div className="rounded-xl border border-white/10 bg-[#0E1326] p-6 text-center text-xs text-[#94A3B8]">
+                  No complaints recorded matching your filters.
                 </div>
               ) : (
-                overview.complaints.map((cmp) => (
-                  <div
-                    key={cmp.id}
-                    className="rounded-xl border border-white/10 bg-[#0E1326] p-4 space-y-2.5 text-xs"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <span className="font-mono-tabular font-bold text-[#E2E8F0]">
-                          {cmp.complaintCode}
-                        </span>{' '}
-                        · <strong className="text-[#F8FAFC]">{cmp.title}</strong> ·{' '}
-                        <span className="text-[#94A3B8]">{cmp.userEmail}</span>
+                <>
+                  {complaintsList.map((cmp) => (
+                    <div
+                      key={cmp.id}
+                      className="rounded-xl border border-white/10 bg-[#0E1326] p-4 space-y-2.5 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <span className="font-mono-tabular font-bold text-[#E2E8F0]">
+                            {cmp.complaintCode}
+                          </span>{' '}
+                          · <strong className="text-[#F8FAFC]">{cmp.title}</strong> ·{' '}
+                          <span className="text-[#94A3B8] break-all">{cmp.userEmail}</span>
+                        </div>
+                        <select
+                          value={cmp.status}
+                          onChange={(e) =>
+                            void handleComplaintStatus(
+                              cmp.id,
+                              e.target.value as ComplaintStatus
+                            )
+                          }
+                          className="rounded-lg border border-white/10 bg-[#080B16] px-2.5 py-1 text-xs"
+                        >
+                          <option value="new">New</option>
+                          <option value="in_progress">In Progress</option>
+                          <option value="replied">Replied</option>
+                          <option value="closed">Closed</option>
+                        </select>
                       </div>
-                      <select
-                        value={cmp.status}
-                        onChange={(e) =>
-                          void handleComplaintStatus(
-                            cmp.id,
-                            e.target.value as ComplaintStatus
-                          )
-                        }
-                        className="rounded-lg border border-white/10 bg-[#080B16] px-2.5 py-1 text-xs"
-                      >
-                        <option value="new">New</option>
-                        <option value="in_progress">In Progress</option>
-                        <option value="replied">Replied</option>
-                        <option value="closed">Closed</option>
-                      </select>
+                      <p className="text-[#94A3B8] break-words">{cmp.details}</p>
+                      {cmp.messages?.some((m) => m.attachment?.dataUrl) && (
+                        <div className="flex flex-wrap gap-2 pt-1">
+                          {cmp.messages
+                            .filter((m) => m.attachment?.dataUrl)
+                            .map((m) => (
+                              <img
+                                key={m.id}
+                                src={m.attachment!.dataUrl}
+                                alt={m.attachment!.name || 'Attachment'}
+                                loading="lazy"
+                                className="max-h-36 rounded-lg border border-white/10 bg-[#080B16] object-contain"
+                              />
+                            ))}
+                        </div>
+                      )}
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <input
+                          type="text"
+                          value={complaintReplyMap[cmp.id] || ''}
+                          onChange={(e) =>
+                            setComplaintReplyMap((prev) => ({
+                              ...prev,
+                              [cmp.id]: e.target.value,
+                            }))
+                          }
+                          placeholder="Write admin reply..."
+                          className="flex-1 min-w-0 rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 text-xs min-h-[40px]"
+                        />
+                        <button
+                          type="button"
+                          disabled={savingFlag}
+                          onClick={() => void handleReplyComplaint(cmp.id)}
+                          className="min-h-[40px] rounded-lg bg-[#E2E8F0] px-4 py-2 font-bold text-[#080B16] inline-flex items-center justify-center gap-1 cursor-pointer shrink-0"
+                        >
+                          <Send className="h-3 w-3" />
+                          <span>Reply</span>
+                        </button>
+                      </div>
                     </div>
-                    <p className="text-[#94A3B8]">{cmp.details}</p>
-                    {cmp.messages?.some((m) => m.attachment?.dataUrl) && (
-                      <div className="flex flex-wrap gap-2 pt-1">
-                        {cmp.messages
-                          .filter((m) => m.attachment?.dataUrl)
-                          .map((m) => (
-                            <img
-                              key={m.id}
-                              src={m.attachment!.dataUrl}
-                              alt={m.attachment!.name || 'Attachment'}
-                              loading="lazy"
-                              className="max-h-36 rounded-lg border border-white/10 bg-[#080B16] object-contain"
-                            />
-                          ))}
-                      </div>
-                    )}
-                    <div className="flex flex-col sm:flex-row gap-2">
-                      <input
-                        type="text"
-                        value={complaintReplyMap[cmp.id] || ''}
-                        onChange={(e) =>
-                          setComplaintReplyMap((prev) => ({
-                            ...prev,
-                            [cmp.id]: e.target.value,
-                          }))
-                        }
-                        placeholder="Write admin reply..."
-                        className="flex-1 min-w-0 rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 text-xs min-h-[40px]"
-                      />
+                  ))}
+                  {complaintHasMore && complaintNextCursor && (
+                    <div className="flex justify-center pt-1">
                       <button
                         type="button"
-                        disabled={savingFlag}
-                        onClick={() => void handleReplyComplaint(cmp.id)}
-                        className="min-h-[40px] rounded-lg bg-[#E2E8F0] px-4 py-2 font-bold text-[#080B16] inline-flex items-center justify-center gap-1 cursor-pointer shrink-0"
+                        disabled={complaintsLoadingMore}
+                        onClick={() =>
+                          void fetchComplaintsPage({ cursor: complaintNextCursor, append: true })
+                        }
+                        className="rounded-xl border border-[#00E5FF]/40 bg-[#080B16] px-5 py-2 text-xs font-semibold text-[#00E5FF] hover:bg-[#00E5FF]/10 disabled:opacity-50 cursor-pointer"
                       >
-                        <Send className="h-3 w-3" />
-                        <span>Reply</span>
+                        {complaintsLoadingMore ? 'Loading...' : 'Load More Complaints (25)'}
                       </button>
                     </div>
-                  </div>
-                ))
+                  )}
+                </>
               )}
             </div>
           )}
@@ -2193,7 +2623,32 @@ export function AdminDashboardPage({
                     <option value="pubg">PUBG Mobile</option>
                   </select>
                 </div>
-                <div className="overflow-x-auto max-h-96 overflow-y-auto">
+                {/* Mobile Cards (< md) */}
+                <div className="md:hidden divide-y divide-white/10 font-mono-tabular">
+                  {dnaCardsList
+                    .filter((c) => dnaGameFilter === 'all' || c.game === dnaGameFilter)
+                    .map((card) => (
+                      <div key={card.id} className="p-3.5 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-[#E2E8F0]">{card.certificateCode}</span>
+                          <span className={card.game === 'pubg' ? 'text-amber-300 uppercase font-bold' : 'text-[#00E5FF] uppercase font-bold'}>
+                            {card.game}
+                          </span>
+                        </div>
+                        <div className="text-[#F8FAFC]">
+                          {card.nickname} · {card.uid} ({card.region})
+                        </div>
+                        <div className="text-[11px] text-[#94A3B8] truncate">
+                          {card.userEmail || card.userId}
+                        </div>
+                        <div className="text-[10px] text-[#64748B]">
+                          {card.createdAt.slice(0, 16).replace('T', ' ')}
+                        </div>
+                      </div>
+                    ))}
+                </div>
+                {/* Desktop Table (>= md) */}
+                <div className="hidden md:block overflow-x-auto max-h-96 overflow-y-auto">
                   <table className="w-full text-left">
                     <thead className="bg-[#080B16] text-[#94A3B8] border-b border-white/10">
                       <tr>
@@ -3571,48 +4026,270 @@ export function AdminDashboardPage({
                 placeholder="Filter immutable audit logs by action or email..."
                 className="w-full max-w-md rounded-xl border border-white/10 bg-[#080B16] px-3.5 py-2"
               />
-              <div className="rounded-xl border border-white/10 bg-[#0E1326] overflow-x-auto">
-                <table className="w-full text-left font-mono-tabular">
-                  <thead className="border-b border-white/10 bg-[#080B16] text-[#94A3B8]">
-                    <tr>
-                      <th className="px-4 py-3">Timestamp</th>
-                      <th className="px-4 py-3">Actor</th>
-                      <th className="px-4 py-3">Action</th>
-                      <th className="px-4 py-3">Target</th>
-                      <th className="px-4 py-3">IP</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-white/10">
-                    {auditLogs
-                      .filter((l) => {
-                        if (!logSearch.trim()) return true;
-                        const q = logSearch.trim().toLowerCase();
-                        return (
-                          l.action.toLowerCase().includes(q) ||
-                          l.actorEmail.toLowerCase().includes(q) ||
-                          (l.targetEmail || '').toLowerCase().includes(q)
-                        );
-                      })
-                      .map((l) => (
-                        <tr key={l.id}>
-                          <td className="px-4 py-2.5 text-[#94A3B8]">
+              <div className="rounded-xl border border-white/10 bg-[#0E1326] overflow-hidden">
+                {/* Mobile Cards (< md) */}
+                <div className="md:hidden divide-y divide-white/10 font-mono-tabular">
+                  {auditLogs
+                    .filter((l) => {
+                      if (!logSearch.trim()) return true;
+                      const q = logSearch.trim().toLowerCase();
+                      return (
+                        l.action.toLowerCase().includes(q) ||
+                        l.actorEmail.toLowerCase().includes(q) ||
+                        (l.targetEmail || '').toLowerCase().includes(q)
+                      );
+                    })
+                    .map((l) => (
+                      <div key={l.id} className="p-3.5 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-[#00E5FF] break-all">{l.action}</span>
+                          <span className="text-[10px] text-[#64748B] shrink-0">
                             {l.createdAt.slice(0, 19).replace('T', ' ')}
-                          </td>
-                          <td className="px-4 py-2.5 text-[#F8FAFC]">
-                            {l.actorEmail} ({l.actorRole})
-                          </td>
-                          <td className="px-4 py-2.5 text-[#E2E8F0]">{l.action}</td>
-                          <td className="px-4 py-2.5 text-[#94A3B8]">
-                            {l.targetEmail || l.targetId || l.targetType}
-                          </td>
-                          <td className="px-4 py-2.5 text-[#94A3B8]">
-                            {l.ipAddress || '-'}
-                          </td>
-                        </tr>
-                      ))}
-                  </tbody>
-                </table>
+                          </span>
+                        </div>
+                        <div className="text-[#F8FAFC] break-all">
+                          {l.actorEmail} ({l.actorRole})
+                        </div>
+                        <div className="text-[11px] text-[#94A3B8] break-all">
+                          {l.targetEmail || l.targetId || l.targetType} · IP: {l.ipAddress || '-'}
+                        </div>
+                      </div>
+                    ))}
+                </div>
+                {/* Desktop Table (>= md) */}
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full text-left font-mono-tabular">
+                    <thead className="border-b border-white/10 bg-[#080B16] text-[#94A3B8]">
+                      <tr>
+                        <th className="px-4 py-3">Timestamp</th>
+                        <th className="px-4 py-3">Actor</th>
+                        <th className="px-4 py-3">Action</th>
+                        <th className="px-4 py-3">Target</th>
+                        <th className="px-4 py-3">IP</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/10">
+                      {auditLogs
+                        .filter((l) => {
+                          if (!logSearch.trim()) return true;
+                          const q = logSearch.trim().toLowerCase();
+                          return (
+                            l.action.toLowerCase().includes(q) ||
+                            l.actorEmail.toLowerCase().includes(q) ||
+                            (l.targetEmail || '').toLowerCase().includes(q)
+                          );
+                        })
+                        .map((l) => (
+                          <tr key={l.id}>
+                            <td className="px-4 py-2.5 text-[#94A3B8]">
+                              {l.createdAt.slice(0, 19).replace('T', ' ')}
+                            </td>
+                            <td className="px-4 py-2.5 text-[#F8FAFC]">
+                              {l.actorEmail} ({l.actorRole})
+                            </td>
+                            <td className="px-4 py-2.5 text-[#E2E8F0]">{l.action}</td>
+                            <td className="px-4 py-2.5 text-[#94A3B8]">
+                              {l.targetEmail || l.targetId || l.targetType}
+                            </td>
+                            <td className="px-4 py-2.5 text-[#94A3B8]">
+                              {l.ipAddress || '-'}
+                            </td>
+                          </tr>
+                        ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
+            </div>
+          )}
+
+          {/* 15B. STRUCTURED ERROR LOGS (Cursor-Paginated & Resolvable) */}
+          {activeSection === 'error_logs' && (
+            <div className="space-y-4 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[220px]">
+                  <input
+                    type="text"
+                    value={errorLogSearch}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setErrorLogSearch(next);
+                      void fetchErrorLogsPage({ search: next, cursor: null, append: false });
+                    }}
+                    placeholder={lang === 'ar' ? 'ابحث في المسار أو المزود أو الرسالة...' : 'Search path, provider, or message...'}
+                    className="w-full sm:max-w-sm rounded-xl border border-white/10 bg-[#080B16] px-3.5 py-2 text-xs text-[#F8FAFC] min-h-[40px]"
+                  />
+                  <select
+                    value={errorLogResolvedFilter}
+                    onChange={(e) => {
+                      const next = e.target.value as 'all' | 'open' | 'resolved';
+                      setErrorLogResolvedFilter(next);
+                      void fetchErrorLogsPage({ resolved: next, cursor: null, append: false });
+                    }}
+                    className="rounded-xl border border-white/10 bg-[#080B16] px-3 py-2 text-xs text-[#F8FAFC] min-h-[40px]"
+                  >
+                    <option value="all">{lang === 'ar' ? 'جميع الحالات' : 'All Errors'}</option>
+                    <option value="open">{lang === 'ar' ? 'غير محلول (Open)' : 'Open Only'}</option>
+                    <option value="resolved">{lang === 'ar' ? 'تم الحل (Resolved)' : 'Resolved Only'}</option>
+                  </select>
+                </div>
+                <div className="flex items-center gap-2">
+                  {errorLogTotal !== null && (
+                    <span className="font-mono-tabular text-[11px] text-[#94A3B8]">
+                      Total: {errorLogTotal}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void fetchErrorLogsPage({ cursor: null, append: false })}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#080B16] px-3 py-2 text-xs text-[#F8FAFC] cursor-pointer min-h-[40px]"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${errorLogsLoading ? 'animate-spin' : ''}`} />
+                    <span>{lang === 'ar' ? 'تحديث' : 'Refresh'}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-white/10 bg-[#0E1326] overflow-hidden">
+                {errorLogsLoading && errorLogs.length === 0 ? (
+                  <div className="p-8 text-center text-xs text-[#94A3B8]">
+                    <Loader2 className="h-4 w-4 animate-spin inline mr-2 text-[#00E5FF]" />
+                    Loading error logs...
+                  </div>
+                ) : errorLogs.length === 0 ? (
+                  <div className="p-8 text-center text-xs text-[#94A3B8]">
+                    {lang === 'ar' ? 'لا توجد أخطاء مسجلة حالياً.' : 'No error logs recorded.'}
+                  </div>
+                ) : (
+                  <>
+                    {/* Mobile Cards (< md) */}
+                    <div className="md:hidden divide-y divide-white/10 font-mono-tabular">
+                      {errorLogs.map((entry) => (
+                        <div key={entry.id} className="p-4 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-[#F8FAFC]">{entry.providerName}</span>
+                            <span className="rounded border border-red-400/35 bg-red-500/10 px-2 py-0.5 text-[10px] text-red-300">
+                              HTTP {entry.httpStatus}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-[#94A3B8]">
+                            {entry.path || '/api/freefire/check-account'} · {entry.timestamp.slice(0, 19).replace('T', ' ')}
+                          </div>
+                          <div className="text-red-200 break-words">{entry.errorMessage}</div>
+                          <div className="flex items-center justify-between pt-1">
+                            <span
+                              className={`rounded border px-2 py-0.5 text-[10px] font-bold ${
+                                entry.resolved
+                                  ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300'
+                                  : 'border-amber-400/40 bg-amber-500/15 text-amber-200'
+                              }`}
+                            >
+                              {entry.resolved ? 'تم الحل' : 'مفتوح'}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={resolvingErrorId === entry.id}
+                              onClick={() => void handleResolveErrorLog(entry)}
+                              className={`min-h-[34px] rounded-lg border px-3 py-1 text-[11px] font-bold cursor-pointer ${
+                                entry.resolved
+                                  ? 'border-white/15 text-[#94A3B8]'
+                                  : 'border-emerald-400/45 bg-emerald-500/15 text-emerald-300'
+                              }`}
+                            >
+                              {resolvingErrorId === entry.id
+                                ? '...'
+                                : entry.resolved
+                                ? 'إعادة فتح'
+                                : 'تم الحل'}
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Desktop Table (>= md) */}
+                    <div className="hidden md:block overflow-x-auto">
+                      <table className="w-full text-left font-mono-tabular">
+                        <thead className="border-b border-white/10 bg-[#080B16] text-[#94A3B8]">
+                          <tr>
+                            <th className="px-4 py-3">Timestamp</th>
+                            <th className="px-4 py-3">Route Path</th>
+                            <th className="px-4 py-3">Provider / Status</th>
+                            <th className="px-4 py-3">Sanitized Error</th>
+                            <th className="px-4 py-3">State</th>
+                            <th className="px-4 py-3 text-right">Action</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-white/10">
+                          {errorLogs.map((entry) => (
+                            <tr key={entry.id} className="hover:bg-white/[0.02]">
+                              <td className="px-4 py-2.5 text-[#94A3B8] whitespace-nowrap">
+                                {entry.timestamp.slice(0, 19).replace('T', ' ')}
+                              </td>
+                              <td className="px-4 py-2.5 text-[#00E5FF]">
+                                {entry.path || '/api/freefire/check-account'}
+                              </td>
+                              <td className="px-4 py-2.5">
+                                <div className="text-[#F8FAFC] font-bold">{entry.providerName}</div>
+                                <div className="text-red-300 text-[11px]">
+                                  HTTP {entry.httpStatus} · {entry.latencyMs}ms
+                                </div>
+                              </td>
+                              <td className="px-4 py-2.5 text-red-200 max-w-md break-words">
+                                {entry.errorMessage}
+                              </td>
+                              <td className="px-4 py-2.5">
+                                <span
+                                  className={`rounded border px-2 py-0.5 text-[10px] font-bold ${
+                                    entry.resolved
+                                      ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300'
+                                      : 'border-amber-400/40 bg-amber-500/15 text-amber-200'
+                                  }`}
+                                >
+                                  {entry.resolved ? 'تم الحل' : 'Open'}
+                                </span>
+                              </td>
+                              <td className="px-4 py-2.5 text-right">
+                                <button
+                                  type="button"
+                                  disabled={resolvingErrorId === entry.id}
+                                  onClick={() => void handleResolveErrorLog(entry)}
+                                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold cursor-pointer ${
+                                    entry.resolved
+                                      ? 'border-white/15 text-[#94A3B8] hover:text-[#F8FAFC]'
+                                      : 'border-emerald-400/45 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+                                  }`}
+                                >
+                                  {resolvingErrorId === entry.id
+                                    ? '...'
+                                    : entry.resolved
+                                    ? 'إعادة فتح'
+                                    : 'تم الحل'}
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                )}
+              </div>
+
+              {errorLogHasMore && errorLogNextCursor && (
+                <div className="flex justify-center">
+                  <button
+                    type="button"
+                    disabled={errorLogsLoadingMore}
+                    onClick={() =>
+                      void fetchErrorLogsPage({ cursor: errorLogNextCursor, append: true })
+                    }
+                    className="rounded-xl border border-[#00E5FF]/40 bg-[#080B16] px-5 py-2 text-xs font-semibold text-[#00E5FF] hover:bg-[#00E5FF]/10 disabled:opacity-50 cursor-pointer"
+                  >
+                    {errorLogsLoadingMore ? 'Loading...' : 'Load More Errors (25)'}
+                  </button>
+                </div>
+              )}
             </div>
           )}
 

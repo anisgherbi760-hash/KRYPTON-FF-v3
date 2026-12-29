@@ -1082,28 +1082,30 @@ function KryptonApp() {
     }
     if (currentUser?.role === 'admin') {
       return (
-        <Suspense
-          fallback={
-            <div className="min-h-dvh bg-[#080B16] text-[#F8FAFC] flex items-center justify-center gap-3 text-sm px-4">
-              <Loader2 className="h-5 w-5 animate-spin text-[#00E5FF]" />
-              <span>Loading Admin Dashboard...</span>
-            </div>
-          }
-        >
-          <AdminDashboardPage
-            currentUser={currentUser}
-            authToken={authToken}
-            publicConfig={publicConfig}
-            onBackToSite={exitAdminDashboardRoute}
-            onLogout={() => void handleLogout()}
-            onCatalogUpdated={async () => {
-              invalidateApiCache('/api/content/public');
-              invalidateApiCache('/api/config/public');
-              invalidateApiCache('/api/avatars');
-              await loadConfigAndContent({ force: true });
-            }}
-          />
-        </Suspense>
+        <ErrorBoundary>
+          <Suspense
+            fallback={
+              <div className="min-h-dvh bg-[#080B16] text-[#F8FAFC] flex items-center justify-center gap-3 text-sm px-4">
+                <Loader2 className="h-5 w-5 animate-spin text-[#00E5FF]" />
+                <span>Loading Admin Dashboard...</span>
+              </div>
+            }
+          >
+            <AdminDashboardPage
+              currentUser={currentUser}
+              authToken={authToken}
+              publicConfig={publicConfig}
+              onBackToSite={exitAdminDashboardRoute}
+              onLogout={() => void handleLogout()}
+              onCatalogUpdated={async () => {
+                invalidateApiCache('/api/content/public');
+                invalidateApiCache('/api/config/public');
+                invalidateApiCache('/api/avatars');
+                await loadConfigAndContent({ force: true });
+              }}
+            />
+          </Suspense>
+        </ErrorBoundary>
       );
     }
   }

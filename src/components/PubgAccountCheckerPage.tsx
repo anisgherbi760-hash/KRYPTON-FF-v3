@@ -15,7 +15,7 @@ import {
   Trophy,
   Users,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { streamAccountCheck, type CheckProgressState } from '../lib/checkStream.ts';
 import {
   getNetworkOfflineMessage,
@@ -88,6 +88,13 @@ export function PubgAccountCheckerPage({
   const [avatarError, setAvatarError] = useState(false);
   const [heroImgError, setHeroImgError] = useState(false);
   const [pubgIconError, setPubgIconError] = useState(false);
+  const lookupAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      lookupAbortRef.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     if (!supportedRegions.includes(region) && supportedRegions[0]) {
@@ -123,6 +130,10 @@ export function PubgAccountCheckerPage({
       return;
     }
 
+    lookupAbortRef.current?.abort();
+    const controller = new AbortController();
+    lookupAbortRef.current = controller;
+
     setLoading(true);
     setError(null);
     setProfile(null);
@@ -137,8 +148,11 @@ export function PubgAccountCheckerPage({
           region: targetRegion,
           lang,
         },
+        signal: controller.signal,
         onProgress: setProgress,
       });
+
+      if (result.aborted) return;
 
       if (!result.ok || !result.profile) {
         if (result.featureDisabled) {
@@ -208,6 +222,7 @@ export function PubgAccountCheckerPage({
         ].slice(0, 4)
       );
     } catch {
+      if (controller.signal.aborted) return;
       setProgress({ stage: 'error', percent: 0 });
       const reachable = await probeServerReachability({ force: true });
       setError(
@@ -216,7 +231,10 @@ export function PubgAccountCheckerPage({
           : getNetworkOfflineMessage('pubg', lang)
       );
     } finally {
-      setLoading(false);
+      if (lookupAbortRef.current === controller) {
+        lookupAbortRef.current = null;
+        setLoading(false);
+      }
     }
   };
 

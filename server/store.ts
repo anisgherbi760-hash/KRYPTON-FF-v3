@@ -1200,6 +1200,12 @@ export function normalizeStoredProviderConfig(
         : '338277714',
     apiKey: null,
     encryptedApiKey,
+    apiKeyEnvVar:
+      typeof raw?.apiKeyEnvVar === 'string' && /^[A-Z][A-Z0-9_]{1,63}$/.test(raw.apiKeyEnvVar.trim())
+        ? raw.apiKeyEnvVar.trim()
+        : safeId === FREEFIRE_COMMUNITY_PROVIDER_ID
+        ? 'FREEFIRE_COMMUNITY_API_KEY'
+        : null,
     useEnvApiKeyFallback: false,
     hasApiKey,
     apiKeyLast4: hasApiKey ? raw?.apiKeyLast4 ?? '••••' : null,
@@ -1213,7 +1219,7 @@ export function normalizeStoredProviderConfig(
     supportedRegions,
     timeoutMs:
       typeof raw?.timeoutMs === 'number' && Number.isFinite(raw.timeoutMs)
-        ? Math.min(30_000, Math.max(1500, Math.round(raw.timeoutMs)))
+        ? Math.min(8000, Math.max(1500, Math.round(raw.timeoutMs)))
         : 8000,
     retryCount:
       typeof raw?.retryCount === 'number' && Number.isFinite(raw.retryCount)
@@ -1485,13 +1491,21 @@ export function toPublicProviderConfig(
     ...rest
   } = norm;
 
-  const hasApiKey = Boolean(encryptedApiKey || rest.hasApiKey);
+  const envVarName =
+    typeof rest.apiKeyEnvVar === 'string' && /^[A-Z][A-Z0-9_]{1,63}$/.test(rest.apiKeyEnvVar)
+      ? rest.apiKeyEnvVar
+      : null;
+  const envKeyConfigured = Boolean(envVarName && process.env[envVarName]?.trim());
+  const hasEncryptedKey = Boolean(encryptedApiKey);
+  const hasApiKey = hasEncryptedKey || envKeyConfigured || Boolean(rest.hasApiKey);
   return {
     ...rest,
+    apiKeyEnvVar: envVarName,
+    envKeyConfigured,
     hasApiKey,
     apiKeyDisabled: rest.authType === 'none' && !hasApiKey,
-    apiKeySource: hasApiKey ? 'encrypted_db' : 'none',
-    apiKeyLast4: hasApiKey ? rest.apiKeyLast4 ?? '••••' : null,
+    apiKeySource: hasEncryptedKey ? 'encrypted_db' : envKeyConfigured ? 'env' : 'none',
+    apiKeyLast4: hasEncryptedKey ? rest.apiKeyLast4 ?? '••••' : null,
     apiKeyUpdatedAt: hasApiKey ? rest.apiKeyUpdatedAt ?? null : null,
     lastSuccessAt: rest.lastSuccessAt ?? null,
     successCount: Number(rest.successCount ?? 0),

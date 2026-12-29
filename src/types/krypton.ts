@@ -340,6 +340,7 @@ export type ProviderCircuitState = 'closed' | 'open' | 'half_open';
 export interface ProviderFailureLogEntry {
   id: string;
   timestamp: string;
+  path?: string;
   providerId: string;
   providerName: string;
   httpStatus: number;
@@ -354,6 +355,9 @@ export interface ProviderFailureLogEntry {
   region?: string;
   uidMasked?: string;
   source: 'lookup' | 'test';
+  resolved?: boolean;
+  resolvedAt?: string | null;
+  resolvedBy?: string | null;
 }
 
 export interface ProviderQualityBreakdown {
@@ -449,6 +453,8 @@ export interface ApiProviderPublicConfig {
   responseMapping: ApiResponseMapping;
   testUid?: string;
   hasApiKey: boolean;
+  apiKeyEnvVar?: string | null;
+  envKeyConfigured?: boolean;
   apiKeyLast4?: string | null;
   apiKeyUpdatedAt?: string | null;
   apiKeyDisabled?: boolean;
@@ -826,6 +832,7 @@ export interface UserProfileMeta {
   profileTheme?: ProfileThemeId;
   privacy?: ProfilePrivacySettings;
   favorites?: ProfileFavoriteItem[];
+  pluginAllowed?: boolean;
   updatedAt?: string;
 }
 
@@ -900,6 +907,7 @@ export interface AdminUserSummary {
   status: 'active' | 'suspended';
   authProvider: 'local' | 'supabase' | 'google' | 'tiktok' | 'firebase';
   adminRole: AdminRole | null;
+  pluginAllowed?: boolean;
   complaintsCount: number;
   createdAt: string;
   lastLoginAt?: string | null;
@@ -1588,6 +1596,8 @@ export interface AdminOverviewData {
     aiRequestsTotal: number;
     providerAvailable: boolean;
     pubgProviderAvailable: boolean;
+    successRate: number;
+    avgResponseTimeMs: number;
   };
   charts: Record<AnalyticsTimeframe, AnalyticsSeriesPoint[]>;
   recentChecks: AccountCheckLog[];

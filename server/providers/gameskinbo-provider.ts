@@ -456,7 +456,7 @@ export async function lookupGameskinboAccount(
   }
 
   const startedAt = Date.now();
-  const timeoutMs = Math.min(Math.max(config.timeoutMs || 10_000, 500), 30_000);
+  const timeoutMs = Math.min(Math.max(config.timeoutMs || 8000, 500), 8000);
   const doFetch = options.fetchImpl ?? globalThis.fetch;
   const baseHeaders: Record<string, string> = {
     'User-Agent':

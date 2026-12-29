@@ -221,7 +221,7 @@ async function fetchNftokenRaw(
   maxBytes: number,
   fetchImpl?: FetchLike
 ): Promise<{ response: Response; bodyBuffer: Buffer }> {
-  const effectiveTimeout = Math.min(Math.max(timeoutMs || 8000, 100), 30_000);
+  const effectiveTimeout = Math.min(Math.max(timeoutMs || 8000, 100), 8000);
   const doFetch = fetchImpl ?? globalThis.fetch;
   let currentUrl = targetUrl;
 

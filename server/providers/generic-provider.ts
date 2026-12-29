@@ -217,15 +217,21 @@ function parseTimestampIso(val: unknown): string | undefined {
 }
 
 function resolveProviderSecret(config: StoredApiProviderConfig): string | null {
+  const envVarName =
+    typeof config.apiKeyEnvVar === 'string' ? config.apiKeyEnvVar.trim() : '';
+  if (envVarName && /^[A-Z][A-Z0-9_]{1,63}$/.test(envVarName)) {
+    const dynamicEnvKey = process.env[envVarName]?.trim();
+    if (dynamicEnvKey) return dynamicEnvKey;
+  }
+  if (config.id === 'freefire-community-api') {
+    const envKey = process.env.FREEFIRE_COMMUNITY_API_KEY?.trim();
+    if (envKey) return envKey;
+  }
   if (typeof config.apiKey === 'string' && config.apiKey.trim()) {
     return config.apiKey.trim();
   }
   if (typeof config.encryptedApiKey === 'string' && config.encryptedApiKey.trim()) {
     return decryptSecret(config.encryptedApiKey);
-  }
-  if (config.id === 'freefire-community-api') {
-    const envKey = process.env.FREEFIRE_COMMUNITY_API_KEY?.trim();
-    if (envKey) return envKey;
   }
   return null;
 }
@@ -339,7 +345,7 @@ async function fetchJsonWithGuard(
 > {
   const startedAt = Date.now();
   const safeEndpoint = sanitizeEndpointForDisplay(reqSpec.url);
-  const effectiveTimeout = Math.min(Math.max(timeoutMs || 8000, 300), 30_000);
+  const effectiveTimeout = Math.min(Math.max(timeoutMs || 8000, 300), 8000);
   const doFetch = fetchImpl ?? globalThis.fetch;
 
   let currentUrl = reqSpec.url;

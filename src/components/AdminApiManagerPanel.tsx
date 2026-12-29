@@ -21,7 +21,7 @@ import {
   XCircle,
   Zap,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
 import { ProviderDiscoverySection } from './ProviderDiscoverySection.tsx';
 import type {
@@ -134,10 +134,8 @@ interface ProviderFormDraft {
   name: string;
   baseUrl: string;
   endpoint: string;
-  apiKey: string;
-  clearApiKey: boolean;
-  hasExistingKey: boolean;
-  existingKeyLast4: string | null;
+  apiKeyEnvVar: string;
+  envKeyConfigured: boolean;
   httpMethod: ApiHttpMethod;
   authType: ApiAuthType;
   authParamName: string;
@@ -160,10 +158,8 @@ function emptyDraft(): ProviderFormDraft {
     name: '',
     baseUrl: 'https://',
     endpoint: '/player-info',
-    apiKey: '',
-    clearApiKey: false,
-    hasExistingKey: false,
-    existingKeyLast4: null,
+    apiKeyEnvVar: '',
+    envKeyConfigured: false,
     httpMethod: 'GET',
     authType: 'none',
     authParamName: 'X-API-Key',
@@ -187,10 +183,8 @@ function draftFromProvider(p: ApiProviderPublicConfig): ProviderFormDraft {
     name: p.name,
     baseUrl: p.baseUrl,
     endpoint: p.endpoint || '/player-info',
-    apiKey: '',
-    clearApiKey: false,
-    hasExistingKey: p.hasApiKey,
-    existingKeyLast4: p.apiKeyLast4 || null,
+    apiKeyEnvVar: p.apiKeyEnvVar || '',
+    envKeyConfigured: Boolean(p.envKeyConfigured),
     httpMethod: p.httpMethod || 'GET',
     authType: p.authType || 'none',
     authParamName: p.authParamName || (p.authType === 'query' ? 'apikey' : 'X-API-Key'),
@@ -202,7 +196,7 @@ function draftFromProvider(p: ApiProviderPublicConfig): ProviderFormDraft {
       ...DEFAULT_MAPPING_DRAFT,
       ...(p.responseMapping || {}),
     },
-    timeoutMs: p.timeoutMs || 8000,
+    timeoutMs: Math.min(8000, p.timeoutMs || 8000),
     cacheTtlSeconds: typeof p.cacheTtlSeconds === 'number' ? p.cacheTtlSeconds : 300,
     rateLimitPerMinute: p.rateLimitPerMinute || 30,
     supportedRegions:
@@ -311,50 +305,98 @@ export function AdminApiManagerPanel({
   } | null>(null);
   const [bannerImgErr, setBannerImgErr] = useState(false);
 
-  // Structured Provider Failure Reports & Filters
+  // Structured Provider Failure Reports & Filters (cursor pagination: 25/page)
   const [failureLogs, setFailureLogs] = useState<ProviderFailureLogEntry[]>([]);
   const [failureFilterProvider, setFailureFilterProvider] = useState('');
   const [failureFilterStatus, setFailureFilterStatus] = useState('');
+  const [failureFilterResolved, setFailureFilterResolved] = useState<'all' | 'open' | 'resolved'>('all');
+  const [failureSearch, setFailureSearch] = useState('');
   const [failureFilterFrom, setFailureFilterFrom] = useState('');
   const [failureFilterTo, setFailureFilterTo] = useState('');
+  const [failureNextCursor, setFailureNextCursor] = useState<string | null>(null);
+  const [failureHasMore, setFailureHasMore] = useState(false);
+  const [failureTotal, setFailureTotal] = useState<number | null>(null);
   const [failuresLoading, setFailuresLoading] = useState(false);
+  const [resolvingFailureId, setResolvingFailureId] = useState<string | null>(null);
+  const failureAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      failureAbortRef.current?.abort();
+    };
+  }, []);
 
   const loadFailureLogs = useCallback(
     async (overrides?: {
       providerId?: string;
       status?: string;
+      resolved?: 'all' | 'open' | 'resolved';
+      search?: string;
       from?: string;
       to?: string;
+      cursor?: string | null;
+      append?: boolean;
     }) => {
+      failureAbortRef.current?.abort();
+      const controller = new AbortController();
+      failureAbortRef.current = controller;
       setFailuresLoading(true);
       try {
         const params = new URLSearchParams();
         const pId = overrides?.providerId ?? failureFilterProvider;
         const st = overrides?.status ?? failureFilterStatus;
+        const resFilter = overrides?.resolved ?? failureFilterResolved;
+        const q = overrides?.search ?? failureSearch;
         const from = overrides?.from ?? failureFilterFrom;
         const to = overrides?.to ?? failureFilterTo;
         if (pId) params.set('providerId', pId);
         if (st) params.set('status', st);
+        if (resFilter && resFilter !== 'all') params.set('resolved', resFilter);
+        if (q.trim()) params.set('search', q.trim());
         if (from) params.set('from', from);
         if (to) params.set('to', to);
-        params.set('limit', '150');
+        if (overrides?.cursor) params.set('cursor', overrides.cursor);
+        params.set('limit', '25');
         const res = await fetch(
           apiUrl(`/api/admin/api-manager/failures?${params.toString()}`),
           {
             cache: 'no-store',
             headers: getAuthHeaders(authToken),
             credentials: 'include',
+            signal: controller.signal,
           }
         );
-        const parsed = await readJsonSafe<{ failures?: ProviderFailureLogEntry[] }>(res);
-        if (parsed.ok && Array.isArray(parsed.data?.failures)) {
-          setFailureLogs(parsed.data.failures);
+        const parsed = await readJsonSafe<{
+          items?: ProviderFailureLogEntry[];
+          failures?: ProviderFailureLogEntry[];
+          nextCursor?: string | null;
+          hasMore?: boolean;
+          total?: number;
+        }>(res);
+        if (parsed.ok) {
+          const list = parsed.data?.items || parsed.data?.failures || [];
+          setFailureLogs((prev) => (overrides?.append ? [...prev, ...list] : list));
+          setFailureNextCursor(parsed.data?.nextCursor ?? null);
+          setFailureHasMore(Boolean(parsed.data?.hasMore));
+          setFailureTotal(typeof parsed.data?.total === 'number' ? parsed.data.total : list.length);
         }
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
       } finally {
-        setFailuresLoading(false);
+        if (failureAbortRef.current === controller) {
+          setFailuresLoading(false);
+        }
       }
     },
-    [authToken, failureFilterProvider, failureFilterStatus, failureFilterFrom, failureFilterTo]
+    [
+      authToken,
+      failureFilterProvider,
+      failureFilterStatus,
+      failureFilterResolved,
+      failureSearch,
+      failureFilterFrom,
+      failureFilterTo,
+    ]
   );
 
   const loadManager = useCallback(async () => {
@@ -372,7 +414,14 @@ export function AdminApiManagerPanel({
       }
       setManager(parsed.data.manager);
       if (Array.isArray(parsed.data.manager.failureLogs)) {
-        setFailureLogs(parsed.data.manager.failureLogs);
+        setFailureLogs(parsed.data.manager.failureLogs.slice(0, 25));
+        setFailureTotal(parsed.data.manager.failureLogs.length);
+        setFailureHasMore(parsed.data.manager.failureLogs.length > 25);
+        setFailureNextCursor(
+          parsed.data.manager.failureLogs.length > 25
+            ? parsed.data.manager.failureLogs[24]?.id ?? null
+            : null
+        );
       }
       if (parsed.data.manager.supplementaryMobileVerso) {
         const mv = parsed.data.manager.supplementaryMobileVerso;
@@ -438,12 +487,12 @@ export function AdminApiManagerPanel({
   const buildPayloadFromDraft = (draft: ProviderFormDraft) => {
     const headers = parseRecordJson(draft.headersJson, 'Headers');
     const extraParams = parseRecordJson(draft.extraParamsJson, 'Extra Params');
+    const envVar = draft.apiKeyEnvVar.trim().toUpperCase();
     return {
       name: draft.name.trim(),
       baseUrl: draft.baseUrl.trim(),
       endpoint: draft.endpoint.trim() || '/',
-      apiKey: draft.apiKey.trim() || undefined,
-      clearApiKey: draft.clearApiKey || undefined,
+      apiKeyEnvVar: envVar || null,
       httpMethod: draft.httpMethod,
       authType: draft.authType,
       authParamName: draft.authParamName.trim() || undefined,
@@ -458,7 +507,7 @@ export function AdminApiManagerPanel({
         nicknamePath: draft.responseMapping.nicknamePath.trim() || 'basicInfo.nickname',
       },
       supportedRegions: draft.supportedRegions,
-      timeoutMs: Math.min(30_000, Math.max(1500, Number(draft.timeoutMs) || 8000)),
+      timeoutMs: Math.min(8000, Math.max(1500, Number(draft.timeoutMs) || 8000)),
       cacheTtlSeconds: Math.min(3600, Math.max(0, Number(draft.cacheTtlSeconds) || 0)),
       rateLimitPerMinute: Math.min(300, Math.max(1, Number(draft.rateLimitPerMinute) || 30)),
       status: draft.status,
@@ -845,6 +894,40 @@ export function AdminApiManagerPanel({
     }
   };
 
+  const handleToggleResolveFailure = async (entry: ProviderFailureLogEntry) => {
+    onError(null);
+    setResolvingFailureId(entry.id);
+    try {
+      const nextResolved = !entry.resolved;
+      const res = await fetch(
+        apiUrl(`/api/admin/api-manager/failures/${encodeURIComponent(entry.id)}/resolve`),
+        {
+          method: 'PATCH',
+          cache: 'no-store',
+          headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
+          credentials: 'include',
+          body: JSON.stringify({ resolved: nextResolved }),
+        }
+      );
+      const parsed = await readJsonSafe<{
+        entry?: ProviderFailureLogEntry;
+        manager?: ApiManagerOverview;
+        error?: string;
+      }>(res);
+      if (!parsed.ok || !parsed.data?.entry) {
+        onError(parsed.error || 'تعذّر تحديث حالة الخطأ.');
+        return;
+      }
+      setFailureLogs((prev) =>
+        prev.map((item) => (item.id === entry.id ? parsed.data!.entry! : item))
+      );
+      if (parsed.data.manager) setManager(parsed.data.manager);
+      onNotice(nextResolved ? 'تم تعليم السجل كـ (تم الحل).' : 'تمت إعادة فتح سجل الخطأ.');
+    } finally {
+      setResolvingFailureId(null);
+    }
+  };
+
   const handleClearFailureLogs = async () => {
     onError(null);
     setBusyAction('clear-failures');
@@ -862,6 +945,9 @@ export function AdminApiManagerPanel({
       }
       setManager(parsed.data.manager);
       setFailureLogs([]);
+      setFailureNextCursor(null);
+      setFailureHasMore(false);
+      setFailureTotal(0);
       onNotice('تم مسح سجلات أخطاء المزودين بنجاح.');
     } finally {
       setBusyAction(null);
@@ -2168,10 +2254,8 @@ export function AdminApiManagerPanel({
             name: '',
             baseUrl: discovered.baseUrl,
             endpoint: discovered.endpoint,
-            apiKey: discovered.apiKey,
-            clearApiKey: false,
-            hasExistingKey: false,
-            existingKeyLast4: null,
+            apiKeyEnvVar: '',
+            envKeyConfigured: false,
             httpMethod: discovered.httpMethod,
             authType: discovered.authType,
             authParamName: discovered.authParamName || 'X-API-Key',
@@ -2325,44 +2409,41 @@ export function AdminApiManagerPanel({
 
             <div className="sm:col-span-2 lg:col-span-2">
               <label className="block text-[#94A3B8] mb-1">
-                API Key (Write-Only · Encrypted Server-Side)
+                API Key Env Variable Name (Server <code className="text-[#00E5FF]">process.env</code> Only)
               </label>
               <div className="flex flex-wrap items-center gap-2">
                 <input
-                  type="password"
-                  autoComplete="new-password"
-                  disabled={editorDraft.authType === 'none' || editorDraft.clearApiKey}
-                  value={editorDraft.apiKey}
+                  type="text"
+                  disabled={editorDraft.authType === 'none'}
+                  value={editorDraft.apiKeyEnvVar}
                   onChange={(e) =>
-                    setEditorDraft({ ...editorDraft, apiKey: e.target.value })
+                    setEditorDraft({
+                      ...editorDraft,
+                      apiKeyEnvVar: e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, ''),
+                    })
                   }
                   placeholder={
                     editorDraft.authType === 'none'
                       ? 'Authentication set to None'
-                      : editorDraft.hasExistingKey
-                      ? `Stored: ****${editorDraft.existingKeyLast4 || '••••'} (enter new key to replace)`
-                      : 'Paste secret API key'
+                      : 'e.g. FREEFIRE_COMMUNITY_API_KEY'
                   }
                   className="w-full sm:w-auto sm:flex-1 sm:min-w-[200px] min-w-0 rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 font-mono-tabular text-[#F8FAFC] disabled:opacity-50 min-h-[40px]"
                 />
-                {editorDraft.hasExistingKey && (
-                  <label className="inline-flex items-center gap-1.5 text-[11px] text-amber-200 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={editorDraft.clearApiKey}
-                      onChange={(e) =>
-                        setEditorDraft({
-                          ...editorDraft,
-                          clearApiKey: e.target.checked,
-                          apiKey: e.target.checked ? '' : editorDraft.apiKey,
-                        })
-                      }
-                      className="accent-amber-400"
-                    />
-                    <span>Clear stored key</span>
-                  </label>
+                {editorDraft.authType !== 'none' && editorDraft.apiKeyEnvVar && (
+                  <span
+                    className={`rounded-lg border px-2.5 py-1.5 text-[10px] font-bold ${
+                      editorDraft.envKeyConfigured
+                        ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300'
+                        : 'border-amber-400/40 bg-amber-500/15 text-amber-200'
+                    }`}
+                  >
+                    {editorDraft.envKeyConfigured ? 'Configured on Server' : 'Not Set in Env'}
+                  </span>
                 )}
               </div>
+              <p className="mt-1 text-[10px] text-[#94A3B8]">
+                لا تُخزّن أو تُعرض المفاتيح السرية في الواجهة؛ يُقرأ المفتاح مباشرة من متغير البيئة على الخادم.
+              </p>
             </div>
 
             <div>
@@ -2386,16 +2467,16 @@ export function AdminApiManagerPanel({
           {/* Timing & Regions */}
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
             <div>
-              <label className="block text-[#94A3B8] mb-1">Timeout (ms)</label>
+              <label className="block text-[#94A3B8] mb-1">Timeout (ms · Max 8000)</label>
               <input
                 type="number"
                 min={1500}
-                max={30000}
+                max={8000}
                 value={editorDraft.timeoutMs}
                 onChange={(e) =>
                   setEditorDraft({
                     ...editorDraft,
-                    timeoutMs: Number(e.target.value) || 8000,
+                    timeoutMs: Math.min(8000, Number(e.target.value) || 8000),
                   })
                 }
                 className="w-full rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 font-mono-tabular text-[#F8FAFC]"
@@ -2797,7 +2878,11 @@ export function AdminApiManagerPanel({
                       {prov.authType === 'none'
                         ? 'Auth: None (Keyless)'
                         : `Auth: ${prov.authType.toUpperCase()} · ${
-                            prov.hasApiKey ? `••••${prov.apiKeyLast4 || '••••'}` : 'Missing Key'
+                            prov.apiKeyEnvVar
+                              ? `Env: ${prov.apiKeyEnvVar} (${prov.envKeyConfigured ? 'Set' : 'Missing'})`
+                              : prov.hasApiKey
+                              ? 'Server Secret Configured'
+                              : 'Missing Env Var'
                           }`}
                     </span>
                     <span>Regions: {prov.supportedRegions.join(', ')}</span>
@@ -2848,7 +2933,7 @@ export function AdminApiManagerPanel({
 
                   {prov.id === 'freefire-community-api' && (
                     <div className="rounded-lg border border-amber-400/30 bg-amber-500/10 px-2.5 py-2 text-[11px] text-amber-200 leading-relaxed">
-                      يتطلب هذا المزوّد الرسمي مفتاح API بصيغة <code className="font-mono-tabular text-amber-100">ffc_...</code> عبر Header{' '}
+                      يتطلب هذا المزوّد الرسمي متغير البيئة <code className="font-mono-tabular text-amber-100">{prov.apiKeyEnvVar || 'FREEFIRE_COMMUNITY_API_KEY'}</code> على الخادم لإرسال Header{' '}
                       <code className="font-mono-tabular text-amber-100">x-api-key</code> من{' '}
                       <a
                         href="https://developers.freefirecommunity.com/ar/id-checker"
@@ -2859,7 +2944,7 @@ export function AdminApiManagerPanel({
                         developers.freefirecommunity.com/ar/id-checker
                       </a>
                       . يتم إرسال <code className="font-mono-tabular text-amber-100">User-Agent</code> المخصص وتحويل رمز المنطقة إلى أحرف صغيرة تلقائياً.
-                      {!prov.hasApiKey && ' أضف المفتاح عبر زر Edit أو المتغير FREEFIRE_COMMUNITY_API_KEY ثم فعّل المزوّد واختبره.'}
+                      {!prov.hasApiKey && ' أضف المتغير FREEFIRE_COMMUNITY_API_KEY في ملف البيئة على الخادم ثم فعّل المزوّد واختبره.'}
                     </div>
                   )}
 
@@ -3152,20 +3237,20 @@ export function AdminApiManagerPanel({
         )}
       </form>
 
-      {/* Structured Provider Failure Reports (Filterable) */}
+      {/* Structured Provider Failure Reports (Cursor-Paginated & Filterable) */}
       <div className="rounded-xl border border-white/10 bg-[#0E1326] p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <AlertTriangle className="h-4 w-4 text-amber-300" />
             <h4 className="font-display text-sm font-bold text-[#F8FAFC]">
-              Provider Failure Reports ({failureLogs.length})
+              Provider Failure Reports ({failureTotal ?? failureLogs.length})
             </h4>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               disabled={failuresLoading}
-              onClick={() => void loadFailureLogs()}
+              onClick={() => void loadFailureLogs({ cursor: null, append: false })}
               className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#080B16] px-3 py-1.5 text-[11px] text-[#F8FAFC] hover:bg-white/5 cursor-pointer"
             >
               <Filter className="h-3 w-3" />
@@ -3185,14 +3270,26 @@ export function AdminApiManagerPanel({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
+          <input
+            type="text"
+            value={failureSearch}
+            onChange={(e) => {
+              const next = e.target.value;
+              setFailureSearch(next);
+              void loadFailureLogs({ search: next, cursor: null, append: false });
+            }}
+            placeholder="Search path, message, provider..."
+            className="rounded-lg border border-white/10 bg-[#080B16] px-2.5 py-2 text-[11px] text-[#F8FAFC]"
+          />
+
           <select
             aria-label="Filter failures by provider"
             value={failureFilterProvider}
             onChange={(e) => {
               const next = e.target.value;
               setFailureFilterProvider(next);
-              void loadFailureLogs({ providerId: next });
+              void loadFailureLogs({ providerId: next, cursor: null, append: false });
             }}
             className="rounded-lg border border-white/10 bg-[#080B16] px-2.5 py-2 text-[11px] text-[#F8FAFC]"
           >
@@ -3210,7 +3307,7 @@ export function AdminApiManagerPanel({
             onChange={(e) => {
               const next = e.target.value;
               setFailureFilterStatus(next);
-              void loadFailureLogs({ status: next });
+              void loadFailureLogs({ status: next, cursor: null, append: false });
             }}
             className="rounded-lg border border-white/10 bg-[#080B16] px-2.5 py-2 text-[11px] text-[#F8FAFC]"
           >
@@ -3229,6 +3326,21 @@ export function AdminApiManagerPanel({
             <option value="504">HTTP 504</option>
           </select>
 
+          <select
+            aria-label="Filter failures by resolution"
+            value={failureFilterResolved}
+            onChange={(e) => {
+              const next = e.target.value as 'all' | 'open' | 'resolved';
+              setFailureFilterResolved(next);
+              void loadFailureLogs({ resolved: next, cursor: null, append: false });
+            }}
+            className="rounded-lg border border-white/10 bg-[#080B16] px-2.5 py-2 text-[11px] text-[#F8FAFC]"
+          >
+            <option value="all">All (Open & Resolved)</option>
+            <option value="open">Open Only</option>
+            <option value="resolved">Resolved (تم الحل)</option>
+          </select>
+
           <input
             type="date"
             aria-label="Filter failures from date"
@@ -3236,7 +3348,7 @@ export function AdminApiManagerPanel({
             onChange={(e) => {
               const next = e.target.value;
               setFailureFilterFrom(next);
-              void loadFailureLogs({ from: next });
+              void loadFailureLogs({ from: next, cursor: null, append: false });
             }}
             className="rounded-lg border border-white/10 bg-[#080B16] px-2.5 py-2 text-[11px] font-mono-tabular text-[#F8FAFC]"
           />
@@ -3248,13 +3360,13 @@ export function AdminApiManagerPanel({
             onChange={(e) => {
               const next = e.target.value;
               setFailureFilterTo(next);
-              void loadFailureLogs({ to: next });
+              void loadFailureLogs({ to: next, cursor: null, append: false });
             }}
             className="rounded-lg border border-white/10 bg-[#080B16] px-2.5 py-2 text-[11px] font-mono-tabular text-[#F8FAFC]"
           />
         </div>
 
-        <div className="space-y-2 max-h-80 overflow-y-auto font-mono-tabular">
+        <div className="space-y-2 max-h-96 overflow-y-auto font-mono-tabular">
           {failureLogs.length === 0 ? (
             <div className="rounded-lg border border-white/10 bg-[#080B16] px-3 py-3 text-[11px] text-[#94A3B8]">
               لا توجد تقارير أخطاء مطابقة للفلاتر الحالية.
@@ -3266,7 +3378,11 @@ export function AdminApiManagerPanel({
               return (
                 <div
                   key={entry.id}
-                  className="rounded-lg border border-white/10 bg-[#080B16] px-3 py-2.5 space-y-1 text-[11px]"
+                  className={`rounded-lg border px-3 py-2.5 space-y-1.5 text-[11px] ${
+                    entry.resolved
+                      ? 'border-emerald-400/25 bg-[#080B16]/70'
+                      : 'border-white/10 bg-[#080B16]'
+                  }`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
@@ -3278,7 +3394,15 @@ export function AdminApiManagerPanel({
                       </span>
                       <span className="text-red-300">HTTP {entry.httpStatus}</span>
                       <span className="text-[#94A3B8]">{entry.latencyMs}ms</span>
-                      <span className="text-[#94A3B8]">Fails: {entry.failureCount}</span>
+                      {entry.resolved ? (
+                        <span className="rounded border border-emerald-400/40 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
+                          تم الحل (Resolved)
+                        </span>
+                      ) : (
+                        <span className="rounded border border-amber-400/35 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-bold text-amber-200">
+                          Open
+                        </span>
+                      )}
                       {entry.usedFallback ? (
                         <span className="rounded border border-[#00E5FF]/40 bg-[#00E5FF]/10 px-1.5 py-0.5 text-[10px] font-bold text-[#00E5FF]">
                           Fallback{entry.fallbackProviderName ? `: ${entry.fallbackProviderName}` : ' Used'}
@@ -3287,12 +3411,31 @@ export function AdminApiManagerPanel({
                         <span className="text-[10px] text-[#64748B]">No Fallback</span>
                       )}
                     </div>
-                    <span className="text-[10px] text-[#64748B]">
-                      {entry.timestamp.slice(0, 19).replace('T', ' ')}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] text-[#64748B]">
+                        {entry.timestamp.slice(0, 19).replace('T', ' ')}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={resolvingFailureId === entry.id}
+                        onClick={() => void handleToggleResolveFailure(entry)}
+                        className={`rounded-md border px-2 py-0.5 text-[10px] font-bold cursor-pointer ${
+                          entry.resolved
+                            ? 'border-white/15 text-[#94A3B8] hover:text-[#F8FAFC]'
+                            : 'border-emerald-400/45 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+                        }`}
+                      >
+                        {resolvingFailureId === entry.id
+                          ? '...'
+                          : entry.resolved
+                          ? 'إعادة فتح'
+                          : 'تم الحل'}
+                      </button>
+                    </div>
                   </div>
                   <div className="text-red-200 break-words">{entry.errorMessage}</div>
                   <div className="text-[10px] text-[#64748B] flex flex-wrap gap-3">
+                    <span>Path: {entry.path || '/api/freefire/check-account'}</span>
                     <span>Source: {entry.source}</span>
                     {entry.region && <span>Region: {entry.region}</span>}
                     {entry.uidMasked && <span>UID: {entry.uidMasked}</span>}
@@ -3302,6 +3445,19 @@ export function AdminApiManagerPanel({
             })
           )}
         </div>
+
+        {failureHasMore && failureNextCursor && (
+          <div className="pt-1 flex justify-center">
+            <button
+              type="button"
+              disabled={failuresLoading}
+              onClick={() => void loadFailureLogs({ cursor: failureNextCursor, append: true })}
+              className="rounded-xl border border-[#00E5FF]/40 bg-[#080B16] px-4 py-2 text-xs font-semibold text-[#00E5FF] hover:bg-[#00E5FF]/10 disabled:opacity-50 cursor-pointer"
+            >
+              {failuresLoading ? 'Loading...' : 'Load More (25)'}
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Provider Change Log History */}
