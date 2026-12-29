@@ -7129,6 +7129,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   const CredentialServiceTypeSchema = z.enum([
     'openai',
     'anthropic',
+    'gemini',
     'freefire',
     'pubg',
     'custom_rest',

@@ -208,6 +208,96 @@ export function ApiCredentialsManager({ authToken, lang }: ApiCredentialsManager
     });
   }, [overview, search, typeFilter]);
 
+  const handleVerifyAutoConfigure = async () => {
+    if (!draft || !draft.name.trim() || !draft.apiKey.trim()) {
+      setError(
+        isAr
+          ? 'الرجاء إدخال اسم المزود ومفتاح API للتحقق.'
+          : 'Please enter provider name and API key to verify.'
+      );
+      return;
+    }
+    setError(null);
+    setNotice(null);
+    setVerifying(true);
+    setVerifyResult(null);
+
+    try {
+      const res = await fetch(apiUrl('/api/admin/credentials/verify-autoconfig'), {
+        method: 'POST',
+        cache: 'no-store',
+        credentials: 'include',
+        headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          name: draft.name.trim(),
+          serviceType: draft.serviceType,
+          apiKey: draft.apiKey.trim(),
+          baseUrl: draft.baseUrl,
+          endpoint: draft.endpoint,
+        }),
+      });
+      const parsed = await readJsonSafe<{
+        discoveredBaseUrl?: string;
+        discoveredEndpoint?: string;
+        authMethod?: ApiCredentialAuthMethod;
+        authHeader?: string;
+        authParamName?: string;
+        models?: string[];
+        testResult?: ApiCredentialTestResult;
+        error?: string;
+      }>(res);
+
+      const data = parsed.data;
+      if (!res.ok || !parsed.ok || !data?.testResult) {
+        setError(data?.error || parsed.error || 'Verification failed.');
+        return;
+      }
+
+      setVerifyResult(data.testResult);
+      const models = data.models && data.models.length > 0 ? data.models : null;
+      if (models) {
+        setDiscoveredModels(models);
+      }
+      const discoveredBaseUrl = data.discoveredBaseUrl;
+      const discoveredEndpoint = data.discoveredEndpoint;
+      const authMethod = data.authMethod;
+      const authHeader = data.authHeader;
+      const authParamName = data.authParamName;
+      if (models || discoveredBaseUrl) {
+        setDraft((prev) =>
+          prev
+            ? {
+                ...prev,
+                ...(models ? { modelName: models[0] } : {}),
+                ...(discoveredBaseUrl
+                  ? {
+                      baseUrl: discoveredBaseUrl,
+                      endpoint: discoveredEndpoint || prev.endpoint,
+                      authMethod: authMethod || prev.authMethod,
+                      authHeader: authHeader || prev.authHeader,
+                      authParamName: authParamName || prev.authParamName,
+                    }
+                  : {}),
+              }
+            : prev
+        );
+      }
+      if (data.testResult.ok) {
+        setNotice(
+          isAr
+            ? 'تم التحقق والاكتشاف بنجاح! يمكنك حفظ المزود الآن.'
+            : 'Verified & auto-configured successfully! You can save the provider now.'
+        );
+      } else {
+        setError(data.testResult.error || data.testResult.message);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Network error verifying credentials.');
+    } finally {
+      setVerifying(false);
+    }
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!draft) return;
@@ -282,6 +372,9 @@ export function ApiCredentialsManager({ authToken, lang }: ApiCredentialsManager
       setOverview(parsed.data);
       setDraft(null);
       setShowSecretInput(false);
+      setVerifyResult(null);
+      setDiscoveredModels([]);
+      setShowAdvanced(false);
       setNotice(
         isAr
           ? isCreate
@@ -447,6 +540,9 @@ export function ApiCredentialsManager({ authToken, lang }: ApiCredentialsManager
             onClick={() => {
               setDraft(emptyDraft());
               setShowSecretInput(false);
+              setVerifyResult(null);
+              setDiscoveredModels([]);
+              setShowAdvanced(false);
             }}
             className="krypton-btn-neon inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold cursor-pointer min-h-[40px]"
           >
@@ -621,6 +717,9 @@ export function ApiCredentialsManager({ authToken, lang }: ApiCredentialsManager
                     onClick={() => {
                       setDraft(recordToDraft(c));
                       setShowSecretInput(false);
+                      setVerifyResult(null);
+                      setDiscoveredModels([]);
+                      setShowAdvanced(false);
                     }}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 px-3 py-1.5 text-xs font-semibold text-[#E2E8F0] hover:bg-white/5 cursor-pointer min-h-[36px]"
                   >
@@ -678,152 +777,6 @@ export function ApiCredentialsManager({ authToken, lang }: ApiCredentialsManager
           })}
         </div>
       )}
-
-  const handleVerifyAutoConfigure = async () => {
-    if (!draft || !draft.name.trim() || !draft.apiKey.trim()) {
-      setError(isAr ? 'الرجاء إدخال اسم المزود ومفتاح API للتحقق.' : 'Please enter provider name and API key to verify.');
-      return;
-    }
-    setError(null);
-    setNotice(null);
-    setVerifying(true);
-    setVerifyResult(null);
-
-    try {
-      const res = await fetch(apiUrl('/api/admin/credentials/verify-autoconfig'), {
-        method: 'POST',
-        cache: 'no-store',
-        credentials: 'include',
-        headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
-        body: JSON.stringify({
-          name: draft.name.trim(),
-          serviceType: draft.serviceType,
-          apiKey: draft.apiKey.trim(),
-          baseUrl: draft.baseUrl,
-          endpoint: draft.endpoint,
-        }),
-      });
-      const parsed = await readJsonSafe<{
-        discoveredBaseUrl?: string;
-        discoveredEndpoint?: string;
-        authMethod?: ApiCredentialAuthMethod;
-        authHeader?: string;
-        authParamName?: string;
-        models?: string[];
-        testResult?: ApiCredentialTestResult;
-        error?: string;
-      }>(res);
-
-      if (!res.ok || !parsed.ok || !parsed.data?.testResult) {
-        setError(parsed.data?.error || parsed.error || 'Verification failed.');
-        return;
-      }
-
-      setVerifyResult(parsed.data.testResult);
-      if (parsed.data.models && parsed.data.models.length > 0) {
-        setDiscoveredModels(parsed.data.models);
-        setDraft((prev) => (prev ? { ...prev, modelName: parsed.data.models![0] } : prev));
-      }
-      if (parsed.data.discoveredBaseUrl) {
-        setDraft((prev) => (prev ? {
-          ...prev,
-          baseUrl: parsed.data.discoveredBaseUrl!,
-          endpoint: parsed.data.discoveredEndpoint || prev.endpoint,
-          authMethod: parsed.data.authMethod || prev.authMethod,
-          authHeader: parsed.data.authHeader || prev.authHeader,
-          authParamName: parsed.data.authParamName || prev.authParamName,
-        } : prev));
-      }
-      if (parsed.data.testResult.ok) {
-        setNotice(isAr ? 'تم التحقق والاكتشاف بنجاح! يمكنك حفظ المزود الآن.' : 'Verified & auto-configured successfully! You can save the provider now.');
-      } else {
-        setError(parsed.data.testResult.error || parsed.data.testResult.message);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Network error verifying credentials.');
-    } finally {
-      setVerifying(false);
-    }
-  };
-
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!draft) return;
-    setError(null);
-    setNotice(null);
-
-    let headers: Record<string, string>;
-    let queryParams: Record<string, string>;
-    let responseMapping: Record<string, string>;
-    try {
-      headers = parseJsonObject(draft.headersJson, 'Headers');
-      queryParams = parseJsonObject(draft.queryParamsJson, 'Query Params');
-      responseMapping = parseJsonObject(draft.responseMappingJson, 'Response Mapping');
-      if (draft.jsonBody.trim()) {
-        JSON.parse(draft.jsonBody);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Invalid JSON field.');
-      return;
-    }
-
-    const isCreate = !draft.id;
-    const payload: Record<string, unknown> = {
-      name: draft.name.trim(),
-      serviceType: draft.serviceType,
-      serviceName: draft.serviceName.trim() || draft.serviceType,
-      description: draft.description.trim(),
-      envVarName: draft.envVarName.trim().toUpperCase() || null,
-      baseUrl: draft.baseUrl.trim(),
-      endpoint: draft.endpoint.trim() || '/',
-      httpMethod: draft.httpMethod,
-      authMethod: draft.authMethod,
-      authHeader: draft.authHeader.trim(),
-      authPrefix: draft.authPrefix,
-      authParamName: draft.authParamName.trim() || 'api_key',
-      modelName: draft.modelName.trim() || null,
-      headers,
-      queryParams,
-      jsonBody: draft.jsonBody.trim() || null,
-      responseMapping,
-      associatedProviderId: draft.associatedProviderId.trim() || null,
-      associatedService: draft.associatedService.trim() || null,
-      timeoutMs: Number(draft.timeoutMs) || 8000,
-      maxRetries: Number(draft.maxRetries) || 0,
-      rateLimitPerMinute: Number(draft.rateLimitPerMinute) || 60,
-      enabled: draft.enabled,
-    };
-    if (draft.apiKey.trim()) {
-      payload.apiKey = draft.apiKey.trim();
-    }
-
-    setBusy('save');
-    try {
-      const endpointUrl = isCreate
-        ? apiUrl('/api/admin/credentials')
-        : apiUrl(`/api/admin/credentials/${encodeURIComponent(draft.id!)}`);
-      const res = await fetch(endpointUrl, {
-        method: isCreate ? 'POST' : 'PUT',
-        cache: 'no-store',
-        credentials: 'include',
-        headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
-        body: JSON.stringify(payload),
-      });
-      const parsed = await readJsonSafe<ApiCredentialsOverview & { credential?: ApiCredentialPublicRecord; error?: string }>(res);
-      if (!res.ok || !parsed.ok || !Array.isArray(parsed.data?.credentials)) {
-        setError(parsed.data?.error || parsed.error || 'Failed to save API credential.');
-        return;
-      }
-      setOverview(parsed.data);
-      setDraft(null);
-      setNotice(isAr ? 'تم حفظ بيانات الاعتماد ومفتاح API المشفر بنجاح.' : 'API credential and encrypted key saved successfully.');
-      void loadCredentials();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Network error.');
-    } finally {
-      setBusy(null);
-    }
-  };
 
       {/* Create/Edit Modal with Verify & Auto Configure */}
       {draft && (
@@ -904,6 +857,31 @@ export function ApiCredentialsManager({ authToken, lang }: ApiCredentialsManager
                   </button>
                 </div>
               </label>
+
+              {!['openai', 'anthropic', 'gemini'].includes(draft.serviceType) && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label className="space-y-1">
+                    <span className="text-[#CBD5E1] font-semibold">Base URL (HTTPS) *</span>
+                    <input
+                      required
+                      type="url"
+                      value={draft.baseUrl}
+                      onChange={(e) => setDraft({ ...draft, baseUrl: e.target.value })}
+                      placeholder="https://api.example.com"
+                      className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2.5 font-mono text-[#F8FAFC]"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-[#CBD5E1] font-semibold">Endpoint</span>
+                    <input
+                      value={draft.endpoint}
+                      onChange={(e) => setDraft({ ...draft, endpoint: e.target.value })}
+                      placeholder="/v1/check"
+                      className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2.5 font-mono text-[#F8FAFC]"
+                    />
+                  </label>
+                </div>
+              )}
 
               {/* Verify & Auto Configure Action Button */}
               <div className="pt-1 flex flex-wrap items-center justify-between gap-3">
