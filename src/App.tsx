@@ -27,7 +27,7 @@ import {
   setStoredAuthToken,
 } from './lib/api.ts';
 import { markServerOnline, useServerConnectivity } from './lib/connectivity.ts';
-import { I18nProvider, useI18n } from './lib/i18n.ts';
+import { I18nProvider, useI18n, type SupportedLanguage } from './lib/i18n.ts';
 import {
   clearViewCache,
   setComplaintsCache,
@@ -189,6 +189,111 @@ function shouldBypassWelcomeGate(): boolean {
   }
 }
 
+const SEO_METADATA_BY_LANG: Record<
+  SupportedLanguage,
+  Record<
+    ActiveAppView,
+    { title: string; description: string; canonicalPath: string }
+  >
+> = {
+  ar: {
+    home: {
+      title: 'KRYPTON FF — فحص حسابات فري فاير UID وزيادة الإعجابات',
+      description: 'منصة KRYPTON FF الاحترافية لفحص حسابات Free Fire وPUBG Mobile عبر UID، معرفة المستوى، الإعجابات، وتفاصيل الحساب بدقة عالية.',
+      canonicalPath: '/',
+    },
+    checker: {
+      title: 'KRYPTON FF — فحص حسابات فري فاير UID وزيادة الإعجابات',
+      description: 'منصة KRYPTON FF الاحترافية لفحص حسابات Free Fire وPUBG Mobile عبر UID، معرفة المستوى، الإعجابات، وتفاصيل الحساب بدقة عالية.',
+      canonicalPath: '/',
+    },
+    pubg: {
+      title: 'KRYPTON FF — فحص حسابات ببجي موبايل PUBG ID والإحصائيات',
+      description: 'أداة فحص حسابات ببجي موبايل المتقدمة عبر Player ID. استعرض الإحصائيات، الرتب، والموسم الحالي فورياً.',
+      canonicalPath: '/pubg',
+    },
+    studio: {
+      title: 'KRYPTON FF — استوديو بطاقات KRYPTON DNA وتصميم الأسماء',
+      description: 'أنشئ بطاقات KRYPTON DNA الاحترافية لإحصائيات اللاعبين وصمم أسماء مزخرفة فريدة لفري فاير وببجي موبايل.',
+      canonicalPath: '/studio',
+    },
+    complaints: {
+      title: 'KRYPTON FF — الشكاوى والدعم الفني',
+      description: 'تواصل مع فريق دعم KRYPTON FF واحصل على المساعدة وحل المشكلات التقنية.',
+      canonicalPath: '/',
+    },
+    account: {
+      title: 'KRYPTON FF — إعدادات الحساب الشخصي',
+      description: 'إدارة حسابك الشخصي، الجلسات، وتفضيلات منصة KRYPTON FF.',
+      canonicalPath: '/',
+    },
+  },
+  en: {
+    home: {
+      title: 'KRYPTON FF — Free Fire Account UID Checker & Stats',
+      description: 'Professional KRYPTON FF platform to check Free Fire account stats, player levels, likes, and region details via UID securely.',
+      canonicalPath: '/',
+    },
+    checker: {
+      title: 'KRYPTON FF — Free Fire Account UID Checker & Stats',
+      description: 'Professional KRYPTON FF platform to check Free Fire account stats, player levels, likes, and region details via UID securely.',
+      canonicalPath: '/',
+    },
+    pubg: {
+      title: 'KRYPTON FF — PUBG Mobile Account ID Checker & Stats',
+      description: 'Advanced PUBG Mobile account checker via Player ID. Instantly review player stats, tier rank, and career records.',
+      canonicalPath: '/pubg',
+    },
+    studio: {
+      title: 'KRYPTON FF — KRYPTON DNA Card Studio & Name Generator',
+      description: 'Create professional KRYPTON DNA player stat cards and design unique stylish nicknames for Free Fire and PUBG Mobile.',
+      canonicalPath: '/studio',
+    },
+    complaints: {
+      title: 'KRYPTON FF — Support & Complaints',
+      description: 'Contact KRYPTON FF support team for assistance and technical inquiries.',
+      canonicalPath: '/',
+    },
+    account: {
+      title: 'KRYPTON FF — Account Settings',
+      description: 'Manage your KRYPTON FF account settings, profile preferences, and sessions.',
+      canonicalPath: '/',
+    },
+  },
+  fr: {
+    home: {
+      title: 'KRYPTON FF — Vérificateur de Compte Free Fire UID & Statistiques',
+      description: 'Plateforme professionnelle KRYPTON FF pour vérifier les statistiques des comptes Free Fire, niveau et likes par UID.',
+      canonicalPath: '/',
+    },
+    checker: {
+      title: 'KRYPTON FF — Vérificateur de Compte Free Fire UID & Statistiques',
+      description: 'Plateforme professionnelle KRYPTON FF pour vérifier les statistiques des comptes Free Fire, niveau et likes par UID.',
+      canonicalPath: '/',
+    },
+    pubg: {
+      title: 'KRYPTON FF — Vérificateur de Compte PUBG Mobile ID & Statistiques',
+      description: 'Outil avancé de vérification des comptes PUBG Mobile par Player ID. Consultez instantanément les statistiques.',
+      canonicalPath: '/pubg',
+    },
+    studio: {
+      title: 'KRYPTON FF — Studio de Cartes KRYPTON DNA & Générateur de Noms',
+      description: 'Créez des cartes de statistiques de joueurs KRYPTON DNA professionnelles et concevez des pseudos stylés.',
+      canonicalPath: '/studio',
+    },
+    complaints: {
+      title: 'KRYPTON FF — Support & Réclamations',
+      description: 'Contactez le support technique KRYPTON FF pour toute assistance.',
+      canonicalPath: '/',
+    },
+    account: {
+      title: 'KRYPTON FF — Paramètres du Compte',
+      description: 'Gérez vos paramètres de compte et préférences sur KRYPTON FF.',
+      canonicalPath: '/',
+    },
+  },
+};
+
 function KryptonApp() {
   const { lang, setLang } = useI18n();
 
@@ -304,6 +409,25 @@ function KryptonApp() {
       page: isAdminRoute ? 'admin' : activeView,
     }));
   }, [activeView, isAdminRoute]);
+
+  useEffect(() => {
+    const meta = SEO_METADATA_BY_LANG[lang]?.[activeView] || SEO_METADATA_BY_LANG.ar.home;
+    document.title = meta.title;
+
+    const descEl = document.querySelector('meta[name="description"]');
+    if (descEl) descEl.setAttribute('content', meta.description);
+
+    const ogTitleEl = document.querySelector('meta[property="og:title"]');
+    if (ogTitleEl) ogTitleEl.setAttribute('content', meta.title);
+
+    const ogDescEl = document.querySelector('meta[property="og:description"]');
+    if (ogDescEl) ogDescEl.setAttribute('content', meta.description);
+
+    const canonicalEl = document.querySelector('link[rel="canonical"]');
+    if (canonicalEl) {
+      canonicalEl.setAttribute('href', `https://krypton-ff.vercel.app${meta.canonicalPath}`);
+    }
+  }, [activeView, lang]);
 
   const visitBeaconSentRef = useRef(false);
   useEffect(() => {
