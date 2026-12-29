@@ -24,6 +24,7 @@ import {
   normalizeStoredProviderConfig,
   normalizeStoredProvidersRegistry,
   type StoredAiIntegrationsRegistry,
+  type StoredApiCredentialRecord,
   normalizeStoredPubgProvidersRegistry,
   sanitizeProviderForPersistence,
   sanitizePubgProviderForPersistence,
@@ -2008,6 +2009,27 @@ export async function saveAiIntegrationsToSupabase(
     const res = await persistAppSettingToSupabase('ai_integrations_settings', value);
     if (!res.ok) {
       invalidateAppSettingCache('ai_integrations_settings');
+    }
+    return res;
+  });
+}
+
+export async function getApiCredentialsFromSupabase(): Promise<StoredApiCredentialRecord[] | null> {
+  if (!isSupabaseConfigured()) return null;
+  const cached = await readAppSettingRawCached('api_credentials_registry');
+  if (!cached.hit || !Array.isArray(cached.value)) {
+    return null;
+  }
+  return cached.value as StoredApiCredentialRecord[];
+}
+
+export async function saveApiCredentialsToSupabase(
+  value: StoredApiCredentialRecord[]
+): Promise<{ ok: boolean; error?: string }> {
+  return withAppSettingLock('api_credentials_registry', async () => {
+    const res = await persistAppSettingToSupabase('api_credentials_registry', value);
+    if (!res.ok) {
+      invalidateAppSettingCache('api_credentials_registry');
     }
     return res;
   });

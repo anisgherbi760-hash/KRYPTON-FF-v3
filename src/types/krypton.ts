@@ -586,6 +586,8 @@ export interface ApiProviderChangeLogEntry {
     | 'PROVIDER_DISABLED'
     | 'PROVIDER_ENABLED'
     | 'PROVIDER_DELETED'
+    | 'PROVIDER_DUPLICATED'
+    | 'PROVIDER_REORDERED'
     | 'PROVIDER_FAILOVER_USED'
     | 'NEXFF_SUPPLEMENTARY_UPDATED'
     | 'NEXFF_SUPPLEMENTARY_TESTED'
@@ -636,6 +638,8 @@ export type AdminPermission =
   | 'ai'
   | 'ai_integrations'
   | 'providers'
+  | 'api_credentials'
+  | 'api_monitoring'
   | 'pubg_providers'
   | 'likes_provider'
   | 'verification'
@@ -811,6 +815,10 @@ export interface AiIntegrationPublicProvider {
   model: string;
   defaultModels: string[];
   baseUrl: string;
+  timeoutMs: number;
+  maxOutputTokens: number;
+  temperature: number | null;
+  supportsTemperature: boolean;
   lastTestOk: boolean | null;
   lastTestHttpStatus: number | null;
   lastTestLatencyMs: number | null;
@@ -822,6 +830,8 @@ export interface AiIntegrationPublicProvider {
 
 export interface AiIntegrationsOverview {
   defaultProvider: AiIntegrationProviderId;
+  fallbackProvider: AiIntegrationProviderId | null;
+  automaticFailover: boolean;
   providers: Record<AiIntegrationProviderId, AiIntegrationPublicProvider>;
   encryptionConfigured: boolean;
   encryptionSource: 'provider_env' | 'session_fallback';
@@ -836,6 +846,141 @@ export interface AiIntegrationTestResult {
   message: string;
   error?: string;
   testedAt: string;
+}
+
+export type ApiCredentialServiceType =
+  | 'openai'
+  | 'anthropic'
+  | 'freefire'
+  | 'pubg'
+  | 'custom_rest'
+  | 'external_website';
+
+export type ApiCredentialAuthMethod =
+  | 'none'
+  | 'bearer'
+  | 'api_key_header'
+  | 'query_param';
+
+export type ApiCredentialHttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+
+export type ApiCredentialTestClassification =
+  | 'valid'
+  | 'invalid_key'
+  | 'unauthorized'
+  | 'forbidden'
+  | 'rate_limited'
+  | 'timeout'
+  | 'provider_unavailable'
+  | 'model_not_found'
+  | 'network_error';
+
+export interface ApiCredentialPublicRecord {
+  id: string;
+  name: string;
+  serviceType: ApiCredentialServiceType;
+  serviceName: string;
+  description: string;
+  hasStoredKey: boolean;
+  envVarName: string | null;
+  envConfigured: boolean;
+  keySource: 'stored_encrypted' | 'env' | 'none';
+  baseUrl: string;
+  endpoint: string;
+  httpMethod: ApiCredentialHttpMethod;
+  authMethod: ApiCredentialAuthMethod;
+  authHeader: string;
+  authPrefix: string;
+  authParamName: string;
+  modelName: string | null;
+  headers: Record<string, string>;
+  queryParams: Record<string, string>;
+  jsonBody: string | null;
+  responseMapping: Record<string, string>;
+  associatedProviderId: string | null;
+  associatedService: string | null;
+  timeoutMs: number;
+  maxRetries: number;
+  rateLimitPerMinute: number;
+  enabled: boolean;
+  status: 'active' | 'disabled';
+  lastTestStatus: ApiCredentialTestClassification | null;
+  lastTestOk: boolean | null;
+  lastTestHttpStatus: number | null;
+  lastTestLatencyMs: number | null;
+  lastTestMessage: string | null;
+  lastTestError: string | null;
+  lastTestedAt: string | null;
+  lastUsedAt: string | null;
+  totalRequests: number;
+  totalErrors: number;
+  avgLatencyMs: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ApiCredentialTestResult {
+  ok: boolean;
+  credentialId: string;
+  classification: ApiCredentialTestClassification;
+  httpStatus: number | null;
+  latencyMs: number;
+  message: string;
+  error?: string;
+  mappedPreview?: Record<string, unknown>;
+  testedAt: string;
+}
+
+export interface ApiCredentialsOverview {
+  credentials: ApiCredentialPublicRecord[];
+  encryptionConfigured: boolean;
+  encryptionSource: 'provider_env' | 'session_fallback';
+}
+
+export interface ProviderFieldSource {
+  providerId: string;
+  providerName: string;
+  fetchedAt: string;
+  latencyMs?: number;
+}
+
+export interface ProviderFieldConflict {
+  field: string;
+  chosenValue: string | number | boolean | null;
+  chosenProviderId: string;
+  discarded: Array<{
+    providerId: string;
+    providerName: string;
+    value: string | number | boolean | null;
+  }>;
+  reason: string;
+}
+
+export interface AggregatedLookupMeta {
+  aggregationMode: 'aggregate' | 'failover';
+  requestedRegion: string;
+  providersAttempted: number;
+  providersSucceeded: Array<{
+    providerId: string;
+    providerName: string;
+    regionSent: string;
+    latencyMs: number;
+    httpStatus: number;
+  }>;
+  providersFailed: Array<{
+    providerId: string;
+    providerName: string;
+    regionSent: string;
+    errorCode: string;
+    httpStatus: number;
+    latencyMs: number;
+    error: string;
+  }>;
+  fieldSources: Record<string, ProviderFieldSource>;
+  conflictsResolved: ProviderFieldConflict[];
+  confidenceScore: number;
+  confidenceLevel: 'high' | 'medium' | 'low';
+  aggregatedAt: string;
 }
 
 export type ProfileThemeId = 'cyber_cyan' | 'neon_purple' | 'emerald_core' | 'solar_gold' | 'crimson_edge';

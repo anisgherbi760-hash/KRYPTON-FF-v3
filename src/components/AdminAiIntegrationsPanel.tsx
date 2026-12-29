@@ -33,6 +33,9 @@ interface ProviderDraftState {
   customModel: string;
   baseUrl: string;
   apiKeyInput: string;
+  timeoutMs: string;
+  maxOutputTokens: string;
+  temperature: string;
 }
 
 function buildDraft(prov: AiIntegrationPublicProvider): ProviderDraftState {
@@ -43,6 +46,9 @@ function buildDraft(prov: AiIntegrationPublicProvider): ProviderDraftState {
     customModel: isPreset ? '' : prov.model,
     baseUrl: prov.baseUrl,
     apiKeyInput: '',
+    timeoutMs: String(prov.timeoutMs ?? 20000),
+    maxOutputTokens: String(prov.maxOutputTokens ?? 1024),
+    temperature: String(prov.temperature ?? 0.3),
   };
 }
 
@@ -150,11 +156,23 @@ export function AdminAiIntegrationsPanel({
     setBusyKey(`save:${provider}`);
 
     try {
+      const parsedTimeout = Number(draft.timeoutMs);
+      const parsedMaxTokens = Number(draft.maxOutputTokens);
+      const parsedTemp = Number(draft.temperature);
       const body: Record<string, unknown> = {
         enabled: draft.enabled,
         model,
         baseUrl: draft.baseUrl.trim() || current.baseUrl,
       };
+      if (Number.isFinite(parsedTimeout) && parsedTimeout >= 3000) {
+        body.timeoutMs = Math.round(parsedTimeout);
+      }
+      if (Number.isFinite(parsedMaxTokens) && parsedMaxTokens >= 64) {
+        body.maxOutputTokens = Math.round(parsedMaxTokens);
+      }
+      if (current.supportsTemperature && Number.isFinite(parsedTemp) && parsedTemp >= 0 && parsedTemp <= 2) {
+        body.temperature = parsedTemp;
+      }
       if (draft.apiKeyInput.trim()) {
         body.apiKey = draft.apiKeyInput.trim();
       }
@@ -350,6 +368,53 @@ export function AdminAiIntegrationsPanel({
     }
   };
 
+  const handleUpdateRouting = async (patch: {
+    fallbackProvider?: AiIntegrationProviderId | null;
+    automaticFailover?: boolean;
+  }) => {
+    setError(null);
+    setNotice(null);
+    setBusyKey('routing');
+    try {
+      const res = await fetch(apiUrl('/api/admin/ai-integrations/routing'), {
+        method: 'POST',
+        cache: 'no-store',
+        credentials: 'include',
+        headers: getAuthHeaders(authToken, {
+          'Content-Type': 'application/json',
+        }),
+        body: JSON.stringify(patch),
+      });
+      const parsed = await readJsonSafe<{
+        integrations?: AiIntegrationsOverview;
+        error?: string;
+      }>(res);
+      if (!parsed.ok || !parsed.data?.integrations) {
+        setError(
+          parsed.data?.error ||
+            parsed.error ||
+            (isAr
+              ? 'تعذّر تحديث إعدادات التوجيه الاحتياطي.'
+              : 'Failed to update AI failover routing settings.')
+        );
+        return;
+      }
+      setOverview(parsed.data.integrations);
+      onUpdated?.(parsed.data.integrations);
+      setNotice(
+        isAr
+          ? 'تم تحديث سياسة التوجيه والتحويل التلقائي بنجاح.'
+          : 'AI routing and failover policy updated.'
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Network error updating routing.'
+      );
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
   if (loading && !overview) {
     return (
       <div className="rounded-xl border border-white/10 bg-[#0E1326] p-8 flex items-center justify-center gap-3 text-xs text-[#94A3B8]">
@@ -422,44 +487,87 @@ export function AdminAiIntegrationsPanel({
         </div>
       )}
 
-      {/* Default Provider Switcher */}
+      {/* Default Provider Switcher & Failover Routing */}
       {overview && (
-        <div className="rounded-xl border border-white/10 bg-[#0E1326] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <div className="font-display text-sm font-bold text-[#F8FAFC]">
-              {isAr ? 'المزود الافتراضي لمساعد الإدارة الذكي' : 'Default Admin AI Provider'}
+        <div className="rounded-xl border border-white/10 bg-[#0E1326] p-4 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <div className="font-display text-sm font-bold text-[#F8FAFC]">
+                {isAr ? 'المزود الافتراضي لمساعد الإدارة الذكي' : 'Default Admin AI Provider'}
+              </div>
+              <div className="text-[11px] text-[#94A3B8] mt-0.5">
+                {isAr
+                  ? 'عند اختيار Auto في نافذة المساعد الإداري، يتم استخدام هذا المزود أولاً وفق سياسة التحويل التلقائي أدناه.'
+                  : 'Used first when Admin AI Assistant is set to Auto, honoring the failover policy below.'}
+              </div>
             </div>
-            <div className="text-[11px] text-[#94A3B8] mt-0.5">
-              {isAr
-                ? 'عند اختيار Auto في نافذة المساعد الإداري، يتم استخدام هذا المزود أولاً مع تحويل تلقائي للبديل عند التعطل.'
-                : 'Used first when Admin AI Assistant is set to Auto, with automatic failover to the secondary enabled provider.'}
+
+            <div className="grid grid-cols-2 gap-2 sm:w-auto w-full shrink-0">
+              {providerOrder.map((pid) => {
+                const isDefault = overview.defaultProvider === pid;
+                return (
+                  <button
+                    key={pid}
+                    type="button"
+                    disabled={busyKey === `default:${pid}` || isDefault}
+                    onClick={() => void handleSetDefault(pid)}
+                    className={`min-h-[40px] rounded-xl px-4 py-2 text-xs font-bold transition-colors cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                      isDefault
+                        ? 'bg-[#00E5FF] text-[#080B16]'
+                        : 'border border-white/15 bg-[#080B16] text-[#CBD5E1] hover:border-[#00E5FF]/50 hover:text-white'
+                    }`}
+                  >
+                    {busyKey === `default:${pid}` ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Zap className="h-3.5 w-3.5" />
+                    )}
+                    <span>{pid === 'openai' ? 'ChatGPT (OpenAI)' : 'Claude (Anthropic)'}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-2 sm:w-auto w-full shrink-0">
-            {providerOrder.map((pid) => {
-              const isDefault = overview.defaultProvider === pid;
-              return (
-                <button
-                  key={pid}
-                  type="button"
-                  disabled={busyKey === `default:${pid}` || isDefault}
-                  onClick={() => void handleSetDefault(pid)}
-                  className={`min-h-[40px] rounded-xl px-4 py-2 text-xs font-bold transition-colors cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
-                    isDefault
-                      ? 'bg-[#00E5FF] text-[#080B16]'
-                      : 'border border-white/15 bg-[#080B16] text-[#CBD5E1] hover:border-[#00E5FF]/50 hover:text-white'
-                  }`}
-                >
-                  {busyKey === `default:${pid}` ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Zap className="h-3.5 w-3.5" />
-                  )}
-                  <span>{pid === 'openai' ? 'ChatGPT (OpenAI)' : 'Claude (Anthropic)'}</span>
-                </button>
-              );
-            })}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 border-t border-white/10 pt-3">
+            <div>
+              <label className="block text-[11px] text-[#94A3B8] mb-1">
+                {isAr ? 'المزود الاحتياطي (Fallback Provider)' : 'Fallback Provider'}
+              </label>
+              <select
+                value={overview.fallbackProvider || ''}
+                disabled={busyKey === 'routing'}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  void handleUpdateRouting({
+                    fallbackProvider: val ? (val as AiIntegrationProviderId) : null,
+                  });
+                }}
+                aria-label="Fallback AI Provider"
+                className="w-full min-h-[40px] rounded-xl border border-white/10 bg-[#080B16] px-3 py-2 text-xs text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none disabled:opacity-60"
+              >
+                <option value="">{isAr ? 'بدون مزود احتياطي' : 'None (No fallback)'}</option>
+                <option value="openai">OpenAI (ChatGPT)</option>
+                <option value="anthropic">Anthropic (Claude)</option>
+              </select>
+            </div>
+
+            <div className="flex items-end">
+              <label className="w-full min-h-[40px] inline-flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#080B16] px-3.5 py-2 cursor-pointer select-none">
+                <span className="text-[11px] font-semibold text-[#F8FAFC]">
+                  {isAr ? 'التحويل التلقائي عند الفشل (Automatic Failover)' : 'Automatic Failover'}
+                </span>
+                <input
+                  type="checkbox"
+                  checked={overview.automaticFailover}
+                  disabled={busyKey === 'routing'}
+                  onChange={(e) =>
+                    void handleUpdateRouting({ automaticFailover: e.target.checked })
+                  }
+                  className="h-4 w-4 accent-[#00E5FF]"
+                />
+              </label>
+            </div>
           </div>
         </div>
       )}
@@ -652,6 +760,73 @@ export function AdminAiIntegrationsPanel({
                       />
                     </div>
                   )}
+
+                  {/* Request Tuning Controls */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+                    <div>
+                      <label className="block text-[11px] text-[#94A3B8] mb-1">
+                        {isAr ? 'المهلة (ms)' : 'Timeout (ms)'}
+                      </label>
+                      <input
+                        type="number"
+                        min={3000}
+                        max={60000}
+                        step={500}
+                        value={draft.timeoutMs}
+                        onChange={(e) =>
+                          updateDraft(pid, { timeoutMs: e.target.value })
+                        }
+                        className="w-full min-h-[38px] rounded-xl border border-white/10 bg-[#080B16] px-3 py-1.5 font-mono-tabular text-xs text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] text-[#94A3B8] mb-1">
+                        {isAr ? 'الحد الأقصى للرموز' : 'Max Output Tokens'}
+                      </label>
+                      <input
+                        type="number"
+                        min={64}
+                        max={8192}
+                        step={64}
+                        value={draft.maxOutputTokens}
+                        onChange={(e) =>
+                          updateDraft(pid, { maxOutputTokens: e.target.value })
+                        }
+                        className="w-full min-h-[38px] rounded-xl border border-white/10 bg-[#080B16] px-3 py-1.5 font-mono-tabular text-xs text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] text-[#94A3B8] mb-1">
+                        Temperature
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={2}
+                        step={0.1}
+                        disabled={!prov.supportsTemperature}
+                        value={draft.temperature}
+                        onChange={(e) =>
+                          updateDraft(pid, { temperature: e.target.value })
+                        }
+                        title={
+                          prov.supportsTemperature
+                            ? 'Sampling temperature (0 - 2)'
+                            : 'Omitted automatically for reasoning models'
+                        }
+                        className="w-full min-h-[38px] rounded-xl border border-white/10 bg-[#080B16] px-3 py-1.5 font-mono-tabular text-xs text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none disabled:opacity-45 disabled:cursor-not-allowed"
+                      />
+                      {!prov.supportsTemperature && (
+                        <div className="mt-1 text-[10px] text-amber-300/90">
+                          {isAr
+                            ? 'يُحذف تلقائياً مع نماذج التفكير (o1/o3/o4).'
+                            : 'Auto-omitted for reasoning models (o1/o3/o4).'}
+                        </div>
+                      )}
+                    </div>
+                  </div>
                 </div>
 
                 {/* Last Connection Test Readout */}

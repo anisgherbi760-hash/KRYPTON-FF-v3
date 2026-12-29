@@ -9,6 +9,7 @@ import type {
   AdminRole,
   AiConversationRecord,
   AiIntegrationProviderId,
+  ApiCredentialPublicRecord,
   AiSystemSettings,
   ApiAuthType,
   ApiHttpMethod,
@@ -88,6 +89,7 @@ export interface StoredApiProvidersRegistry {
   monitoring?: ProviderMonitoringConfig;
   alerts?: ProviderAlertEntry[];
   registryInitialized?: boolean;
+  aggregationMode?: 'aggregate' | 'failover';
 }
 
 export interface StoredAiIntegrationProvider {
@@ -96,6 +98,9 @@ export interface StoredAiIntegrationProvider {
   encryptedApiKey: string | null;
   model: string;
   baseUrl: string;
+  timeoutMs?: number;
+  maxOutputTokens?: number;
+  temperature?: number | null;
   lastTestOk: boolean | null;
   lastTestHttpStatus: number | null;
   lastTestLatencyMs: number | null;
@@ -107,7 +112,14 @@ export interface StoredAiIntegrationProvider {
 
 export interface StoredAiIntegrationsRegistry {
   defaultProvider: AiIntegrationProviderId;
+  fallbackProvider?: AiIntegrationProviderId | null;
+  automaticFailover?: boolean;
   providers: Record<AiIntegrationProviderId, StoredAiIntegrationProvider>;
+}
+
+export interface StoredApiCredentialRecord
+  extends Omit<ApiCredentialPublicRecord, 'hasStoredKey' | 'envConfigured' | 'keySource'> {
+  encryptedApiKey: string | null;
 }
 
 export interface StoredPubgProviderConfig extends PubgApiProviderPublicConfig {
@@ -200,6 +212,7 @@ export interface KryptonDatabase {
   aiConversations: AiConversationRecord[];
   aiSettings: AiSystemSettings;
   aiIntegrations?: StoredAiIntegrationsRegistry;
+  apiCredentials?: StoredApiCredentialRecord[];
   apiProvider: StoredApiProviderConfig;
   apiProvidersRegistry: StoredApiProvidersRegistry;
   pubgProvidersRegistry: StoredPubgProvidersRegistry;
@@ -235,6 +248,8 @@ export const ALL_ADMIN_PERMISSIONS: AdminPermission[] = [
   'ai',
   'ai_integrations',
   'providers',
+  'api_credentials',
+  'api_monitoring',
   'pubg_providers',
   'likes_provider',
   'verification',
@@ -260,6 +275,8 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<AdminRole, AdminPermission[]> = {
     'ai',
     'ai_integrations',
     'providers',
+    'api_credentials',
+    'api_monitoring',
     'pubg_providers',
     'likes_provider',
     'verification',
@@ -2088,6 +2105,9 @@ export function getDb(): KryptonDatabase {
           parsed.aiIntegrations && typeof parsed.aiIntegrations === 'object'
             ? (parsed.aiIntegrations as StoredAiIntegrationsRegistry)
             : undefined,
+        apiCredentials: Array.isArray(parsed.apiCredentials)
+          ? (parsed.apiCredentials as StoredApiCredentialRecord[])
+          : [],
         apiProvider: safeSingleProvider,
         apiProvidersRegistry: normalizedRegistry,
         pubgProvidersRegistry: normalizeStoredPubgProvidersRegistry(

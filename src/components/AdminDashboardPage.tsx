@@ -16,6 +16,7 @@ import {
   Heart,
   HelpCircle,
   Image as ImageIcon,
+  KeyRound,
   LayoutDashboard,
   Loader2,
   Lock,
@@ -81,7 +82,9 @@ import { AdminPubgProvidersPanel } from './AdminPubgProvidersPanel.tsx';
 import { AdminStudioBiosPanel } from './AdminStudioBiosPanel.tsx';
 import { AdminVisitorAnalyticsPanel } from './AdminVisitorAnalyticsPanel.tsx';
 import { AdminVpnProtectionPanel } from './AdminVpnProtectionPanel.tsx';
+import { ApiCredentialsManager } from './ApiCredentialsManager.tsx';
 import { BrandLogo } from './BrandLogo.tsx';
+import { LanguageDropdown } from './LanguageDropdown.tsx';
 import { UserAvatar } from './UserAvatar.tsx';
 
 export type AdminSectionId = AdminPermission;
@@ -116,7 +119,7 @@ const ADMIN_CATEGORIES: AdminCategory[] = [
   {
     id: 'gaming_apis',
     label: { ar: 'الألعاب ومزودو API', en: 'Gaming & API Integrations', fr: 'Jeux & APIs' },
-    sections: ['uid_checker', 'likes_provider', 'providers', 'pubg_providers'],
+    sections: ['uid_checker', 'likes_provider', 'providers', 'pubg_providers', 'api_credentials', 'api_monitoring'],
   },
   {
     id: 'content_ai',
@@ -146,6 +149,8 @@ const SIDEBAR_ITEMS: {
   { id: 'providers', label: { ar: 'مزودو فحص Free Fire', en: 'FF API Manager', fr: 'Gestionnaire API FF' }, icon: Server },
   { id: 'pubg_providers', label: { ar: 'مزودو فحص PUBG', en: 'PUBG API Providers', fr: 'Fournisseurs PUBG API' }, icon: Crosshair },
   { id: 'likes_provider', label: { ar: 'مفتاح ومزود الإعجابات', en: 'Likes API Provider', fr: 'Clé API Likes' }, icon: Heart },
+  { id: 'api_credentials', label: { ar: 'خزنة مفاتيح API', en: 'API Credentials', fr: 'Identifiants API' }, icon: KeyRound },
+  { id: 'api_monitoring', label: { ar: 'مراقبة حالة المزودين', en: 'API Monitoring', fr: 'Surveillance API' }, icon: Activity },
   { id: 'verification', label: { ar: 'التحقق البشري', en: 'Human Verification', fr: 'Vérif. Humaine' }, icon: ShieldAlert },
   { id: 'gallery', label: { ar: 'إدارة المعرض والوسائط', en: 'Gallery & Media', fr: 'Galerie' }, icon: ImageIcon },
   { id: 'faqs', label: { ar: 'الأسئلة الشائعة', en: 'FAQ Management', fr: 'FAQ' }, icon: HelpCircle },
@@ -1455,22 +1460,7 @@ export function AdminDashboardPage({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 shrink-0">
-            <div className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#080B16] p-0.5">
-              {(['en', 'ar', 'fr'] as const).map((code) => (
-                <button
-                  key={code}
-                  type="button"
-                  onClick={() => setLang(code)}
-                  className={`min-h-[30px] rounded px-2 py-1 text-[10px] font-bold uppercase cursor-pointer ${
-                    lang === code
-                      ? 'bg-[#00E5FF] text-[#080B16]'
-                      : 'text-[#94A3B8]'
-                  }`}
-                >
-                  {code}
-                </button>
-              ))}
-            </div>
+            <LanguageDropdown lang={lang} onSelectLang={setLang} compact />
 
             <button
               type="button"
@@ -3292,6 +3282,25 @@ export function AdminDashboardPage({
                 onError={setError}
               />
               <AdminApiGatewayPanel authToken={authToken} lang={lang} />
+            </div>
+          )}
+
+          {/* 8A. STANDALONE API CREDENTIALS VAULT & CUSTOM REST BUILDER */}
+          {activeSection === 'api_credentials' && hasPerm('api_credentials') && (
+            <ApiCredentialsManager authToken={authToken} lang={lang} />
+          )}
+
+          {/* 8A2. API LIVE MONITORING */}
+          {activeSection === 'api_monitoring' && hasPerm('api_monitoring') && (
+            <div className="space-y-5">
+              <AdminLiveStatusPanel
+                statusReport={liveStatusReport || overview?.liveStatus || null}
+                checking={checkingLiveStatus}
+                fetchFailed={liveStatusFetchFailed}
+                lastClientCheckedAt={lastLiveSyncAt}
+                onRefreshLive={() => void fetchLiveStatus({ live: true })}
+                lang={lang}
+              />
             </div>
           )}
 

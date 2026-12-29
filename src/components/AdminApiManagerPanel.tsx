@@ -4,6 +4,7 @@ import {
   ArrowDown,
   ArrowUp,
   CheckCircle2,
+  Copy,
   Edit3,
   Filter,
   Image as ImageIcon,
@@ -25,6 +26,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
 import { ProviderDiscoverySection } from './ProviderDiscoverySection.tsx';
 import type {
+  AggregatedLookupMeta,
   ApiAuthType,
   ApiHttpMethod,
   ApiManagerOverview,
@@ -314,6 +316,17 @@ export function AdminApiManagerPanel({
   const [selectedTestProviderId, setSelectedTestProviderId] = useState<string>('');
   const [accountTestUid, setAccountTestUid] = useState('338277714');
   const [accountTestRegion, setAccountTestRegion] = useState<ApiRegionCode>('AUTO');
+
+  // Multi-Provider Aggregate Test State
+  const [aggregateOpen, setAggregateOpen] = useState(false);
+  const [aggregateBusy, setAggregateBusy] = useState(false);
+  const [aggregateError, setAggregateError] = useState<string | null>(null);
+  const [aggregateResult, setAggregateResult] = useState<{
+    ok: boolean;
+    profile: Partial<FreeFireAccountProfile> | null;
+    meta: AggregatedLookupMeta;
+    error?: string;
+  } | null>(null);
   const [accountTestLoading, setAccountTestLoading] = useState(false);
   const [accountTestProfile, setAccountTestProfile] =
     useState<FreeFireAccountProfile | null>(null);
@@ -812,6 +825,85 @@ export function AdminApiManagerPanel({
       );
     } finally {
       setBusyAction(null);
+    }
+  };
+
+  const handleDuplicateProvider = async (prov: ApiProviderPublicConfig) => {
+    reportError(null);
+    setBusyAction(`duplicate:${prov.id}`);
+    try {
+      const res = await fetch(
+        apiUrl(`/api/admin/api-manager/providers/${encodeURIComponent(prov.id)}/duplicate`),
+        {
+          method: 'POST',
+          cache: 'no-store',
+          headers: getAuthHeaders(authToken),
+          credentials: 'include',
+        }
+      );
+      const parsed = await readJsonSafe<{
+        manager?: ApiManagerOverview;
+        provider?: ApiProviderPublicConfig;
+        error?: string;
+      }>(res);
+      if (!res.ok || !parsed.ok || !parsed.data?.manager) {
+        reportError(
+          parsed.data?.error ||
+            parsed.error ||
+            `تعذّر نسخ المزود ${prov.name}.`
+        );
+        return;
+      }
+      setManager(parsed.data.manager);
+      onProviderChanged();
+      reportNotice(
+        `تم إنشاء نسخة معطّلة من المزود (${prov.name}) باسم (${parsed.data.provider?.name || 'Copy'}).`
+      );
+    } catch (err) {
+      reportError(
+        err instanceof Error ? err.message : 'تعذّر الاتصال بالخادم لنسخ المزود.'
+      );
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleRunAggregateTest = async () => {
+    setAggregateOpen(true);
+    setAggregateBusy(true);
+    setAggregateError(null);
+    try {
+      const cleanUid = (accountTestUid || '338277714').replace(/\D/g, '').slice(0, 12);
+      const res = await fetch(apiUrl('/api/admin/api-manager/aggregate-test'), {
+        method: 'POST',
+        cache: 'no-store',
+        headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
+        credentials: 'include',
+        body: JSON.stringify({
+          uid: cleanUid.length >= 6 ? cleanUid : '338277714',
+          region: accountTestRegion || 'AUTO',
+        }),
+      });
+      const parsed = await readJsonSafe<{
+        ok: boolean;
+        profile: Partial<FreeFireAccountProfile> | null;
+        meta: AggregatedLookupMeta;
+        error?: string;
+      }>(res);
+      if (!res.ok || !parsed.ok || !parsed.data) {
+        setAggregateError(
+          parsed.data?.error || parsed.error || 'تعذّر تنفيذ اختبار التجميع.'
+        );
+        setAggregateResult(null);
+        return;
+      }
+      setAggregateResult(parsed.data);
+    } catch (err) {
+      setAggregateError(
+        err instanceof Error ? err.message : 'تعذّر الاتصال بالخادم لاختبار التجميع.'
+      );
+    } finally {
+      setAggregateBusy(false);
     }
   };
 
@@ -1591,6 +1683,19 @@ export function AdminApiManagerPanel({
           </button>
           <button
             type="button"
+            disabled={aggregateBusy || loading || (manager?.providers || []).length === 0}
+            onClick={() => void handleRunAggregateTest()}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#00E5FF]/40 bg-[#00E5FF]/12 px-3.5 py-2 font-bold text-[#00E5FF] hover:bg-[#00E5FF]/20 disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
+          >
+            {aggregateBusy ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Layers className="h-3.5 w-3.5" />
+            )}
+            <span>Aggregate Test</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setEditorDraft(emptyDraft())}
             className="inline-flex items-center gap-1.5 rounded-xl bg-[#00E5FF] px-3.5 py-2 font-bold text-[#080B16] hover:bg-[#38EEFF] cursor-pointer whitespace-nowrap shrink-0"
           >
@@ -1616,6 +1721,101 @@ export function AdminApiManagerPanel({
           </button>
         </div>
       </div>
+
+      {/* Collapsible Aggregate Test Result Box */}
+      {aggregateOpen && (
+        <div className="rounded-xl border border-[#00E5FF]/35 bg-[#0E1326] p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Layers className="h-4 w-4 text-[#00E5FF]" />
+              <h4 className="font-display text-xs sm:text-sm font-bold text-[#F8FAFC]">
+                Multi-Provider Aggregate Test Result
+              </h4>
+            </div>
+            <button
+              type="button"
+              onClick={() => setAggregateOpen(false)}
+              className="rounded-lg border border-white/10 px-2.5 py-1 text-[11px] text-[#94A3B8] hover:text-white cursor-pointer"
+            >
+              Close
+            </button>
+          </div>
+
+          {aggregateBusy && (
+            <div className="flex items-center gap-2 text-xs text-[#94A3B8] py-2">
+              <Loader2 className="h-4 w-4 animate-spin text-[#00E5FF]" />
+              <span>Querying all enabled region-compatible providers in parallel...</span>
+            </div>
+          )}
+
+          {aggregateError && (
+            <div className="rounded-lg border border-red-400/35 bg-red-500/10 px-3 py-2 text-xs text-red-200">
+              {aggregateError}
+            </div>
+          )}
+
+          {aggregateResult && (
+            <div className="space-y-3 text-[11px]">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono-tabular">
+                <div className="rounded-lg border border-white/10 bg-[#080B16] p-2.5">
+                  <div className="text-[#94A3B8]">Confidence</div>
+                  <div className="text-sm font-bold text-[#00E5FF]">
+                    {aggregateResult.meta.confidenceScore}% ({aggregateResult.meta.confidenceLevel})
+                  </div>
+                </div>
+                <div className="rounded-lg border border-white/10 bg-[#080B16] p-2.5">
+                  <div className="text-[#94A3B8]">Succeeded</div>
+                  <div className="text-sm font-bold text-emerald-400">
+                    {aggregateResult.meta.providersSucceeded.length} / {aggregateResult.meta.providersAttempted}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-white/10 bg-[#080B16] p-2.5">
+                  <div className="text-[#94A3B8]">Failed</div>
+                  <div className="text-sm font-bold text-red-300">
+                    {aggregateResult.meta.providersFailed.length}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-white/10 bg-[#080B16] p-2.5">
+                  <div className="text-[#94A3B8]">Conflicts Resolved</div>
+                  <div className="text-sm font-bold text-amber-300">
+                    {aggregateResult.meta.conflictsResolved.length}
+                  </div>
+                </div>
+              </div>
+
+              {aggregateResult.profile && Object.keys(aggregateResult.meta.fieldSources).length > 0 && (
+                <div className="rounded-lg border border-white/10 bg-[#080B16] p-3 space-y-1.5">
+                  <div className="font-bold text-[#F8FAFC] mb-1">Merged Fields & Source Attribution</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
+                    {Object.entries(aggregateResult.meta.fieldSources).map(([field, src]) => (
+                      <div
+                        key={field}
+                        className="flex items-center justify-between gap-2 rounded border border-white/10 bg-[#0E1326] px-2.5 py-1 font-mono-tabular"
+                      >
+                        <span className="text-[#CBD5E1] truncate">{field}</span>
+                        <span className="rounded bg-[#00E5FF]/15 px-1.5 py-0.5 text-[10px] text-[#00E5FF] shrink-0">
+                          {src.providerName}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {aggregateResult.meta.conflictsResolved.length > 0 && (
+                <div className="rounded-lg border border-amber-400/25 bg-amber-500/10 p-3 space-y-1">
+                  <div className="font-bold text-amber-200">Resolved Field Conflicts</div>
+                  {aggregateResult.meta.conflictsResolved.map((c, idx) => (
+                    <div key={`${c.field}-${idx}`} className="text-[11px] font-mono-tabular text-amber-100/90 break-words">
+                      {c.field}: kept <span className="text-white font-bold">{String(c.chosenValue)}</span> ({c.chosenProviderId}) — {c.reason}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {testAllResults.length > 0 && (
         <div className="rounded-xl border border-[#00E5FF]/25 bg-[#0E1326] p-4 space-y-2.5">
@@ -3097,6 +3297,21 @@ export function AdminApiManagerPanel({
                   >
                     <Edit3 className="h-3 w-3" />
                     <span>Edit</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={busyAction === `duplicate:${prov.id}`}
+                    onClick={() => void handleDuplicateProvider(prov)}
+                    aria-label={`Duplicate ${prov.name}`}
+                    className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#080B16] px-2.5 py-1.5 text-[#CBD5E1] hover:border-[#00E5FF]/50 hover:text-white disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    {busyAction === `duplicate:${prov.id}` ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <Copy className="h-3 w-3" />
+                    )}
+                    <span>Duplicate</span>
                   </button>
 
                   {!isActive && (

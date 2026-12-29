@@ -1,6 +1,5 @@
 import {
   Bell,
-  Globe,
   LayoutDashboard,
   Menu,
   User as UserIcon,
@@ -10,6 +9,7 @@ import { useState } from 'react';
 import { useI18n } from '../lib/i18n.ts';
 import type { AuthUser, PublicAppConfig } from '../types/krypton.ts';
 import { BrandLogo } from './BrandLogo.tsx';
+import { LanguageDropdown } from './LanguageDropdown.tsx';
 import { PWAInstallButton } from './PwaInstallButton.tsx';
 import { UserAvatar } from './UserAvatar.tsx';
 
@@ -95,18 +95,7 @@ export function Navbar({
 
         {/* Zone 3: Language, Admin & Account Actions */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => {
-              const nextLang = lang === 'ar' ? 'en' : lang === 'en' ? 'fr' : 'ar';
-              setLang(nextLang);
-            }}
-            className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-[#0E1326] px-2.5 py-1.5 text-xs font-semibold text-[#94A3B8] hover:text-[#F8FAFC] hover:border-[#9333EA]/50 transition-colors cursor-pointer min-h-[38px] sm:min-h-[40px]"
-            title="Switch Language (AR / EN / FR)"
-          >
-            <Globe className="h-3.5 w-3.5 text-[#00E5FF] shrink-0" />
-            <span className="font-mono uppercase">{lang}</span>
-          </button>
+          <LanguageDropdown lang={lang} onSelectLang={setLang} compact />
 
           <div className="hidden sm:inline-flex">
             <PWAInstallButton compact />
@@ -231,6 +220,10 @@ export function Navbar({
               )}
             </button>
           ))}
+
+          <div className="pt-1">
+            <LanguageDropdown lang={lang} onSelectLang={setLang} fullWidth />
+          </div>
 
           <PWAInstallButton />
 

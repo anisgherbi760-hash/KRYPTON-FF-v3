@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import type {
+  AggregatedLookupMeta,
   ApiAuthType,
   ApiHttpMethod,
   ApiManagerOverview,
@@ -25,6 +26,7 @@ import type {
   ProviderMonitoringConfig,
   ProviderStatusType,
 } from '../src/types/krypton.ts';
+import { aggregateFreeFireProviders } from './provider-aggregation.service.ts';
 import {
   encryptSecret,
   extractApiKeyLast4,
@@ -3805,3 +3807,164 @@ export async function reconnectMobileVersoSupplementaryProvider(
     overview: await getApiManagerOverview(),
   };
 }
+
+export async function duplicateApiProviderById(
+  id: string,
+  actorEmail = 'super_admin'
+): Promise<
+  | { ok: true; provider: ApiProviderPublicConfig; overview: ApiManagerOverview }
+  | { ok: false; notFound?: boolean; error: string }
+> {
+  const reg = await loadRegistry();
+  const source = reg.providers.find((p) => p.id === id);
+  if (!source) {
+    return { ok: false, notFound: true, error: 'Provider not found.' };
+  }
+
+  const now = new Date().toISOString();
+  const clone: StoredApiProviderConfig = {
+    ...source,
+    id: `custom-${crypto.randomUUID().slice(0, 8)}`,
+    name: `${source.name} (Copy)`,
+    isDefault: false,
+    apiKey: null,
+    encryptedApiKey: null,
+    apiKeyLast4: null,
+    hasApiKey: Boolean(source.apiKeyEnvVar && process.env[source.apiKeyEnvVar]),
+    envKeyConfigured: Boolean(source.apiKeyEnvVar && process.env[source.apiKeyEnvVar]),
+    apiKeySource: source.apiKeyEnvVar && process.env[source.apiKeyEnvVar] ? 'env' : 'none',
+    status: 'disabled',
+    enabled: false,
+    lastStatus: 'untested',
+    lastError: null,
+    lastDiagnosticDetail: null,
+    lastTestedAt: null,
+    lastSuccessAt: null,
+    lastHttpStatus: null,
+    lastContentType: null,
+    requestsTotal: 0,
+    errorsTotal: 0,
+    priority: reg.providers.length + 1,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  reg.providers.push(clone);
+  appendChangeLog(reg, {
+    action: 'PROVIDER_DUPLICATED',
+    providerId: clone.id,
+    providerName: clone.name,
+    actorEmail,
+    details: `Duplicated configuration from ${source.name} (${source.id}). Secrets were not copied.`,
+    ok: true,
+  });
+
+  const saved = await persistRegistry(reg);
+  if (!saved.ok) {
+    return { ok: false, error: saved.error || 'Failed to duplicate provider.' };
+  }
+  return {
+    ok: true,
+    provider: toPublicProviderConfig(clone),
+    overview: await getApiManagerOverview(),
+  };
+}
+
+export async function reorderApiProviders(
+  providerId: string,
+  direction: 'up' | 'down',
+  actorEmail = 'super_admin'
+): Promise<
+  | { ok: true; overview: ApiManagerOverview }
+  | { ok: false; notFound?: boolean; error: string }
+> {
+  const reg = await loadRegistry();
+  const idx = reg.providers.findIndex((p) => p.id === providerId);
+  if (idx === -1) {
+    return { ok: false, notFound: true, error: 'Provider not found.' };
+  }
+  const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
+  if (targetIdx < 0 || targetIdx >= reg.providers.length) {
+    return { ok: true, overview: await getApiManagerOverview() };
+  }
+
+  const next = [...reg.providers];
+  const [moved] = next.splice(idx, 1);
+  next.splice(targetIdx, 0, moved);
+  reg.providers = next.map((p, i) => ({
+    ...p,
+    priority: i + 1,
+  }));
+
+  appendChangeLog(reg, {
+    action: 'PROVIDER_REORDERED',
+    providerId: moved.id,
+    providerName: moved.name,
+    actorEmail,
+    details: `Moved ${moved.name} ${direction} to display position #${targetIdx + 1}.`,
+    ok: true,
+  });
+
+  const saved = await persistRegistry(reg);
+  if (!saved.ok) {
+    return { ok: false, error: saved.error || 'Failed to reorder providers.' };
+  }
+  return { ok: true, overview: await getApiManagerOverview() };
+}
+
+/**
+ * Multi-Provider parallel aggregation lookup:
+ * queries ALL enabled, region-compatible providers concurrently via Promise.allSettled
+ * and merges validated responses into one unified FreeFireAccountProfile without PRIMARY reliance.
+ */
+export async function aggregateLookupFreeFireAccount(
+  uid: string,
+  region: ApiRegionCode,
+  options: {
+    fetchImpl?: FetchLike;
+    bypassCache?: boolean;
+    timeoutMs?: number;
+    retryCount?: number;
+  } = {}
+): Promise<{
+  ok: boolean;
+  profile: Partial<FreeFireAccountProfile> | null;
+  meta: AggregatedLookupMeta;
+  error?: string;
+}> {
+  const cleanUid = String(uid || '').trim();
+  const cleanRegion = String(region || 'AUTO').trim().toUpperCase() as ApiRegionCode;
+  const reg = await loadRegistry();
+
+  return aggregateFreeFireProviders({
+    uid: cleanUid,
+    region: cleanRegion,
+    providers: reg.providers,
+    executeOne: async (prov, regionToSend) => {
+      const effectiveRegion = (regionToSend || 'AUTO') as ApiRegionCode;
+      const exec = await executeProviderWithRetries(cleanUid, effectiveRegion, prov, {
+        fetchImpl: options.fetchImpl,
+        bypassCache: options.bypassCache,
+        timeoutMs: options.timeoutMs,
+        retryCount: options.retryCount ?? 1,
+      });
+      const r = exec.result;
+      if (r.ok) {
+        return {
+          ok: true,
+          data: r.profile,
+          httpStatus: r.httpStatus,
+          latencyMs: r.latencyMs,
+        };
+      }
+      return {
+        ok: false,
+        errorCode: r.errorCode,
+        httpStatus: r.httpStatus,
+        latencyMs: r.latencyMs,
+        error: r.error,
+      };
+    },
+  });
+}
+

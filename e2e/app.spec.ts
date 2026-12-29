@@ -9,6 +9,16 @@ async function dismissIntroIfPresent(page: import('@playwright/test').Page) {
   }
 }
 
+async function selectLanguage(
+  page: import('@playwright/test').Page,
+  label: 'English' | 'العربية' | 'Français'
+) {
+  const trigger = page.getByRole('button', { name: 'Select language' }).first();
+  await expect(trigger).toBeVisible();
+  await trigger.click();
+  await page.getByRole('option', { name: new RegExp(label, 'i') }).click();
+}
+
 test.describe('KRYPTON FF Responsive, Comparison Modal & Admin E2E', () => {
   test('renders cleanly with zero horizontal overflow in Arabic (RTL) and English (LTR) across 390px and 1440px', async ({
     page,
@@ -42,6 +52,8 @@ test.describe('KRYPTON FF Responsive, Comparison Modal & Admin E2E', () => {
 
     const ltrDir = await page.evaluate(() => document.documentElement.dir);
     expect(ltrDir).toBe('ltr');
+    const flagSvgCount = await page.getByRole('button', { name: 'Select language' }).first().locator('svg').count();
+    expect(flagSvgCount).toBeGreaterThanOrEqual(1);
     const desktopLtrOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth <= document.documentElement.clientWidth
     );
@@ -143,7 +155,9 @@ test.describe('KRYPTON FF Responsive, Comparison Modal & Admin E2E', () => {
     expect(loginResult.status).toBe(200);
 
     await page.goto('/admin', { waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: 'en', exact: true }).click();
+    await selectLanguage(page, 'English');
+    const adminFlagCount = await page.getByRole('button', { name: 'Select language' }).first().locator('svg').count();
+    expect(adminFlagCount).toBeGreaterThanOrEqual(1);
 
     // Overview KPIs
     await expect(page.getByText('Total Checks')).toBeVisible();
@@ -215,7 +229,7 @@ test.describe('KRYPTON FF Responsive, Comparison Modal & Admin E2E', () => {
     expect(createdProvider.status).toBe(201);
 
     await page.reload({ waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: 'en', exact: true }).click();
+    await selectLanguage(page, 'English');
     await page.getByRole('button', { name: 'FF API Manager', exact: true }).click();
     await expect(page.getByText(tempName).first()).toBeVisible();
 
@@ -230,7 +244,7 @@ test.describe('KRYPTON FF Responsive, Comparison Modal & Admin E2E', () => {
 
     // Reload and confirm deleted provider stays gone from persistent storage
     await page.reload({ waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: 'en', exact: true }).click();
+    await selectLanguage(page, 'English');
     await page.getByRole('button', { name: 'FF API Manager', exact: true }).click();
     await expect(page.getByRole('button', { name: `Delete ${tempName}`, exact: true })).toHaveCount(0);
 
@@ -260,6 +274,20 @@ test.describe('KRYPTON FF Responsive, Comparison Modal & Admin E2E', () => {
     const providerSelect = page.locator('select').filter({ hasText: 'OpenAI (ChatGPT)' }).first();
     await expect(providerSelect).toBeVisible();
     await expect(page.getByRole('button', { name: 'AI Integrations', exact: true }).last()).toBeVisible();
+
+    // Check API Credentials Vault section across desktop 1440px and mobile 390px
+    await page.getByRole('button', { name: 'API Credentials', exact: true }).click();
+    await expect(page.getByRole('heading', { name: /API Credentials/i }).first()).toBeVisible();
+    const credDesktopOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth <= document.documentElement.clientWidth
+    );
+    expect(credDesktopOverflow).toBe(true);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForTimeout(200);
+    const credMobileOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth <= document.documentElement.clientWidth
+    );
+    expect(credMobileOverflow).toBe(true);
   });
 });
 

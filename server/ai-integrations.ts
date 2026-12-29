@@ -56,6 +56,15 @@ export const AI_PROVIDER_META: Record<
   },
 };
 
+export function modelSupportsTemperature(provider: AiIntegrationProviderId, model: string): boolean {
+  if (provider === 'openai') {
+    const m = String(model || '').trim().toLowerCase();
+    // OpenAI reasoning models (o1, o3, o4-mini, etc.) reject custom temperature
+    if (/^o\d/.test(m)) return false;
+  }
+  return true;
+}
+
 function createDefaultProviderEntry(
   provider: AiIntegrationProviderId
 ): StoredAiIntegrationProvider {
@@ -66,6 +75,9 @@ function createDefaultProviderEntry(
     encryptedApiKey: null,
     model: meta.defaultModel,
     baseUrl: meta.defaultBaseUrl,
+    timeoutMs: 15_000,
+    maxOutputTokens: 900,
+    temperature: 0.2,
     lastTestOk: null,
     lastTestHttpStatus: null,
     lastTestLatencyMs: null,
@@ -79,6 +91,8 @@ function createDefaultProviderEntry(
 export function createDefaultAiIntegrationsRegistry(): StoredAiIntegrationsRegistry {
   return {
     defaultProvider: 'openai',
+    fallbackProvider: 'anthropic',
+    automaticFailover: true,
     providers: {
       openai: createDefaultProviderEntry('openai'),
       anthropic: createDefaultProviderEntry('anthropic'),
@@ -103,6 +117,20 @@ function normalizeAiIntegrationProvider(
     typeof raw?.encryptedApiKey === 'string' && raw.encryptedApiKey.trim()
       ? raw.encryptedApiKey.trim()
       : null;
+  const timeoutMs =
+    typeof raw?.timeoutMs === 'number' && Number.isFinite(raw.timeoutMs)
+      ? Math.min(60_000, Math.max(3000, Math.round(raw.timeoutMs)))
+      : 15_000;
+  const maxOutputTokens =
+    typeof raw?.maxOutputTokens === 'number' && Number.isFinite(raw.maxOutputTokens)
+      ? Math.min(8192, Math.max(64, Math.round(raw.maxOutputTokens)))
+      : 900;
+  const temperature =
+    raw?.temperature === null
+      ? null
+      : typeof raw?.temperature === 'number' && Number.isFinite(raw.temperature)
+      ? Math.min(2, Math.max(0, Number(raw.temperature.toFixed(2))))
+      : 0.2;
 
   return {
     provider,
@@ -110,6 +138,9 @@ function normalizeAiIntegrationProvider(
     encryptedApiKey: rawEnc ? encryptSecret(rawEnc) : null,
     model,
     baseUrl,
+    timeoutMs,
+    maxOutputTokens,
+    temperature,
     lastTestOk: typeof raw?.lastTestOk === 'boolean' ? raw.lastTestOk : null,
     lastTestHttpStatus:
       typeof raw?.lastTestHttpStatus === 'number' ? raw.lastTestHttpStatus : null,
@@ -136,8 +167,26 @@ export function normalizeAiIntegrationsRegistry(
 ): StoredAiIntegrationsRegistry {
   const defaultProvider: AiIntegrationProviderId =
     raw?.defaultProvider === 'anthropic' ? 'anthropic' : 'openai';
+  const rawFallback = raw?.fallbackProvider;
+  const fallbackProvider: AiIntegrationProviderId | null =
+    rawFallback === null
+      ? null
+      : rawFallback === 'openai' || rawFallback === 'anthropic'
+      ? rawFallback === defaultProvider
+        ? defaultProvider === 'openai'
+          ? 'anthropic'
+          : 'openai'
+        : rawFallback
+      : defaultProvider === 'openai'
+      ? 'anthropic'
+      : 'openai';
+  const automaticFailover =
+    typeof raw?.automaticFailover === 'boolean' ? raw.automaticFailover : true;
+
   return {
     defaultProvider,
+    fallbackProvider,
+    automaticFailover,
     providers: {
       openai: normalizeAiIntegrationProvider('openai', raw?.providers?.openai),
       anthropic: normalizeAiIntegrationProvider(
@@ -198,6 +247,10 @@ export function toPublicAiIntegrationProvider(
     model: entry.model,
     defaultModels: meta.models,
     baseUrl: entry.baseUrl,
+    timeoutMs: entry.timeoutMs ?? 15_000,
+    maxOutputTokens: entry.maxOutputTokens ?? 900,
+    temperature: entry.temperature !== undefined ? entry.temperature : 0.2,
+    supportsTemperature: modelSupportsTemperature(entry.provider, entry.model),
     lastTestOk: entry.lastTestOk,
     lastTestHttpStatus: entry.lastTestHttpStatus,
     lastTestLatencyMs: entry.lastTestLatencyMs,
@@ -259,6 +312,8 @@ export function buildAiIntegrationsOverview(
   const enc = getProviderEncryptionStatus();
   return {
     defaultProvider: registry.defaultProvider,
+    fallbackProvider: registry.fallbackProvider ?? null,
+    automaticFailover: registry.automaticFailover !== false,
     providers: {
       openai: toPublicAiIntegrationProvider(registry.providers.openai),
       anthropic: toPublicAiIntegrationProvider(registry.providers.anthropic),
@@ -279,6 +334,9 @@ export interface UpdateAiIntegrationInput {
   clearApiKey?: boolean;
   model?: string;
   baseUrl?: string;
+  timeoutMs?: number;
+  maxOutputTokens?: number;
+  temperature?: number | null;
 }
 
 export async function updateAiIntegrationProvider(
@@ -340,6 +398,22 @@ export async function updateAiIntegrationProvider(
     encryptedApiKey: nextEncryptedKey,
     model: nextModel,
     baseUrl: nextBaseUrl,
+    timeoutMs:
+      typeof input.timeoutMs === 'number' && Number.isFinite(input.timeoutMs)
+        ? Math.min(60_000, Math.max(3000, Math.round(input.timeoutMs)))
+        : current.timeoutMs ?? 15_000,
+    maxOutputTokens:
+      typeof input.maxOutputTokens === 'number' && Number.isFinite(input.maxOutputTokens)
+        ? Math.min(8192, Math.max(64, Math.round(input.maxOutputTokens)))
+        : current.maxOutputTokens ?? 900,
+    temperature:
+      input.temperature === null
+        ? null
+        : typeof input.temperature === 'number' && Number.isFinite(input.temperature)
+        ? Math.min(2, Math.max(0, Number(input.temperature.toFixed(2))))
+        : current.temperature !== undefined
+        ? current.temperature
+        : 0.2,
     ...(connectionChanged
       ? {
           lastTestOk: null,
@@ -369,16 +443,53 @@ export async function updateAiIntegrationProvider(
 }
 
 export async function setDefaultAiIntegrationProvider(
-  provider: AiIntegrationProviderId
+  provider: AiIntegrationProviderId,
+  options?: {
+    fallbackProvider?: AiIntegrationProviderId | null;
+    automaticFailover?: boolean;
+  }
 ): Promise<
   | { ok: true; overview: AiIntegrationsOverview }
   | { ok: false; error: string }
 > {
   const reg = await loadAiIntegrationsRegistry();
   reg.defaultProvider = provider;
+  if (options?.fallbackProvider !== undefined) {
+    reg.fallbackProvider =
+      options.fallbackProvider === provider ? null : options.fallbackProvider;
+  }
+  if (typeof options?.automaticFailover === 'boolean') {
+    reg.automaticFailover = options.automaticFailover;
+  }
   const saved = await persistAiIntegrationsRegistry(reg);
   if (!saved.ok) {
     return { ok: false, error: saved.error || 'Failed to switch default AI provider.' };
+  }
+  return { ok: true, overview: buildAiIntegrationsOverview(saved.registry) };
+}
+
+export async function updateAiRoutingSettings(input: {
+  defaultProvider?: AiIntegrationProviderId;
+  fallbackProvider?: AiIntegrationProviderId | null;
+  automaticFailover?: boolean;
+}): Promise<
+  | { ok: true; overview: AiIntegrationsOverview }
+  | { ok: false; error: string }
+> {
+  const reg = await loadAiIntegrationsRegistry();
+  if (input.defaultProvider) {
+    reg.defaultProvider = input.defaultProvider;
+  }
+  if (input.fallbackProvider !== undefined) {
+    reg.fallbackProvider =
+      input.fallbackProvider === reg.defaultProvider ? null : input.fallbackProvider;
+  }
+  if (typeof input.automaticFailover === 'boolean') {
+    reg.automaticFailover = input.automaticFailover;
+  }
+  const saved = await persistAiIntegrationsRegistry(reg);
+  if (!saved.ok) {
+    return { ok: false, error: saved.error || 'Failed to update AI routing settings.' };
   }
   return { ok: true, overview: buildAiIntegrationsOverview(saved.registry) };
 }
@@ -410,7 +521,8 @@ export async function callProviderRaw(params: {
   systemPrompt: string;
   messages: Array<{ role: 'user' | 'assistant'; content: string }>;
   maxTokens?: number;
-  temperature?: number;
+  temperature?: number | null;
+  timeoutMs?: number;
   fetchImpl?: FetchLike;
   skipSsrfCheck?: boolean;
 }): Promise<{
@@ -440,23 +552,32 @@ export async function callProviderRaw(params: {
   try {
     if (params.provider === 'openai') {
       const endpoint = buildChatCompletionsUrl(params.baseUrl);
+      const supportsTemp = modelSupportsTemperature('openai', params.model);
+      const payload: Record<string, unknown> = {
+        model: params.model,
+        messages: [
+          { role: 'system', content: params.systemPrompt },
+          ...params.messages,
+        ],
+      };
+      if (supportsTemp) {
+        payload.max_tokens = params.maxTokens ?? 700;
+        if (params.temperature !== null && params.temperature !== undefined) {
+          payload.temperature = params.temperature;
+        }
+      } else {
+        payload.max_completion_tokens = params.maxTokens ?? 700;
+      }
+
       const res = await fetchFn(endpoint, {
         method: 'POST',
         redirect: 'manual',
-        signal: AbortSignal.timeout(15000),
+        signal: AbortSignal.timeout(params.timeoutMs ?? 15000),
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${params.apiKey}`,
         },
-        body: JSON.stringify({
-          model: params.model,
-          messages: [
-            { role: 'system', content: params.systemPrompt },
-            ...params.messages,
-          ],
-          temperature: params.temperature ?? 0.2,
-          max_tokens: params.maxTokens ?? 700,
-        }),
+        body: JSON.stringify(payload),
       });
       const latencyMs = Math.max(1, Date.now() - startedAt);
       const rawText = await res.text();
@@ -705,9 +826,13 @@ export async function callConfiguredAdminLlm(params: {
     order.push(params.providerOverride);
   } else {
     order.push(reg.defaultProvider);
-    const secondary: AiIntegrationProviderId =
-      reg.defaultProvider === 'openai' ? 'anthropic' : 'openai';
-    order.push(secondary);
+    if (
+      reg.automaticFailover !== false &&
+      reg.fallbackProvider &&
+      reg.fallbackProvider !== reg.defaultProvider
+    ) {
+      order.push(reg.fallbackProvider);
+    }
   }
 
   const normalizedHistory: Array<{ role: 'user' | 'assistant'; content: string }> =
@@ -726,7 +851,6 @@ export async function callConfiguredAdminLlm(params: {
     const entry = reg.providers[providerId];
     const resolved = resolveApiKey(entry);
 
-    // If explicitly requested, attempt if key exists (even if disabled warning isn't blocking? Respect enabled unless explicitly missing)
     const isExplicit =
       params.providerOverride === 'openai' ||
       params.providerOverride === 'anthropic';
@@ -763,8 +887,9 @@ export async function callConfiguredAdminLlm(params: {
       model: entry.model,
       systemPrompt: params.systemPrompt,
       messages: normalizedHistory,
-      maxTokens: 900,
-      temperature: 0.2,
+      maxTokens: entry.maxOutputTokens ?? 900,
+      temperature: entry.temperature !== undefined ? entry.temperature : 0.2,
+      timeoutMs: entry.timeoutMs ?? 15_000,
       fetchImpl: params.fetchImpl,
       skipSsrfCheck: params.skipSsrfCheck,
     });
@@ -785,6 +910,17 @@ export async function callConfiguredAdminLlm(params: {
     }
 
     lastError = callRes.error;
+    if (order.length === 1 || providerId === order[order.length - 1]) {
+      return {
+        attempted,
+        ok: false,
+        providerUsed: providerId,
+        modelUsed: entry.model,
+        httpStatus: lastStatus,
+        latencyMs: lastLatency,
+        error: lastError,
+      };
+    }
   }
 
   return {
@@ -795,3 +931,18 @@ export async function callConfiguredAdminLlm(params: {
     error: lastError,
   };
 }
+
+/**
+ * Unified AIProviderManager & AIIntegrationService facade matching KRYPTON FF architecture.
+ */
+export const AIProviderManager = {
+  getOverview: getAiIntegrationsOverview,
+  updateProvider: updateAiIntegrationProvider,
+  setDefaultProvider: setDefaultAiIntegrationProvider,
+  updateRouting: updateAiRoutingSettings,
+  testConnection: testAiIntegrationConnection,
+  callAdminLlm: callConfiguredAdminLlm,
+  modelSupportsTemperature,
+};
+
+export const AIIntegrationService = AIProviderManager;

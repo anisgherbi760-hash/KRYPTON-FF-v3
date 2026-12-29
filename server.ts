@@ -72,7 +72,16 @@ import {
   setDefaultAiIntegrationProvider,
   testAiIntegrationConnection,
   updateAiIntegrationProvider,
+  updateAiRoutingSettings,
 } from './server/ai-integrations.ts';
+import {
+  createApiCredential,
+  deleteApiCredential,
+  duplicateApiCredential,
+  getApiCredentialsOverview,
+  testApiCredentialById,
+  updateApiCredential,
+} from './server/credentials.service.ts';
 import { sanitizeProviderErrorText } from './server/providers/adapter.ts';
 import { aiStylizeAvatar } from './server/avatarStylizer.ts';
 import {
@@ -115,7 +124,10 @@ import {
   adminTestAccountLookup,
   clearProviderFailureLogs,
   createApiProvider,
+  aggregateLookupFreeFireAccount,
   deleteApiProviderById,
+  duplicateApiProviderById,
+  reorderApiProviders,
   fetchActiveProviderImage,
   getApiManagerOverview,
   getAvailableCheckerRegions,
@@ -6957,6 +6969,9 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       clearApiKey: z.boolean().optional(),
       model: z.string().trim().min(2).max(120).optional(),
       baseUrl: z.string().trim().url().max(300).optional(),
+      timeoutMs: z.number().int().min(3000).max(60000).optional(),
+      maxOutputTokens: z.number().int().min(64).max(8192).optional(),
+      temperature: z.number().min(0).max(2).nullable().optional(),
     })
     .strict();
 
@@ -7073,6 +7088,264 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       ipAddress: getClientIp(req),
     });
     res.json({ ok: true, integrations: updated.overview });
+  });
+
+  app.post('/api/admin/ai-integrations/routing', requirePermission('ai_integrations'), aiIntegrationsLimiter, async (req, res) => {
+    const schema = z
+      .object({
+        defaultProvider: AiIntegrationProviderParamSchema.optional(),
+        fallbackProvider: AiIntegrationProviderParamSchema.nullable().optional(),
+        automaticFailover: z.boolean().optional(),
+      })
+      .strict();
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid AI routing settings.' });
+      return;
+    }
+    const updated = await updateAiRoutingSettings(parsed.data);
+    if (!updated.ok) {
+      res.status(400).json({ error: updated.error });
+      return;
+    }
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'admin',
+      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      action: 'AI_ROUTING_UPDATED',
+      targetType: 'ai_integration',
+      details: {
+        defaultProvider: updated.overview.defaultProvider,
+        fallbackProvider: updated.overview.fallbackProvider,
+        automaticFailover: updated.overview.automaticFailover,
+      },
+      ipAddress: getClientIp(req),
+    });
+    res.json({ ok: true, integrations: updated.overview });
+  });
+
+  // Admin: Encrypted API Credentials Manager & Custom REST API Builder
+  const CredentialServiceTypeSchema = z.enum([
+    'openai',
+    'anthropic',
+    'freefire',
+    'pubg',
+    'custom_rest',
+    'external_website',
+  ]);
+  const CredentialAuthMethodSchema = z.enum(['none', 'bearer', 'api_key_header', 'query_param']);
+  const CredentialHttpMethodSchema = z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
+  const CredentialStringRecordSchema = z.record(z.string().max(120), z.string().max(1000)).optional();
+  const CredentialCreateSchema = z
+    .object({
+      name: z.string().trim().min(2).max(120),
+      serviceType: CredentialServiceTypeSchema,
+      serviceName: z.string().trim().max(120).optional(),
+      description: z.string().trim().max(400).optional(),
+      apiKey: z.string().trim().max(1024).nullable().optional(),
+      clearApiKey: z.boolean().optional(),
+      envVarName: z.string().trim().max(64).nullable().optional(),
+      baseUrl: z.string().trim().url().max(400),
+      endpoint: z.string().trim().max(300).optional(),
+      httpMethod: CredentialHttpMethodSchema.optional(),
+      authMethod: CredentialAuthMethodSchema.optional(),
+      authHeader: z.string().trim().max(80).optional(),
+      authPrefix: z.string().max(40).optional(),
+      authParamName: z.string().trim().max(60).optional(),
+      modelName: z.string().trim().max(120).nullable().optional(),
+      headers: CredentialStringRecordSchema,
+      queryParams: CredentialStringRecordSchema,
+      jsonBody: z.string().max(8000).nullable().optional(),
+      responseMapping: CredentialStringRecordSchema,
+      associatedProviderId: z.string().trim().max(120).nullable().optional(),
+      associatedService: z.string().trim().max(120).nullable().optional(),
+      timeoutMs: z.number().int().min(1500).max(30000).optional(),
+      maxRetries: z.number().int().min(0).max(3).optional(),
+      rateLimitPerMinute: z.number().int().min(1).max(600).optional(),
+      enabled: z.boolean().optional(),
+    })
+    .strict();
+
+  app.get('/api/admin/credentials', requirePermission('api_credentials'), aiIntegrationsLimiter, async (_req, res) => {
+    const overview = await getApiCredentialsOverview();
+    res.json(overview);
+  });
+
+  app.post('/api/admin/credentials', requirePermission('api_credentials'), aiIntegrationsLimiter, async (req, res) => {
+    const parsed = CredentialCreateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: 'Invalid API credential configuration.',
+        details: parsed.error.issues.slice(0, 4).map((i) => `${i.path.join('.')}: ${i.message}`),
+      });
+      return;
+    }
+    const created = await createApiCredential(parsed.data);
+    if (!created.ok) {
+      res.status(400).json({ error: created.error });
+      return;
+    }
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'admin',
+      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      action: 'API_CREDENTIAL_CREATED',
+      targetType: 'api_credential',
+      targetId: created.credential.id,
+      details: {
+        name: created.credential.name,
+        serviceType: created.credential.serviceType,
+        hasStoredKey: created.credential.hasStoredKey,
+        envVarName: created.credential.envVarName,
+      },
+      ipAddress: getClientIp(req),
+    });
+    res.status(201).json({ ok: true, credential: created.credential, ...created.overview });
+  });
+
+  app.put('/api/admin/credentials/:id', requirePermission('api_credentials'), aiIntegrationsLimiter, async (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const parsed = CredentialCreateSchema.partial().safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid API credential update payload.' });
+      return;
+    }
+    const updated = await updateApiCredential(id, parsed.data);
+    if (!updated.ok) {
+      res.status(updated.notFound ? 404 : 400).json({ error: updated.error });
+      return;
+    }
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'admin',
+      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      action: 'API_CREDENTIAL_UPDATED',
+      targetType: 'api_credential',
+      targetId: id,
+      details: {
+        name: updated.credential.name,
+        enabled: updated.credential.enabled,
+        keyUpdated: Boolean(parsed.data.apiKey),
+        keyCleared: Boolean(parsed.data.clearApiKey),
+      },
+      ipAddress: getClientIp(req),
+    });
+    res.json({ ok: true, credential: updated.credential, ...updated.overview });
+  });
+
+  app.post('/api/admin/credentials/:id/rotate', requirePermission('api_credentials'), aiIntegrationsLimiter, async (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const parsed = z.object({ apiKey: z.string().trim().min(6).max(1024) }).strict().safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'A valid new API key is required for rotation.' });
+      return;
+    }
+    const updated = await updateApiCredential(id, { apiKey: parsed.data.apiKey });
+    if (!updated.ok) {
+      res.status(updated.notFound ? 404 : 400).json({ error: updated.error });
+      return;
+    }
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'admin',
+      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      action: 'API_CREDENTIAL_ROTATED',
+      targetType: 'api_credential',
+      targetId: id,
+      details: { name: updated.credential.name },
+      ipAddress: getClientIp(req),
+    });
+    res.json({ ok: true, credential: updated.credential, ...updated.overview });
+  });
+
+  app.post('/api/admin/credentials/:id/duplicate', requirePermission('api_credentials'), aiIntegrationsLimiter, async (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const duplicated = await duplicateApiCredential(id);
+    if (!duplicated.ok) {
+      res.status(duplicated.notFound ? 404 : 400).json({ error: duplicated.error });
+      return;
+    }
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'admin',
+      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      action: 'API_CREDENTIAL_DUPLICATED',
+      targetType: 'api_credential',
+      targetId: duplicated.credential.id,
+      details: { sourceId: id, name: duplicated.credential.name },
+      ipAddress: getClientIp(req),
+    });
+    res.status(201).json({ ok: true, credential: duplicated.credential, ...duplicated.overview });
+  });
+
+  app.patch('/api/admin/credentials/:id/status', requirePermission('api_credentials'), aiIntegrationsLimiter, async (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const parsed = z.object({ enabled: z.boolean() }).strict().safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Boolean enabled flag is required.' });
+      return;
+    }
+    const updated = await updateApiCredential(id, { enabled: parsed.data.enabled });
+    if (!updated.ok) {
+      res.status(updated.notFound ? 404 : 400).json({ error: updated.error });
+      return;
+    }
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'admin',
+      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      action: parsed.data.enabled ? 'API_CREDENTIAL_ENABLED' : 'API_CREDENTIAL_DISABLED',
+      targetType: 'api_credential',
+      targetId: id,
+      details: { name: updated.credential.name },
+      ipAddress: getClientIp(req),
+    });
+    res.json({ ok: true, credential: updated.credential, ...updated.overview });
+  });
+
+  app.post('/api/admin/credentials/:id/test', requirePermission('api_credentials'), aiIntegrationsLimiter, async (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const result = await testApiCredentialById(id);
+    if (!result.ok) {
+      res.status(result.notFound ? 404 : 400).json({ error: result.error });
+      return;
+    }
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'admin',
+      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      action: 'API_CREDENTIAL_TESTED',
+      targetType: 'api_credential',
+      targetId: id,
+      details: {
+        ok: result.test.ok,
+        classification: result.test.classification,
+        httpStatus: result.test.httpStatus,
+        latencyMs: result.test.latencyMs,
+      },
+      ipAddress: getClientIp(req),
+    });
+    res.json({ ok: true, test: result.test, ...result.overview });
+  });
+
+  app.delete('/api/admin/credentials/:id', requirePermission('api_credentials'), aiIntegrationsLimiter, async (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const deleted = await deleteApiCredential(id);
+    if (!deleted.ok) {
+      res.status(deleted.notFound ? 404 : 400).json({ error: deleted.error });
+      return;
+    }
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'admin',
+      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      action: 'API_CREDENTIAL_DELETED',
+      targetType: 'api_credential',
+      targetId: id,
+      details: { unlinkedServices: deleted.unlinkedServices },
+      ipAddress: getClientIp(req),
+    });
+    res.json({ ok: true, unlinkedServices: deleted.unlinkedServices, ...deleted.overview });
   });
 
   const AdminAiChatSchema = z.object({
@@ -7342,6 +7615,65 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       clearedFallback: Boolean(deleted.clearedFallback),
       manager: deleted.overview,
     });
+  });
+
+  app.post('/api/admin/api-manager/providers/:id/duplicate', requireSuperAdmin, async (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const actor = req.userRecord?.email ?? 'super_admin';
+    const dup = await duplicateApiProviderById(id, actor);
+    if (!dup.ok) {
+      res.status(dup.notFound ? 404 : 400).json({ error: dup.error });
+      return;
+    }
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: actor,
+      actorRole: 'super_admin',
+      action: 'API_PROVIDER_DUPLICATED',
+      targetType: 'api_provider',
+      targetId: dup.provider.id,
+      details: { sourceId: id, name: dup.provider.name },
+      ipAddress: getClientIp(req),
+    });
+    res.status(201).json({ ok: true, provider: dup.provider, manager: dup.overview });
+  });
+
+  app.post('/api/admin/api-manager/providers/:id/reorder', requireSuperAdmin, async (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const parsed = z.object({ direction: z.enum(['up', 'down']) }).strict().safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Direction must be "up" or "down".' });
+      return;
+    }
+    const actor = req.userRecord?.email ?? 'super_admin';
+    const reordered = await reorderApiProviders(id, parsed.data.direction, actor);
+    if (!reordered.ok) {
+      res.status(reordered.notFound ? 404 : 400).json({ error: reordered.error });
+      return;
+    }
+    res.json({ ok: true, manager: reordered.overview });
+  });
+
+  app.post('/api/admin/api-manager/aggregate-test', requireSuperAdmin, async (req, res) => {
+    const parsed = z
+      .object({
+        uid: z.string().trim().regex(/^\d{6,12}$/, 'Valid Free Fire UID (6-12 digits) required'),
+        region: z
+          .enum(['AUTO', 'IND', 'SG', 'BR', 'ME', 'BD', 'ID', 'TH', 'EU'])
+          .optional(),
+      })
+      .strict()
+      .safeParse(req.body || {});
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid UID or region for aggregate test.' });
+      return;
+    }
+    const agg = await aggregateLookupFreeFireAccount(
+      parsed.data.uid,
+      parsed.data.region || 'AUTO',
+      { bypassCache: true, retryCount: 1 }
+    );
+    res.json(agg);
   });
 
   app.post('/api/admin/api-manager/providers/:id/test', requireSuperAdmin, async (req, res) => {
