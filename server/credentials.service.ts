@@ -412,6 +412,217 @@ export async function updateApiCredential(
   };
 }
 
+export interface VerifyAndAutoConfigureInput {
+  name: string;
+  serviceType: ApiCredentialServiceType;
+  apiKey: string;
+  baseUrl?: string;
+  endpoint?: string;
+}
+
+export async function verifyAndAutoConfigureCredential(
+  input: VerifyAndAutoConfigureInput,
+  options?: { fetchImpl?: typeof fetch; skipSsrfCheck?: boolean }
+): Promise<
+  | {
+      ok: true;
+      discoveredBaseUrl: string;
+      discoveredEndpoint: string;
+      authMethod: ApiCredentialAuthMethod;
+      authHeader: string;
+      authParamName: string;
+      models: string[];
+      testResult: ApiCredentialTestResult;
+    }
+  | { ok: false; error: string }
+> {
+  const serviceType = input.serviceType;
+  const rawKey = (input.apiKey || '').trim();
+  if (!rawKey) {
+    return { ok: false, error: 'API key is required for verification.' };
+  }
+
+  let baseUrl = '';
+  let endpoint = '';
+  let authMethod: ApiCredentialAuthMethod = 'bearer';
+  let authHeader = 'Authorization';
+  let authPrefix = 'Bearer ';
+  let authParamName = 'api_key';
+
+  if (serviceType === 'openai') {
+    baseUrl = 'https://api.openai.com';
+    endpoint = '/v1/models';
+    authMethod = 'bearer';
+    authHeader = 'Authorization';
+    authPrefix = 'Bearer ';
+  } else if (serviceType === 'anthropic') {
+    baseUrl = 'https://api.anthropic.com';
+    endpoint = '/v1/models';
+    authMethod = 'api_key_header';
+    authHeader = 'x-api-key';
+    authPrefix = '';
+  } else if (serviceType === 'gemini') {
+    baseUrl = 'https://generativelanguage.googleapis.com';
+    endpoint = '/v1beta/models';
+    authMethod = 'query_param';
+    authParamName = 'key';
+  } else {
+    baseUrl = (input.baseUrl || '').trim().replace(/\/+$/, '');
+    endpoint = (input.endpoint || '/').trim() || '/';
+    if (!baseUrl) {
+      return { ok: false, error: 'Base URL is required for custom REST/external APIs.' };
+    }
+  }
+
+  let targetUrl: URL;
+  try {
+    const fullUrl =
+      baseUrl.replace(/\/+$/, '') + (endpoint.startsWith('/') ? endpoint : `/${endpoint}`);
+    targetUrl = new URL(fullUrl);
+    if (authMethod === 'query_param') {
+      targetUrl.searchParams.set(authParamName, rawKey);
+    }
+  } catch {
+    return { ok: false, error: 'Invalid URL configuration for auto-configuration.' };
+  }
+
+  if (!options?.skipSsrfCheck) {
+    const safe = await assertSafeExternalHttpsUrl(targetUrl.origin);
+    if (!safe.valid) return { ok: false, error: safe.error || 'SSRF validation rejected URL.' };
+  }
+
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+  };
+  if (authMethod === 'bearer') {
+    headers['Authorization'] = `Bearer ${rawKey}`;
+  } else if (authMethod === 'api_key_header') {
+    headers[authHeader] = `${authPrefix}${rawKey}`;
+  }
+  if (serviceType === 'anthropic') {
+    headers['anthropic-version'] = '2023-06-01';
+  }
+
+  const fetchFn = options?.fetchImpl || fetch;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 12000);
+  const startedAt = Date.now();
+  let models: string[] = [];
+  let testResult: ApiCredentialTestResult;
+  const testedAt = new Date().toISOString();
+
+  try {
+    const res = await fetchFn(targetUrl.toString(), {
+      method: 'GET',
+      headers,
+      signal: controller.signal,
+    });
+    const latencyMs = Date.now() - startedAt;
+    const rawText = await res.text().catch(() => '');
+    const safeText = scrubAiSecret(rawText.slice(0, 500), rawKey);
+
+    if (res.ok) {
+      try {
+        const parsed = JSON.parse(rawText);
+        if (serviceType === 'openai' && Array.isArray(parsed?.data)) {
+          models = parsed.data
+            .map((m: any) => String(m.id || ''))
+            .filter((id: string) => id.includes('gpt') || id.includes('o1') || id.includes('o3') || id.includes('o4') || id.includes('chat'));
+          if (models.length === 0) {
+            models = parsed.data.map((m: any) => String(m.id || '')).filter(Boolean).slice(0, 30);
+          }
+        } else if (serviceType === 'anthropic') {
+          models = ['claude-3-5-sonnet-latest', 'claude-3-5-haiku-latest', 'claude-3-opus-latest'];
+          if (Array.isArray(parsed?.data)) {
+            const fetched = parsed.data.map((m: any) => String(m.id || '')).filter(Boolean);
+            if (fetched.length > 0) models = Array.from(new Set([...fetched, ...models]));
+          }
+        } else if (serviceType === 'gemini' && Array.isArray(parsed?.models)) {
+          models = parsed.models
+            .map((m: any) => String(m.name || '').replace('models/', ''))
+            .filter((m: string) => m.includes('gemini'));
+          if (models.length === 0) {
+            models = ['gemini-2.0-flash', 'gemini-1.5-pro', 'gemini-1.5-flash'];
+          }
+        } else {
+          models = ['default-model'];
+        }
+      } catch {
+        models = ['default-model'];
+      }
+
+      testResult = {
+        ok: true,
+        credentialId: 'temp-verify',
+        classification: 'valid',
+        httpStatus: res.status,
+        latencyMs,
+        message: `Verified successfully (HTTP ${res.status}, ${latencyMs}ms). Discovered ${models.length} model(s).`,
+        testedAt,
+      };
+    } else {
+      const classification = classifyCredentialHttpFailure(res.status, safeText);
+      testResult = {
+        ok: false,
+        credentialId: 'temp-verify',
+        classification,
+        httpStatus: res.status,
+        latencyMs,
+        message: `Verification failed (${classification}, HTTP ${res.status}).`,
+        error: sanitizeProviderErrorText(safeText || `HTTP ${res.status}`, rawKey),
+        testedAt,
+      };
+      if (serviceType === 'anthropic') {
+        models = ['claude-3-5-sonnet-latest', 'claude-3-5-haiku-latest', 'claude-3-opus-latest'];
+      } else if (serviceType === 'openai') {
+        models = ['gpt-4o-mini', 'gpt-4o', 'o4-mini'];
+      } else if (serviceType === 'gemini') {
+        models = ['gemini-2.0-flash', 'gemini-1.5-pro'];
+      }
+    }
+  } catch (err) {
+    const latencyMs = Date.now() - startedAt;
+    const isAbort =
+      err instanceof Error && (err.name === 'AbortError' || /abort|timeout/i.test(err.message));
+    const safeErr = scrubAiSecret(
+      err instanceof Error ? err.message : String(err),
+      rawKey
+    );
+    testResult = {
+      ok: false,
+      credentialId: 'temp-verify',
+      classification: isAbort ? 'timeout' : 'network_error',
+      httpStatus: null,
+      latencyMs,
+      message: isAbort ? 'Verification request timed out.' : 'Network error during verification.',
+      error: safeErr,
+      testedAt,
+    };
+    if (serviceType === 'anthropic') {
+      models = ['claude-3-5-sonnet-latest', 'claude-3-5-haiku-latest'];
+    } else if (serviceType === 'openai') {
+      models = ['gpt-4o-mini', 'gpt-4o', 'o4-mini'];
+    } else if (serviceType === 'gemini') {
+      models = ['gemini-2.0-flash', 'gemini-1.5-pro'];
+    } else {
+      models = ['default-model'];
+    }
+  } finally {
+    clearTimeout(timeout);
+  }
+
+  return {
+    ok: true,
+    discoveredBaseUrl: baseUrl,
+    discoveredEndpoint: endpoint,
+    authMethod,
+    authHeader,
+    authParamName,
+    models,
+    testResult,
+  };
+}
+
 export async function duplicateApiCredential(id: string): Promise<
   | { ok: true; credential: ApiCredentialPublicRecord; overview: ApiCredentialsOverview }
   | { ok: false; notFound?: boolean; error: string }

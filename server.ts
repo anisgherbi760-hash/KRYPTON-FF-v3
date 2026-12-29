@@ -81,6 +81,7 @@ import {
   getApiCredentialsOverview,
   testApiCredentialById,
   updateApiCredential,
+  verifyAndAutoConfigureCredential,
 } from './server/credentials.service.ts';
 import { sanitizeProviderErrorText } from './server/providers/adapter.ts';
 import { aiStylizeAvatar } from './server/avatarStylizer.ts';
@@ -7165,6 +7166,29 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       enabled: z.boolean().optional(),
     })
     .strict();
+
+  app.post('/api/admin/credentials/verify-autoconfig', requirePermission('api_credentials'), aiIntegrationsLimiter, async (req, res) => {
+    const schema = z
+      .object({
+        name: z.string().trim().min(2).max(100),
+        serviceType: z.enum(['openai', 'anthropic', 'gemini', 'freefire', 'pubg', 'custom_rest', 'external_website']),
+        apiKey: z.string().trim().min(4).max(1024),
+        baseUrl: z.string().trim().optional(),
+        endpoint: z.string().trim().optional(),
+      })
+      .strict();
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid verification payload. Name, serviceType, and apiKey are required.' });
+      return;
+    }
+    const result = await verifyAndAutoConfigureCredential(parsed.data);
+    if (!result.ok) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    res.json(result);
+  });
 
   app.get('/api/admin/credentials', requirePermission('api_credentials'), aiIntegrationsLimiter, async (_req, res) => {
     const overview = await getApiCredentialsOverview();

@@ -851,6 +851,7 @@ export interface AiIntegrationTestResult {
 export type ApiCredentialServiceType =
   | 'openai'
   | 'anthropic'
+  | 'gemini'
   | 'freefire'
   | 'pubg'
   | 'custom_rest'

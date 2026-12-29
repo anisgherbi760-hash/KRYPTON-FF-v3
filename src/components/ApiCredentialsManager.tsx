@@ -13,6 +13,7 @@ import {
   RotateCw,
   Search,
   ShieldCheck,
+  Sparkles,
   Trash2,
   X,
   Zap,
@@ -65,6 +66,7 @@ interface CredentialFormState {
 const SERVICE_TYPES: Array<{ value: ApiCredentialServiceType; label: string; defaultUrl: string }> = [
   { value: 'openai', label: 'OpenAI (ChatGPT)', defaultUrl: 'https://api.openai.com' },
   { value: 'anthropic', label: 'Anthropic (Claude)', defaultUrl: 'https://api.anthropic.com' },
+  { value: 'gemini', label: 'Google Gemini', defaultUrl: 'https://generativelanguage.googleapis.com' },
   { value: 'freefire', label: 'Free Fire Provider', defaultUrl: 'https://' },
   { value: 'pubg', label: 'PUBG Provider', defaultUrl: 'https://' },
   { value: 'custom_rest', label: 'Custom REST API', defaultUrl: 'https://' },
@@ -75,19 +77,19 @@ function emptyDraft(): CredentialFormState {
   return {
     id: null,
     name: '',
-    serviceType: 'custom_rest',
+    serviceType: 'openai',
     serviceName: '',
     description: '',
     apiKey: '',
     envVarName: '',
-    baseUrl: 'https://',
-    endpoint: '/',
+    baseUrl: 'https://api.openai.com',
+    endpoint: '/v1/models',
     httpMethod: 'GET',
     authMethod: 'bearer',
     authHeader: 'Authorization',
     authPrefix: 'Bearer ',
     authParamName: 'api_key',
-    modelName: '',
+    modelName: 'gpt-4o-mini',
     headersJson: '{}',
     queryParamsJson: '{}',
     jsonBody: '',
@@ -161,6 +163,10 @@ export function ApiCredentialsManager({ authToken, lang }: ApiCredentialsManager
   const [rotateTarget, setRotateTarget] = useState<ApiCredentialPublicRecord | null>(null);
   const [rotateValue, setRotateValue] = useState('');
   const [testResults, setTestResults] = useState<Record<string, ApiCredentialTestResult>>({});
+  const [verifying, setVerifying] = useState(false);
+  const [verifyResult, setVerifyResult] = useState<ApiCredentialTestResult | null>(null);
+  const [discoveredModels, setDiscoveredModels] = useState<string[]>([]);
+  const [showAdvanced, setShowAdvanced] = useState(false);
 
   const loadCredentials = useCallback(async () => {
     setLoading(true);
@@ -673,7 +679,153 @@ export function ApiCredentialsManager({ authToken, lang }: ApiCredentialsManager
         </div>
       )}
 
-      {/* Create/Edit Modal */}
+  const handleVerifyAutoConfigure = async () => {
+    if (!draft || !draft.name.trim() || !draft.apiKey.trim()) {
+      setError(isAr ? 'الرجاء إدخال اسم المزود ومفتاح API للتحقق.' : 'Please enter provider name and API key to verify.');
+      return;
+    }
+    setError(null);
+    setNotice(null);
+    setVerifying(true);
+    setVerifyResult(null);
+
+    try {
+      const res = await fetch(apiUrl('/api/admin/credentials/verify-autoconfig'), {
+        method: 'POST',
+        cache: 'no-store',
+        credentials: 'include',
+        headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          name: draft.name.trim(),
+          serviceType: draft.serviceType,
+          apiKey: draft.apiKey.trim(),
+          baseUrl: draft.baseUrl,
+          endpoint: draft.endpoint,
+        }),
+      });
+      const parsed = await readJsonSafe<{
+        discoveredBaseUrl?: string;
+        discoveredEndpoint?: string;
+        authMethod?: ApiCredentialAuthMethod;
+        authHeader?: string;
+        authParamName?: string;
+        models?: string[];
+        testResult?: ApiCredentialTestResult;
+        error?: string;
+      }>(res);
+
+      if (!res.ok || !parsed.ok || !parsed.data?.testResult) {
+        setError(parsed.data?.error || parsed.error || 'Verification failed.');
+        return;
+      }
+
+      setVerifyResult(parsed.data.testResult);
+      if (parsed.data.models && parsed.data.models.length > 0) {
+        setDiscoveredModels(parsed.data.models);
+        setDraft((prev) => (prev ? { ...prev, modelName: parsed.data.models![0] } : prev));
+      }
+      if (parsed.data.discoveredBaseUrl) {
+        setDraft((prev) => (prev ? {
+          ...prev,
+          baseUrl: parsed.data.discoveredBaseUrl!,
+          endpoint: parsed.data.discoveredEndpoint || prev.endpoint,
+          authMethod: parsed.data.authMethod || prev.authMethod,
+          authHeader: parsed.data.authHeader || prev.authHeader,
+          authParamName: parsed.data.authParamName || prev.authParamName,
+        } : prev));
+      }
+      if (parsed.data.testResult.ok) {
+        setNotice(isAr ? 'تم التحقق والاكتشاف بنجاح! يمكنك حفظ المزود الآن.' : 'Verified & auto-configured successfully! You can save the provider now.');
+      } else {
+        setError(parsed.data.testResult.error || parsed.data.testResult.message);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Network error verifying credentials.');
+    } finally {
+      setVerifying(false);
+    }
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!draft) return;
+    setError(null);
+    setNotice(null);
+
+    let headers: Record<string, string>;
+    let queryParams: Record<string, string>;
+    let responseMapping: Record<string, string>;
+    try {
+      headers = parseJsonObject(draft.headersJson, 'Headers');
+      queryParams = parseJsonObject(draft.queryParamsJson, 'Query Params');
+      responseMapping = parseJsonObject(draft.responseMappingJson, 'Response Mapping');
+      if (draft.jsonBody.trim()) {
+        JSON.parse(draft.jsonBody);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Invalid JSON field.');
+      return;
+    }
+
+    const isCreate = !draft.id;
+    const payload: Record<string, unknown> = {
+      name: draft.name.trim(),
+      serviceType: draft.serviceType,
+      serviceName: draft.serviceName.trim() || draft.serviceType,
+      description: draft.description.trim(),
+      envVarName: draft.envVarName.trim().toUpperCase() || null,
+      baseUrl: draft.baseUrl.trim(),
+      endpoint: draft.endpoint.trim() || '/',
+      httpMethod: draft.httpMethod,
+      authMethod: draft.authMethod,
+      authHeader: draft.authHeader.trim(),
+      authPrefix: draft.authPrefix,
+      authParamName: draft.authParamName.trim() || 'api_key',
+      modelName: draft.modelName.trim() || null,
+      headers,
+      queryParams,
+      jsonBody: draft.jsonBody.trim() || null,
+      responseMapping,
+      associatedProviderId: draft.associatedProviderId.trim() || null,
+      associatedService: draft.associatedService.trim() || null,
+      timeoutMs: Number(draft.timeoutMs) || 8000,
+      maxRetries: Number(draft.maxRetries) || 0,
+      rateLimitPerMinute: Number(draft.rateLimitPerMinute) || 60,
+      enabled: draft.enabled,
+    };
+    if (draft.apiKey.trim()) {
+      payload.apiKey = draft.apiKey.trim();
+    }
+
+    setBusy('save');
+    try {
+      const endpointUrl = isCreate
+        ? apiUrl('/api/admin/credentials')
+        : apiUrl(`/api/admin/credentials/${encodeURIComponent(draft.id!)}`);
+      const res = await fetch(endpointUrl, {
+        method: isCreate ? 'POST' : 'PUT',
+        cache: 'no-store',
+        credentials: 'include',
+        headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify(payload),
+      });
+      const parsed = await readJsonSafe<ApiCredentialsOverview & { credential?: ApiCredentialPublicRecord; error?: string }>(res);
+      if (!res.ok || !parsed.ok || !Array.isArray(parsed.data?.credentials)) {
+        setError(parsed.data?.error || parsed.error || 'Failed to save API credential.');
+        return;
+      }
+      setOverview(parsed.data);
+      setDraft(null);
+      setNotice(isAr ? 'تم حفظ بيانات الاعتماد ومفتاح API المشفر بنجاح.' : 'API credential and encrypted key saved successfully.');
+      void loadCredentials();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Network error.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+      {/* Create/Edit Modal with Verify & Auto Configure */}
       {draft && (
         <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 overflow-y-auto">
           <form
@@ -681,51 +833,67 @@ export function ApiCredentialsManager({ authToken, lang }: ApiCredentialsManager
             className="w-full max-w-2xl rounded-2xl border border-[#00E5FF]/35 bg-[#0B1020] p-6 space-y-4 max-h-[90dvh] overflow-y-auto"
           >
             <div className="flex items-center justify-between border-b border-white/10 pb-3">
-              <h3 className="text-base font-extrabold text-[#F8FAFC]">
-                {draft.id ? (isAr ? 'تعديل مفتاح API' : 'Edit API Credential') : (isAr ? 'إضافة مفتاح / Custom API جديد' : 'Add API Credential / Custom REST API')}
-              </h3>
+              <div className="flex items-center gap-2">
+                <div className="rounded-lg border border-[#00E5FF]/35 bg-[#00E5FF]/10 p-2 text-[#00E5FF]">
+                  <Sparkles className="h-4 w-4" />
+                </div>
+                <div>
+                  <h3 className="text-base font-extrabold text-[#F8FAFC]">
+                    {draft.id ? (isAr ? 'تعديل مفتاح API' : 'Edit API Credential') : (isAr ? 'إضافة مزود API جديد (اكتشاف تلقائي)' : 'Add API Provider (Verify & Auto Configure)')}
+                  </h3>
+                  <p className="text-[11px] text-[#94A3B8]">
+                    {isAr ? 'أدخل اسم المزود والمفتاح واضغط على تحقق لاكتشاف الإعدادات والبنود تلقائياً.' : 'Enter provider name & API key, then click Verify to auto-discover settings and models.'}
+                  </p>
+                </div>
+              </div>
               <button type="button" onClick={() => setDraft(null)} className="p-1 text-[#94A3B8] hover:text-white cursor-pointer">
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-              <label className="space-y-1">
-                <span className="text-[#CBD5E1] font-semibold">{isAr ? 'اسم المفتاح' : 'Credential Name'} *</span>
-                <input required value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3 py-2 text-[#F8FAFC]" />
-              </label>
-              <label className="space-y-1">
-                <span className="text-[#CBD5E1] font-semibold">{isAr ? 'نوع المزود' : 'Service Type'}</span>
-                <select
-                  value={draft.serviceType}
-                  onChange={(e) => {
-                    const st = e.target.value as ApiCredentialServiceType;
-                    const meta = SERVICE_TYPES.find((x) => x.value === st);
-                    setDraft({
-                      ...draft,
-                      serviceType: st,
-                      baseUrl: draft.id ? draft.baseUrl : meta?.defaultUrl || draft.baseUrl,
-                      authMethod: st === 'anthropic' ? 'api_key_header' : draft.authMethod,
-                      authHeader: st === 'anthropic' ? 'x-api-key' : draft.authHeader,
-                      authPrefix: st === 'anthropic' ? '' : draft.authPrefix,
-                    });
-                  }}
-                  className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3 py-2 text-[#F8FAFC]"
-                >
-                  {SERVICE_TYPES.map((st) => <option key={st.value} value={st.value}>{st.label}</option>)}
-                </select>
-              </label>
+            <div className="space-y-3 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="space-y-1">
+                  <span className="text-[#CBD5E1] font-semibold">{isAr ? 'اسم المزود' : 'Provider Name'} *</span>
+                  <input required value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="e.g. My OpenAI Production" className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2.5 text-[#F8FAFC]" />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[#CBD5E1] font-semibold">{isAr ? 'نوع المزود' : 'Service Type'}</span>
+                  <select
+                    value={draft.serviceType}
+                    onChange={(e) => {
+                      const st = e.target.value as ApiCredentialServiceType;
+                      const meta = SERVICE_TYPES.find((x) => x.value === st);
+                      setDraft({
+                        ...draft,
+                        serviceType: st,
+                        baseUrl: draft.id ? draft.baseUrl : meta?.defaultUrl || draft.baseUrl,
+                        authMethod: st === 'anthropic' ? 'api_key_header' : st === 'gemini' ? 'query_param' : 'bearer',
+                        authHeader: st === 'anthropic' ? 'x-api-key' : 'Authorization',
+                        authParamName: st === 'gemini' ? 'key' : 'api_key',
+                        authPrefix: st === 'anthropic' ? '' : 'Bearer ',
+                      });
+                      setDiscoveredModels([]);
+                      setVerifyResult(null);
+                    }}
+                    className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3.5 py-2.5 text-[#F8FAFC]"
+                  >
+                    {SERVICE_TYPES.map((st) => <option key={st.value} value={st.value}>{st.label}</option>)}
+                  </select>
+                </label>
+              </div>
 
-              <label className="space-y-1 sm:col-span-2">
-                <span className="text-[#CBD5E1] font-semibold">{isAr ? 'قيمة API Key (مشفرة على الخادم)' : 'API Key Value (write-only, encrypted)'}</span>
+              <label className="space-y-1 block">
+                <span className="text-[#CBD5E1] font-semibold">{isAr ? 'مفتاح API (API Key)' : 'API Key'} *</span>
                 <div className="relative">
                   <input
                     type={showSecretInput ? 'text' : 'password'}
+                    required={!draft.id}
                     autoComplete="new-password"
                     value={draft.apiKey}
                     onChange={(e) => setDraft({ ...draft, apiKey: e.target.value })}
-                    placeholder={draft.id ? 'Leave blank to keep existing stored key' : 'Enter API key...'}
-                    className="w-full rounded-xl border border-white/15 bg-[#080B16] ps-3 pe-10 py-2 font-mono text-[#F8FAFC]"
+                    placeholder={draft.id ? 'Leave blank to keep existing stored key' : 'sk-... or api_key_...'}
+                    className="w-full rounded-xl border border-white/15 bg-[#080B16] ps-3.5 pe-10 py-2.5 font-mono text-[#F8FAFC]"
                   />
                   <button
                     type="button"
@@ -737,85 +905,115 @@ export function ApiCredentialsManager({ authToken, lang }: ApiCredentialsManager
                 </div>
               </label>
 
-              <label className="space-y-1">
-                <span className="text-[#CBD5E1] font-semibold">Environment Variable</span>
-                <input value={draft.envVarName} onChange={(e) => setDraft({ ...draft, envVarName: e.target.value })} placeholder="MY_EXTERNAL_API_KEY" className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3 py-2 font-mono text-[#F8FAFC]" />
-              </label>
-              <label className="space-y-1">
-                <span className="text-[#CBD5E1] font-semibold">{isAr ? 'اسم النموذج (لـ AI)' : 'Model Name (optional)'}</span>
-                <input value={draft.modelName} onChange={(e) => setDraft({ ...draft, modelName: e.target.value })} placeholder="gpt-4o-mini / claude-sonnet-4" className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3 py-2 font-mono text-[#F8FAFC]" />
-              </label>
+              {/* Verify & Auto Configure Action Button */}
+              <div className="pt-1 flex flex-wrap items-center justify-between gap-3">
+                <button
+                  type="button"
+                  disabled={verifying || !draft.name.trim() || !draft.apiKey.trim()}
+                  onClick={() => void handleVerifyAutoConfigure()}
+                  className="krypton-btn-neon rounded-xl px-4 py-2.5 text-xs font-extrabold cursor-pointer disabled:opacity-50 inline-flex items-center gap-2"
+                >
+                  {verifying ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-4 w-4 text-[#00E5FF]" />
+                  )}
+                  <span>{isAr ? 'تحقق وإعداد تلقائي (Verify & Auto Configure)' : 'Verify & Auto Configure'}</span>
+                </button>
 
-              <label className="space-y-1">
-                <span className="text-[#CBD5E1] font-semibold">Base URL (HTTPS) *</span>
-                <input required type="url" value={draft.baseUrl} onChange={(e) => setDraft({ ...draft, baseUrl: e.target.value })} className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3 py-2 font-mono text-[#F8FAFC]" />
-              </label>
-              <label className="space-y-1">
-                <span className="text-[#CBD5E1] font-semibold">Endpoint</span>
-                <input value={draft.endpoint} onChange={(e) => setDraft({ ...draft, endpoint: e.target.value })} className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3 py-2 font-mono text-[#F8FAFC]" />
-              </label>
+                {discoveredModels.length > 0 && (
+                  <div className="flex items-center gap-2 flex-1 min-w-[220px]">
+                    <span className="text-[11px] text-[#94A3B8] whitespace-nowrap">{isAr ? 'النموذج الافتراضي:' : 'Default Model:'}</span>
+                    <select
+                      value={draft.modelName}
+                      onChange={(e) => setDraft({ ...draft, modelName: e.target.value })}
+                      className="w-full rounded-xl border border-[#00E5FF]/40 bg-[#080B16] px-3 py-1.5 text-xs text-[#00E5FF] font-mono"
+                    >
+                      {discoveredModels.map((m) => (
+                        <option key={m} value={m}>{m}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
 
-              <label className="space-y-1">
-                <span className="text-[#CBD5E1] font-semibold">HTTP Method</span>
-                <select value={draft.httpMethod} onChange={(e) => setDraft({ ...draft, httpMethod: e.target.value as ApiCredentialHttpMethod })} className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3 py-2 text-[#F8FAFC]">
-                  {['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((m) => <option key={m} value={m}>{m}</option>)}
-                </select>
-              </label>
-              <label className="space-y-1">
-                <span className="text-[#CBD5E1] font-semibold">Auth Method</span>
-                <select value={draft.authMethod} onChange={(e) => setDraft({ ...draft, authMethod: e.target.value as ApiCredentialAuthMethod })} className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3 py-2 text-[#F8FAFC]">
-                  <option value="bearer">Bearer Token</option>
-                  <option value="api_key_header">API Key Header</option>
-                  <option value="query_param">Query Parameter</option>
-                  <option value="none">None</option>
-                </select>
-              </label>
-
-              <label className="space-y-1">
-                <span className="text-[#CBD5E1] font-semibold">Auth Header</span>
-                <input value={draft.authHeader} onChange={(e) => setDraft({ ...draft, authHeader: e.target.value })} className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3 py-2 font-mono text-[#F8FAFC]" />
-              </label>
-              <label className="space-y-1">
-                <span className="text-[#CBD5E1] font-semibold">Auth Prefix</span>
-                <input value={draft.authPrefix} onChange={(e) => setDraft({ ...draft, authPrefix: e.target.value })} className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3 py-2 font-mono text-[#F8FAFC]" />
-              </label>
-
-              <label className="space-y-1">
-                <span className="text-[#CBD5E1] font-semibold">Timeout (ms)</span>
-                <input type="number" min={1500} max={30000} value={draft.timeoutMs} onChange={(e) => setDraft({ ...draft, timeoutMs: Number(e.target.value) })} className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3 py-2 text-[#F8FAFC]" />
-              </label>
-              <label className="space-y-1">
-                <span className="text-[#CBD5E1] font-semibold">Rate Limit / min</span>
-                <input type="number" min={1} max={600} value={draft.rateLimitPerMinute} onChange={(e) => setDraft({ ...draft, rateLimitPerMinute: Number(e.target.value) })} className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3 py-2 text-[#F8FAFC]" />
-              </label>
-
-              <label className="space-y-1 sm:col-span-2">
-                <span className="text-[#CBD5E1] font-semibold">Custom Headers (JSON)</span>
-                <textarea rows={2} value={draft.headersJson} onChange={(e) => setDraft({ ...draft, headersJson: e.target.value })} className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3 py-2 font-mono text-[#F8FAFC]" />
-              </label>
-              <label className="space-y-1 sm:col-span-2">
-                <span className="text-[#CBD5E1] font-semibold">Query Parameters (JSON)</span>
-                <textarea rows={2} value={draft.queryParamsJson} onChange={(e) => setDraft({ ...draft, queryParamsJson: e.target.value })} className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3 py-2 font-mono text-[#F8FAFC]" />
-              </label>
-              {draft.httpMethod !== 'GET' && (
-                <label className="space-y-1 sm:col-span-2">
-                  <span className="text-[#CBD5E1] font-semibold">Request JSON Body</span>
-                  <textarea rows={3} value={draft.jsonBody} onChange={(e) => setDraft({ ...draft, jsonBody: e.target.value })} placeholder='{"uid":"338277714"}' className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3 py-2 font-mono text-[#F8FAFC]" />
-                </label>
+              {/* Verification Result Readout */}
+              {verifyResult && (
+                <div
+                  className={`rounded-xl border px-4 py-3 text-xs font-mono-tabular space-y-1 ${
+                    verifyResult.ok
+                      ? 'border-emerald-400/35 bg-emerald-500/10 text-emerald-200'
+                      : 'border-red-400/35 bg-red-500/10 text-red-200'
+                  }`}
+                >
+                  <div className="flex items-center justify-between font-bold">
+                    <span className="inline-flex items-center gap-1.5">
+                      {verifyResult.ok ? <CheckCircle2 className="h-4 w-4 text-emerald-400" /> : <AlertTriangle className="h-4 w-4 text-red-400" />}
+                      <span>{verifyResult.ok ? 'Connection Verified Successfully' : 'Verification Failed'}</span>
+                    </span>
+                    <span>HTTP {verifyResult.httpStatus ?? 'ERR'} · {verifyResult.latencyMs}ms</span>
+                  </div>
+                  <div className="text-[11px] font-sans opacity-90">{verifyResult.message || verifyResult.error}</div>
+                </div>
               )}
-              <label className="space-y-1 sm:col-span-2">
-                <span className="text-[#CBD5E1] font-semibold">Response Field Mapping (external → unified)</span>
-                <textarea rows={3} value={draft.responseMappingJson} onChange={(e) => setDraft({ ...draft, responseMappingJson: e.target.value })} className="w-full rounded-xl border border-white/15 bg-[#080B16] px-3 py-2 font-mono text-[#F8FAFC]" />
-              </label>
+
+              {/* Advanced Settings Accordion */}
+              <div className="border-t border-white/10 pt-3">
+                <button
+                  type="button"
+                  onClick={() => setShowAdvanced((p) => !p)}
+                  className="text-xs font-semibold text-[#00E5FF] hover:underline cursor-pointer inline-flex items-center gap-1"
+                >
+                  <span>{showAdvanced ? (isAr ? 'إخفاء الإعدادات المتقدمة' : 'Hide Advanced Settings') : (isAr ? 'عرض الإعدادات المتقدمة (Base URL, Endpoints, Headers)' : 'Show Advanced Settings (Base URL, Endpoints, Headers)')}</span>
+                </button>
+
+                {showAdvanced && (
+                  <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-xl border border-white/10 bg-[#080B16]">
+                    <label className="space-y-1">
+                      <span className="text-[#CBD5E1] font-semibold">Base URL (HTTPS) *</span>
+                      <input required type="url" value={draft.baseUrl} onChange={(e) => setDraft({ ...draft, baseUrl: e.target.value })} className="w-full rounded-xl border border-white/15 bg-[#0B1020] px-3 py-2 font-mono text-[#F8FAFC]" />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-[#CBD5E1] font-semibold">Endpoint</span>
+                      <input value={draft.endpoint} onChange={(e) => setDraft({ ...draft, endpoint: e.target.value })} className="w-full rounded-xl border border-white/15 bg-[#0B1020] px-3 py-2 font-mono text-[#F8FAFC]" />
+                    </label>
+
+                    <label className="space-y-1">
+                      <span className="text-[#CBD5E1] font-semibold">HTTP Method</span>
+                      <select value={draft.httpMethod} onChange={(e) => setDraft({ ...draft, httpMethod: e.target.value as ApiCredentialHttpMethod })} className="w-full rounded-xl border border-white/15 bg-[#0B1020] px-3 py-2 text-[#F8FAFC]">
+                        {['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((m) => <option key={m} value={m}>{m}</option>)}
+                      </select>
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-[#CBD5E1] font-semibold">Auth Method</span>
+                      <select value={draft.authMethod} onChange={(e) => setDraft({ ...draft, authMethod: e.target.value as ApiCredentialAuthMethod })} className="w-full rounded-xl border border-white/15 bg-[#0B1020] px-3 py-2 text-[#F8FAFC]">
+                        <option value="bearer">Bearer Token</option>
+                        <option value="api_key_header">API Key Header</option>
+                        <option value="query_param">Query Parameter</option>
+                        <option value="none">None</option>
+                      </select>
+                    </label>
+
+                    <label className="space-y-1">
+                      <span className="text-[#CBD5E1] font-semibold">Auth Header / Param Name</span>
+                      <input value={draft.authHeader} onChange={(e) => setDraft({ ...draft, authHeader: e.target.value })} className="w-full rounded-xl border border-white/15 bg-[#0B1020] px-3 py-2 font-mono text-[#F8FAFC]" />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-[#CBD5E1] font-semibold">Environment Variable Fallback</span>
+                      <input value={draft.envVarName} onChange={(e) => setDraft({ ...draft, envVarName: e.target.value })} placeholder="MY_API_KEY_ENV" className="w-full rounded-xl border border-white/15 bg-[#0B1020] px-3 py-2 font-mono text-[#F8FAFC]" />
+                    </label>
+                  </div>
+                )}
+              </div>
             </div>
 
             <div className="flex justify-end gap-2 pt-3 border-t border-white/10">
               <button type="button" onClick={() => setDraft(null)} className="rounded-xl border border-white/15 px-4 py-2 text-xs font-semibold text-[#E2E8F0] cursor-pointer">
                 {isAr ? 'إلغاء' : 'Cancel'}
               </button>
-              <button type="submit" disabled={busy === 'save'} className="krypton-btn-neon rounded-xl px-5 py-2 text-xs font-extrabold cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5">
+              <button type="submit" disabled={busy === 'save'} className="krypton-btn-neon rounded-xl px-5 py-2.5 text-xs font-extrabold cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5">
                 {busy === 'save' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                <span>{isAr ? 'حفظ مشفر' : 'Save Encrypted'}</span>
+                <span>{isAr ? 'حفظ مشفر آمن' : 'Save Encrypted Securely'}</span>
               </button>
             </div>
           </form>
