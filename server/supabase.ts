@@ -2935,7 +2935,7 @@ export async function persistUserActivityToSupabase(record: {
     });
     if (error) {
       if (!/relation .*user_activity_logs.* does not exist|schema cache/i.test(error.message)) {
-        console.error('[Supabase] persistUserActivityToSupabase failed:', error.message);
+        // Silently handle offline/network fetch issues in local container environments
       }
       return false;
     }
