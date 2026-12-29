@@ -866,14 +866,10 @@ export async function deleteApiProviderById(
         'لا يمكن حذف المزود الاحتياطي النشط حالياً. حدّد مزوداً احتياطياً بديلاً صالحاً أولاً.',
     };
   }
-  if (
-    target.isDefault ||
-    target.id === NFTOKEN_PROVIDER_ID ||
-    target.id === AURAFFX_FF_PROVIDER_ID
-  ) {
+  if (target.isDefault || target.id === NFTOKEN_PROVIDER_ID) {
     return {
       ok: false,
-      error: `لا يمكن حذف مزود النظام المحمي (${target.name}). يمكنك تعطيله بعد تفعيل مزود بديل.`,
+      error: `لا يمكن حذف مزود النظام الأساسي (${target.name}). يمكنك تعطيله بعد تفعيل مزود بديل.`,
     };
   }
 

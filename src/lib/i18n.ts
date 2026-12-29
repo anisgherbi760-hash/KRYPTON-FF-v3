@@ -7,7 +7,6 @@ import React, {
 } from 'react';
 
 export type SupportedLanguage = 'ar' | 'en' | 'fr';
-export type SupportedTheme = 'dark' | 'light';
 
 export interface Translations {
   nav: {
@@ -63,12 +62,6 @@ export interface Translations {
     arabic: string;
     english: string;
     french: string;
-    appearanceTitle: string;
-    appearanceDesc: string;
-    darkMode: string;
-    darkModeDesc: string;
-    lightMode: string;
-    lightModeDesc: string;
     saveChanges: string;
     saving: string;
     savedSuccessfully: string;
@@ -141,13 +134,6 @@ export const DICTIONARY: Record<SupportedLanguage, Translations> = {
       arabic: 'العربية (Arabic)',
       english: 'English (الإنجليزية)',
       french: 'Français (الفرنسية)',
-      appearanceTitle: 'إعدادات السطوع والمظهر',
-      appearanceDesc:
-        'اختر بين الوضع الداكن الكلاسيكي بالأسود والذهبي أو الوضع الفاتح العاجي.',
-      darkMode: 'الوضع الأسود والذهبي (Dark Mode)',
-      darkModeDesc: 'الهوية الداكنة الفاخرة لـ KRYPTON FF بالأسود الفحمي واللمسات الذهبية.',
-      lightMode: 'الوضع الفاتح العاجي (Light Mode)',
-      lightModeDesc: 'مظهر نهاري مشرق وعالي التباين للبطاقات والنصوص مع الحفاظ على الهوية الذهبية.',
       saveChanges: 'حفظ التغييرات',
       saving: 'جاري الحفظ...',
       savedSuccessfully: 'تم حفظ تعديلات الملف الشخصي والتفضيلات بنجاح!',
@@ -218,13 +204,6 @@ export const DICTIONARY: Record<SupportedLanguage, Translations> = {
       arabic: 'العربية (Arabic)',
       english: 'English',
       french: 'Français (French)',
-      appearanceTitle: 'Appearance & Theme',
-      appearanceDesc:
-        'Choose between Dark Black & Gold mode or bright Ivory Light mode.',
-      darkMode: 'Black & Gold (Dark Mode)',
-      darkModeDesc: 'Signature KRYPTON FF dark surface with refined gold accents.',
-      lightMode: 'Ivory Light (Light Mode)',
-      lightModeDesc: 'High-contrast bright ivory surfaces with crisp gold accents.',
       saveChanges: 'Save Changes',
       saving: 'Saving...',
       savedSuccessfully: 'Profile and preferences updated successfully!',
@@ -295,13 +274,6 @@ export const DICTIONARY: Record<SupportedLanguage, Translations> = {
       arabic: 'العربية (Arabe)',
       english: 'English (Anglais)',
       french: 'Français',
-      appearanceTitle: 'Luminosité & Apparence',
-      appearanceDesc:
-        'Choisissez entre le mode Sombre Noir & Or ou le mode Clair Ivoire.',
-      darkMode: 'Mode Noir & Or (Dark)',
-      darkModeDesc: 'Identité sombre KRYPTON FF avec touches dorées.',
-      lightMode: 'Mode Ivoire Clair (Light)',
-      lightModeDesc: 'Surfaces lumineuses à contraste élevé et accents dorés.',
       saveChanges: 'Enregistrer les modifications',
       saving: 'Enregistrement...',
       savedSuccessfully: 'Profil et préférences enregistrés avec succès !',
@@ -341,66 +313,16 @@ export function setStoredLang(lang: SupportedLanguage) {
   }
 }
 
-const THEME_STORAGE_KEY = 'krypton_theme';
-
-export function getStoredTheme(): SupportedTheme {
-  if (typeof window === 'undefined') return 'dark';
-  try {
-    const item = window.localStorage.getItem(THEME_STORAGE_KEY);
-    if (item === 'light' || item === 'dark') return item;
-    if (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) {
-      return 'light';
-    }
-  } catch {
-    // ignore
-  }
-  return 'dark';
-}
-
-export function getExplicitStoredTheme(): SupportedTheme | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    const item = window.localStorage.getItem(THEME_STORAGE_KEY);
-    if (item === 'light' || item === 'dark') return item;
-  } catch {
-    // ignore
-  }
-  return null;
-}
-
-export function setStoredTheme(theme: SupportedTheme) {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(THEME_STORAGE_KEY, theme);
-  } catch {
-    // ignore
-  }
-}
-
-export function applyHtmlAttributes(lang: SupportedLanguage, theme: SupportedTheme = 'dark') {
+export function applyHtmlAttributes(lang: SupportedLanguage) {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
   root.lang = lang;
   root.dir = lang === 'ar' ? 'rtl' : 'ltr';
-
-  if (theme === 'light') {
-    root.classList.remove('dark');
-    root.classList.remove('theme-dark');
-    root.classList.add('light');
-    root.classList.add('theme-light');
-  } else {
-    root.classList.remove('light');
-    root.classList.remove('theme-light');
-    root.classList.add('dark');
-    root.classList.add('theme-dark');
-  }
 }
 
 interface I18nContextValue {
   lang: SupportedLanguage;
   setLang: (lang: SupportedLanguage) => void;
-  theme: SupportedTheme;
-  setTheme: (theme: SupportedTheme) => void;
   dir: 'rtl' | 'ltr';
   t: Translations;
 }
@@ -408,8 +330,6 @@ interface I18nContextValue {
 const I18nContext = createContext<I18nContextValue>({
   lang: 'ar',
   setLang: () => {},
-  theme: 'dark',
-  setTheme: () => {},
   dir: 'rtl',
   t: DICTIONARY.ar,
 });
@@ -417,40 +337,27 @@ const I18nContext = createContext<I18nContextValue>({
 export function I18nProvider({
   children,
   initialLang,
-  initialTheme,
 }: {
   children: React.ReactNode;
   initialLang?: SupportedLanguage;
-  initialTheme?: SupportedTheme;
 }) {
   const [lang, setLangState] = useState<SupportedLanguage>(
     () => initialLang || getStoredLang()
-  );
-  const [theme, setThemeState] = useState<SupportedTheme>(
-    () => initialTheme || getStoredTheme()
   );
 
   const setLang = useCallback((nextLang: SupportedLanguage) => {
     setLangState(nextLang);
     setStoredLang(nextLang);
-    applyHtmlAttributes(nextLang, theme);
-  }, [theme]);
-
-  const setTheme = useCallback((nextTheme: SupportedTheme) => {
-    setThemeState(nextTheme);
-    setStoredTheme(nextTheme);
-    applyHtmlAttributes(lang, nextTheme);
-  }, [lang]);
+    applyHtmlAttributes(nextLang);
+  }, []);
 
   useEffect(() => {
-    applyHtmlAttributes(lang, theme);
-  }, [lang, theme]);
+    applyHtmlAttributes(lang);
+  }, [lang]);
 
   const value: I18nContextValue = {
     lang,
     setLang,
-    theme,
-    setTheme,
     dir: lang === 'ar' ? 'rtl' : 'ltr',
     t: DICTIONARY[lang] || DICTIONARY.ar,
   };

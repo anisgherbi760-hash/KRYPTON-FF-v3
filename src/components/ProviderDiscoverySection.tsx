@@ -172,17 +172,12 @@ export function ProviderDiscoverySection({
   onError,
   onImportDiscovered,
 }: ProviderDiscoverySectionProps) {
-  const { lang, theme } = useI18n();
+  const { lang } = useI18n();
   const L = LABELS[lang] || LABELS.en;
-  const isLight = theme === 'light';
 
-  const cardCls = isLight
-    ? 'rounded-xl border border-slate-300 bg-white p-5 space-y-4 text-slate-900'
-    : 'rounded-xl border border-white/10 bg-[#0E1326] p-5 space-y-4 text-[#F8FAFC]';
-  const inputCls = isLight
-    ? 'w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs text-slate-900'
-    : 'w-full rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 text-xs text-[#F8FAFC]';
-  const mutedCls = isLight ? 'text-slate-500' : 'text-[#94A3B8]';
+  const cardCls = 'rounded-xl border border-white/10 bg-[#0E1326] p-5 space-y-4 text-[#F8FAFC]';
+  const inputCls = 'w-full rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 text-xs text-[#F8FAFC]';
+  const mutedCls = 'text-[#94A3B8]';
 
   // Discovery form state
   const [openDiscovery, setOpenDiscovery] = useState(false);

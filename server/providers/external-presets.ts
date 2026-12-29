@@ -29,8 +29,86 @@ import type { StoredApiProviderConfig } from '../store.ts';
 
 export const AURAFFX_FF_PROVIDER_ID = 'auraffx-ff-api';
 export const GAMESKINBO_FF_PROVIDER_ID = 'gameskinbo-ff-api';
+export const FREEFIRE_COMMUNITY_PROVIDER_ID = 'freefire-community-api';
 export const ANSH_FF_PROVIDER_ID = 'ansh-ff-api';
 export const JINIX6_FF_PROVIDER_ID = 'jinix6-free-ff-api';
+
+/**
+ * 5. Free Fire Community Official ID Checker (https://developers.freefirecommunity.com/ar/id-checker)
+ *    - Verified endpoint: GET https://developers.freefirecommunity.com/api/v1/info?region={region}&uid={uid}
+ *    - Authentication: Header `x-api-key: ffc_...` (requires paid/developer API key; set via Admin Panel or FREEFIRE_COMMUNITY_API_KEY)
+ *    - Edge firewall requirement: Custom User-Agent >= 10 chars without curl/python/axios/node-fetch/postman/bot substrings
+ *    - Live verified (2026-12-29): Returns HTTP 401 AUTH_001 JSON when no key is supplied — confirms live endpoint.
+ */
+export function getFreeFireCommunityProviderPreset(): Partial<StoredApiProviderConfig> {
+  const envBase = process.env.FREEFIRE_COMMUNITY_API_BASE_URL?.trim();
+  const baseUrl =
+    envBase && /^https:\/\//i.test(envBase)
+      ? envBase.replace(/\/+$/, '')
+      : 'https://developers.freefirecommunity.com';
+  const envKey = process.env.FREEFIRE_COMMUNITY_API_KEY?.trim() || '';
+  const hasEnvKey = envKey.length > 0;
+  const now = new Date().toISOString();
+
+  return {
+    id: FREEFIRE_COMMUNITY_PROVIDER_ID,
+    isDefault: false,
+    providerType: 'custom_json',
+    name: 'Free Fire Community ID Checker (Official API Key)',
+    baseUrl,
+    endpoint: '/api/v1/info',
+    status: hasEnvKey ? 'active' : 'disabled',
+    enabled: hasEnvKey,
+    httpMethod: 'GET',
+    authType: 'header',
+    authParamName: 'x-api-key',
+    userAgent: 'KryptonFFPlatform/3.1 (+https://krypton-ff.vercel.app)',
+    headers: {},
+    requestParams: {
+      uidParam: 'uid',
+      regionParam: 'region',
+      extraParams: {},
+    },
+    responseMapping: {
+      rootDataPath: '',
+      nicknamePath: 'basicInfo.nickname',
+      uidPath: 'basicInfo.accountId',
+      levelPath: 'basicInfo.level',
+      likesPath: 'basicInfo.liked',
+      regionPath: 'basicInfo.region',
+      rankPath: 'basicInfo.rank',
+      maxRankPath: 'basicInfo.maxRank',
+      rankingPointsPath: 'basicInfo.rankingPoints',
+      csRankPath: 'basicInfo.csRank',
+      csMaxRankPath: 'basicInfo.csMaxRank',
+      csPointsPath: 'basicInfo.csRankingPoints',
+      guildNamePath: 'clanBasicInfo.clanName',
+      guildIdPath: 'clanBasicInfo.clanId',
+      guildLevelPath: 'clanBasicInfo.clanLevel',
+      guildMembersPath: 'clanBasicInfo.memberNum',
+      banStatusPath: 'isBanned',
+      avatarUrlPath: '',
+      bannerUrlPath: '',
+      signaturePath: 'socialInfo.signature',
+      createdAtPath: 'basicInfo.createAt',
+      lastLoginAtPath: 'basicInfo.lastLoginAt',
+      creditScorePath: 'creditScoreInfo.creditScore',
+    },
+    testUid: '1633864660',
+    supportedRegions: ['IND', 'SG', 'BR', 'ME', 'BD', 'ID', 'TH', 'EU'],
+    timeoutMs: 10000,
+    retryCount: 1,
+    cacheTtlSeconds: 300,
+    rateLimitPerMinute: 30,
+    lastStatus: 'untested',
+    lastError: hasEnvKey
+      ? null
+      : 'يتطلب مفتاح API رسمي (ffc_...) من https://developers.freefirecommunity.com/ar/id-checker',
+    capabilities: ['playerInfo', 'multiRegion', 'customJson'],
+    createdAt: now,
+    updatedAt: now,
+  };
+}
 
 export function getAuraFfProviderPreset(): Partial<StoredApiProviderConfig> {
   const envBase = process.env.AURAFFX_FF_API_BASE_URL?.trim();

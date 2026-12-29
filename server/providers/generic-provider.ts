@@ -223,6 +223,10 @@ function resolveProviderSecret(config: StoredApiProviderConfig): string | null {
   if (typeof config.encryptedApiKey === 'string' && config.encryptedApiKey.trim()) {
     return decryptSecret(config.encryptedApiKey);
   }
+  if (config.id === 'freefire-community-api') {
+    const envKey = process.env.FREEFIRE_COMMUNITY_API_KEY?.trim();
+    if (envKey) return envKey;
+  }
   return null;
 }
 
@@ -286,7 +290,10 @@ function buildOutgoingRequest(
     }
     targetUrl.searchParams.set(uidParamName, uid);
     if (regionParamName && region !== 'AUTO') {
-      targetUrl.searchParams.set(regionParamName, region);
+      const normalizedRegion = targetUrl.hostname.includes('freefirecommunity.com')
+        ? region.toLowerCase()
+        : region;
+      targetUrl.searchParams.set(regionParamName, normalizedRegion);
     }
   }
 
@@ -543,13 +550,17 @@ async function fetchJsonWithGuard(
         typeof obj.error === 'string';
 
       if (!response.ok || hasJsonErrorStatus) {
-        const upstreamMsg = redactSecretStrings(
-          asNonEmptyString(obj.error) ||
-            asNonEmptyString(obj.message) ||
-            asNonEmptyString(obj.detail) ||
-            `HTTP ${response.status}`,
-          reqSpec.secretUsed
-        );
+        const upstreamCode = asNonEmptyString(obj.code) || '';
+        const rawUpstreamMsg =
+          upstreamCode === 'AUTH_001'
+            ? 'API key is missing (AUTH_001). Configure x-api-key (ffc_...) in Admin Panel.'
+            : upstreamCode === 'AUTH_002'
+            ? 'API key is invalid or expired (AUTH_002). Update x-api-key (ffc_...) in Admin Panel.'
+            : asNonEmptyString(obj.error) ||
+              asNonEmptyString(obj.message) ||
+              asNonEmptyString(obj.detail) ||
+              `HTTP ${response.status}`;
+        const upstreamMsg = redactSecretStrings(rawUpstreamMsg, reqSpec.secretUsed);
         const isBusyOrOutageMsg =
           /busy|rate.?limit|try again|unavailable|timeout|overloaded|too many|maintenance|failed to fetch/i.test(
             upstreamMsg

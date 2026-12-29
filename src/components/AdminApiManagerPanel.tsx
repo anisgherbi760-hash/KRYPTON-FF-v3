@@ -246,6 +246,20 @@ export function AdminApiManagerPanel({
 
   const [diagProviderName, setDiagProviderName] = useState<string | null>(null);
   const [diagResult, setDiagResult] = useState<ProviderDiagnosticsResult | null>(null);
+  const [providerSearch, setProviderSearch] = useState('');
+  const [providerFilter, setProviderFilter] = useState<'all' | 'working' | 'down' | 'disabled'>('all');
+  const [providerSort, setProviderSort] = useState<'priority' | 'latency' | 'name'>('priority');
+  const [testingAllProgress, setTestingAllProgress] = useState<string | null>(null);
+  const [testAllResults, setTestAllResults] = useState<
+    Array<{
+      id: string;
+      name: string;
+      ok: boolean;
+      httpStatus: number | null;
+      latencyMs: number | null;
+      message: string;
+    }>
+  >([]);
 
   // Optional NexFF Supplementary Engine State
   const [nexffDraft, setNexffDraft] = useState<{
@@ -553,6 +567,78 @@ export function AdminApiManagerPanel({
     }
   };
 
+  const handleTestAllProviders = async () => {
+    const list = manager?.providers || [];
+    if (list.length === 0 || testingAllProgress) return;
+    onError(null);
+    setBusyAction('test-all');
+    setTestAllResults([]);
+    let okCount = 0;
+    let failCount = 0;
+    const collected: Array<{
+      id: string;
+      name: string;
+      ok: boolean;
+      httpStatus: number | null;
+      latencyMs: number | null;
+      message: string;
+    }> = [];
+    try {
+      for (let i = 0; i < list.length; i += 1) {
+        const p = list[i];
+        setTestingAllProgress(`${i + 1}/${list.length}: ${p.name}`);
+        try {
+          const res = await fetch(
+            apiUrl(`/api/admin/api-manager/providers/${encodeURIComponent(p.id)}/test`),
+            {
+              method: 'POST',
+              cache: 'no-store',
+              headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
+              credentials: 'include',
+              body: JSON.stringify({}),
+            }
+          );
+          const parsed = await readJsonSafe<{
+            test?: ProviderDiagnosticsResult;
+            manager?: ApiManagerOverview;
+            error?: string;
+          }>(res);
+          if (parsed.data?.manager) setManager(parsed.data.manager);
+          const t = parsed.data?.test;
+          const ok = Boolean(t?.ok);
+          if (ok) okCount += 1;
+          else failCount += 1;
+          collected.push({
+            id: p.id,
+            name: p.name,
+            ok,
+            httpStatus: typeof t?.httpStatus === 'number' ? t.httpStatus : res.status || null,
+            latencyMs: typeof t?.latencyMs === 'number' ? t.latencyMs : null,
+            message: t?.message || parsed.data?.error || parsed.error || (ok ? 'OK' : 'Test failed'),
+          });
+          setTestAllResults([...collected]);
+        } catch (err) {
+          failCount += 1;
+          collected.push({
+            id: p.id,
+            name: p.name,
+            ok: false,
+            httpStatus: null,
+            latencyMs: null,
+            message: err instanceof Error ? err.message : 'Network error',
+          });
+          setTestAllResults([...collected]);
+        }
+      }
+      onNotice(
+        `اكتمل اختبار جميع المزودين: ${okCount} يعمل فعلياً · ${failCount} يحتاج مراجعة أو مفتاح API.`
+      );
+    } finally {
+      setTestingAllProgress(null);
+      setBusyAction(null);
+    }
+  };
+
   const handleActivateProvider = async (p: ApiProviderPublicConfig) => {
     onError(null);
     setBusyAction(`activate:${p.id}`);
@@ -574,6 +660,8 @@ export function AdminApiManagerPanel({
       setManager(parsed.data.manager);
       onProviderChanged();
       onNotice(`تم التبديل الفوري إلى المزود الأساسي: ${p.name}.`);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'تعذّر الاتصال بالخادم لتفعيل المزود.');
     } finally {
       setBusyAction(null);
     }
@@ -606,6 +694,8 @@ export function AdminApiManagerPanel({
           ? `تم تعطيل المزود ${p.name}.`
           : `تم تمكين المزود ${p.name}.`
       );
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'تعذّر الاتصال بالخادم لتحديث الحالة.');
     } finally {
       setBusyAction(null);
     }
@@ -633,6 +723,8 @@ export function AdminApiManagerPanel({
       setManager(parsed.data.manager);
       onProviderChanged();
       onNotice(`تم حذف المزود ${name}.`);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'تعذّر الاتصال بالخادم لحذف المزود.');
     } finally {
       setBusyAction(null);
     }
@@ -661,6 +753,8 @@ export function AdminApiManagerPanel({
           ? 'تم تعيين المزود الاحتياطي (Fallback) التلقائي بنجاح.'
           : 'تم إلغاء المزود الاحتياطي.'
       );
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'تعذّر الاتصال بالخادم لتعيين الاحتياطي.');
     } finally {
       setBusyAction(null);
     }
@@ -684,7 +778,9 @@ export function AdminApiManagerPanel({
       }
       await loadManager();
       onProviderChanged();
-      onNotice('تمت إعادة تعيين نظام المزودات إلى الإعداد الافتراضي (AuraFFX Primary).');
+      onNotice('تمت إعادة تعيين نظام المزودات إلى الإعداد الافتراضي بنجاح.');
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'تعذّر الاتصال بالخادم لإعادة التعيين.');
     } finally {
       setBusyAction(null);
     }
@@ -1267,6 +1363,48 @@ export function AdminApiManagerPanel({
         </div>
       </div>
 
+      {/* Fleet KPI Summary Strip */}
+      {(() => {
+        const list = manager?.providers || [];
+        const workingCount = list.filter((p) => p.status === 'active' && p.lastStatus === 'ok').length;
+        const downCount = list.filter(
+          (p) => p.status === 'active' && (p.lastStatus === 'error' || p.lastStatus === 'degraded' || p.circuitState === 'open')
+        ).length;
+        const disabledCount = list.filter((p) => p.status === 'disabled' || !p.enabled).length;
+        const totalOk = list.reduce((acc, p) => acc + (p.successCount || 0), 0);
+        const totalFail = list.reduce((acc, p) => acc + (p.failedCount || 0), 0);
+        const overallRate = totalOk + totalFail > 0 ? Math.round((totalOk / (totalOk + totalFail)) * 100) : 0;
+        const latencySamples = list.map((p) => p.avgLatencyMs || 0).filter((v) => v > 0);
+        const fleetAvgLatency =
+          latencySamples.length > 0
+            ? Math.round(latencySamples.reduce((a, b) => a + b, 0) / latencySamples.length)
+            : 0;
+        return (
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 text-xs font-mono-tabular">
+            <div className="rounded-xl border border-[#00FF87]/25 bg-[#0E1326] p-3">
+              <div className="text-[10px] uppercase text-[#94A3B8]">Working</div>
+              <div className="mt-1 text-lg font-bold text-[#00FF87]">{workingCount}</div>
+            </div>
+            <div className="rounded-xl border border-red-500/25 bg-[#0E1326] p-3">
+              <div className="text-[10px] uppercase text-[#94A3B8]">Down / Error</div>
+              <div className="mt-1 text-lg font-bold text-red-400">{downCount}</div>
+            </div>
+            <div className="rounded-xl border border-amber-400/25 bg-[#0E1326] p-3">
+              <div className="text-[10px] uppercase text-[#94A3B8]">Admin Disabled</div>
+              <div className="mt-1 text-lg font-bold text-amber-300">{disabledCount}</div>
+            </div>
+            <div className="rounded-xl border border-[#00E5FF]/25 bg-[#0E1326] p-3">
+              <div className="text-[10px] uppercase text-[#94A3B8]">Success Rate</div>
+              <div className="mt-1 text-lg font-bold text-[#00E5FF]">{overallRate}%</div>
+            </div>
+            <div className="rounded-xl border border-white/10 bg-[#0E1326] p-3">
+              <div className="text-[10px] uppercase text-[#94A3B8]">Avg Latency</div>
+              <div className="mt-1 text-lg font-bold text-[#F8FAFC]">{fleetAvgLatency}ms</div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Action Toolbar */}
       <div className="rounded-xl border border-white/10 bg-[#0E1326] p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -1278,6 +1416,19 @@ export function AdminApiManagerPanel({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={Boolean(testingAllProgress) || loading || (manager?.providers || []).length === 0}
+            onClick={() => void handleTestAllProviders()}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#00FF87]/40 bg-[#00FF87]/12 px-3.5 py-2 font-bold text-[#00FF87] hover:bg-[#00FF87]/20 disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
+          >
+            {testingAllProgress ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Activity className="h-3.5 w-3.5" />
+            )}
+            <span>{testingAllProgress ? testingAllProgress : 'Test All Providers'}</span>
+          </button>
           <button
             type="button"
             onClick={() => setEditorDraft(emptyDraft())}
@@ -1306,10 +1457,63 @@ export function AdminApiManagerPanel({
         </div>
       </div>
 
+      {testAllResults.length > 0 && (
+        <div className="rounded-xl border border-[#00E5FF]/25 bg-[#0E1326] p-4 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h4 className="font-display text-xs font-bold text-[#F8FAFC]">
+              Live Bulk Test Results (HTTP & Latency)
+            </h4>
+            <button
+              type="button"
+              onClick={() => setTestAllResults([])}
+              className="rounded-lg border border-white/10 px-2 py-1 text-[10px] text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
+            >
+              Clear Results
+            </button>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-start border-collapse text-[11px] font-mono-tabular">
+              <thead>
+                <tr className="border-b border-white/10 text-[#94A3B8]">
+                  <th className="py-1.5 pe-3 text-start">Provider</th>
+                  <th className="py-1.5 px-2 text-start">Result</th>
+                  <th className="py-1.5 px-2 text-start">HTTP</th>
+                  <th className="py-1.5 px-2 text-start">Latency</th>
+                  <th className="py-1.5 ps-2 text-start">Details</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/5">
+                {testAllResults.map((r) => (
+                  <tr key={r.id}>
+                    <td className="py-1.5 pe-3 text-[#F8FAFC] font-sans font-semibold">{r.name}</td>
+                    <td className="py-1.5 px-2">
+                      <span
+                        className={`rounded px-1.5 py-0.5 font-bold ${
+                          r.ok
+                            ? 'bg-[#00FF87]/15 text-[#00FF87]'
+                            : 'bg-red-500/15 text-red-300'
+                        }`}
+                      >
+                        {r.ok ? 'OK' : 'FAIL'}
+                      </span>
+                    </td>
+                    <td className="py-1.5 px-2 text-[#E2E8F0]">{r.httpStatus ?? 'ERR'}</td>
+                    <td className="py-1.5 px-2 text-[#00E5FF]">
+                      {r.latencyMs != null ? `${r.latencyMs}ms` : '—'}
+                    </td>
+                    <td className="py-1.5 ps-2 text-[#94A3B8] break-words">{r.message}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {confirmResetDefault && (
         <div className="rounded-xl border border-amber-400/40 bg-amber-500/10 p-3.5 flex flex-wrap items-center justify-between gap-3 text-amber-100">
           <span>
-            هل تريد إعادة تعيين سجل المزودات بالكامل إلى الإعداد الافتراضي (AuraFFX Primary + GameSkinbo Fallback + NexFF Supplementary)؟
+            هل تريد إعادة تعيين سجل المزودات بالكامل إلى الإعداد الافتراضي؟ سيتم استعادة جميع المزودات الافتراضية ويمكنك بعدها اختيار أي مزود أساسي أو احتياطي بحرية.
           </span>
           <div className="flex gap-2">
             <button
@@ -1340,11 +1544,11 @@ export function AdminApiManagerPanel({
               Supplementary Providers
             </h4>
             <span className="text-[11px] font-mono-tabular text-[#94A3B8]">
-              · Priority Order: 1. AuraFFX → 2. MobileVerso → 3. NexFF
+              · Priority Order: 1. {activeProvider?.name || 'Primary Provider'} → 2. MobileVerso → 3. NexFF
             </span>
           </div>
           <span className="text-[11px] text-[#94A3B8]">
-            فشل أي مزوّد إضافي لا يؤثر إطلاقاً على المزوّد الأساسي AuraFFX
+            فشل أي مزوّد إضافي لا يؤثر إطلاقاً على المزوّد الأساسي النشط
           </span>
         </div>
 
@@ -2420,9 +2624,92 @@ export function AdminApiManagerPanel({
         </form>
       )}
 
+      {/* Search, Filter & Sort Toolbar */}
+      <div className="rounded-xl border border-white/10 bg-[#0E1326] p-3 flex flex-wrap items-center gap-2.5 text-xs">
+        <input
+          type="text"
+          value={providerSearch}
+          onChange={(e) => setProviderSearch(e.target.value)}
+          placeholder="Search provider name or endpoint..."
+          className="flex-1 min-w-[180px] rounded-lg border border-white/10 bg-[#080B16] px-3 py-1.5 text-xs text-[#F8FAFC] placeholder:text-[#64748B] focus:border-[#00E5FF] focus:outline-none"
+        />
+        <select
+          value={providerFilter}
+          onChange={(e) => setProviderFilter(e.target.value as 'all' | 'working' | 'down' | 'disabled')}
+          className="rounded-lg border border-white/10 bg-[#080B16] px-2.5 py-1.5 text-xs text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
+        >
+          <option value="all">All Status</option>
+          <option value="working">Working Only</option>
+          <option value="down">Down / Error</option>
+          <option value="disabled">Admin Disabled</option>
+        </select>
+        <select
+          value={providerSort}
+          onChange={(e) => setProviderSort(e.target.value as 'priority' | 'latency' | 'name')}
+          className="rounded-lg border border-white/10 bg-[#080B16] px-2.5 py-1.5 text-xs text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
+        >
+          <option value="priority">Sort: Priority</option>
+          <option value="latency">Sort: Latency</option>
+          <option value="name">Sort: Name</option>
+        </select>
+      </div>
+
       {/* Providers List */}
       <div className="space-y-3">
-        {(manager?.providers || []).map((prov, index, allProvs) => {
+        {(() => {
+          const isFilteredOrCustomSort =
+            Boolean(providerSearch.trim()) ||
+            providerFilter !== 'all' ||
+            providerSort !== 'priority';
+          const visibleProviders = (manager?.providers || [])
+            .filter((p) => {
+              const q = providerSearch.trim().toLowerCase();
+              if (
+                q &&
+                !p.name.toLowerCase().includes(q) &&
+                !p.baseUrl.toLowerCase().includes(q) &&
+                !(p.endpoint || '').toLowerCase().includes(q)
+              ) {
+                return false;
+              }
+              if (providerFilter === 'working') return p.status === 'active' && p.lastStatus === 'ok';
+              if (providerFilter === 'down') {
+                return p.status === 'active' && (p.lastStatus === 'error' || p.lastStatus === 'degraded' || p.circuitState === 'open');
+              }
+              if (providerFilter === 'disabled') return p.status === 'disabled' || !p.enabled;
+              return true;
+            })
+            .slice()
+            .sort((a, b) => {
+              if (providerSort === 'latency') {
+                return (a.avgLatencyMs || 999999) - (b.avgLatencyMs || 999999);
+              }
+              if (providerSort === 'name') {
+                return a.name.localeCompare(b.name);
+              }
+              return (a.priority ?? 99) - (b.priority ?? 99);
+            });
+
+          if (visibleProviders.length === 0) {
+            return (
+              <div className="rounded-xl border border-white/10 bg-[#0E1326] p-6 text-center space-y-2.5 text-xs text-[#94A3B8]">
+                <p>No providers match your current search or filter.</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProviderSearch('');
+                    setProviderFilter('all');
+                    setProviderSort('priority');
+                  }}
+                  className="rounded-lg border border-[#00E5FF]/35 bg-[#00E5FF]/10 px-3 py-1.5 font-semibold text-[#00E5FF] hover:bg-[#00E5FF]/20 cursor-pointer"
+                >
+                  Reset Filters
+                </button>
+              </div>
+            );
+          }
+
+          return visibleProviders.map((prov, index, allProvs) => {
           const isActive = prov.id === manager?.activeProviderId;
           const isFallback = prov.id === manager?.fallbackProviderId;
           const canActivate =
@@ -2559,6 +2846,23 @@ export function AdminApiManagerPanel({
                     </div>
                   )}
 
+                  {prov.id === 'freefire-community-api' && (
+                    <div className="rounded-lg border border-amber-400/30 bg-amber-500/10 px-2.5 py-2 text-[11px] text-amber-200 leading-relaxed">
+                      يتطلب هذا المزوّد الرسمي مفتاح API بصيغة <code className="font-mono-tabular text-amber-100">ffc_...</code> عبر Header{' '}
+                      <code className="font-mono-tabular text-amber-100">x-api-key</code> من{' '}
+                      <a
+                        href="https://developers.freefirecommunity.com/ar/id-checker"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="underline text-[#00E5FF] hover:text-[#38EEFF]"
+                      >
+                        developers.freefirecommunity.com/ar/id-checker
+                      </a>
+                      . يتم إرسال <code className="font-mono-tabular text-amber-100">User-Agent</code> المخصص وتحويل رمز المنطقة إلى أحرف صغيرة تلقائياً.
+                      {!prov.hasApiKey && ' أضف المفتاح عبر زر Edit أو المتغير FREEFIRE_COMMUNITY_API_KEY ثم فعّل المزوّد واختبره.'}
+                    </div>
+                  )}
+
                   {(prov.lastError || lastFailureEntry?.errorMessage) && (
                     <div className="rounded-lg border border-red-400/25 bg-red-500/10 px-2.5 py-1.5 text-[11px] font-mono-tabular text-red-200 break-words">
                       Last Error: {prov.lastError || lastFailureEntry?.errorMessage}
@@ -2571,9 +2875,14 @@ export function AdminApiManagerPanel({
                   <div className="inline-flex items-center rounded-lg border border-white/10 bg-[#080B16] overflow-hidden">
                     <button
                       type="button"
-                      disabled={index === 0 || busyAction === `priority:${prov.id}`}
+                      disabled={
+                        isFilteredOrCustomSort ||
+                        index === 0 ||
+                        busyAction === `priority:${prov.id}` ||
+                        Boolean(testingAllProgress)
+                      }
                       onClick={() => void handleMovePriority(prov.id, 'up')}
-                      title="Move priority up"
+                      title={isFilteredOrCustomSort ? 'Clear filter & sort by Priority to reorder' : 'Move priority up'}
                       aria-label={`Move ${prov.name} priority up`}
                       className="px-2 py-1.5 text-[#94A3B8] hover:text-[#00E5FF] disabled:opacity-30 cursor-pointer"
                     >
@@ -2582,10 +2891,13 @@ export function AdminApiManagerPanel({
                     <button
                       type="button"
                       disabled={
-                        index === allProvs.length - 1 || busyAction === `priority:${prov.id}`
+                        isFilteredOrCustomSort ||
+                        index === allProvs.length - 1 ||
+                        busyAction === `priority:${prov.id}` ||
+                        Boolean(testingAllProgress)
                       }
                       onClick={() => void handleMovePriority(prov.id, 'down')}
-                      title="Move priority down"
+                      title={isFilteredOrCustomSort ? 'Clear filter & sort by Priority to reorder' : 'Move priority down'}
                       aria-label={`Move ${prov.name} priority down`}
                       className="px-2 py-1.5 text-[#94A3B8] hover:text-[#00E5FF] disabled:opacity-30 border-s border-white/10 cursor-pointer"
                     >
@@ -2595,7 +2907,7 @@ export function AdminApiManagerPanel({
 
                   <button
                     type="button"
-                    disabled={busyAction === `test:${prov.id}`}
+                    disabled={busyAction === `test:${prov.id}` || Boolean(testingAllProgress)}
                     onClick={() => void handleTestProvider(prov.id, prov.name)}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-[#E2E8F0] px-3 py-1.5 font-bold text-[#080B16] hover:bg-[#FFFDF9] disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
                   >
@@ -2675,13 +2987,23 @@ export function AdminApiManagerPanel({
 
                   {!isActive && !prov.isDefault && (
                     confirmDeleteId === prov.id ? (
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteProvider(prov.id, prov.name)}
-                        className="rounded-lg bg-red-500 px-2.5 py-1.5 font-bold text-white cursor-pointer whitespace-nowrap shrink-0"
-                      >
-                        Confirm Delete
-                      </button>
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={busyAction === `delete:${prov.id}`}
+                          onClick={() => void handleDeleteProvider(prov.id, prov.name)}
+                          className="rounded-lg bg-red-500 px-2.5 py-1.5 font-bold text-white disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          {busyAction === `delete:${prov.id}` ? 'Deleting...' : 'Confirm Delete'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="rounded-lg border border-white/15 px-2 py-1.5 text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          Cancel
+                        </button>
+                      </div>
                     ) : (
                       <button
                         type="button"
@@ -2697,7 +3019,8 @@ export function AdminApiManagerPanel({
               </div>
             </div>
           );
-        })}
+          });
+        })()}
       </div>
 
       {/* Inline Test Account Tool for any configured provider */}

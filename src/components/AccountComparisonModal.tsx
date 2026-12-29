@@ -10,7 +10,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { apiUrl, readJsonSafe } from '../lib/api.ts';
 import type { ApiRegionCode, FreeFireAccountProfile } from '../types/krypton.ts';
 
@@ -306,6 +306,15 @@ export function AccountComparisonModal({ isOpen, onClose, lang }: AccountCompari
     [isAr, isFr]
   );
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const updateSlot = (id: string, patch: Partial<CompareSlot>) => {
@@ -352,8 +361,15 @@ export function AccountComparisonModal({ isOpen, onClose, lang }: AccountCompari
     }
   };
 
+  const anyLoading = slots.some((s) => s.loading);
+  const normalizedUids = slots.map((s) => s.uid.trim().replace(/[^\d]/g, ''));
+  const hasDuplicateUids =
+    normalizedUids.filter((u) => /^\d{6,12}$/.test(u)).length !==
+    new Set(normalizedUids.filter((u) => /^\d{6,12}$/.test(u))).size;
+
   const handleCompare = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (anyLoading || hasDuplicateUids) return;
     setHasCompared(true);
     await Promise.allSettled(slots.map((slot) => fetchSingleSlot(slot)));
   };
@@ -369,12 +385,12 @@ export function AccountComparisonModal({ isOpen, onClose, lang }: AccountCompari
   };
 
   const handleReset = () => {
+    if (anyLoading) return;
     setSlots([createEmptySlot(1), createEmptySlot(2)]);
     setHasCompared(false);
   };
 
-  const anyLoading = slots.some((s) => s.loading);
-  const canSubmit = slots.every((s) => /^\d{6,12}$/.test(s.uid.trim().replace(/[^\d]/g, '')));
+  const canSubmit = !hasDuplicateUids && normalizedUids.every((u) => /^\d{6,12}$/.test(u));
   const fetchedCount = slots.filter((s) => Boolean(s.profile)).length;
 
   const latestUpdateIso = slots
@@ -387,6 +403,9 @@ export function AccountComparisonModal({ isOpen, onClose, lang }: AccountCompari
       role="dialog"
       aria-modal="true"
       aria-label={txt.title}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
       className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md overflow-y-auto"
     >
       <div className="relative w-full max-w-6xl rounded-3xl border border-[#00E5FF]/30 bg-[#080B16] p-4 sm:p-6 shadow-2xl shadow-[#00E5FF]/10 text-[#F8FAFC] my-4 sm:my-8">
@@ -481,6 +500,22 @@ export function AccountComparisonModal({ isOpen, onClose, lang }: AccountCompari
                 </div>
               ))}
             </div>
+
+            {hasDuplicateUids && (
+              <div
+                role="alert"
+                className="flex items-center gap-2 rounded-xl border border-amber-400/35 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200"
+              >
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                <span>
+                  {isAr
+                    ? 'يوجد معرّف UID مكرر. أدخل حسابات مختلفة لإجراء مقارنة صحيحة.'
+                    : isFr
+                    ? 'UID en double détecté. Veuillez saisir des comptes différents.'
+                    : 'Duplicate UID detected. Please enter distinct accounts to compare.'}
+                </span>
+              </div>
+            )}
 
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
               <button
@@ -615,10 +650,11 @@ export function AccountComparisonModal({ isOpen, onClose, lang }: AccountCompari
                             </div>
                             <button
                               type="button"
+                              disabled={slot.loading}
                               onClick={() => void fetchSingleSlot(slot)}
-                              className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-[#00E5FF] hover:underline cursor-pointer"
+                              className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-[#00E5FF] hover:underline disabled:opacity-50 cursor-pointer"
                             >
-                              <RefreshCw className="h-3 w-3" />
+                              <RefreshCw className={`h-3 w-3 ${slot.loading ? 'animate-spin' : ''}`} />
                               <span>{txt.retry}</span>
                             </button>
                           </>
@@ -643,6 +679,113 @@ export function AccountComparisonModal({ isOpen, onClose, lang }: AccountCompari
                 </span>
               </div>
             )}
+
+            {/* Fair Overall Comparison Summary (declared numeric metrics only) */}
+            {!anyLoading && fetchedCount >= 2 && (() => {
+              const comparableRows = COMPARISON_ROWS.filter(
+                (r) => r.numericCompare === 'higher_is_better' && r.getNumeric
+              );
+              const winCounts = new Map<string, number>();
+              slots.forEach((s) => winCounts.set(s.id, 0));
+              let evaluatedCount = 0;
+              let tiesCount = 0;
+              let unavailableCount = 0;
+
+              for (const row of comparableRows) {
+                const entries = slots
+                  .filter((s) => Boolean(s.profile))
+                  .map((s) => ({ id: s.id, val: row.getNumeric!(s.profile!) }));
+                const validEntries = entries.filter(
+                  (e): e is { id: string; val: number } => e.val !== null
+                );
+                unavailableCount += entries.length - validEntries.length;
+                if (validEntries.length < 2) continue;
+
+                evaluatedCount += 1;
+                const maxVal = Math.max(...validEntries.map((e) => e.val));
+                const leaders = validEntries.filter((e) => e.val === maxVal);
+                if (leaders.length === 1) {
+                  winCounts.set(leaders[0].id, (winCounts.get(leaders[0].id) || 0) + 1);
+                } else {
+                  tiesCount += 1;
+                }
+              }
+
+              return (
+                <div className="rounded-2xl border border-[#00E5FF]/25 bg-[#0E1326] p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="text-xs sm:text-sm font-bold text-[#F8FAFC]">
+                      {isAr
+                        ? 'الملخص العام للمقارنة (بناءً على معايير رقمية معلنة فقط)'
+                        : isFr
+                        ? 'Résumé global (critères numériques déclarés uniquement)'
+                        : 'Overall Summary (Declared Numeric Criteria Only)'}
+                    </h4>
+                    <span className="text-[11px] font-mono-tabular text-[#94A3B8]">
+                      {isAr
+                        ? `مؤشرات قابلة للمقارنة: ${evaluatedCount} · تعادلات: ${tiesCount} · غير متوفر: ${unavailableCount}`
+                        : isFr
+                        ? `Métriques comparées : ${evaluatedCount} · Égalités : ${tiesCount} · N/A : ${unavailableCount}`
+                        : `Compared metrics: ${evaluatedCount} · Ties: ${tiesCount} · N/A cells: ${unavailableCount}`}
+                    </span>
+                  </div>
+
+                  {evaluatedCount > 0 ? (
+                    <div className={`grid grid-cols-1 gap-2.5 ${slots.length >= 3 ? 'sm:grid-cols-2 lg:grid-cols-4' : 'sm:grid-cols-2'}`}>
+                      {slots.map((slot, idx) => {
+                        if (!slot.profile) return null;
+                        const leads = winCounts.get(slot.id) || 0;
+                        const ratio = Math.round((leads / evaluatedCount) * 100);
+                        return (
+                          <div
+                            key={slot.id}
+                            className="rounded-xl border border-white/10 bg-[#080B16] p-3 space-y-1.5"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className={`text-xs font-bold truncate ${SLOT_COLORS[idx % SLOT_COLORS.length]}`}>
+                                {slot.profile.nickname}
+                              </span>
+                              <span className="text-xs font-mono-tabular font-bold text-[#F8FAFC] shrink-0">
+                                {leads}/{evaluatedCount}
+                              </span>
+                            </div>
+                            <progress
+                              max={100}
+                              value={ratio}
+                              aria-label={`${slot.profile.nickname} ${leads}/${evaluatedCount}`}
+                              className="block h-1.5 w-full overflow-hidden rounded-full bg-white/10 [&::-webkit-progress-bar]:bg-transparent [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-[#00E5FF] [&::-moz-progress-bar]:rounded-full [&::-moz-progress-bar]:bg-[#00E5FF]"
+                            />
+                            <div className="text-[10px] text-[#94A3B8]">
+                              {isAr
+                                ? `يتفوّق في ${leads} من أصل ${evaluatedCount} معياراً رقمياً`
+                                : isFr
+                                ? `En tête sur ${leads} / ${evaluatedCount} critères`
+                                : `Leads ${leads} of ${evaluatedCount} comparable stats`}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-[#94A3B8]">
+                      {isAr
+                        ? 'لا توجد بيانات رقمية مشتركة كافية لإصدار ملخص تفوّق عادل بين الحسابات.'
+                        : isFr
+                        ? 'Pas assez de données numériques communes pour un résumé équitable.'
+                        : 'Insufficient shared numeric data to produce a fair summary between accounts.'}
+                    </p>
+                  )}
+
+                  <p className="text-[10px] text-[#94A3B8]">
+                    {isAr
+                      ? 'المعايير المحتسبة: المستوى، الإعجابات، نقاط BR، نجوم CS، الخبرة، مستوى وأعضاء النقابة، شارات Booyah Pass، مستوى Prime، نقاط السمعة (عند توفرها للاعبين معاً). لا يتم تقييم الصور أو اختلاق نقاط.'
+                      : isFr
+                      ? 'Critères pris en compte : Niveau, Likes, Points BR, Étoiles CS, EXP, Guilde, Badges Booyah Pass, Prime, Score de crédit (si présents pour au moins 2 joueurs).'
+                      : 'Counted metrics: Level, Likes, BR Points, CS Stars, EXP, Guild Level & Members, Booyah Pass Badges, Prime Level, Credit Score (only when available for at least 2 players). No image rating or invented scores.'}
+                  </p>
+                </div>
+              );
+            })()}
 
             {/* Comparison Table */}
             <div className="overflow-x-auto rounded-2xl border border-white/10 bg-[#0B1020]">

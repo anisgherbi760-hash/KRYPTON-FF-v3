@@ -220,7 +220,7 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
   onUserUpdated,
   onQuickCheckUid,
 }) => {
-  const { lang, setLang, theme, setTheme } = useI18n();
+  const { lang, setLang } = useI18n();
   const isAr = lang === 'ar';
   const isFr = lang === 'fr';
   const BackIcon = isAr ? ArrowRight : ArrowLeft;
@@ -1685,8 +1685,8 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
               </div>
             </div>
 
-            {/* Language & Appearance Selection */}
-            <div className="pt-3 border-t border-white/10 grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* Language Selection */}
+            <div className="pt-3 border-t border-white/10">
               <div className="space-y-2 max-w-xs">
                 <div className="text-xs font-semibold text-[#CBD5E1] flex items-center gap-1.5">
                   <Globe className="h-3.5 w-3.5 text-[#00E5FF]" />
@@ -1705,38 +1705,6 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
                       }`}
                     >
                       {l}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="space-y-2 max-w-xs">
-                <div className="text-xs font-semibold text-[#CBD5E1]">
-                  {isAr ? 'المظهر (Dark / Light)' : isFr ? 'Apparence (Sombre / Clair)' : 'Appearance (Dark / Light)'}
-                </div>
-                <div className="flex gap-2">
-                  {(['dark', 'light'] as const).map((mode) => (
-                    <button
-                      key={mode}
-                      type="button"
-                      onClick={() => setTheme(mode)}
-                      className={`flex-1 min-h-[38px] rounded-xl border text-xs font-bold cursor-pointer ${
-                        theme === mode
-                          ? 'border-[#FF6B00]/60 bg-[#FF6B00]/15 text-[#FF8C33]'
-                          : 'border-white/10 bg-[#080B16] text-[#94A3B8]'
-                      }`}
-                    >
-                      {mode === 'dark'
-                        ? isAr
-                          ? 'داكن'
-                          : isFr
-                          ? 'Sombre'
-                          : 'Dark'
-                        : isAr
-                        ? 'فاتح'
-                        : isFr
-                        ? 'Clair'
-                        : 'Light'}
                     </button>
                   ))}
                 </div>

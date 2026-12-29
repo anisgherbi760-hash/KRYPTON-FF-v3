@@ -59,9 +59,11 @@ import type {
 import {
   ANSH_FF_PROVIDER_ID,
   AURAFFX_FF_PROVIDER_ID,
+  FREEFIRE_COMMUNITY_PROVIDER_ID,
   GAMESKINBO_FF_PROVIDER_ID,
   getAnshFfProviderPreset,
   getAuraFfProviderPreset,
+  getFreeFireCommunityProviderPreset,
   getGameskinboFfProviderPreset,
   getJinix6FfProviderPreset,
 } from './providers/external-presets.ts';
@@ -1283,6 +1285,7 @@ export function createDefaultProvidersRegistry(
 ): StoredApiProvidersRegistry {
   const auraffxProv = normalizeStoredProviderConfig(getAuraFfProviderPreset());
   const gameskinboProv = normalizeStoredProviderConfig(getGameskinboFfProviderPreset());
+  const ffcProv = normalizeStoredProviderConfig(getFreeFireCommunityProviderPreset());
   const nftokenProv = normalizeStoredProviderConfig(
     seedProvider ? { ...seedProvider, id: NFTOKEN_PROVIDER_ID, isDefault: false } : undefined,
     getEnvProviderConfig()
@@ -1295,9 +1298,10 @@ export function createDefaultProvidersRegistry(
     providers: [
       { ...auraffxProv, priority: 1 },
       { ...gameskinboProv, priority: 2 },
-      { ...nftokenProv, priority: 3 },
-      { ...anshProv, priority: 4 },
-      { ...jinix6Prov, priority: 5 },
+      { ...ffcProv, priority: 3 },
+      { ...nftokenProv, priority: 4 },
+      { ...anshProv, priority: 5 },
+      { ...jinix6Prov, priority: 6 },
     ],
     supplementaryMobileVerso: getDefaultMobileVersoConfig(),
     supplementaryNexff: getDefaultNexffConfig(),
@@ -1408,6 +1412,13 @@ export function normalizeStoredProvidersRegistry(
   const failureLogs = Array.isArray(raw?.failureLogs)
     ? raw.failureLogs.slice(0, 250)
     : [];
+
+  // Ensure official Free Fire Community preset is visible in existing registries (disabled until API key is set)
+  if (!seenIds.has(FREEFIRE_COMMUNITY_PROVIDER_ID)) {
+    const ffcPreset = normalizeStoredProviderConfig(getFreeFireCommunityProviderPreset());
+    seenIds.add(ffcPreset.id);
+    providers.push(ffcPreset);
+  }
 
   // Ensure every provider has a deterministic priority number
   const normalizedProviders = providers.map((prov, index) => ({
