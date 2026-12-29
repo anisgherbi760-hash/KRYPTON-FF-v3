@@ -36,6 +36,19 @@
   --kf-ivory: #E2E8F0;
 }
 
+:root.light,
+html.light,
+body.light,
+.theme-light {
+  --kf-bg: #F4F6F9;
+  --kf-surface: #FFFFFF;
+  --kf-surface-elevated: #E9ECEF;
+  --kf-text: #0F172A;
+  --kf-muted: #64748B;
+  background-color: #F4F6F9 !important;
+  color: #0F172A !important;
+}
+
 @layer base {
   html {
     scroll-behavior: smooth;

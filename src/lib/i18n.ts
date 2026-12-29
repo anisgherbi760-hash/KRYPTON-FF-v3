@@ -341,27 +341,59 @@ export function setStoredLang(lang: SupportedLanguage) {
   }
 }
 
+const THEME_STORAGE_KEY = 'krypton_theme';
+
 export function getStoredTheme(): SupportedTheme {
+  if (typeof window === 'undefined') return 'dark';
+  try {
+    const item = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (item === 'light' || item === 'dark') return item;
+    if (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) {
+      return 'light';
+    }
+  } catch {
+    // ignore
+  }
   return 'dark';
 }
 
 export function getExplicitStoredTheme(): SupportedTheme | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const item = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (item === 'light' || item === 'dark') return item;
+  } catch {
+    // ignore
+  }
   return null;
 }
 
-export function setStoredTheme(_theme: SupportedTheme) {
-  // Platform locked permanently to dark gaming theme
+export function setStoredTheme(theme: SupportedTheme) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+  } catch {
+    // ignore
+  }
 }
 
-export function applyHtmlAttributes(lang: SupportedLanguage, _theme?: SupportedTheme) {
+export function applyHtmlAttributes(lang: SupportedLanguage, theme: SupportedTheme = 'dark') {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
   root.lang = lang;
   root.dir = lang === 'ar' ? 'rtl' : 'ltr';
 
-  root.classList.add('dark');
-  root.classList.add('theme-dark');
-  root.classList.remove('theme-light');
+  if (theme === 'light') {
+    root.classList.remove('dark');
+    root.classList.remove('theme-dark');
+    root.classList.add('light');
+    root.classList.add('theme-light');
+  } else {
+    root.classList.remove('light');
+    root.classList.remove('theme-light');
+    root.classList.add('dark');
+    root.classList.add('theme-dark');
+  }
 }
 
 interface I18nContextValue {
@@ -385,6 +417,7 @@ const I18nContext = createContext<I18nContextValue>({
 export function I18nProvider({
   children,
   initialLang,
+  initialTheme,
 }: {
   children: React.ReactNode;
   initialLang?: SupportedLanguage;
@@ -393,25 +426,30 @@ export function I18nProvider({
   const [lang, setLangState] = useState<SupportedLanguage>(
     () => initialLang || getStoredLang()
   );
+  const [theme, setThemeState] = useState<SupportedTheme>(
+    () => initialTheme || getStoredTheme()
+  );
 
   const setLang = useCallback((nextLang: SupportedLanguage) => {
     setLangState(nextLang);
     setStoredLang(nextLang);
-    applyHtmlAttributes(nextLang, 'dark');
-  }, []);
+    applyHtmlAttributes(nextLang, theme);
+  }, [theme]);
 
-  const setTheme = useCallback((_nextTheme: SupportedTheme) => {
-    applyHtmlAttributes(lang, 'dark');
+  const setTheme = useCallback((nextTheme: SupportedTheme) => {
+    setThemeState(nextTheme);
+    setStoredTheme(nextTheme);
+    applyHtmlAttributes(lang, nextTheme);
   }, [lang]);
 
   useEffect(() => {
-    applyHtmlAttributes(lang, 'dark');
-  }, [lang]);
+    applyHtmlAttributes(lang, theme);
+  }, [lang, theme]);
 
   const value: I18nContextValue = {
     lang,
     setLang,
-    theme: 'dark',
+    theme,
     setTheme,
     dir: lang === 'ar' ? 'rtl' : 'ltr',
     t: DICTIONARY[lang] || DICTIONARY.ar,

@@ -1107,11 +1107,6 @@ function KryptonApp() {
   return (
     <div className="relative min-h-dvh w-full overflow-x-clip bg-[#080B16] text-[#F8FAFC]">
       {!enteredPlatform && <WelcomeGate onEnterPlatform={handleEnterPlatform} />}
-      {enteredPlatform && bg3dReady && (
-        <Suspense fallback={null}>
-          <DnaBackground3D />
-        </Suspense>
-      )}
 
       <div className="relative z-10 flex min-h-dvh w-full flex-col">
         {enteredPlatform && (

@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   ChevronDown,
   Clock,
+  GitCompare,
   Globe,
   Heart,
   History,
@@ -40,6 +41,7 @@ import {
   type PublicAppConfig,
 } from '../types/krypton.ts';
 import { AccountCheckProgressBar } from './AccountCheckProgressBar.tsx';
+import { AccountComparisonModal } from './AccountComparisonModal.tsx';
 import { AccountResultsDashboard } from './AccountResultsDashboard.tsx';
 
 interface AccountCheckerSectionProps {
@@ -276,6 +278,7 @@ export function AccountCheckerSection({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [profile, setProfile] = useState<FreeFireAccountProfile | null>(null);
+  const [comparisonModalOpen, setComparisonModalOpen] = useState(false);
   const [recentChecks, setRecentChecks] = useState<AccountCheckLog[]>(() =>
     readLocalCheckHistory(currentUser?.id)
   );
@@ -855,7 +858,7 @@ export function AccountCheckerSection({
     }
   };
 
-  const defaultBannerSrc = '/assets/aistudio/1797592627903_d8ac7841.webp';
+  const defaultBannerSrc = '/assets/freefire/ff_hero_bg.jpg';
   const resolvedBannerSrc =
     profile?.bannerUrl && !bannerImgError
       ? apiUrl(profile.bannerUrl)
@@ -1223,6 +1226,25 @@ export function AccountCheckerSection({
                 </div>
               </div>
 
+              {!profile && (
+                <div className="pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setComparisonModalOpen(true)}
+                    className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-[#00E5FF]/30 bg-[#00E5FF]/10 px-4 py-3 text-sm font-bold text-[#00E5FF] hover:bg-[#00E5FF]/20 active:scale-[0.98] transition-all cursor-pointer shadow-sm"
+                  >
+                    <GitCompare className="h-4 w-4" />
+                    <span>
+                      {lang === 'ar'
+                        ? 'مقارنة الحسابات (Account Comparison)'
+                        : lang === 'fr'
+                        ? 'Comparer des comptes (Account Comparison)'
+                        : 'Free Fire Account Comparison'}
+                    </span>
+                  </button>
+                </div>
+              )}
+
               <AccountCheckProgressBar
                 game="freefire"
                 stage={progress.stage}
@@ -1240,6 +1262,12 @@ export function AccountCheckerSection({
                 </div>
               )}
             </form>
+
+            <AccountComparisonModal
+              isOpen={comparisonModalOpen}
+              onClose={() => setComparisonModalOpen(false)}
+              lang={lang}
+            />
 
             {/* Real Free Fire Profile Output */}
             {profile ? (
