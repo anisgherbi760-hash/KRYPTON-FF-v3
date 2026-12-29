@@ -1,20 +1,18 @@
 import {
   AlertTriangle,
-  Award,
-  Check,
+  CheckCircle2,
+  Clock,
   GitCompare,
-  Globe,
-  Heart,
   Loader2,
+  Plus,
   RefreshCw,
-  Search,
   Shield,
-  Users,
+  Trash2,
   X,
 } from 'lucide-react';
-import { useState } from 'react';
-import { apiUrl } from '../lib/api.ts';
-import type { FreeFireAccountProfile } from '../types/krypton.ts';
+import { useMemo, useState } from 'react';
+import { apiUrl, readJsonSafe } from '../lib/api.ts';
+import type { ApiRegionCode, FreeFireAccountProfile } from '../types/krypton.ts';
 
 interface AccountComparisonModalProps {
   isOpen: boolean;
@@ -22,444 +20,713 @@ interface AccountComparisonModalProps {
   lang: 'ar' | 'en' | 'fr';
 }
 
+interface CompareSlot {
+  id: string;
+  uid: string;
+  region: ApiRegionCode;
+  loading: boolean;
+  profile: FreeFireAccountProfile | null;
+  error: string | null;
+  checkedAt: string | null;
+  bannerFailed: boolean;
+}
+
+const REGION_OPTIONS: ApiRegionCode[] = ['AUTO', 'IND', 'BD', 'ME', 'EU', 'BR', 'SG', 'ID', 'TH'];
+const DEFAULT_BANNER_WEBP = '/assets/freefire/ff_hero_bg.webp';
+const DEFAULT_BANNER_JPG = '/assets/freefire/ff_hero_bg.jpg';
+
+const SLOT_COLORS = [
+  'text-[#00E5FF]',
+  'text-purple-400',
+  'text-[#FF6B00]',
+  'text-emerald-400',
+];
+
+const SLOT_BADGE_BORDERS = [
+  'border-[#00E5FF]/40 bg-[#00E5FF]/10 text-[#00E5FF]',
+  'border-purple-400/40 bg-purple-400/10 text-purple-300',
+  'border-[#FF6B00]/40 bg-[#FF6B00]/10 text-[#FF8C33]',
+  'border-emerald-400/40 bg-emerald-400/10 text-emerald-300',
+];
+
+function createEmptySlot(index: number): CompareSlot {
+  return {
+    id: `slot-${index}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    uid: '',
+    region: 'AUTO',
+    loading: false,
+    profile: null,
+    error: null,
+    checkedAt: null,
+    bannerFailed: false,
+  };
+}
+
+interface ComparisonRowDef {
+  key: string;
+  label: { ar: string; en: string; fr: string };
+  numericCompare: 'higher_is_better' | 'none';
+  getNumeric?: (p: FreeFireAccountProfile) => number | null;
+  format: (p: FreeFireAccountProfile | null) => string;
+}
+
+const COMPARISON_ROWS: ComparisonRowDef[] = [
+  {
+    key: 'level',
+    label: { ar: 'المستوى (Level)', en: 'Level', fr: 'Niveau' },
+    numericCompare: 'higher_is_better',
+    getNumeric: (p) => (typeof p.level === 'number' && Number.isFinite(p.level) ? p.level : null),
+    format: (p) => (p?.level != null ? String(p.level) : 'N/A'),
+  },
+  {
+    key: 'likes',
+    label: { ar: 'الإعجابات (Likes)', en: 'Likes', fr: 'Likes' },
+    numericCompare: 'higher_is_better',
+    getNumeric: (p) => (typeof p.likes === 'number' && Number.isFinite(p.likes) ? p.likes : null),
+    format: (p) => (p?.likes != null ? p.likes.toLocaleString() : 'N/A'),
+  },
+  {
+    key: 'brRank',
+    label: { ar: 'BR Rank', en: 'BR Rank', fr: 'Rang BR' },
+    numericCompare: 'none',
+    format: (p) => {
+      if (!p) return 'N/A';
+      const base = p.brRank || '';
+      if (!base && p.brPoints == null) return 'N/A';
+      return `${base || 'N/A'}${p.brPoints != null ? ` (${p.brPoints.toLocaleString()} pts)` : ''}`;
+    },
+  },
+  {
+    key: 'brMaxRank',
+    label: { ar: 'أعلى BR Rank', en: 'BR Max Rank', fr: 'Meilleur Rang BR' },
+    numericCompare: 'none',
+    format: (p) => p?.brMaxRank || 'N/A',
+  },
+  {
+    key: 'brPoints',
+    label: { ar: 'نقاط BR', en: 'BR Points', fr: 'Points BR' },
+    numericCompare: 'higher_is_better',
+    getNumeric: (p) => (typeof p.brPoints === 'number' && Number.isFinite(p.brPoints) ? p.brPoints : null),
+    format: (p) => (p?.brPoints != null ? p.brPoints.toLocaleString() : 'N/A'),
+  },
+  {
+    key: 'csRank',
+    label: { ar: 'CS Rank', en: 'CS Rank', fr: 'Rang CS' },
+    numericCompare: 'none',
+    format: (p) => {
+      if (!p) return 'N/A';
+      const base = p.csRank || '';
+      if (!base && p.csStars == null) return 'N/A';
+      return `${base || 'N/A'}${p.csStars != null ? ` (${p.csStars} ★)` : ''}`;
+    },
+  },
+  {
+    key: 'csMaxRank',
+    label: { ar: 'أعلى CS Rank', en: 'CS Max Rank', fr: 'Meilleur Rang CS' },
+    numericCompare: 'none',
+    format: (p) => p?.csMaxRank || 'N/A',
+  },
+  {
+    key: 'csStars',
+    label: { ar: 'نجوم CS', en: 'CS Stars', fr: 'Étoiles CS' },
+    numericCompare: 'higher_is_better',
+    getNumeric: (p) => (typeof p.csStars === 'number' && Number.isFinite(p.csStars) ? p.csStars : null),
+    format: (p) => (p?.csStars != null ? p.csStars.toLocaleString() : 'N/A'),
+  },
+  {
+    key: 'exp',
+    label: { ar: 'الخبرة (Experience)', en: 'Experience (EXP)', fr: 'Expérience (EXP)' },
+    numericCompare: 'higher_is_better',
+    getNumeric: (p) => (typeof p.exp === 'number' && Number.isFinite(p.exp) ? p.exp : null),
+    format: (p) => (p?.exp != null ? p.exp.toLocaleString() : 'N/A'),
+  },
+  {
+    key: 'region',
+    label: { ar: 'المنطقة (Region)', en: 'Region', fr: 'Région' },
+    numericCompare: 'none',
+    format: (p) => {
+      if (!p) return 'N/A';
+      const code = p.accountRegion || p.region;
+      if (!code) return 'N/A';
+      return p.regionName ? `${p.regionFlag ? `${p.regionFlag} ` : ''}${p.regionName} (${code})` : String(code);
+    },
+  },
+  {
+    key: 'guildName',
+    label: { ar: 'اسم النقابة (Guild Name)', en: 'Guild Name', fr: 'Nom de guilde' },
+    numericCompare: 'none',
+    format: (p) => p?.guildName || 'N/A',
+  },
+  {
+    key: 'guildId',
+    label: { ar: 'معرّف النقابة (Guild ID)', en: 'Guild ID', fr: 'ID de guilde' },
+    numericCompare: 'none',
+    format: (p) => p?.guildId || 'N/A',
+  },
+  {
+    key: 'guildLevel',
+    label: { ar: 'مستوى النقابة (Guild Level)', en: 'Guild Level', fr: 'Niveau de guilde' },
+    numericCompare: 'higher_is_better',
+    getNumeric: (p) =>
+      typeof p.guildLevel === 'number' && Number.isFinite(p.guildLevel) ? p.guildLevel : null,
+    format: (p) => (p?.guildLevel != null ? String(p.guildLevel) : 'N/A'),
+  },
+  {
+    key: 'guildMembers',
+    label: { ar: 'أعضاء النقابة (Guild Members)', en: 'Guild Members', fr: 'Membres de guilde' },
+    numericCompare: 'higher_is_better',
+    getNumeric: (p) =>
+      typeof p.guildMembers === 'number' && Number.isFinite(p.guildMembers) ? p.guildMembers : null,
+    format: (p) => {
+      if (p?.guildMembers == null) return 'N/A';
+      return p.guildCapacity != null ? `${p.guildMembers} / ${p.guildCapacity}` : String(p.guildMembers);
+    },
+  },
+  {
+    key: 'booyahPassBadges',
+    label: { ar: 'شارات Booyah Pass', en: 'Booyah Pass Badges', fr: 'Badges Booyah Pass' },
+    numericCompare: 'higher_is_better',
+    getNumeric: (p) =>
+      typeof p.booyahPassBadges === 'number' && Number.isFinite(p.booyahPassBadges)
+        ? p.booyahPassBadges
+        : null,
+    format: (p) => (p?.booyahPassBadges != null ? p.booyahPassBadges.toLocaleString() : 'N/A'),
+  },
+  {
+    key: 'primeLevel',
+    label: { ar: 'مستوى Prime', en: 'Prime Level', fr: 'Niveau Prime' },
+    numericCompare: 'higher_is_better',
+    getNumeric: (p) =>
+      typeof p.primeLevel === 'number' && Number.isFinite(p.primeLevel) ? p.primeLevel : null,
+    format: (p) => (p?.primeLevel != null ? String(p.primeLevel) : 'N/A'),
+  },
+  {
+    key: 'creditScore',
+    label: { ar: 'نقاط السمعة (Credit Score)', en: 'Credit Score', fr: 'Score de crédit' },
+    numericCompare: 'higher_is_better',
+    getNumeric: (p) =>
+      typeof p.creditScore === 'number' && Number.isFinite(p.creditScore) ? p.creditScore : null,
+    format: (p) => (p?.creditScore != null ? String(p.creditScore) : 'N/A'),
+  },
+  {
+    key: 'diamondCost',
+    label: { ar: 'تكلفة الألماس (Diamond Cost)', en: 'Diamond Cost', fr: 'Diamants dépensés' },
+    numericCompare: 'none',
+    format: (p) => (p?.diamondCost != null ? p.diamondCost.toLocaleString() : 'N/A'),
+  },
+  {
+    key: 'titleName',
+    label: { ar: 'اللقب (Title)', en: 'Title', fr: 'Titre' },
+    numericCompare: 'none',
+    format: (p) => p?.titleName || (p?.titleId ? `#${p.titleId}` : 'N/A'),
+  },
+  {
+    key: 'accountCreatedDate',
+    label: { ar: 'تاريخ إنشاء الحساب', en: 'Account Created', fr: 'Compte créé le' },
+    numericCompare: 'none',
+    format: (p) => p?.accountCreatedDate || p?.accountCreatedAt || 'N/A',
+  },
+  {
+    key: 'lastLoginDate',
+    label: { ar: 'آخر تسجيل دخول', en: 'Last Login', fr: 'Dernière connexion' },
+    numericCompare: 'none',
+    format: (p) => p?.lastLoginDate || p?.lastLogin || 'N/A',
+  },
+];
+
+function formatUpdatedTimestamp(iso: string | null, lang: 'ar' | 'en' | 'fr'): string {
+  if (!iso) return 'N/A';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  try {
+    return d.toLocaleString(lang === 'ar' ? 'ar-DZ' : lang === 'fr' ? 'fr-FR' : 'en-GB', {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+    });
+  } catch {
+    return iso;
+  }
+}
+
 export function AccountComparisonModal({ isOpen, onClose, lang }: AccountComparisonModalProps) {
-  const [uid1, setUid1] = useState('');
-  const [uid2, setUid2] = useState('');
-  const [loading1, setLoading1] = useState(false);
-  const [loading2, setLoading2] = useState(false);
-  const [profile1, setProfile1] = useState<FreeFireAccountProfile | null>(null);
-  const [profile2, setProfile2] = useState<FreeFireAccountProfile | null>(null);
-  const [error1, setError1] = useState<string | null>(null);
-  const [error2, setError2] = useState<string | null>(null);
+  const [slots, setSlots] = useState<CompareSlot[]>(() => [createEmptySlot(1), createEmptySlot(2)]);
   const [hasCompared, setHasCompared] = useState(false);
+
+  const isAr = lang === 'ar';
+  const isFr = lang === 'fr';
+
+  const txt = useMemo(
+    () => ({
+      title: isAr
+        ? 'مقارنة حسابات Free Fire'
+        : isFr
+        ? 'Comparaison de Comptes Free Fire'
+        : 'Free Fire Account Comparison',
+      subtitle: isAr
+        ? 'مقارنة مباشرة للإحصائيات الحقيقية من مزودي API المعتمدين (دون تقييم شكل الصور أو اختلاق بيانات)'
+        : isFr
+        ? 'Comparaison directe des statistiques réelles depuis les fournisseurs API actifs'
+        : 'Side-by-side comparison of real account statistics from live API providers',
+      playerLabel: (i: number) =>
+        isAr ? `اللاعب ${i + 1}` : isFr ? `Joueur ${i + 1}` : `Player ${i + 1}`,
+      uidPlaceholder: isAr
+        ? 'أدخل UID (6 إلى 12 رقماً)'
+        : isFr
+        ? 'UID (6–12 chiffres)'
+        : 'Enter 6–12 digit UID',
+      addPlayer: isAr ? 'إضافة لاعب' : isFr ? 'Ajouter un joueur' : 'Add Player',
+      startCompare: isAr ? 'بدء المقارنة' : isFr ? 'Lancer la comparaison' : 'Compare Accounts',
+      newCompare: isAr ? 'مقارنة جديدة' : isFr ? 'Nouvelle comparaison' : 'New Comparison',
+      retry: isAr ? 'إعادة المحاولة' : isFr ? 'Réessayer' : 'Retry',
+      statCol: isAr ? 'الإحصائية' : isFr ? 'Statistique' : 'Statistic',
+      identityRow: isAr ? 'الحساب (للتعرف فقط)' : isFr ? 'Compte (identification)' : 'Account (ID only)',
+      lastUpdated: isAr ? 'آخر تحديث للبيانات' : isFr ? 'Dernière mise à jour' : 'Last updated',
+      noteRanks: isAr
+        ? 'يتم إبراز القيمة الأعلى فقط في الإحصائيات الرقمية التصاعدية (مثل المستوى والإعجابات والخبرة). لا يتم اعتبار القيمة الرقمية الأعلى أفضل دائماً في الرتب.'
+        : isFr
+        ? 'La valeur la plus élevée est mise en évidence uniquement pour les métriques numériques ascendantes. Les rangs ne sont pas classés numériquement.'
+        : 'Only unambiguous ascending numeric metrics (e.g. Level, Likes, EXP) are highlighted. Rank strings and descending orders are never auto-ranked.',
+      invalidUid: isAr
+        ? 'أدخل معرف UID صحيح مكون من 6 إلى 12 رقماً.'
+        : isFr
+        ? 'Entrez un UID valide de 6 à 12 chiffres.'
+        : 'Enter a valid 6–12 digit UID.',
+      fetchFailed: isAr
+        ? 'تعذّر جلب بيانات هذا الحساب من المزودين حالياً.'
+        : isFr
+        ? 'Impossible de récupérer ce compte depuis les fournisseurs.'
+        : 'Failed to retrieve this account from live providers.',
+      verifiedSource: isAr
+        ? 'بيانات حقيقية من الخادم الآمن — القيم غير المتوفرة تظهر كـ N/A'
+        : isFr
+        ? 'Données réelles du serveur sécurisé — Les valeurs absentes affichent N/A'
+        : 'Live backend data — unavailable fields are honestly marked N/A',
+      regionLabel: isAr ? 'السيرفر' : isFr ? 'Région' : 'Region',
+    }),
+    [isAr, isFr]
+  );
 
   if (!isOpen) return null;
 
-  const handleCompare = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const clean1 = uid1.trim().replace(/[^\d]/g, '');
-    const clean2 = uid2.trim().replace(/[^\d]/g, '');
+  const updateSlot = (id: string, patch: Partial<CompareSlot>) => {
+    setSlots((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
+  };
 
-    if (!clean1 || !clean2) {
+  const fetchSingleSlot = async (slot: CompareSlot) => {
+    const cleanUid = slot.uid.trim().replace(/[^\d]/g, '');
+    if (!/^\d{6,12}$/.test(cleanUid)) {
+      updateSlot(slot.id, { loading: false, profile: null, error: txt.invalidUid });
       return;
     }
 
+    updateSlot(slot.id, { loading: true, error: null, profile: null, bannerFailed: false });
+
+    try {
+      const res = await fetch(apiUrl('/api/freefire/check-account'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ uid: cleanUid, region: slot.region }),
+      });
+      const parsed = await readJsonSafe<{
+        profile?: FreeFireAccountProfile;
+        error?: string;
+        errorCode?: string;
+      }>(res);
+
+      if (!res.ok || !parsed.data?.profile) {
+        const msg = parsed.data?.error || txt.fetchFailed;
+        updateSlot(slot.id, { loading: false, profile: null, error: msg });
+        return;
+      }
+
+      const fetchedProfile = parsed.data.profile;
+      updateSlot(slot.id, {
+        loading: false,
+        profile: fetchedProfile,
+        error: null,
+        checkedAt: fetchedProfile.checkedAt || new Date().toISOString(),
+        bannerFailed: false,
+      });
+    } catch {
+      updateSlot(slot.id, { loading: false, profile: null, error: txt.fetchFailed });
+    }
+  };
+
+  const handleCompare = async (e: React.FormEvent) => {
+    e.preventDefault();
     setHasCompared(true);
-    setLoading1(true);
-    setLoading2(true);
-    setError1(null);
-    setError2(null);
-    setProfile1(null);
-    setProfile2(null);
+    await Promise.allSettled(slots.map((slot) => fetchSingleSlot(slot)));
+  };
 
-    // Fetch Player 1
-    const p1Promise = fetch(apiUrl('/api/freefire/check-account'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ uid: clean1, region: 'AUTO' }),
-    })
-      .then(async (res) => {
-        const data = await res.json();
-        if (!res.ok || !data.success || !data.profile) {
-          throw new Error(data.message || (lang === 'ar' ? 'فشل جلب اللاعب الأول' : 'Failed to fetch Player 1'));
-        }
-        return data.profile as FreeFireAccountProfile;
-      })
-      .catch((err: Error) => {
-        setError1(err.message || (lang === 'ar' ? 'خطأ في جلب حساب اللاعب الأول' : 'Error fetching Player 1'));
-        return null;
-      })
-      .finally(() => setLoading1(false));
+  const handleAddSlot = () => {
+    if (slots.length >= 4) return;
+    setSlots((prev) => [...prev, createEmptySlot(prev.length + 1)]);
+  };
 
-    // Fetch Player 2
-    const p2Promise = fetch(apiUrl('/api/freefire/check-account'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ uid: clean2, region: 'AUTO' }),
-    })
-      .then(async (res) => {
-        const data = await res.json();
-        if (!res.ok || !data.success || !data.profile) {
-          throw new Error(data.message || (lang === 'ar' ? 'فشل جلب اللاعب الثاني' : 'Failed to fetch Player 2'));
-        }
-        return data.profile as FreeFireAccountProfile;
-      })
-      .catch((err: Error) => {
-        setError2(err.message || (lang === 'ar' ? 'خطأ في جلب حساب اللاعب الثاني' : 'Error fetching Player 2'));
-        return null;
-      })
-      .finally(() => setLoading2(false));
-
-    const [res1, res2] = await Promise.all([p1Promise, p2Promise]);
-    if (res1) setProfile1(res1);
-    if (res2) setProfile2(res2);
+  const handleRemoveSlot = (id: string) => {
+    if (slots.length <= 2) return;
+    setSlots((prev) => prev.filter((s) => s.id !== id));
   };
 
   const handleReset = () => {
-    setUid1('');
-    setUid2('');
-    setProfile1(null);
-    setProfile2(null);
-    setError1(null);
-    setError2(null);
+    setSlots([createEmptySlot(1), createEmptySlot(2)]);
     setHasCompared(false);
   };
 
+  const anyLoading = slots.some((s) => s.loading);
+  const canSubmit = slots.every((s) => /^\d{6,12}$/.test(s.uid.trim().replace(/[^\d]/g, '')));
+  const fetchedCount = slots.filter((s) => Boolean(s.profile)).length;
+
+  const latestUpdateIso = slots
+    .map((s) => s.checkedAt)
+    .filter((v): v is string => Boolean(v))
+    .sort((a, b) => new Date(b).getTime() - new Date(a).getTime())[0] || null;
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md overflow-y-auto">
-      <div className="relative w-full max-w-5xl rounded-3xl border border-[#00E5FF]/30 bg-[#080B16] p-6 shadow-2xl shadow-[#00E5FF]/10 text-[#F8FAFC] my-8">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={txt.title}
+      className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md overflow-y-auto"
+    >
+      <div className="relative w-full max-w-6xl rounded-3xl border border-[#00E5FF]/30 bg-[#080B16] p-4 sm:p-6 shadow-2xl shadow-[#00E5FF]/10 text-[#F8FAFC] my-4 sm:my-8">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-white/10 pb-4 mb-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#00E5FF]/15 border border-[#00E5FF]/4وتن text-[#00E5FF]">
+        <div className="flex items-start justify-between gap-3 border-b border-white/10 pb-4 mb-5">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#00E5FF]/15 border border-[#00E5FF]/40 text-[#00E5FF]">
               <GitCompare className="h-5 w-5" />
             </div>
-            <div>
-              <h3 className="text-lg font-bold text-[#F8FAFC]">
-                {lang === 'ar' ? 'مقارنة حسابات Free Fire' : lang === 'fr' ? 'Comparaison de Comptes Free Fire' : 'Free Fire Account Comparison'}
+            <div className="min-w-0">
+              <h3 className="text-base sm:text-lg font-bold text-[#F8FAFC] truncate">
+                {txt.title}
               </h3>
-              <p className="text-xs text-[#94A3B8]">
-                {lang === 'ar'
-                  ? 'قارن بين مستويات وإحصائيات لاعبين اثنين جنباً إلى جنب من مزودي API المباشرين'
-                  : lang === 'fr'
-                  ? 'Comparez les niveaux et statistiques de deux joueurs côte à côte'
-                  : 'Compare two player profiles and stats side by side using direct live API'}
-              </p>
+              <p className="text-xs text-[#94A3B8]">{txt.subtitle}</p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-[#94A3B8] hover:text-[#F8FAFC] hover:bg-white/10 transition-colors cursor-pointer"
-            aria-label="Close modal"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-[#94A3B8] hover:text-[#F8FAFC] hover:bg-white/10 transition-colors cursor-pointer"
+            aria-label={isAr ? 'إغلاق' : isFr ? 'Fermer' : 'Close'}
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {/* Input Form */}
-        {!hasCompared || (!profile1 && !profile2 && (loading1 || loading2 || error1 || error2)) ? (
-          <form onSubmit={handleCompare} className="space-y-6">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              {/* Player 1 */}
-              <div className="rounded-2xl border border-white/10 bg-[#0D1326] p-5 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold uppercase tracking-wider text-[#00E5FF]">
-                    {lang === 'ar' ? 'اللاعب الأول (Player 1)' : lang === 'fr' ? 'Joueur 1' : 'Player 1'}
-                  </span>
-                  <Users className="h-4 w-4 text-[#00E5FF]" />
+        {!hasCompared && (
+          <form onSubmit={(e) => void handleCompare(e)} className="space-y-5">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {slots.map((slot, idx) => (
+                <div
+                  key={slot.id}
+                  className="rounded-2xl border border-white/10 bg-[#0E1326] p-4 space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className={`text-xs font-bold uppercase tracking-wider ${SLOT_COLORS[idx % SLOT_COLORS.length]}`}>
+                      {txt.playerLabel(idx)}
+                    </span>
+                    {slots.length > 2 && (
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveSlot(slot.id)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-red-500/25 bg-red-500/10 px-2 py-1 text-[11px] text-red-300 hover:bg-red-500/20 cursor-pointer"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                    <div className="sm:col-span-8">
+                      <label htmlFor={`compare-uid-${slot.id}`} className="sr-only">
+                        {txt.playerLabel(idx)} UID
+                      </label>
+                      <input
+                        id={`compare-uid-${slot.id}`}
+                        type="text"
+                        inputMode="numeric"
+                        dir="ltr"
+                        value={slot.uid}
+                        onChange={(e) =>
+                          updateSlot(slot.id, {
+                            uid: e.target.value.replace(/[^\d]/g, '').slice(0, 12),
+                            error: null,
+                          })
+                        }
+                        placeholder={txt.uidPlaceholder}
+                        className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#080B16] px-3.5 py-2 text-sm font-mono-tabular text-[#F8FAFC] placeholder:text-[#94A3B8]/60 focus:border-[#00E5FF] focus:outline-none"
+                        required
+                      />
+                    </div>
+                    <div className="sm:col-span-4">
+                      <label htmlFor={`compare-region-${slot.id}`} className="sr-only">
+                        {txt.regionLabel}
+                      </label>
+                      <select
+                        id={`compare-region-${slot.id}`}
+                        value={slot.region}
+                        onChange={(e) =>
+                          updateSlot(slot.id, { region: e.target.value as ApiRegionCode })
+                        }
+                        className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#080B16] px-2.5 py-2 text-xs font-mono-tabular font-semibold text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
+                      >
+                        {REGION_OPTIONS.map((r) => (
+                          <option key={r} value={r}>
+                            {r}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
                 </div>
-                <div>
-                  <label htmlFor="compare-uid-1" className="block text-xs font-medium text-[#94A3B8] mb-1.5">
-                    {lang === 'ar' ? 'معرّف UID اللاعب الأول' : lang === 'fr' ? 'UID Joueur 1' : 'Player 1 UID'}
-                  </label>
-                  <input
-                    id="compare-uid-1"
-                    type="text"
-                    inputMode="numeric"
-                    dir="ltr"
-                    value={uid1}
-                    onChange={(e) => setUid1(e.target.value.replace(/[^\d]/g, ''))}
-                    placeholder={lang === 'ar' ? 'أدخل UID اللاعب الأول...' : 'Enter 6-12 digit UID...'}
-                    className="w-full min-h-[46px] rounded-xl border border-white/10 bg-[#080B16] px-4 py-2.5 text-sm font-mono-tabular text-[#F8FAFC] placeholder:text-[#94A3B8]/50 focus:border-[#00E5FF] focus:outline-none transition-colors"
-                    required
-                  />
-                </div>
-              </div>
-
-              {/* Player 2 */}
-              <div className="rounded-2xl border border-white/10 bg-[#0D1326] p-5 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold uppercase tracking-wider text-purple-400">
-                    {lang === 'ar' ? 'اللاعب الثاني (Player 2)' : lang === 'fr' ? 'Joueur 2' : 'Player 2'}
-                  </span>
-                  <Users className="h-4 w-4 text-purple-400" />
-                </div>
-                <div>
-                  <label htmlFor="compare-uid-2" className="block text-xs font-medium text-[#94A3B8] mb-1.5">
-                    {lang === 'ar' ? 'معرّف UID اللاعب الثاني' : lang === 'fr' ? 'UID Joueur 2' : 'Player 2 UID'}
-                  </label>
-                  <input
-                    id="compare-uid-2"
-                    type="text"
-                    inputMode="numeric"
-                    dir="ltr"
-                    value={uid2}
-                    onChange={(e) => setUid2(e.target.value.replace(/[^\d]/g, ''))}
-                    placeholder={lang === 'ar' ? 'أدخل UID اللاعب الثاني...' : 'Enter 6-12 digit UID...'}
-                    className="w-full min-h-[46px] rounded-xl border border-white/10 bg-[#080B16] px-4 py-2.5 text-sm font-mono-tabular text-[#F8FAFC] placeholder:text-[#94A3B8]/50 focus:border-[#00E5FF] focus:outline-none transition-colors"
-                    required
-                  />
-                </div>
-              </div>
+              ))}
             </div>
 
-            <div className="flex justify-end gap-3 pt-2">
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <button
+                type="button"
+                disabled={slots.length >= 4}
+                onClick={handleAddSlot}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-4 py-2.5 text-xs font-semibold text-[#F8FAFC] hover:bg-white/10 disabled:opacity-40 cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>{txt.addPlayer} ({slots.length}/4)</span>
+              </button>
+
               <button
                 type="submit"
-                disabled={loading1 || loading2 || !uid1.trim() || !uid2.trim()}
-                className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#00E5FF] px-6 py-3 text-sm font-bold text-[#080B16] hover:bg-[#38EEFF] disabled:opacity-50 transition-all cursor-pointer shadow-lg shadow-[#00E5FF]/20"
+                disabled={!canSubmit || anyLoading}
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#00E5FF] px-6 py-2.5 text-sm font-bold text-[#080B16] hover:bg-[#38EEFF] disabled:opacity-50 transition-all cursor-pointer shadow-lg shadow-[#00E5FF]/20"
               >
-                {loading1 || loading2 ? <Loader2 className="h-4 w-4 animate-spin" /> : <GitCompare className="h-4 w-4" />}
-                <span>
-                  {lang === 'ar' ? 'بدء المقارنة الحية' : lang === 'fr' ? 'Lancer la Comparaison' : 'Run Live Comparison'}
-                </span>
+                {anyLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <GitCompare className="h-4 w-4" />}
+                <span>{txt.startCompare}</span>
               </button>
             </div>
           </form>
-        ) : null}
-
-        {/* Loading state */}
-        {(loading1 || loading2) && (
-          <div className="py-16 text-center space-y-3">
-            <Loader2 className="h-8 w-8 animate-spin text-[#00E5FF] mx-auto" />
-            <p className="text-sm font-medium text-[#94A3B8]">
-              {lang === 'ar' ? 'جاري جلب بيانات اللاعبين من مزودي API...' : 'Fetching player data from live API providers...'}
-            </p>
-          </div>
         )}
 
-        {/* Results / Comparison Table */}
-        {!loading1 && !loading2 && hasCompared && (profile1 || profile2 || error1 || error2) && (
-          <div className="space-y-6">
-            {/* Top Bar with Players Summary & Reset */}
-            <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-white/10 bg-[#0D1326] p-4">
-              <div className="flex items-center gap-2 text-xs text-[#94A3B8]">
-                <Shield className="h-4 w-4 text-[#00E5FF]" />
-                <span>
-                  {lang === 'ar'
-                    ? 'تم جلب البيانات الحقيقية من الخادم الآمن'
-                    : 'Real live data successfully fetched from secure backend API'}
-                </span>
+        {/* Comparison Results */}
+        {hasCompared && (
+          <div className="space-y-5">
+            {/* Top Toolbar */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-[#0E1326] p-3.5">
+              <div className="space-y-0.5 text-xs text-[#94A3B8]">
+                <div className="flex items-center gap-1.5 text-[#F8FAFC] font-semibold">
+                  <Shield className="h-4 w-4 text-[#00E5FF]" />
+                  <span>{txt.verifiedSource}</span>
+                </div>
+                {latestUpdateIso && (
+                  <div className="flex items-center gap-1.5 font-mono-tabular text-[11px]">
+                    <Clock className="h-3 w-3 text-[#00E5FF]" />
+                    <span>
+                      {txt.lastUpdated}: {formatUpdatedTimestamp(latestUpdateIso, lang)}
+                    </span>
+                  </div>
+                )}
               </div>
-              <button
-                type="button"
-                onClick={handleReset}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3.5 py-2 text-xs font-semibold text-[#F8FAFC] hover:bg-white/10 transition-colors cursor-pointer"
-              >
-                <RefreshCw className="h-3.5 w-3.5" />
-                <span>{lang === 'ar' ? 'مقارنة جديدة' : lang === 'fr' ? 'Nouvelle comparaison' : 'New Comparison'}</span>
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleReset}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#00E5FF]/35 bg-[#00E5FF]/10 px-3.5 py-2 text-xs font-bold text-[#00E5FF] hover:bg-[#00E5FF]/20 cursor-pointer"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  <span>{txt.newCompare}</span>
+                </button>
+              </div>
             </div>
 
-            {/* Error banners if any */}
-            {(error1 || error2) && (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {error1 && (
-                  <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-200">
-                    <span className="font-bold">Player 1 error ({uid1}):</span> {error1}
+            {/* Player Banner/Identity Cards (identification only) */}
+            <div className={`grid grid-cols-1 gap-3 ${slots.length >= 3 ? 'sm:grid-cols-2 lg:grid-cols-4' : 'sm:grid-cols-2'}`}>
+              {slots.map((slot, idx) => {
+                const bannerSrc =
+                  slot.profile?.bannerUrl && !slot.bannerFailed
+                    ? apiUrl(slot.profile.bannerUrl)
+                    : DEFAULT_BANNER_WEBP;
+                return (
+                  <div
+                    key={slot.id}
+                    className="relative overflow-hidden rounded-2xl border border-white/10 bg-[#0E1326]"
+                  >
+                    <div className="relative h-20 w-full overflow-hidden bg-[#080B16]">
+                      <img
+                        src={bannerSrc}
+                        alt={`${slot.profile?.nickname || slot.uid} banner`}
+                        loading="lazy"
+                        decoding="async"
+                        onError={(e) => {
+                          const el = e.currentTarget;
+                          if (!slot.bannerFailed && slot.profile?.bannerUrl) {
+                            updateSlot(slot.id, { bannerFailed: true });
+                            el.src = DEFAULT_BANNER_WEBP;
+                          } else if (!el.src.endsWith(DEFAULT_BANNER_JPG)) {
+                            el.src = DEFAULT_BANNER_JPG;
+                          }
+                        }}
+                        className="h-full w-full object-cover opacity-80"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-[#0E1326] via-[#0E1326]/40 to-transparent" />
+                      <span
+                        className={`absolute top-2 start-2 rounded-md border px-2 py-0.5 text-[10px] font-bold uppercase ${SLOT_BADGE_BORDERS[idx % SLOT_BADGE_BORDERS.length]}`}
+                      >
+                        {txt.playerLabel(idx)}
+                      </span>
+                    </div>
+
+                    <div className="relative px-3.5 pb-3.5 -mt-6 flex items-end gap-3">
+                      {slot.profile?.avatarUrl ? (
+                        <img
+                          src={apiUrl(slot.profile.avatarUrl)}
+                          alt={slot.profile.nickname}
+                          loading="lazy"
+                          decoding="async"
+                          onError={(e) => {
+                            e.currentTarget.style.display = 'none';
+                          }}
+                          className="h-12 w-12 shrink-0 rounded-xl object-cover border-2 border-[#0E1326] bg-[#080B16]"
+                        />
+                      ) : (
+                        <div className="h-12 w-12 shrink-0 rounded-xl border-2 border-[#0E1326] bg-[#131A35] flex items-center justify-center text-xs font-bold text-[#94A3B8]">
+                          FF
+                        </div>
+                      )}
+                      <div className="min-w-0 flex-1 pt-1">
+                        {slot.loading ? (
+                          <div className="flex items-center gap-1.5 text-xs text-[#94A3B8]">
+                            <Loader2 className="h-3.5 w-3.5 animate-spin text-[#00E5FF]" />
+                            <span>{isAr ? 'جاري الجلب...' : isFr ? 'Chargement...' : 'Loading...'}</span>
+                          </div>
+                        ) : slot.profile ? (
+                          <>
+                            <div className="text-sm font-bold text-[#F8FAFC] truncate">
+                              {slot.profile.nickname}
+                            </div>
+                            <div className="text-[11px] font-mono-tabular text-[#94A3B8] truncate">
+                              UID: {slot.profile.uid}
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <div className="text-xs font-bold text-red-300 truncate">
+                              UID: {slot.uid}
+                            </div>
+                            <div className="text-[11px] text-red-300/90 line-clamp-2">
+                              {slot.error || txt.fetchFailed}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => void fetchSingleSlot(slot)}
+                              className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-[#00E5FF] hover:underline cursor-pointer"
+                            >
+                              <RefreshCw className="h-3 w-3" />
+                              <span>{txt.retry}</span>
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
                   </div>
-                )}
-                {error2 && (
-                  <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-200">
-                    <span className="font-bold">Player 2 error ({uid2}):</span> {error2}
-                  </div>
-                )}
+                );
+              })}
+            </div>
+
+            {/* Independent error notice if some failed */}
+            {!anyLoading && slots.some((s) => s.error) && fetchedCount > 0 && (
+              <div className="flex items-center gap-2 rounded-xl border border-amber-400/30 bg-amber-400/10 px-3.5 py-2.5 text-xs text-amber-200">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                <span>
+                  {isAr
+                    ? 'تعذّر جلب أحد الحسابات، وتم عرض بيانات الحسابات المتاحة بنجاح مع إمكانية إعادة المحاولة.'
+                    : isFr
+                    ? 'Un compte n’a pas pu être chargé. Les comptes disponibles sont affichés avec possibilité de réessayer.'
+                    : 'One or more accounts failed to load. Available accounts are still shown with independent retry.'}
+                </span>
               </div>
             )}
 
-            {/* Side-by-side comparison table */}
+            {/* Comparison Table */}
             <div className="overflow-x-auto rounded-2xl border border-white/10 bg-[#0B1020]">
-              <table className="w-full text-start border-collapse text-sm">
+              <table className="w-full text-start border-collapse text-xs sm:text-sm">
                 <thead>
-                  <tr className="border-b border-white/10 bg-[#0E1529]/90 text-xs uppercase tracking-wider text-[#94A3B8]">
-                    <th className="py-3.5 px-4 text-start font-bold">
-                      {lang === 'ar' ? 'الإحصائية' : lang === 'fr' ? 'Statistique' : 'Statistic'}
+                  <tr className="border-b border-white/10 bg-[#0E1529] text-[11px] uppercase tracking-wider text-[#94A3B8]">
+                    <th className="py-3 px-3.5 text-start font-bold min-w-[160px] sticky start-0 bg-[#0E1529] z-10">
+                      {txt.statCol}
                     </th>
-                    <th className="py-3.5 px-4 text-start font-bold text-[#00E5FF]">
-                      {profile1?.nickname ? profile1.nickname : `UID ${uid1}`}
-                    </th>
-                    <th className="py-3.5 px-4 text-start font-bold text-purple-400">
-                      {profile2?.nickname ? profile2.nickname : `UID ${uid2}`}
-                    </th>
+                    {slots.map((slot, idx) => (
+                      <th
+                        key={slot.id}
+                        className={`py-3 px-3.5 text-start font-bold min-w-[140px] ${SLOT_COLORS[idx % SLOT_COLORS.length]}`}
+                      >
+                        <div className="truncate max-w-[180px]">
+                          {slot.profile?.nickname || txt.playerLabel(idx)}
+                        </div>
+                        <div className="text-[10px] font-mono-tabular font-normal text-[#94A3B8]">
+                          {slot.profile?.uid || slot.uid}
+                        </div>
+                      </th>
+                    ))}
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-white/5 font-mono-tabular text-xs sm:text-sm">
-                  {/* Avatar & Basic Info Header */}
-                  <tr className="bg-white/[0.02]">
-                    <td className="py-3 px-4 font-semibold text-[#94A3B8]">
-                      {lang === 'ar' ? 'صورة الحساب والاسم' : 'Profile & Nickname'}
-                    </td>
-                    <td className="py-3 px-4">
-                      {profile1 ? (
-                        <div className="flex items-center gap-3">
-                          <img
-                            src={profile1.avatarUrl || '/assets/freefire/ff_hero_bg.jpg'}
-                            alt={profile1.nickname}
-                            className="h-10 w-10 rounded-xl object-cover border border-[#00E5FF]/30"
-                            onError={(e) => {
-                              (e.target as HTMLImageElement).src = '/assets/freefire/ff_hero_bg.jpg';
-                            }}
-                          />
-                          <div>
-                            <div className="font-bold text-[#F8FAFC] truncate max-w-[160px]">{profile1.nickname}</div>
-                            <div className="text-[11px] text-[#00E5FF]">UID: {profile1.uid}</div>
-                          </div>
-                        </div>
-                      ) : (
-                        <span className="text-amber-400">N/A</span>
-                      )}
-                    </td>
-                    <td className="py-3 px-4">
-                      {profile2 ? (
-                        <div className="flex items-center gap-3">
-                          <img
-                            src={profile2.avatarUrl || '/assets/freefire/ff_hero_bg.jpg'}
-                            alt={profile2.nickname}
-                            className="h-10 w-10 rounded-xl object-cover border border-purple-400/30"
-                            onError={(e) => {
-                              (e.target as HTMLImageElement).src = '/assets/freefire/ff_hero_bg.jpg';
-                            }}
-                          />
-                          <div>
-                            <div className="font-bold text-[#F8FAFC] truncate max-w-[160px]">{profile2.nickname}</div>
-                            <div className="text-[11px] text-purple-400">UID: {profile2.uid}</div>
-                          </div>
-                        </div>
-                      ) : (
-                        <span className="text-amber-400">N/A</span>
-                      )}
-                    </td>
-                  </tr>
+                <tbody className="divide-y divide-white/5 font-mono-tabular">
+                  {COMPARISON_ROWS.map((row) => {
+                    // Determine highest numeric value ONLY when higher_is_better and >= 2 valid numeric values exist and not all tied
+                    let maxValue: number | null = null;
+                    let hasDistinctValues = false;
+                    if (row.numericCompare === 'higher_is_better' && row.getNumeric) {
+                      const nums = slots
+                        .map((s) => (s.profile ? row.getNumeric!(s.profile) : null))
+                        .filter((v): v is number => v !== null);
+                      if (nums.length >= 2) {
+                        const unique = new Set(nums);
+                        if (unique.size > 1) {
+                          maxValue = Math.max(...nums);
+                          hasDistinctValues = true;
+                        }
+                      }
+                    }
 
-                  {/* Level */}
-                  <tr>
-                    <td className="py-3 px-4 font-semibold text-[#94A3B8]">
-                      {lang === 'ar' ? 'المستوى (Level)' : 'Level'}
-                    </td>
-                    <td className="py-3 px-4 font-bold">
-                      {profile1?.level != null ? (
-                        <span className={profile1.level >= (profile2?.level || 0) ? 'text-[#00E5FF]' : 'text-[#F8FAFC]'}>
-                          {profile1.level} {profile1.level >= (profile2?.level || 0) && profile1.level !== profile2?.level && '👑'}
-                        </span>
-                      ) : (
-                        <span className="text-amber-400">N/A</span>
-                      )}
-                    </td>
-                    <td className="py-3 px-4 font-bold">
-                      {profile2?.level != null ? (
-                        <span className={profile2.level >= (profile1?.level || 0) ? 'text-purple-400' : 'text-[#F8FAFC]'}>
-                          {profile2.level} {profile2.level >= (profile1?.level || 0) && profile2.level !== profile1?.level && '👑'}
-                        </span>
-                      ) : (
-                        <span className="text-amber-400">N/A</span>
-                      )}
-                    </td>
-                  </tr>
+                    return (
+                      <tr key={row.key} className="hover:bg-white/[0.025] transition-colors">
+                        <td className="py-2.5 px-3.5 font-sans font-semibold text-[#CBD5E1] sticky start-0 bg-[#0B1020] z-10">
+                          {row.label[lang] || row.label.en}
+                        </td>
+                        {slots.map((slot) => {
+                          const display = slot.loading
+                            ? '...'
+                            : slot.profile
+                            ? row.format(slot.profile)
+                            : 'N/A';
+                          const rawNum =
+                            hasDistinctValues && slot.profile && row.getNumeric
+                              ? row.getNumeric(slot.profile)
+                              : null;
+                          const isHigher = rawNum !== null && maxValue !== null && rawNum === maxValue;
 
-                  {/* Likes */}
-                  <tr>
-                    <td className="py-3 px-4 font-semibold text-[#94A3B8]">
-                      {lang === 'ar' ? 'الإعجابات (Likes)' : 'Likes'}
-                    </td>
-                    <td className="py-3 px-4">
-                      {profile1?.likes != null ? (
-                        <span className={`inline-flex items-center gap-1 font-bold ${profile1.likes >= (profile2?.likes || 0) ? 'text-[#00E5FF]' : 'text-[#F8FAFC]'}`}>
-                          <Heart className="h-3.5 w-3.5 text-red-400 fill-red-400" />
-                          {profile1.likes.toLocaleString()}
-                        </span>
-                      ) : (
-                        <span className="text-amber-400">N/A</span>
-                      )}
-                    </td>
-                    <td className="py-3 px-4">
-                      {profile2?.likes != null ? (
-                        <span className={`inline-flex items-center gap-1 font-bold ${profile2.likes >= (profile1?.likes || 0) ? 'text-purple-400' : 'text-[#F8FAFC]'}`}>
-                          <Heart className="h-3.5 w-3.5 text-red-400 fill-red-400" />
-                          {profile2.likes.toLocaleString()}
-                        </span>
-                      ) : (
-                        <span className="text-amber-400">N/A</span>
-                      )}
-                    </td>
-                  </tr>
-
-                  {/* BR Rank */}
-                  <tr>
-                    <td className="py-3 px-4 font-semibold text-[#94A3B8]">
-                      {lang === 'ar' ? 'رتبة باتل رويال (BR Rank)' : 'BR Rank'}
-                    </td>
-                    <td className="py-3 px-4 font-semibold text-[#F8FAFC]">
-                      {profile1?.brRank || profile1?.brMaxRank || <span className="text-amber-400">N/A</span>}
-                      {profile1?.brPoints != null && ` (${profile1.brPoints} pts)`}
-                    </td>
-                    <td className="py-3 px-4 font-semibold text-[#F8FAFC]">
-                      {profile2?.brRank || profile2?.brMaxRank || <span className="text-amber-400">N/A</span>}
-                      {profile2?.brPoints != null && ` (${profile2.brPoints} pts)`}
-                    </td>
-                  </tr>
-
-                  {/* CS Rank */}
-                  <tr>
-                    <td className="py-3 px-4 font-semibold text-[#94A3B8]">
-                      {lang === 'ar' ? 'رتبة كلاش سكواد (CS Rank)' : 'CS Rank'}
-                    </td>
-                    <td className="py-3 px-4 font-semibold text-[#F8FAFC]">
-                      {profile1?.csRank || profile1?.csMaxRank || <span className="text-amber-400">N/A</span>}
-                      {profile1?.csStars != null && ` (${profile1.csStars} ★)`}
-                    </td>
-                    <td className="py-3 px-4 font-semibold text-[#F8FAFC]">
-                      {profile2?.csRank || profile2?.csMaxRank || <span className="text-amber-400">N/A</span>}
-                      {profile2?.csStars != null && ` (${profile2.csStars} ★)`}
-                    </td>
-                  </tr>
-
-                  {/* Experience */}
-                  <tr>
-                    <td className="py-3 px-4 font-semibold text-[#94A3B8]">
-                      {lang === 'ar' ? 'الخبرة (Experience)' : 'Experience (EXP)'}
-                    </td>
-                    <td className="py-3 px-4">
-                      {profile1?.exp != null ? profile1.exp.toLocaleString() : <span className="text-amber-400">N/A</span>}
-                    </td>
-                    <td className="py-3 px-4">
-                      {profile2?.exp != null ? profile2.exp.toLocaleString() : <span className="text-amber-400">N/A</span>}
-                    </td>
-                  </tr>
-
-                  {/* Region */}
-                  <tr>
-                    <td className="py-3 px-4 font-semibold text-[#94A3B8]">
-                      {lang === 'ar' ? 'السيرفر / المنطقة (Region)' : 'Region'}
-                    </td>
-                    <td className="py-3 px-4">
-                      {profile1?.accountRegion || profile1?.region || <span className="text-amber-400">N/A</span>}
-                    </td>
-                    <td className="py-3 px-4">
-                      {profile2?.accountRegion || profile2?.region || <span className="text-amber-400">N/A</span>}
-                    </td>
-                  </tr>
-
-                  {/* Guild Name */}
-                  <tr>
-                    <td className="py-3 px-4 font-semibold text-[#94A3B8]">
-                      {lang === 'ar' ? 'اسم النقابة (Guild Name)' : 'Guild Name'}
-                    </td>
-                    <td className="py-3 px-4">
-                      {profile1?.guildName || <span className="text-amber-400">N/A</span>}
-                      {profile1?.guildLevel != null && ` (Lv. ${profile1.guildLevel})`}
-                    </td>
-                    <td className="py-3 px-4">
-                      {profile2?.guildName || <span className="text-amber-400">N/A</span>}
-                      {profile2?.guildLevel != null && ` (Lv. ${profile2.guildLevel})`}
-                    </td>
-                  </tr>
-
-                  {/* Guild Members */}
-                  <tr>
-                    <td className="py-3 px-4 font-semibold text-[#94A3B8]">
-                      {lang === 'ar' ? 'أعضاء النقابة (Guild Members)' : 'Guild Members'}
-                    </td>
-                    <td className="py-3 px-4">
-                      {profile1?.guildMembers != null ? `${profile1.guildMembers} / ${profile1.guildCapacity || 50}` : <span className="text-amber-400">N/A</span>}
-                    </td>
-                    <td className="py-3 px-4">
-                      {profile2?.guildMembers != null ? `${profile2.guildMembers} / ${profile2.guildCapacity || 50}` : <span className="text-amber-400">N/A</span>}
-                    </td>
-                  </tr>
+                          return (
+                            <td key={slot.id} className="py-2.5 px-3.5">
+                              {display === 'N/A' ? (
+                                <span className="text-[#94A3B8]/70">N/A</span>
+                              ) : isHigher ? (
+                                <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#00FF87]/12 border border-[#00FF87]/35 px-2 py-0.5 font-bold text-[#00FF87]">
+                                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                                  <span>{display}</span>
+                                </span>
+                              ) : (
+                                <span className="text-[#F8FAFC]">{display}</span>
+                              )}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
+
+            <p className="text-[11px] text-[#94A3B8] leading-relaxed">
+              {txt.noteRanks}
+            </p>
           </div>
         )}
       </div>

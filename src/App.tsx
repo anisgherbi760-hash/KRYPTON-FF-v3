@@ -118,11 +118,6 @@ const KryptonAiChat = lazyWithRetry(
   'KryptonAiChat',
   { optional: true }
 );
-const DnaBackground3D = lazyWithRetry(
-  () => import('./components/DnaBackground3D.tsx'),
-  'DnaBackground3D',
-  { optional: true }
-);
 const GameSelectionSection = lazyWithRetry(
   () => import('./components/GameSelectionSection.tsx'),
   'GameSelectionSection'
@@ -309,6 +304,17 @@ function KryptonApp() {
       page: isAdminRoute ? 'admin' : activeView,
     }));
   }, [activeView, isAdminRoute]);
+
+  const visitBeaconSentRef = useRef(false);
+  useEffect(() => {
+    if (visitBeaconSentRef.current) return;
+    visitBeaconSentRef.current = true;
+    void fetch(apiUrl('/api/analytics/visit'), {
+      method: 'POST',
+      keepalive: true,
+      credentials: 'include',
+    }).catch(() => {});
+  }, []);
 
   // Initial pre-render VPN/Proxy/Tor & account-ban verification + global 403 listeners
   useEffect(() => {

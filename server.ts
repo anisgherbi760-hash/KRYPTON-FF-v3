@@ -7,6 +7,22 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { z } from 'zod';
 import {
+  ALL_GATEWAY_SCOPES,
+  authenticateGatewayKey,
+  createGatewayKey,
+  deleteGatewayKey,
+  getGatewayAnalytics,
+  listGatewayKeys,
+  recordGatewayRequest,
+  revokeGatewayKey,
+  updateGatewayKey,
+  type GatewayScope,
+} from './server/gateway.ts';
+import {
+  getVisitorAnalyticsReport,
+  recordVisitorHit,
+} from './server/visitorAnalytics.ts';
+import {
   buildChartsPayload,
   buildAdminUserSummaries,
   checkFeatureGate,
@@ -9404,6 +9420,354 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
   app.get('/api/admin/supabase-status', requirePermission('overview'), async (_req, res) => {
     res.json(await getSupabaseDiagnostics());
+  });
+
+  // ===========================================================================
+  // Visitor Analytics (Privacy-safe HMAC-SHA256 hashed IP, 30-day deduplication)
+  // ===========================================================================
+  app.post('/api/analytics/visit', (req, res) => {
+    try {
+      const trustedIp = resolveTrustedClientIp(req);
+      const outcome = recordVisitorHit(trustedIp || 'unknown');
+      res.status(200).json({
+        ok: true,
+        countedAsUnique: outcome.countedAsUnique,
+        isNewVisitor: outcome.isNewVisitor,
+      });
+    } catch {
+      res.status(200).json({ ok: false });
+    }
+  });
+
+  app.get('/api/admin/visitors/analytics', requirePermission('overview'), (_req, res) => {
+    res.json(getVisitorAnalyticsReport());
+  });
+
+  // ===========================================================================
+  // KRYPTON API Gateway (v1 Unified API with API Keys, Scopes & Rate Limiting)
+  // ===========================================================================
+  const extractGatewayApiKey = (req: Request): string | null => {
+    const headerKey = req.headers['x-api-key'];
+    if (typeof headerKey === 'string' && headerKey.trim()) return headerKey.trim();
+    const authHeader = req.headers.authorization;
+    if (typeof authHeader === 'string' && authHeader.toLowerCase().startsWith('bearer ')) {
+      return authHeader.slice(7).trim();
+    }
+    return null;
+  };
+
+  app.get('/api/v1/health', (req, res) => {
+    const started = Date.now();
+    const auth = authenticateGatewayKey(extractGatewayApiKey(req), 'stats:read');
+    if (!auth.ok) {
+      if (auth.retryAfterSec) res.setHeader('Retry-After', String(auth.retryAfterSec));
+      res.status(auth.status).json({ ok: false, errorCode: auth.errorCode, error: auth.error });
+      return;
+    }
+    res.setHeader('X-RateLimit-Limit', String(auth.rateLimit.limit));
+    res.setHeader('X-RateLimit-Remaining', String(auth.rateLimit.remaining));
+    const latencyMs = Date.now() - started;
+    recordGatewayRequest({
+      keyId: auth.key.id,
+      keyPrefix: auth.key.keyPrefix,
+      endpoint: '/api/v1/health',
+      method: 'GET',
+      status: 200,
+      success: true,
+      latencyMs,
+    });
+    res.json({
+      ok: true,
+      version: '1.0',
+      service: 'KRYPTON API Gateway',
+      timestamp: new Date().toISOString(),
+      latencyMs,
+    });
+  });
+
+  app.get('/api/v1/freefire/account', async (req, res) => {
+    const started = Date.now();
+    const auth = authenticateGatewayKey(extractGatewayApiKey(req), 'freefire:read');
+    if (!auth.ok) {
+      if (auth.retryAfterSec) res.setHeader('Retry-After', String(auth.retryAfterSec));
+      res.status(auth.status).json({ ok: false, errorCode: auth.errorCode, error: auth.error });
+      return;
+    }
+    res.setHeader('X-RateLimit-Limit', String(auth.rateLimit.limit));
+    res.setHeader('X-RateLimit-Remaining', String(auth.rateLimit.remaining));
+
+    const uid = typeof req.query.uid === 'string' ? req.query.uid.trim() : '';
+    const regionRaw = typeof req.query.region === 'string' ? req.query.region.trim().toUpperCase() : 'AUTO';
+    if (!/^\d{6,12}$/.test(uid)) {
+      const latencyMs = Date.now() - started;
+      recordGatewayRequest({
+        keyId: auth.key.id,
+        keyPrefix: auth.key.keyPrefix,
+        endpoint: '/api/v1/freefire/account',
+        method: 'GET',
+        status: 400,
+        success: false,
+        latencyMs,
+        errorCode: 'INVALID_UID',
+      });
+      res.status(400).json({
+        ok: false,
+        errorCode: 'INVALID_UID',
+        error: 'Provide a valid 6-12 digit Free Fire UID.',
+      });
+      return;
+    }
+
+    const regionParsed = AccountCheckSchema.safeParse({ uid, region: regionRaw });
+    if (!regionParsed.success) {
+      const latencyMs = Date.now() - started;
+      recordGatewayRequest({
+        keyId: auth.key.id,
+        keyPrefix: auth.key.keyPrefix,
+        endpoint: '/api/v1/freefire/account',
+        method: 'GET',
+        status: 400,
+        success: false,
+        latencyMs,
+        errorCode: 'REGION_UNSUPPORTED',
+      });
+      res.status(400).json({
+        ok: false,
+        errorCode: 'REGION_UNSUPPORTED',
+        error: `Region "${regionRaw}" is not supported.`,
+      });
+      return;
+    }
+
+    const result = await lookupFreeFireAccount(uid, regionParsed.data.region);
+    const latencyMs = Date.now() - started;
+    if (!result.ok) {
+      recordGatewayRequest({
+        keyId: auth.key.id,
+        keyPrefix: auth.key.keyPrefix,
+        endpoint: '/api/v1/freefire/account',
+        method: 'GET',
+        status: result.status,
+        success: false,
+        latencyMs,
+        errorCode: result.errorCode,
+      });
+      res.status(result.status).json({
+        ok: false,
+        errorCode: result.errorCode,
+        error: sanitizeErrorMessageForClient(result.error, false),
+        meta: { latencyMs, game: 'freefire', usedFallback: false },
+      });
+      return;
+    }
+
+    recordGatewayRequest({
+      keyId: auth.key.id,
+      keyPrefix: auth.key.keyPrefix,
+      endpoint: '/api/v1/freefire/account',
+      method: 'GET',
+      status: 200,
+      success: true,
+      latencyMs,
+    });
+    res.json({
+      ok: true,
+      game: 'freefire',
+      data: sanitizeProfileForClient(result.profile, false),
+      meta: {
+        latencyMs,
+        usedFallback: Boolean(result.usedFallback),
+        timestamp: new Date().toISOString(),
+      },
+    });
+  });
+
+  app.get('/api/v1/pubg/account', async (req, res) => {
+    const started = Date.now();
+    const auth = authenticateGatewayKey(extractGatewayApiKey(req), 'pubg:read');
+    if (!auth.ok) {
+      if (auth.retryAfterSec) res.setHeader('Retry-After', String(auth.retryAfterSec));
+      res.status(auth.status).json({ ok: false, errorCode: auth.errorCode, error: auth.error });
+      return;
+    }
+    res.setHeader('X-RateLimit-Limit', String(auth.rateLimit.limit));
+    res.setHeader('X-RateLimit-Remaining', String(auth.rateLimit.remaining));
+
+    const uid = typeof req.query.uid === 'string' ? req.query.uid.trim() : '';
+    const regionRaw = typeof req.query.region === 'string' ? req.query.region.trim().toUpperCase() : 'GLOBAL';
+    if (!uid || uid.length < 2 || uid.length > 32) {
+      const latencyMs = Date.now() - started;
+      recordGatewayRequest({
+        keyId: auth.key.id,
+        keyPrefix: auth.key.keyPrefix,
+        endpoint: '/api/v1/pubg/account',
+        method: 'GET',
+        status: 400,
+        success: false,
+        latencyMs,
+        errorCode: 'INVALID_UID',
+      });
+      res.status(400).json({
+        ok: false,
+        errorCode: 'INVALID_UID',
+        error: 'Provide a valid PUBG player UID or ID.',
+      });
+      return;
+    }
+
+    const result = await lookupPubgAccount(uid, regionRaw as PubgRegionCode);
+    const latencyMs = Date.now() - started;
+    if (!result.ok) {
+      recordGatewayRequest({
+        keyId: auth.key.id,
+        keyPrefix: auth.key.keyPrefix,
+        endpoint: '/api/v1/pubg/account',
+        method: 'GET',
+        status: result.status,
+        success: false,
+        latencyMs,
+        errorCode: 'PROVIDER_UNAVAILABLE',
+      });
+      res.status(result.status).json({
+        ok: false,
+        errorCode: 'PROVIDER_UNAVAILABLE',
+        error: sanitizeErrorMessageForClient(result.error, false),
+        meta: { latencyMs, game: 'pubg' },
+      });
+      return;
+    }
+
+    recordGatewayRequest({
+      keyId: auth.key.id,
+      keyPrefix: auth.key.keyPrefix,
+      endpoint: '/api/v1/pubg/account',
+      method: 'GET',
+      status: 200,
+      success: true,
+      latencyMs,
+    });
+    res.json({
+      ok: true,
+      game: 'pubg',
+      data: result.profile,
+      meta: {
+        latencyMs,
+        timestamp: new Date().toISOString(),
+      },
+    });
+  });
+
+  // Super Admin API Gateway Management
+  app.get('/api/admin/gateway', requireSuperAdmin, (_req, res) => {
+    res.json(getGatewayAnalytics());
+  });
+
+  app.get('/api/admin/gateway/keys', requireSuperAdmin, (_req, res) => {
+    res.json({ keys: listGatewayKeys() });
+  });
+
+  const CreateGatewayKeySchema = z.object({
+    name: z.string().trim().min(2).max(80),
+    scopes: z.array(z.enum(['freefire:read', 'pubg:read', 'stats:read'])).min(1),
+    rateLimitPerMinute: z.number().int().min(1).max(600).optional(),
+  });
+
+  app.post('/api/admin/gateway/keys', requireSuperAdmin, async (req, res) => {
+    const parsed = CreateGatewayKeySchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid API key configuration.' });
+      return;
+    }
+    const created = createGatewayKey({
+      name: parsed.data.name,
+      scopes: parsed.data.scopes as GatewayScope[],
+      rateLimitPerMinute: parsed.data.rateLimitPerMinute,
+      createdBy: req.userRecord?.email ?? req.userRecord?.id ?? null,
+    });
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email || 'super_admin',
+      actorRole: req.adminAccess?.adminRole || 'super_admin',
+      action: 'gateway_key_created',
+      targetType: 'api_gateway_key',
+      targetId: created.key.id,
+      details: {
+        name: created.key.name,
+        keyPrefix: created.key.keyPrefix,
+        scopes: created.key.scopes,
+        rateLimitPerMinute: created.key.rateLimitPerMinute,
+      },
+    }).catch(() => {});
+    res.status(201).json({
+      key: created.key,
+      plaintextKey: created.plaintextKey,
+      note: 'Store this key securely now — it will never be displayed again.',
+    });
+  });
+
+  const UpdateGatewayKeySchema = z.object({
+    name: z.string().trim().min(2).max(80).optional(),
+    enabled: z.boolean().optional(),
+    scopes: z.array(z.enum(['freefire:read', 'pubg:read', 'stats:read'])).min(1).optional(),
+    rateLimitPerMinute: z.number().int().min(1).max(600).optional(),
+  });
+
+  app.patch('/api/admin/gateway/keys/:id', requireSuperAdmin, async (req, res) => {
+    const parsed = UpdateGatewayKeySchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid update payload.' });
+      return;
+    }
+    const updated = updateGatewayKey(req.params.id, {
+      ...parsed.data,
+      scopes: parsed.data.scopes as GatewayScope[] | undefined,
+    });
+    if (!updated) {
+      res.status(404).json({ error: 'API key not found or already revoked.' });
+      return;
+    }
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email || 'super_admin',
+      actorRole: req.adminAccess?.adminRole || 'super_admin',
+      action: 'gateway_key_updated',
+      targetType: 'api_gateway_key',
+      targetId: updated.id,
+      details: {
+        name: updated.name,
+        keyPrefix: updated.keyPrefix,
+        enabled: updated.enabled,
+        rateLimitPerMinute: updated.rateLimitPerMinute,
+      },
+    }).catch(() => {});
+    res.json({ key: updated, availableScopes: ALL_GATEWAY_SCOPES });
+  });
+
+  app.post('/api/admin/gateway/keys/:id/revoke', requireSuperAdmin, async (req, res) => {
+    const revoked = revokeGatewayKey(req.params.id);
+    if (!revoked) {
+      res.status(404).json({ error: 'API key not found.' });
+      return;
+    }
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email || 'super_admin',
+      actorRole: req.adminAccess?.adminRole || 'super_admin',
+      action: 'gateway_key_revoked',
+      targetType: 'api_gateway_key',
+      targetId: revoked.id,
+      details: { name: revoked.name, keyPrefix: revoked.keyPrefix },
+    }).catch(() => {});
+    res.json({ key: revoked });
+  });
+
+  app.delete('/api/admin/gateway/keys/:id', requireSuperAdmin, async (req, res) => {
+    const removed = deleteGatewayKey(req.params.id);
+    if (!removed) {
+      res.status(404).json({ error: 'API key not found.' });
+      return;
+    }
+    res.json({ ok: true });
   });
 
   // Admin: Exports

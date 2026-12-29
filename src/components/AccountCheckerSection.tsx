@@ -288,6 +288,7 @@ export function AccountCheckerSection({
   const [progress, setProgress] = useState<CheckProgressState>({ stage: 'idle', percent: 0 });
   const [charImgError, setCharImgError] = useState(false);
   const [bannerImgError, setBannerImgError] = useState(false);
+  const [defaultBannerFallbackFailed, setDefaultBannerFallbackFailed] = useState(false);
   const [regionMenuOpen, setRegionMenuOpen] = useState(false);
   const [regionSearch, setRegionSearch] = useState('');
   const [regionHighlightIdx, setRegionHighlightIdx] = useState(0);
@@ -858,10 +859,12 @@ export function AccountCheckerSection({
     }
   };
 
-  const defaultBannerSrc = '/assets/freefire/ff_hero_bg.jpg';
+  const defaultBannerSrc = '/assets/freefire/ff_hero_bg.webp';
   const resolvedBannerSrc =
     profile?.bannerUrl && !bannerImgError
       ? apiUrl(profile.bannerUrl)
+      : defaultBannerFallbackFailed
+      ? '/assets/freefire/ff_hero_bg.jpg'
       : defaultBannerSrc;
 
   return (
@@ -1227,19 +1230,20 @@ export function AccountCheckerSection({
               </div>
 
               {!profile && (
-                <div className="pt-2">
+                <div className="pt-1">
                   <button
                     type="button"
+                    data-testid="open-account-comparison-btn"
                     onClick={() => setComparisonModalOpen(true)}
-                    className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-[#00E5FF]/30 bg-[#00E5FF]/10 px-4 py-3 text-sm font-bold text-[#00E5FF] hover:bg-[#00E5FF]/20 active:scale-[0.98] transition-all cursor-pointer shadow-sm"
+                    className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-[#00E5FF]/35 bg-[#00E5FF]/10 px-4 py-2.5 text-sm font-bold text-[#00E5FF] hover:bg-[#00E5FF]/20 active:scale-[0.985] transition-all cursor-pointer"
                   >
-                    <GitCompare className="h-4 w-4" />
+                    <GitCompare className="h-4 w-4 shrink-0" />
                     <span>
                       {lang === 'ar'
-                        ? 'مقارنة الحسابات (Account Comparison)'
+                        ? 'مقارنة الحسابات'
                         : lang === 'fr'
-                        ? 'Comparer des comptes (Account Comparison)'
-                        : 'Free Fire Account Comparison'}
+                        ? 'Comparer des comptes'
+                        : 'Account Comparison'}
                     </span>
                   </button>
                 </div>
@@ -1274,7 +1278,13 @@ export function AccountCheckerSection({
               <AccountResultsDashboard
                 profile={profile}
                 resolvedBannerSrc={resolvedBannerSrc}
-                onBannerError={() => setBannerImgError(true)}
+                onBannerError={() => {
+                  if (profile.bannerUrl && !bannerImgError) {
+                    setBannerImgError(true);
+                  } else if (!defaultBannerFallbackFailed) {
+                    setDefaultBannerFallbackFailed(true);
+                  }
+                }}
                 dnaEnabled={Boolean(dnaEnabled)}
                 onOpenDnaCard={onOpenDnaCard}
                 likesDrawerOpen={likesDrawerOpen}

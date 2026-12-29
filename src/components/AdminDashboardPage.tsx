@@ -66,6 +66,7 @@ import type {
 import { NFTOKEN_SUPPORTED_REGIONS } from '../types/krypton.ts';
 import { AdminAdminsManager } from './AdminAdminsManager.tsx';
 import { AdminAiAssistantPanel } from './AdminAiAssistantPanel.tsx';
+import { AdminApiGatewayPanel } from './AdminApiGatewayPanel.tsx';
 import { AdminApiManagerPanel } from './AdminApiManagerPanel.tsx';
 import { AdminCharts } from './AdminCharts.tsx';
 import { AdminFeatureManagerPanel } from './AdminFeatureManagerPanel.tsx';
@@ -74,6 +75,7 @@ import { AdminLiveStatusPanel } from './AdminLiveStatusPanel.tsx';
 import { AdminMediaMonitorPanel } from './AdminMediaMonitorPanel.tsx';
 import { AdminPubgProvidersPanel } from './AdminPubgProvidersPanel.tsx';
 import { AdminStudioBiosPanel } from './AdminStudioBiosPanel.tsx';
+import { AdminVisitorAnalyticsPanel } from './AdminVisitorAnalyticsPanel.tsx';
 import { AdminVpnProtectionPanel } from './AdminVpnProtectionPanel.tsx';
 import { BrandLogo } from './BrandLogo.tsx';
 import { UserAvatar } from './UserAvatar.tsx';
@@ -2798,16 +2800,19 @@ export function AdminDashboardPage({
 
           {/* 8. FREE FIRE ADVANCED API MANAGER (SUPER ADMIN ONLY) */}
           {activeSection === 'providers' && isSuperAdmin && (
-            <AdminApiManagerPanel
-              authToken={authToken}
-              onProviderChanged={() => {
-                void onCatalogUpdated();
-                void loadOverview();
-                void fetchLiveStatus({ live: true });
-              }}
-              onNotice={showNotice}
-              onError={setError}
-            />
+            <div className="space-y-6">
+              <AdminApiManagerPanel
+                authToken={authToken}
+                onProviderChanged={() => {
+                  void onCatalogUpdated();
+                  void loadOverview();
+                  void fetchLiveStatus({ live: true });
+                }}
+                onNotice={showNotice}
+                onError={setError}
+              />
+              <AdminApiGatewayPanel authToken={authToken} lang={lang} />
+            </div>
           )}
 
           {/* 8B. PUBG API PROVIDERS (SUPER ADMIN ONLY) */}
@@ -3513,6 +3518,7 @@ export function AdminDashboardPage({
           {/* 14. ANALYTICS */}
           {activeSection === 'analytics' && overview && stats && (
             <div className="space-y-6">
+              <AdminVisitorAnalyticsPanel authToken={authToken} lang={lang} />
               <AdminCharts charts={overview.charts} lang={lang} />
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs font-mono-tabular">
                 <div className="rounded-xl border border-white/10 bg-[#0E1326] p-4">

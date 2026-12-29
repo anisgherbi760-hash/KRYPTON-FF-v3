@@ -254,10 +254,11 @@ export function AccountResultsDashboard({
       className="rounded-xl border border-white/10 bg-[#141414] overflow-hidden shadow-2xl space-y-0"
     >
       {/* 1. Profile Header & 5. Profile Banner */}
-      <div className="relative min-h-[200px] sm:min-h-[236px] w-full overflow-hidden border-b border-white/10 bg-[#0E1326] flex flex-col justify-between gap-4 p-4 sm:p-7">
+      <div className="krypton-keep-dark relative min-h-[200px] sm:min-h-[236px] w-full overflow-hidden border-b border-white/10 bg-[#0E1326] flex flex-col justify-between gap-4 p-4 sm:p-7">
         <img
           src={resolvedBannerSrc}
           alt={`${profile.nickname} banner`}
+          decoding="async"
           referrerPolicy="no-referrer"
           onError={onBannerError}
           className="absolute inset-0 h-full w-full object-cover"

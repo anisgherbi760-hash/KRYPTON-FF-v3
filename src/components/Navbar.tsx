@@ -3,6 +3,8 @@ import {
   Globe,
   LayoutDashboard,
   Menu,
+  Moon,
+  Sun,
   User as UserIcon,
   X,
 } from 'lucide-react';
@@ -34,7 +36,7 @@ export function Navbar({
   onOpenAdminDashboard,
 }: NavbarProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const { lang, setLang, t } = useI18n();
+  const { lang, setLang, theme, setTheme, t } = useI18n();
 
   const handleViewClick = (view: ActiveAppView) => {
     setMobileMenuOpen(false);
@@ -93,8 +95,35 @@ export function Navbar({
           })}
         </nav>
 
-        {/* Zone 3: Language, Admin & Account Actions */}
+        {/* Zone 3: Language, Theme, Admin & Account Actions */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <button
+            type="button"
+            data-testid="theme-toggle-btn"
+            onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+            aria-label={
+              theme === 'dark'
+                ? lang === 'ar'
+                  ? 'التبديل إلى الوضع الفاتح'
+                  : lang === 'fr'
+                  ? 'Passer au mode clair'
+                  : 'Switch to Light Mode'
+                : lang === 'ar'
+                ? 'التبديل إلى الوضع الداكن'
+                : lang === 'fr'
+                ? 'Passer au mode sombre'
+                : 'Switch to Dark Mode'
+            }
+            title={theme === 'dark' ? 'Light Mode' : 'Dark Mode'}
+            className="inline-flex items-center justify-center rounded-xl border border-white/10 bg-[#0E1326] p-2 text-[#94A3B8] hover:text-[#F8FAFC] hover:border-[#FF6B00]/60 transition-colors cursor-pointer min-h-[38px] min-w-[38px] sm:min-h-[40px] sm:min-w-[40px]"
+          >
+            {theme === 'dark' ? (
+              <Sun className="h-4 w-4 text-[#FF8C33]" />
+            ) : (
+              <Moon className="h-4 w-4 text-[#0F172A]" />
+            )}
+          </button>
+
           <button
             type="button"
             onClick={() => {
