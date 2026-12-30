@@ -63,8 +63,10 @@ import {
   recordEngineCacheMiss,
   recordEngineDedupHit,
   recordEngineFailover,
+  recordEngineTimeout,
   selectOrderedProviders,
   setCachedLookupResult,
+  setEngineCacheTtlSeconds,
   withProviderSlot,
 } from './providers/intelligent-engine.ts';
 import {
@@ -405,6 +407,29 @@ export async function persistRegistry(
     clearSystemStatusCache();
     return { ok: true, registry: cleanRegistry };
   });
+}
+
+export async function setEngineCacheTtlSecondsSetting(
+  seconds: number,
+  actorEmail = 'super_admin'
+): Promise<{ ok: true; cacheTtlSeconds: number; overview: ApiManagerOverview } | { ok: false; error: string }> {
+  const ttl = Math.min(3600, Math.max(0, Math.round(seconds)));
+  setEngineCacheTtlSeconds(ttl);
+  const reg = await loadRegistry();
+  appendChangeLog(reg, {
+    action: 'PROVIDER_UPDATED',
+    providerId: 'engine-cache',
+    providerName: 'Intelligent Engine Cache',
+    actorEmail,
+    details: `Updated global lookup cache TTL to ${ttl}s.`,
+    ok: true,
+  });
+  await persistRegistry(reg);
+  return {
+    ok: true,
+    cacheTtlSeconds: ttl,
+    overview: await getApiManagerOverview(),
+  };
 }
 
 async function persistLookupTelemetryHooks(
@@ -865,10 +890,10 @@ export async function updateApiProviderById(
   }
 
   if (next.id === reg.activeProviderId && next.status === 'disabled') {
-    return {
-      ok: false,
-      error: 'لا يمكن تعطيل المزود الأساسي النشط حالياً؛ قم بتفعيل مزود بديل أولاً.',
-    };
+    const nextAvail = reg.providers.find((p) => p.id !== next.id && (p.status === 'active' || p.enabled));
+    if (nextAvail) {
+      reg.activeProviderId = nextAvail.id;
+    }
   }
 
   if (next.id === reg.fallbackProviderId && next.status === 'disabled') {
@@ -924,10 +949,10 @@ export async function deleteApiProviderById(
   }
   const target = reg.providers[idx];
   if (target.id === reg.activeProviderId) {
-    return {
-      ok: false,
-      error: 'لا يمكن حذف المزود الأساسي النشط حالياً. فعّل مزوداً آخر أولاً.',
-    };
+    const nextActive = reg.providers.find((p) => p.id !== target.id);
+    if (nextActive) {
+      reg.activeProviderId = nextActive.id;
+    }
   }
 
   let clearedFallback = false;
@@ -979,10 +1004,10 @@ export async function setApiProviderStatusById(
   const target = reg.providers[idx];
 
   if (status === 'disabled' && target.id === reg.activeProviderId) {
-    return {
-      ok: false,
-      error: 'لا يمكن تعطيل المزود الأساسي النشط حالياً؛ قم بتفعيل مزود بديل أولاً.',
-    };
+    const nextAvail = reg.providers.find((p) => p.id !== target.id && (p.status === 'active' || p.enabled));
+    if (nextAvail) {
+      reg.activeProviderId = nextAvail.id;
+    }
   }
 
   const next: StoredApiProviderConfig = {
@@ -2416,6 +2441,7 @@ function recordProviderTelemetryOnRegistry(
     error?: string;
     diagnosticDetail?: string;
     upstreamOutage?: boolean;
+    errorCode?: LookupErrorCode;
   }
 ) {
   const idx = reg.providers.findIndex((p) => p.id === providerId);
@@ -2428,16 +2454,52 @@ function recordProviderTelemetryOnRegistry(
   );
   const now = new Date().toISOString();
 
+  const consecutiveFailures = res.ok ? 0 : (prov.consecutiveFailures ?? 0) + 1;
+  const httpSt = res.httpStatus ?? (res.ok ? 200 : res.status ?? null);
+  const isCloudflareBlock = httpSt === 403 || httpSt === 401 || httpSt === 429;
+  const shouldAutoDisable = !res.ok && (isCloudflareBlock || consecutiveFailures >= 3);
+  const nextStatus = shouldAutoDisable ? 'disabled' : prov.status;
+  const nextEnabled = shouldAutoDisable ? false : prov.enabled;
+  const autoDisabledAt = shouldAutoDisable ? (prov.autoDisabledAt || now) : null;
+  const autoDisabledReason = shouldAutoDisable
+    ? (isCloudflareBlock ? `Auto-disabled after HTTP ${httpSt} Cloudflare block` : `Auto-disabled after ${consecutiveFailures} consecutive upstream failures`)
+    : null;
+
+  if (shouldAutoDisable && prov.status === 'active') {
+    appendProviderAlert(reg, {
+      providerId: prov.id,
+      providerName: prov.name,
+      severity: 'critical',
+      kind: 'outage',
+      message: `تم تعطيل المزود "${prov.name}" تلقائياً بسبب الأخطاء المتكررة أو حظر الشبكة (HTTP ${httpSt}).`,
+      httpStatus: httpSt,
+      latencyMs: latency,
+    });
+    appendChangeLog(reg, {
+      action: 'PROVIDER_DISABLED',
+      providerId: prov.id,
+      providerName: prov.name,
+      actorEmail: 'system-auto-disable',
+      details: autoDisabledReason || 'Auto-disabled due to persistent failures.',
+      httpStatus: httpSt,
+      latencyMs: latency,
+      ok: false,
+    });
+  }
+
+  if (httpSt === 504 || res.errorCode === 'TIMEOUT') {
+    recordEngineTimeout();
+  }
+
   const classified = classifyProviderHealthStatus({
     ok: res.ok,
-    disabled: prov.status === 'disabled' || !prov.enabled,
-    httpStatus: res.httpStatus ?? (res.ok ? 200 : res.status ?? null),
+    disabled: nextStatus === 'disabled' || !nextEnabled,
+    httpStatus: httpSt,
     latencyMs: latency,
     error: res.error,
     contentType: res.contentType,
   });
 
-  // Automatically recover lastStatus from 'error' -> 'ok' when live lookups succeed!
   const nextLastStatus = res.ok
     ? 'ok'
     : res.upstreamOutage
@@ -2446,6 +2508,12 @@ function recordProviderTelemetryOnRegistry(
 
   reg.providers[idx] = {
     ...prov,
+    status: nextStatus,
+    enabled: nextEnabled,
+    consecutiveFailures,
+    timeoutCount: (prov.timeoutCount ?? 0) + (httpSt === 504 || res.errorCode === 'TIMEOUT' ? 1 : 0),
+    autoDisabledAt,
+    autoDisabledReason,
     lastStatus: nextLastStatus,
     healthStatus: res.ok
       ? classified.healthStatus
@@ -2453,7 +2521,7 @@ function recordProviderTelemetryOnRegistry(
       ? classified.healthStatus
       : prov.healthStatus,
     lastError: res.ok ? null : sanitizeProviderErrorText(res.error || prov.lastError),
-    lastHttpStatus: res.httpStatus ?? (res.ok ? 200 : res.status ?? null),
+    lastHttpStatus: httpSt,
     lastContentType: res.contentType ?? prov.lastContentType ?? null,
     lastDiagnosticDetail: res.ok
       ? null

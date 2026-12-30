@@ -484,6 +484,9 @@ export interface ApiProviderPublicConfig {
   circuitState?: ProviderCircuitState;
   circuitCooldownUntil?: string | null;
   consecutiveFailures?: number;
+  timeoutCount?: number;
+  autoDisabledAt?: string | null;
+  autoDisabledReason?: string | null;
   qualityScore?: number;
   qualityBreakdown?: ProviderQualityBreakdown;
   schemaFingerprint?: string | null;
@@ -522,6 +525,7 @@ export interface LookupEngineMetrics {
   queueRejections: number;
   peakConcurrency: number;
   rejectedQueueOverflow?: number;
+  timeoutCount?: number;
   maxConcurrentPerProvider?: number;
   maxQueuePerProvider?: number;
 }

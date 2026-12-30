@@ -68,12 +68,16 @@ export function extractApiKeyLast4(key: string | null | undefined): string | nul
 
 export function getProviderEncryptionStatus(): {
   encryptionConfigured: boolean;
-  encryptionSource: 'provider_env' | 'session_fallback';
+  encryptionSource: 'provider_env' | 'session_fallback' | 'ephemeral';
+  usingEphemeralKey: boolean;
 } {
-  const hasDedicated = Boolean(process.env.PROVIDER_ENCRYPTION_SECRET?.trim());
+  const hasDedicated = Boolean(process.env.PROVIDER_ENCRYPTION_SECRET?.trim() || process.env.ENCRYPTION_SECRET?.trim());
+  const sessionConfigured = isSessionSecretConfigured();
+  const configured = hasDedicated || sessionConfigured;
   return {
-    encryptionConfigured: hasDedicated,
-    encryptionSource: hasDedicated ? 'provider_env' : 'session_fallback',
+    encryptionConfigured: configured,
+    encryptionSource: hasDedicated ? 'provider_env' : sessionConfigured ? 'session_fallback' : 'ephemeral',
+    usingEphemeralKey: !hasDedicated && !sessionConfigured,
   };
 }
 
