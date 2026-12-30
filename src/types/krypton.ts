@@ -664,7 +664,7 @@ export interface ApiManagerOverview {
   alerts?: ProviderAlertEntry[];
   engineMetrics?: LookupEngineMetrics;
   encryptionConfigured: boolean;
-  encryptionSource: 'provider_env' | 'session_fallback';
+  encryptionSource: 'provider_env' | 'session_fallback' | 'ephemeral';
 }
 
 export type AdminRole = 'super_admin' | 'admin' | 'moderator';
@@ -875,7 +875,7 @@ export interface AiIntegrationsOverview {
   automaticFailover: boolean;
   providers: Record<AiIntegrationProviderId, AiIntegrationPublicProvider>;
   encryptionConfigured: boolean;
-  encryptionSource: 'provider_env' | 'session_fallback';
+  encryptionSource: 'provider_env' | 'session_fallback' | 'ephemeral';
 }
 
 export interface AiIntegrationTestResult {
@@ -976,7 +976,7 @@ export interface ApiCredentialTestResult {
 export interface ApiCredentialsOverview {
   credentials: ApiCredentialPublicRecord[];
   encryptionConfigured: boolean;
-  encryptionSource: 'provider_env' | 'session_fallback';
+  encryptionSource: 'provider_env' | 'session_fallback' | 'ephemeral';
 }
 
 export interface ProviderFieldSource {
@@ -2057,7 +2057,7 @@ export interface PubgProvidersOverview {
   providers: PubgApiProviderPublicConfig[];
   changeLogs: PubgProviderChangeLogEntry[];
   encryptionConfigured: boolean;
-  encryptionSource: 'provider_env' | 'session_fallback';
+  encryptionSource: 'provider_env' | 'session_fallback' | 'ephemeral';
 }
 
 export interface PubgCheckLog {

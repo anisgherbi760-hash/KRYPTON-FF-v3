@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { getSessionSecret } from './auth.ts';
+import { getSessionSecret, isSessionSecretConfigured } from './auth.ts';
 
 const ENC_PREFIX = 'enc:v1:';
 

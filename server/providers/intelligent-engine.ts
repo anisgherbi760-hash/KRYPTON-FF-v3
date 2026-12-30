@@ -54,6 +54,8 @@ interface ProviderQueueState {
 
 const providerQueues = new Map<string, ProviderQueueState>();
 
+let engineCacheTtlSeconds = DEFAULT_ENGINE_CACHE_TTL_SECONDS;
+
 const engineMetricsState = {
   cacheHits: 0,
   cacheMisses: 0,
@@ -61,6 +63,7 @@ const engineMetricsState = {
   failoversTriggered: 0,
   queueRejections: 0,
   peakConcurrency: 0,
+  timeoutCount: 0,
 };
 
 function getOrCreateQueue(providerId: string): ProviderQueueState {
@@ -104,6 +107,15 @@ export function resetIntelligentEngineMetrics(): void {
   engineMetricsState.failoversTriggered = 0;
   engineMetricsState.queueRejections = 0;
   engineMetricsState.peakConcurrency = 0;
+  engineMetricsState.timeoutCount = 0;
+}
+
+export function setEngineCacheTtlSeconds(seconds: number): void {
+  engineCacheTtlSeconds = Math.min(3600, Math.max(0, Math.round(seconds)));
+}
+
+export function getEngineCacheTtlSeconds(): number {
+  return engineCacheTtlSeconds;
 }
 
 export function recordEngineCacheHit(): void {
@@ -120,6 +132,10 @@ export function recordEngineDedupHit(): void {
 
 export function recordEngineFailover(): void {
   engineMetricsState.failoversTriggered += 1;
+}
+
+export function recordEngineTimeout(): void {
+  engineMetricsState.timeoutCount += 1;
 }
 
 export function getCachedLookupResult(
@@ -150,7 +166,7 @@ export function setCachedLookupResult(
   uid: string,
   region: ApiRegionCode,
   payload: CachedLookupSuccessPayload,
-  ttlSeconds = DEFAULT_ENGINE_CACHE_TTL_SECONDS
+  ttlSeconds = engineCacheTtlSeconds
 ): void {
   const effectiveTtl = Math.min(3600, Math.max(0, Math.round(ttlSeconds)));
   if (effectiveTtl <= 0) return;
@@ -260,6 +276,7 @@ export function getLookupEngineMetrics(): LookupEngineMetrics {
     queueRejections: engineMetricsState.queueRejections,
     peakConcurrency: engineMetricsState.peakConcurrency,
     rejectedQueueOverflow: engineMetricsState.queueRejections,
+    timeoutCount: engineMetricsState.timeoutCount,
     maxConcurrentPerProvider: MAX_CONCURRENT_PER_PROVIDER,
     maxQueuePerProvider: MAX_QUEUE_PER_PROVIDER,
   };
