@@ -56,12 +56,10 @@ import {
 } from './providers/discovery.ts';
 import {
   AURAFFX_FF_PROVIDER_ID,
+  MOBILEVERSO_FF_PROVIDER_ID,
+  SUPPLEMENTARY_FF_PROVIDER_ID,
+  ALLOWED_FF_PROVIDER_IDS,
 } from './providers/external-presets.ts';
-import {
-  clearGameskinboProviderCache,
-  lookupGameskinboAccount,
-  testGameskinboConnection,
-} from './providers/gameskinbo-provider.ts';
 import {
   assertSafeCustomProviderUrl,
   clearGenericProviderCache,
@@ -141,16 +139,13 @@ import { clearSystemStatusCache } from './system-status.ts';
 
 export function clearProviderCache(providerId?: string): void {
   clearGenericProviderCache(providerId);
-  if (!providerId || providerId === 'gameskinbo-ff-api') {
-    clearGameskinboProviderCache();
-  }
   if (!providerId || providerId === NFTOKEN_PROVIDER_ID) {
     clearNftokenCache();
   }
-  if (!providerId || providerId === MOBILEVERSO_SUPPLEMENTARY_ID) {
+  if (!providerId || providerId === MOBILEVERSO_SUPPLEMENTARY_ID || providerId === MOBILEVERSO_FF_PROVIDER_ID) {
     clearMobileVersoCache();
   }
-  if (!providerId || providerId === NEXFF_SUPPLEMENTARY_ID) {
+  if (!providerId || providerId === NEXFF_SUPPLEMENTARY_ID || providerId === SUPPLEMENTARY_FF_PROVIDER_ID) {
     clearNexffCache();
   }
   if (!providerId) {
@@ -635,8 +630,10 @@ function applyMutationToProvider(
     ...base,
     providerType: isNativeNftoken
       ? 'nftoken'
-      : base.providerType === 'gameskinbo'
-      ? 'gameskinbo'
+      : base.providerType === 'mobileverso'
+      ? 'mobileverso'
+      : base.providerType === 'supplementary'
+      ? 'supplementary'
       : 'custom_json',
     name: input.name !== undefined && input.name.trim() ? input.name.trim() : base.name,
     baseUrl: nextBaseUrl,
@@ -700,19 +697,8 @@ export async function createApiProvider(
   if (!name || name.length < 2) {
     return { ok: false, error: 'اسم مزود API مطلوب (حرفان على الأقل).' };
   }
+
   const baseUrl = input.baseUrl?.trim() || '';
-  if (
-    baseUrl.toLowerCase().includes('nexff.vercel.app') ||
-    name.toLowerCase().includes('nexff') ||
-    baseUrl.toLowerCase().includes('mobileverso.com.br') ||
-    name.toLowerCase().includes('mobileverso')
-  ) {
-    return {
-      ok: false,
-      error:
-        'لا يمكن إضافة NexFF أو MobileVerso كمزود أساسي أو بديل. أدِرهما من قسم المزودات الإضافية (Supplementary Providers) للحفاظ على AuraFFX كمزود أساسي.',
-    };
-  }
   const urlCheck = options.skipDnsCheck
     ? validateCustomProviderBaseUrl(baseUrl)
     : await assertSafeCustomProviderUrl(baseUrl);
@@ -1081,12 +1067,54 @@ export async function testApiProviderById(
       testUid: options.testUid,
       fetchImpl: options.fetchImpl,
     });
-  } else if (effectiveCfg.providerType === 'gameskinbo') {
-    result = await testGameskinboConnection(effectiveCfg, {
-      testUid: options.testUid,
-      region: options.region,
-      fetchImpl: options.fetchImpl,
-    });
+  } else if (
+    effectiveCfg.providerType === 'mobileverso' ||
+    effectiveCfg.id === MOBILEVERSO_FF_PROVIDER_ID ||
+    effectiveCfg.id === MOBILEVERSO_SUPPLEMENTARY_ID
+  ) {
+    result = await testMobileVersoConnection(
+      getDefaultMobileVersoConfig({
+        name: effectiveCfg.name,
+        installed: true,
+        enabled: effectiveCfg.enabled,
+        baseUrl: effectiveCfg.baseUrl,
+        playerPathTemplate: effectiveCfg.endpoint || '/en/freefire/player/{uid}',
+        timeoutMs: effectiveCfg.timeoutMs || 8000,
+        cacheTtlSeconds: effectiveCfg.cacheTtlSeconds || 300,
+        successCount: effectiveCfg.successCount || 0,
+        errorsTotal: effectiveCfg.errorsTotal || 0,
+        requestsTotal: effectiveCfg.requestsTotal || 0,
+        avgLatencyMs: effectiveCfg.avgLatencyMs || 0,
+      }),
+      { testUid: options.testUid, fetchImpl: options.fetchImpl }
+    );
+  } else if (
+    effectiveCfg.providerType === 'supplementary' ||
+    effectiveCfg.id === SUPPLEMENTARY_FF_PROVIDER_ID ||
+    effectiveCfg.id === NEXFF_SUPPLEMENTARY_ID
+  ) {
+    const nexffDiag = await testNexffConnection(
+      getDefaultNexffConfig({
+        name: effectiveCfg.name,
+        installed: true,
+        enabled: effectiveCfg.enabled,
+        baseUrl: effectiveCfg.baseUrl,
+        endpoint: effectiveCfg.endpoint || '/api/freefire/get',
+        bannerEndpoint: '/api/banner',
+        healthEndpoint: '/api/health',
+        timeoutMs: effectiveCfg.timeoutMs || 8000,
+        cacheTtlSeconds: effectiveCfg.cacheTtlSeconds || 300,
+        successCount: effectiveCfg.successCount || 0,
+        errorsTotal: effectiveCfg.errorsTotal || 0,
+        requestsTotal: effectiveCfg.requestsTotal || 0,
+        avgLatencyMs: effectiveCfg.avgLatencyMs || 0,
+      }),
+      { testUid: options.testUid, fetchImpl: options.fetchImpl }
+    );
+    result = {
+      ...nexffDiag,
+      healthStatus: nexffDiag.ok ? 'healthy' : 'server_error',
+    };
   } else {
     result = await testGenericProviderConnection(effectiveCfg, {
       testUid: options.testUid,
@@ -1270,13 +1298,6 @@ export async function activateApiProviderById(
     }
   | { ok: false; error: string }
 > {
-  if (id === NEXFF_SUPPLEMENTARY_ID || id === 'nexff-default') {
-    return {
-      ok: false,
-      error:
-        'لا يمكن ترقية NexFF إلى مزود أساسي. AuraFFX يظل المزود الأساسي الدائم.',
-    };
-  }
   const reg = await loadRegistry();
   const target = reg.providers.find((p) => p.id === id);
   if (!target) {
@@ -1291,7 +1312,10 @@ export async function activateApiProviderById(
   if (target.lastStatus !== 'ok') {
     return {
       ok: false,
-      error: `لا يمكن تفعيل (${target.name}) قبل نجاح اختبار الاتصال الفعلي (Test Connection). آخر حالة: ${target.lastStatus}.`,
+      error:
+        target.lastStatus === 'error'
+          ? `لا يمكن تفعيل (${target.name}) كمزود أساسي لأن آخر اختبار له انتهى بخطأ. أجرِ اختباراً ناجحاً أولاً.`
+          : `يجب إجراء اختبار اتصال ناجح للمزود (${target.name}) قبل تفعيله كمزود أساسي.`,
     };
   }
 
@@ -1345,14 +1369,6 @@ export async function setFallbackProviderById(
     const saved = await persistRegistry(reg);
     if (!saved.ok) return { ok: false, error: saved.error || 'Failed to update fallback.' };
     return { ok: true, overview: await getApiManagerOverview() };
-  }
-
-  if (fallbackId === NEXFF_SUPPLEMENTARY_ID || fallbackId === 'nexff-default') {
-    return {
-      ok: false,
-      error:
-        'NexFF مخصص للإثراء الاختياري فقط ولا يمكن تعيينه كمزود أساسي أو احتياطي بديل.',
-    };
   }
 
   if (fallbackId === reg.activeProviderId) {
@@ -2010,12 +2026,239 @@ const PROVIDER_ADAPTERS: FreeFireProviderAdapter[] = [
     clearCache: () => clearNftokenCache(),
   },
   {
-    id: 'gameskinbo-session',
-    providerType: 'gameskinbo',
-    matches: (cfg) => cfg.providerType === 'gameskinbo',
-    lookup: (uid, region, cfg, options) => lookupGameskinboAccount(uid, region, cfg, options),
-    testConnection: (cfg, options) => testGameskinboConnection(cfg, options),
-    clearCache: () => clearGameskinboProviderCache(),
+    id: 'mobileverso',
+    providerType: 'mobileverso',
+    matches: (cfg) =>
+      cfg.providerType === 'mobileverso' ||
+      cfg.id === MOBILEVERSO_FF_PROVIDER_ID ||
+      cfg.id === MOBILEVERSO_SUPPLEMENTARY_ID ||
+      Boolean(cfg.baseUrl && cfg.baseUrl.includes('mobileverso.com.br')),
+    lookup: async (uid, region, cfg, options) => {
+      const mv = new MobileVersoProvider(
+        getDefaultMobileVersoConfig({
+          name: cfg.name,
+          installed: true,
+          enabled: cfg.enabled,
+          baseUrl: cfg.baseUrl,
+          playerPathTemplate: cfg.endpoint || '/en/freefire/player/{uid}',
+          timeoutMs: cfg.timeoutMs || 8000,
+          cacheTtlSeconds: cfg.cacheTtlSeconds || 300,
+          successCount: cfg.successCount || 0,
+          errorsTotal: cfg.errorsTotal || 0,
+          requestsTotal: cfg.requestsTotal || 0,
+          avgLatencyMs: cfg.avgLatencyMs || 0,
+        }),
+        { fetchImpl: options?.fetchImpl }
+      );
+      const endpointTested = `${cfg.baseUrl.replace(/\/+$/, '')}${(cfg.endpoint || '/en/freefire/player/{uid}').replace('{uid}', uid)}`;
+      const res = await mv.lookup(uid, region, options);
+      if (res.ok === false) {
+        const st = res.status || 500;
+        const mappedErrorCode =
+          st === 504
+            ? 'TIMEOUT'
+            : st === 404 && res.code === 'NOT_FOUND_404'
+            ? 'ACCOUNT_NOT_FOUND'
+            : 'PROVIDER_UNAVAILABLE';
+        return {
+          ok: false,
+          status: st,
+          httpStatus: st,
+          error: res.error || 'Failed to lookup account via MobileVerso.',
+          errorCode: mappedErrorCode,
+          upstreamOutage: st === 504 || st >= 500 || st === 429,
+          latencyMs: res.latencyMs || 0,
+          contentType: res.contentType || 'application/json',
+          endpointTested,
+          diagnosticDetail: res.detail,
+        };
+      }
+      const p = res.data;
+      const profile: FreeFireAccountProfile = {
+        uid: p.uid,
+        nickname: p.nickname || p.uid,
+        level: p.level ?? 1,
+        likes: p.likes ?? 0,
+        region: (p.region || region || 'ME') as ApiRegionCode,
+        banStatus: 'Unknown',
+        dataSource: 'live-api',
+        checkedAt: new Date().toISOString(),
+        avatarUrl: p.images.avatarUrl,
+        bannerUrl: p.images.bannerUrl,
+        characterName: p.characterName,
+        characterImageUrl: p.images.characterImageUrl,
+        petName: p.petName,
+        petLevel: p.petLevel,
+        petImageUrl: p.images.petImageUrl,
+        petSkinImageUrl: p.images.petSkinImageUrl,
+        signature: p.signature,
+        accountCreatedAt: p.accountCreated?.iso,
+        accountCreatedDate: p.accountCreated?.date,
+        accountCreatedTime: p.accountCreated?.time,
+        accountCreatedTimezone: p.accountCreated?.timezone,
+        lastLogin: p.lastLogin?.iso,
+        lastLoginDate: p.lastLogin?.date,
+        lastLoginTime: p.lastLogin?.time,
+        equippedItems: p.images.equippedItems,
+        brRank: p.brRank,
+        csRank: p.csRank,
+        guildName: p.guildName,
+        guildId: p.guildId,
+        guildLevel: p.guildLevel,
+        guildMembers: p.guildMembers,
+        guildCaptainId: p.guildCaptainId,
+        guildCaptainName: p.guildCaptainName,
+        titleName: p.titleName,
+        providerName: cfg.name,
+        providerStatus: 'ok',
+        fieldSources: { nickname: 'mobileverso', level: 'mobileverso', likes: 'mobileverso' },
+      };
+      return {
+        ok: true,
+        profile,
+        httpStatus: p.httpStatus || 200,
+        contentType: p.contentType || 'application/json',
+        latencyMs: p.latencyMs || 100,
+        endpointTested,
+      };
+    },
+    testConnection: async (cfg, options) => {
+      return testMobileVersoConnection(
+        getDefaultMobileVersoConfig({
+          name: cfg.name,
+          installed: true,
+          enabled: cfg.enabled,
+          baseUrl: cfg.baseUrl,
+          playerPathTemplate: cfg.endpoint || '/en/freefire/player/{uid}',
+          timeoutMs: cfg.timeoutMs || 8000,
+          cacheTtlSeconds: cfg.cacheTtlSeconds || 300,
+          successCount: cfg.successCount || 0,
+          errorsTotal: cfg.errorsTotal || 0,
+          requestsTotal: cfg.requestsTotal || 0,
+          avgLatencyMs: cfg.avgLatencyMs || 0,
+        }),
+        options
+      );
+    },
+    clearCache: () => clearMobileVersoCache(),
+  },
+  {
+    id: 'supplementary',
+    providerType: 'supplementary',
+    matches: (cfg) =>
+      cfg.providerType === 'supplementary' ||
+      cfg.id === SUPPLEMENTARY_FF_PROVIDER_ID ||
+      cfg.id === NEXFF_SUPPLEMENTARY_ID ||
+      Boolean(cfg.baseUrl && cfg.baseUrl.includes('nexff.vercel.app')),
+    lookup: async (uid, region, cfg, options) => {
+      const endpointTested = `${cfg.baseUrl.replace(/\/+$/, '')}${cfg.endpoint || '/api/freefire/get'}?uid=${encodeURIComponent(uid)}`;
+      const res = await fetchNexffSupplementaryData(
+        uid,
+        region,
+        getDefaultNexffConfig({
+          name: cfg.name,
+          installed: true,
+          enabled: cfg.enabled,
+          baseUrl: cfg.baseUrl,
+          endpoint: cfg.endpoint || '/api/freefire/get',
+          bannerEndpoint: '/api/banner',
+          healthEndpoint: '/api/health',
+          timeoutMs: cfg.timeoutMs || 8000,
+          cacheTtlSeconds: cfg.cacheTtlSeconds || 300,
+          successCount: cfg.successCount || 0,
+          errorsTotal: cfg.errorsTotal || 0,
+          requestsTotal: cfg.requestsTotal || 0,
+          avgLatencyMs: cfg.avgLatencyMs || 0,
+        }),
+        options
+      );
+      if (res.ok === false) {
+        const st = res.status || 500;
+        const mappedErrorCode =
+          st === 504
+            ? 'TIMEOUT'
+            : 'PROVIDER_UNAVAILABLE';
+        return {
+          ok: false,
+          status: st,
+          httpStatus: st,
+          error: res.error || 'Failed to lookup account via Supplementary Provider.',
+          errorCode: mappedErrorCode,
+          upstreamOutage: st === 504 || st >= 500 || st === 429,
+          latencyMs: res.latencyMs || 0,
+          contentType: res.contentType || 'application/json',
+          endpointTested,
+          diagnosticDetail: res.detail,
+        };
+      }
+      const d = res.data;
+      const profile: FreeFireAccountProfile = {
+        uid: d.uid,
+        nickname: d.nickname || d.characterName || d.uid,
+        level: d.level ?? d.primeLevel ?? 1,
+        likes: d.likes ?? 0,
+        region: (d.accountRegion || d.region || region || 'ME') as ApiRegionCode,
+        accountRegion: d.accountRegion || d.region,
+        banStatus: 'Unknown',
+        dataSource: 'live-api',
+        checkedAt: new Date().toISOString(),
+        avatarUrl: d.avatarUrl,
+        bannerUrl: d.bannerUrl,
+        characterName: d.characterName,
+        characterId: d.characterId,
+        petName: d.petName,
+        petLevel: d.petLevel,
+        petId: d.petId,
+        brRank: d.brRank,
+        csRank: d.csRank,
+        guildName: d.guildName,
+        guildId: d.guildId,
+        signature: d.signature,
+        equippedItems: d.equippedItems,
+        badges: d.badges,
+        decorations: d.decorations,
+        providerName: cfg.name,
+        providerStatus: 'ok',
+        fieldSources: {
+          nickname: 'nexff',
+          ...(d.level !== undefined ? { level: 'nexff' as const } : {}),
+          ...(d.likes !== undefined ? { likes: 'nexff' as const } : {}),
+        },
+      };
+      return {
+        ok: true,
+        profile,
+        httpStatus: d.httpStatus || 200,
+        contentType: d.contentType || 'application/json',
+        latencyMs: d.latencyMs || 100,
+        endpointTested,
+      };
+    },
+    testConnection: async (cfg, options) => {
+      const nexffDiag = await testNexffConnection(
+        getDefaultNexffConfig({
+          name: cfg.name,
+          installed: true,
+          enabled: cfg.enabled,
+          baseUrl: cfg.baseUrl,
+          endpoint: cfg.endpoint || '/api/freefire/get',
+          bannerEndpoint: '/api/banner',
+          healthEndpoint: '/api/health',
+          timeoutMs: cfg.timeoutMs || 8000,
+          cacheTtlSeconds: cfg.cacheTtlSeconds || 300,
+          successCount: cfg.successCount || 0,
+          errorsTotal: cfg.errorsTotal || 0,
+          requestsTotal: cfg.requestsTotal || 0,
+          avgLatencyMs: cfg.avgLatencyMs || 0,
+        }),
+        options
+      );
+      return {
+        ...nexffDiag,
+        healthStatus: nexffDiag.ok ? 'healthy' : 'server_error',
+      };
+    },
+    clearCache: () => clearNexffCache(),
   },
   {
     id: 'custom-json-rest',

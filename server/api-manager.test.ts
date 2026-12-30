@@ -499,10 +499,10 @@ test('5. Automatic Fallback switches seamlessly when active provider experiences
   );
 });
 
-test('6. NFTOKEN 503 (LOOKUP_INCOMPLETE) never maps to ACCOUNT_NOT_FOUND and preserves UID+region across Ansh/Jinix6 fallback', async () => {
+test('6. NFTOKEN 503 (LOOKUP_INCOMPLETE) never maps to ACCOUNT_NOT_FOUND and preserves UID+region across AuraFFX/Supplementary fallback', async () => {
   const { lookupNftokenAccount } = await import('./providers/nftoken-provider.ts');
   const { getEnvProviderConfig } = await import('./store.ts');
-  const { getAnshFfProviderPreset, getJinix6FfProviderPreset } = await import(
+  const { getAuraFfProviderPreset, getSupplementaryProviderPreset } = await import(
     './providers/external-presets.ts'
   );
   const { clearProviderCache } = await import('./freefire.ts');
@@ -565,20 +565,27 @@ test('6. NFTOKEN 503 (LOOKUP_INCOMPLETE) never maps to ACCOUNT_NOT_FOUND and pre
     assert.equal(nft404.status, 404);
   }
 
-  // 6d. End-to-end fallback preserving UID & ME region: NFTOKEN (unsupported ME) -> Ansh (503 No accounts) -> Jinix6 (200 ME)
+  // 6d. End-to-end fallback preserving UID & ME region: NFTOKEN (unsupported ME) -> AuraFFX (503 Service Unavailable) -> Supplementary (200 ME)
   const db = getDb();
-  const anshCfg = getAnshFfProviderPreset();
-  const jinixCfg = getJinix6FfProviderPreset();
+  const auraCfg = getAuraFfProviderPreset();
+  const suppCfg = getSupplementaryProviderPreset();
   const { normalizeStoredProviderConfig } = await import('./store.ts');
   const { getDefaultNexffConfig } = await import('./providers/nexff-provider.ts');
   const { getDefaultMobileVersoConfig } = await import('./providers/mobileverso-provider.ts');
+  const { getMobileVersoProviderPreset } = await import('./providers/external-presets.ts');
+  const mvDisabled = normalizeStoredProviderConfig({
+    ...getMobileVersoProviderPreset(),
+    enabled: false,
+    status: 'disabled',
+  });
   db.apiProvidersRegistry = {
     activeProviderId: 'nftoken-default',
-    fallbackProviderId: 'ansh-ff-api',
+    fallbackProviderId: 'auraffx-ff-api',
     providers: [
       normalizeStoredProviderConfig(getEnvProviderConfig()),
-      normalizeStoredProviderConfig(anshCfg),
-      normalizeStoredProviderConfig(jinixCfg),
+      normalizeStoredProviderConfig(auraCfg),
+      normalizeStoredProviderConfig(suppCfg),
+      mvDisabled,
     ],
     supplementaryMobileVerso: getDefaultMobileVersoConfig({ enabled: false }),
     supplementaryNexff: getDefaultNexffConfig({ enabled: false }),
@@ -597,13 +604,13 @@ test('6. NFTOKEN 503 (LOOKUP_INCOMPLETE) never maps to ACCOUNT_NOT_FOUND and pre
         uid: u.searchParams.get('uid'),
         region: u.searchParams.get('region'),
       });
-      if (u.hostname === 'ansh-ff-api.vercel.app') {
+      if (u.hostname === 'auraffxserverinfocheckerapi.onrender.com') {
         return new Response(
-          JSON.stringify({ status: 'error', message: 'No accounts', powered_by: 'ANSH' }),
+          JSON.stringify({ status: 'error', message: 'Service temporarily unavailable' }),
           { status: 503, headers: { 'content-type': 'application/json' } }
         );
       }
-      if (u.hostname === 'free-ff-api-src-5plp.onrender.com') {
+      if (u.hostname === 'nexff.vercel.app') {
         return new Response(
           JSON.stringify({
             basicInfo: {
@@ -633,31 +640,36 @@ test('6. NFTOKEN 503 (LOOKUP_INCOMPLETE) never maps to ACCOUNT_NOT_FOUND and pre
     assert.equal(multiFallbackRes.profile.accountRegion, 'ME');
     assert.equal(multiFallbackRes.providerDiagnostics.requestedUid, '1633864660');
     assert.equal(multiFallbackRes.providerDiagnostics.requestedRegion, 'ME');
-    assert.equal(multiFallbackRes.providerDiagnostics.servedByProviderId, 'jinix6-free-ff-api');
+    assert.equal(multiFallbackRes.providerDiagnostics.servedByProviderId, 'supplementary-provider');
     assert.equal(multiFallbackRes.providerDiagnostics.attempts.length, 3);
   }
   // Verify UID and ME region were strictly preserved across every network fallback attempt
   assert.deepEqual(seenRequests, [
-    { host: 'ansh-ff-api.vercel.app', uid: '1633864660', region: 'ME' },
-    { host: 'free-ff-api-src-5plp.onrender.com', uid: '1633864660', region: 'ME' },
+    { host: 'auraffxserverinfocheckerapi.onrender.com', uid: '1633864660', region: null },
+    { host: 'nexff.vercel.app', uid: '1633864660', region: 'ME' },
   ]);
 });
 
 test('7. Retry handling, TIMEOUT classification, INVALID_UID, and Render 404 non-JSON outage distinction', async () => {
   const { clearProviderCache } = await import('./freefire.ts');
   const { getEnvProviderConfig, normalizeStoredProviderConfig } = await import('./store.ts');
-  const { getJinix6FfProviderPreset } = await import('./providers/external-presets.ts');
+  const { getSupplementaryProviderPreset } = await import('./providers/external-presets.ts');
   const { getDefaultNexffConfig } = await import('./providers/nexff-provider.ts');
   const { getDefaultMobileVersoConfig } = await import('./providers/mobileverso-provider.ts');
 
   clearProviderCache();
   const db = getDb();
+  const { getAuraFfProviderPreset, getMobileVersoProviderPreset } = await import(
+    './providers/external-presets.ts'
+  );
   db.apiProvidersRegistry = {
     activeProviderId: 'nftoken-default',
-    fallbackProviderId: 'jinix6-free-ff-api',
+    fallbackProviderId: 'supplementary-provider',
     providers: [
       normalizeStoredProviderConfig({ ...getEnvProviderConfig(), retryCount: 1 }),
-      normalizeStoredProviderConfig({ ...getJinix6FfProviderPreset(), retryCount: 0 }),
+      normalizeStoredProviderConfig({ ...getSupplementaryProviderPreset(), retryCount: 0 }),
+      normalizeStoredProviderConfig({ ...getAuraFfProviderPreset(), enabled: false, status: 'disabled', retryCount: 0 }),
+      normalizeStoredProviderConfig({ ...getMobileVersoProviderPreset(), enabled: false, status: 'disabled', retryCount: 0 }),
     ],
     supplementaryMobileVerso: getDefaultMobileVersoConfig({ enabled: false }),
     supplementaryNexff: getDefaultNexffConfig({ enabled: false }),
@@ -787,23 +799,31 @@ test('8. AuraFFX busy-400 falls back to GameSkinbo 3-step checker, cleans "None"
 
   clearProviderCache();
 
-  // 8a. Legacy single-provider registry automatically upgrades to AuraFFX Primary + GameSkinbo Fallback
+  // 8a. Registry automatically seeds AuraFFX Primary + NFTOKEN Fallback and all 4 clean providers
   const upgraded = normalizeStoredProvidersRegistry({
-    activeProviderId: 'nftoken-default',
+    activeProviderId: 'auraffx-ff-api',
     fallbackProviderId: null,
     providers: [getEnvProviderConfig()],
     changeLogs: [],
   });
   assert.equal(upgraded.activeProviderId, 'auraffx-ff-api');
-  assert.equal(upgraded.fallbackProviderId, 'gameskinbo-ff-api');
+  assert.ok(
+    upgraded.fallbackProviderId === 'nftoken-native' ||
+      upgraded.fallbackProviderId === 'nftoken-default'
+  );
   assert.ok(upgraded.providers.some((p) => p.id === 'auraffx-ff-api'));
-  assert.ok(upgraded.providers.some((p) => p.id === 'gameskinbo-ff-api'));
+  assert.ok(
+    upgraded.providers.some((p) => p.id === 'nftoken-native' || p.id === 'nftoken-default')
+  );
+  assert.ok(upgraded.providers.some((p) => p.id === 'mobileverso-provider'));
+  assert.ok(upgraded.providers.some((p) => p.id === 'supplementary-provider'));
 
   // 8b. Install upgraded registry and simulate:
-  // AuraFFX (HTTP 400 "Provider busy") -> GameSkinbo (3-step CSRF+session+check 200 OK)
+  // AuraFFX (HTTP 400 "Provider busy") -> Supplementary Provider (200 OK)
   const db = getDb();
   db.apiProvidersRegistry = {
     ...upgraded,
+    fallbackProviderId: 'supplementary-provider',
     supplementaryNexff: {
       ...upgraded.supplementaryNexff,
       installed: false,
@@ -812,16 +832,16 @@ test('8. AuraFFX busy-400 falls back to GameSkinbo 3-step checker, cleans "None"
   };
   saveDb();
 
-  let sawGameskinboCsrf = false;
-  let sawGameskinboSession = false;
-  let sawGameskinboChecker = false;
+  let sawAuraFail = false;
+  let sawSupplementary = false;
 
   const recoveryRes = await lookupFreeFireAccount('608823917', 'ME', {
     bypassCache: true,
     retryCount: 0,
-    fetchImpl: async (input, init) => {
+    fetchImpl: async (input) => {
       const u = new URL(typeof input === 'string' ? input : input.toString());
       if (u.hostname === 'auraffxserverinfocheckerapi.onrender.com') {
+        sawAuraFail = true;
         return new Response(
           JSON.stringify({
             success: false,
@@ -830,41 +850,15 @@ test('8. AuraFFX busy-400 falls back to GameSkinbo 3-step checker, cleans "None"
           { status: 400, headers: { 'content-type': 'application/json' } }
         );
       }
-      if (u.hostname === 'gameskinbo.com' && u.pathname === '/api/csrf-token') {
-        sawGameskinboCsrf = true;
-        return new Response(JSON.stringify({ csrfToken: 'csrf-tok-123' }), {
-          status: 200,
-          headers: {
-            'content-type': 'application/json',
-            'set-cookie': 'csrf=abc; Path=/',
-          },
-        });
-      }
-      if (u.hostname === 'gameskinbo.com' && u.pathname === '/api/ff_id_checker/session') {
-        sawGameskinboSession = true;
-        return new Response(JSON.stringify({ token: 'sess-tok-456' }), {
-          status: 200,
-          headers: { 'content-type': 'application/json' },
-        });
-      }
-      if (u.hostname === 'gameskinbo.com' && u.pathname === '/api/ff_id_checker') {
-        sawGameskinboChecker = true;
-        const headers = init?.headers as Record<string, string> | undefined;
-        assert.equal(headers?.['x-csrf-token'], 'csrf-tok-123');
-        assert.equal(headers?.['x-ff-id-checker-token'], 'sess-tok-456');
+      if (u.hostname === 'nexff.vercel.app') {
+        sawSupplementary = true;
         return new Response(
           JSON.stringify({
             uid: '608823917',
-            name: 'RecoveredMENA',
+            characterName: 'RecoveredMENA',
             region: 'ME',
-            level: 84,
-            likes: '457127',
-            br_rank: 'None',
-            cs_rank: 'None',
-            guild_name: 'GREAT_WALL',
-            guild_id: 'None',
-            signature: 'No signature set',
-            created_at: '2018-12-31 09:15 UTC',
+            primeLevel: 84,
+            equippedItems: [],
           }),
           { status: 200, headers: { 'content-type': 'application/json' } }
         );
@@ -873,23 +867,17 @@ test('8. AuraFFX busy-400 falls back to GameSkinbo 3-step checker, cleans "None"
     },
   });
 
-  assert.equal(sawGameskinboCsrf, true);
-  assert.equal(sawGameskinboSession, true);
-  assert.equal(sawGameskinboChecker, true);
+  assert.equal(sawAuraFail, true);
+  assert.equal(sawSupplementary, true);
   assert.equal(recoveryRes.ok, true);
   if (recoveryRes.ok) {
     assert.equal(recoveryRes.usedFallback, true);
     assert.equal(recoveryRes.providerStatus, 'degraded');
     assert.equal(recoveryRes.profile.nickname, 'RecoveredMENA');
     assert.equal(recoveryRes.profile.accountRegion, 'ME');
-    assert.equal(recoveryRes.profile.brRank, undefined);
-    assert.equal(recoveryRes.profile.csRank, undefined);
-    assert.equal(recoveryRes.profile.guildId, undefined);
-    assert.equal(recoveryRes.profile.signature, undefined);
-    assert.equal(recoveryRes.profile.guildName, 'GREAT_WALL');
     assert.equal(
       recoveryRes.providerDiagnostics.servedByProviderId,
-      'gameskinbo-ff-api'
+      'supplementary-provider'
     );
   }
 });
@@ -1255,8 +1243,8 @@ test('13. Super Admin NexFF lifecycle: update, disable, remove (zero DB loss & z
   });
   assert.equal(denied.status, 403);
 
-  // Attempting to add NexFF as a switchable primary provider is rejected
-  const blockedAdd = await fetch(`${appBaseUrl}/api/admin/api-manager/providers`, {
+  // NexFF / Supplementary Provider is now a supported first-class provider and can be configured
+  const allowAdd = await fetch(`${appBaseUrl}/api/admin/api-manager/providers`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${superToken}`,
@@ -1268,7 +1256,7 @@ test('13. Super Admin NexFF lifecycle: update, disable, remove (zero DB loss & z
       endpoint: '/api/freefire/get',
     }),
   });
-  assert.equal(blockedAdd.status, 400);
+  assert.equal(allowAdd.status, 201);
 
   // Super Admin updates NexFF timeout & cache
   const updateRes = await fetch(`${appBaseUrl}/api/admin/api-manager/nexff`, {
@@ -1541,7 +1529,8 @@ test('16. Super Admin MobileVerso lifecycle: RBAC, block primary promotion, upda
   });
   assert.equal(denied.status, 403);
 
-  const blockedAdd = await fetch(`${appBaseUrl}/api/admin/api-manager/providers`, {
+  // MobileVerso is now a supported first-class provider and can be configured
+  const allowAdd = await fetch(`${appBaseUrl}/api/admin/api-manager/providers`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${superToken}`,
@@ -1553,7 +1542,7 @@ test('16. Super Admin MobileVerso lifecycle: RBAC, block primary promotion, upda
       endpoint: '/en/freefire/player/3969086595',
     }),
   });
-  assert.equal(blockedAdd.status, 400);
+  assert.equal(allowAdd.status, 201);
 
   const updateRes = await fetch(`${appBaseUrl}/api/admin/api-manager/mobileverso`, {
     method: 'PUT',

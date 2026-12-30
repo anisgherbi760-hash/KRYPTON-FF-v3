@@ -284,7 +284,7 @@ export interface LookupProviderDiagnostics {
 
 export type ApiRegionCode = CheckerRegion | ServerRegion;
 
-export type FreeFireProviderType = 'nftoken' | 'custom_json' | 'gameskinbo';
+export type FreeFireProviderType = 'nftoken' | 'custom_json' | 'mobileverso' | 'supplementary';
 
 export type ApiHttpMethod = 'GET' | 'POST';
 

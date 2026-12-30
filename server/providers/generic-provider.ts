@@ -223,10 +223,6 @@ function resolveProviderSecret(config: StoredApiProviderConfig): string | null {
     const dynamicEnvKey = process.env[envVarName]?.trim();
     if (dynamicEnvKey) return dynamicEnvKey;
   }
-  if (config.id === 'freefire-community-api') {
-    const envKey = process.env.FREEFIRE_COMMUNITY_API_KEY?.trim();
-    if (envKey) return envKey;
-  }
   if (typeof config.apiKey === 'string' && config.apiKey.trim()) {
     return config.apiKey.trim();
   }

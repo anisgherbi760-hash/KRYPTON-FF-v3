@@ -59,15 +59,15 @@ import type {
   WebsiteContentConfig,
 } from '../src/types/krypton.ts';
 import {
-  ANSH_FF_PROVIDER_ID,
+  ALLOWED_FF_PROVIDER_IDS,
   AURAFFX_FF_PROVIDER_ID,
-  FREEFIRE_COMMUNITY_PROVIDER_ID,
-  GAMESKINBO_FF_PROVIDER_ID,
-  getAnshFfProviderPreset,
+  MOBILEVERSO_FF_PROVIDER_ID,
+  REMOVED_LEGACY_FF_PROVIDER_IDS,
+  SUPPLEMENTARY_FF_PROVIDER_ID,
   getAuraFfProviderPreset,
-  getFreeFireCommunityProviderPreset,
-  getGameskinboFfProviderPreset,
-  getJinix6FfProviderPreset,
+  getMobileVersoProviderPreset,
+  getNftokenProviderPreset,
+  getSupplementaryProviderPreset,
 } from './providers/external-presets.ts';
 import { getDefaultMobileVersoConfig } from './providers/mobileverso-provider.ts';
 import { getDefaultNexffConfig } from './providers/nexff-provider.ts';
@@ -981,10 +981,16 @@ export function inferProviderTypeAndEndpoint(
       endpoint: NFTOKEN_ENDPOINT,
     };
   }
-  if (host === 'gameskinbo.com' || host.endsWith('.gameskinbo.com')) {
+  if (host === 'mobileverso.com.br' || host.endsWith('.mobileverso.com.br')) {
     return {
-      providerType: 'gameskinbo',
-      endpoint: cleanEp ? (cleanEp.startsWith('/') ? cleanEp : `/${cleanEp}`) : '/api/ff_id_checker',
+      providerType: 'mobileverso',
+      endpoint: cleanEp ? (cleanEp.startsWith('/') ? cleanEp : `/${cleanEp}`) : '/en/freefire/player/{uid}',
+    };
+  }
+  if (host === 'nexff.vercel.app' || host.endsWith('.nexff.vercel.app')) {
+    return {
+      providerType: 'supplementary',
+      endpoint: cleanEp ? (cleanEp.startsWith('/') ? cleanEp : `/${cleanEp}`) : '/api/freefire/get',
     };
   }
   return {
@@ -1074,8 +1080,10 @@ export function normalizeStoredProviderConfig(
   const providerType: FreeFireProviderType =
     raw?.providerType === 'nftoken' && rawBaseUrl === NFTOKEN_BASE_URL
       ? 'nftoken'
-      : raw?.providerType === 'gameskinbo'
-      ? 'gameskinbo'
+      : raw?.providerType === 'mobileverso'
+      ? 'mobileverso'
+      : raw?.providerType === 'supplementary'
+      ? 'supplementary'
       : raw?.providerType === 'custom_json'
       ? 'custom_json'
       : inferred.providerType;
@@ -1245,8 +1253,6 @@ export function normalizeStoredProviderConfig(
     apiKeyEnvVar:
       typeof raw?.apiKeyEnvVar === 'string' && /^[A-Z][A-Z0-9_]{1,63}$/.test(raw.apiKeyEnvVar.trim())
         ? raw.apiKeyEnvVar.trim()
-        : safeId === FREEFIRE_COMMUNITY_PROVIDER_ID
-        ? 'FREEFIRE_COMMUNITY_API_KEY'
         : null,
     useEnvApiKeyFallback: false,
     hasApiKey,
@@ -1332,24 +1338,20 @@ export function createDefaultProvidersRegistry(
   seedProvider?: Partial<StoredApiProviderConfig>
 ): StoredApiProvidersRegistry {
   const auraffxProv = normalizeStoredProviderConfig(getAuraFfProviderPreset());
-  const gameskinboProv = normalizeStoredProviderConfig(getGameskinboFfProviderPreset());
-  const ffcProv = normalizeStoredProviderConfig(getFreeFireCommunityProviderPreset());
   const nftokenProv = normalizeStoredProviderConfig(
     seedProvider ? { ...seedProvider, id: NFTOKEN_PROVIDER_ID, isDefault: false } : undefined,
     getEnvProviderConfig()
   );
-  const anshProv = normalizeStoredProviderConfig(getAnshFfProviderPreset());
-  const jinix6Prov = normalizeStoredProviderConfig(getJinix6FfProviderPreset());
+  const mobileversoProv = normalizeStoredProviderConfig(getMobileVersoProviderPreset());
+  const supplementaryProv = normalizeStoredProviderConfig(getSupplementaryProviderPreset());
   return {
     activeProviderId: AURAFFX_FF_PROVIDER_ID,
-    fallbackProviderId: GAMESKINBO_FF_PROVIDER_ID,
+    fallbackProviderId: NFTOKEN_PROVIDER_ID,
     providers: [
       { ...auraffxProv, priority: 1 },
-      { ...gameskinboProv, priority: 2 },
-      { ...ffcProv, priority: 3 },
-      { ...nftokenProv, priority: 4 },
-      { ...anshProv, priority: 5 },
-      { ...jinix6Prov, priority: 6 },
+      { ...nftokenProv, priority: 2 },
+      { ...mobileversoProv, priority: 3 },
+      { ...supplementaryProv, priority: 4 },
     ],
     supplementaryMobileVerso: getDefaultMobileVersoConfig(),
     supplementaryNexff: getDefaultNexffConfig(),
@@ -1367,25 +1369,6 @@ export function createDefaultProvidersRegistry(
   };
 }
 
-function isForbiddenLegacyNexffProvider(
-  item: Partial<StoredApiProviderConfig> | null | undefined
-): boolean {
-  if (!item || typeof item !== 'object') return false;
-  const id = String(item.id || '').toLowerCase();
-  const baseUrl = String(item.baseUrl || '').toLowerCase();
-  const name = String(item.name || '').toLowerCase();
-  // Never allow NexFF or MobileVerso inside the primary/fallback switchable providers list
-  return (
-    id === 'nexff-default' ||
-    id === 'nexff-supplementary' ||
-    id === 'mobileverso-supplementary' ||
-    baseUrl.includes('nexff.vercel.app') ||
-    baseUrl.includes('mobileverso.com.br') ||
-    name.includes('nexff') ||
-    name.includes('mobileverso')
-  );
-}
-
 export function normalizeStoredProvidersRegistry(
   raw: Partial<StoredApiProvidersRegistry> | null | undefined,
   legacySingleProvider?: Partial<StoredApiProviderConfig>
@@ -1394,9 +1377,23 @@ export function normalizeStoredProvidersRegistry(
   const providers: StoredApiProviderConfig[] = [];
   const seenIds = new Set<string>();
 
+  // Strictly purge removed legacy providers (gameskinbo, ansh, jinix6, freefire-community, etc.)
+  // while retaining the 4 approved providers and any valid custom providers.
   for (const item of rawList) {
     if (!item || typeof item !== 'object') continue;
-    if (isForbiddenLegacyNexffProvider(item)) continue;
+    const rawId = String(item.id || '').trim();
+    if (!rawId) continue;
+    const rawType = String((item as { providerType?: string }).providerType || '').trim();
+    const rawBase = String((item as { baseUrl?: string }).baseUrl || '').toLowerCase();
+    const isRemovedLegacy =
+      REMOVED_LEGACY_FF_PROVIDER_IDS.has(rawId) ||
+      rawType === 'gameskinbo' ||
+      rawBase.includes('gameskinbo.com') ||
+      rawBase.includes('ansh-ff-api.vercel.app') ||
+      rawBase.includes('free-ff-api-src-5plp.onrender.com');
+    if (isRemovedLegacy) {
+      continue;
+    }
     const norm = normalizeStoredProviderConfig(item);
     if (!seenIds.has(norm.id)) {
       seenIds.add(norm.id);
@@ -1404,47 +1401,39 @@ export function normalizeStoredProvidersRegistry(
     }
   }
 
-  const safeLegacy = isForbiddenLegacyNexffProvider(legacySingleProvider)
-    ? undefined
-    : legacySingleProvider;
+  const isInitialized = Boolean(raw?.registryInitialized);
 
-  const supplementaryMobileVerso = getDefaultMobileVersoConfig(
-    raw?.supplementaryMobileVerso
-  );
-  const supplementaryNexff = getDefaultNexffConfig(raw?.supplementaryNexff);
+  // Only seed missing default providers on uninitialized registries (or when registry is completely empty)
+  if (!isInitialized || providers.length === 0) {
+    const auraPreset = normalizeStoredProviderConfig(getAuraFfProviderPreset());
+    const nftokenPreset = normalizeStoredProviderConfig(
+      legacySingleProvider && ALLOWED_FF_PROVIDER_IDS.has(legacySingleProvider.id || '')
+        ? legacySingleProvider
+        : getNftokenProviderPreset()
+    );
+    const mvPreset = normalizeStoredProviderConfig(getMobileVersoProviderPreset());
+    const suppPreset = normalizeStoredProviderConfig(getSupplementaryProviderPreset());
 
-  if (providers.length === 0) {
-    return {
-      ...createDefaultProvidersRegistry(safeLegacy),
-      supplementaryMobileVerso,
-      supplementaryNexff,
-    };
-  }
-
-  const hasBeenInitialized = Boolean(
-    raw &&
-      (raw.registryInitialized === true ||
-        (Array.isArray(raw.changeLogs) &&
-          raw.changeLogs.some((l) => l && l.action === 'PROVIDER_DELETED')))
-  );
-
-  // Upgrade legacy single-provider snapshots ONLY if never initialized/migrated before
-  if (
-    !hasBeenInitialized &&
-    providers.length === 1 &&
-    providers[0].id === NFTOKEN_PROVIDER_ID
-  ) {
-    const recoveredDefaults = createDefaultProvidersRegistry(providers[0]);
-    const changeLogs = Array.isArray(raw?.changeLogs)
-      ? raw.changeLogs.slice(0, 200)
-      : [];
-    return {
-      ...recoveredDefaults,
-      supplementaryMobileVerso,
-      supplementaryNexff,
-      changeLogs,
-      registryInitialized: true,
-    };
+    if (!seenIds.has(AURAFFX_FF_PROVIDER_ID)) {
+      providers.push({ ...auraPreset, priority: 1 });
+      seenIds.add(AURAFFX_FF_PROVIDER_ID);
+    }
+    if (!seenIds.has(NFTOKEN_PROVIDER_ID) && !seenIds.has('nftoken-default')) {
+      providers.push({ ...nftokenPreset, priority: 2 });
+      seenIds.add(NFTOKEN_PROVIDER_ID);
+    }
+    if (!seenIds.has(MOBILEVERSO_FF_PROVIDER_ID) && !seenIds.has('mobileverso-supplementary')) {
+      providers.push({ ...mvPreset, priority: 3 });
+      seenIds.add(MOBILEVERSO_FF_PROVIDER_ID);
+    }
+    if (
+      !seenIds.has(SUPPLEMENTARY_FF_PROVIDER_ID) &&
+      !seenIds.has('nexff-supplementary') &&
+      !seenIds.has('nexff-default')
+    ) {
+      providers.push({ ...suppPreset, priority: 4 });
+      seenIds.add(SUPPLEMENTARY_FF_PROVIDER_ID);
+    }
   }
 
   const rawActive = typeof raw?.activeProviderId === 'string' ? raw.activeProviderId : '';
@@ -1457,11 +1446,18 @@ export function normalizeStoredProvidersRegistry(
       ? NFTOKEN_PROVIDER_ID
       : providers[0].id;
 
-  const rawFallback = typeof raw?.fallbackProviderId === 'string' ? raw.fallbackProviderId : '';
+  const hasExplicitFallback =
+    raw !== null &&
+    raw !== undefined &&
+    Object.prototype.hasOwnProperty.call(raw, 'fallbackProviderId');
+  const rawFallback =
+    typeof raw?.fallbackProviderId === 'string' ? raw.fallbackProviderId : '';
   const fallbackProviderId =
     rawFallback && rawFallback !== activeProviderId && seenIds.has(rawFallback)
       ? rawFallback
-      : null;
+      : isInitialized && hasExplicitFallback && raw?.fallbackProviderId === null
+      ? null
+      : providers.find((p) => p.id !== activeProviderId)?.id ?? null;
 
   const changeLogs = Array.isArray(raw?.changeLogs)
     ? raw.changeLogs.slice(0, 200)
@@ -1469,20 +1465,6 @@ export function normalizeStoredProvidersRegistry(
   const failureLogs = Array.isArray(raw?.failureLogs)
     ? raw.failureLogs.slice(0, 250)
     : [];
-
-  // Only seed official Free Fire Community preset into pre-initialized legacy registries
-  const ffcExplicitlyDeleted = changeLogs.some(
-    (l) => l.action === 'PROVIDER_DELETED' && l.providerId === FREEFIRE_COMMUNITY_PROVIDER_ID
-  );
-  if (
-    !raw?.registryInitialized &&
-    !ffcExplicitlyDeleted &&
-    !seenIds.has(FREEFIRE_COMMUNITY_PROVIDER_ID)
-  ) {
-    const ffcPreset = normalizeStoredProviderConfig(getFreeFireCommunityProviderPreset());
-    seenIds.add(ffcPreset.id);
-    providers.push(ffcPreset);
-  }
 
   // Ensure every provider has a deterministic priority number
   const normalizedProviders = providers.map((prov, index) => ({
@@ -1492,6 +1474,11 @@ export function normalizeStoredProvidersRegistry(
         ? prov.priority
         : index + 1,
   }));
+
+  const supplementaryMobileVerso = getDefaultMobileVersoConfig(
+    raw?.supplementaryMobileVerso
+  );
+  const supplementaryNexff = getDefaultNexffConfig(raw?.supplementaryNexff);
 
   const rawMon = (raw as Partial<StoredApiProvidersRegistry> | undefined)?.monitoring;
   const monitoring: ProviderMonitoringConfig = {
@@ -2059,12 +2046,15 @@ export function getDb(): KryptonDatabase {
         parsed.apiProvidersRegistry as Partial<StoredApiProvidersRegistry> | undefined,
         parsed.apiProvider as Partial<StoredApiProviderConfig> | undefined
       );
+      const rawSingle = parsed.apiProvider as Partial<StoredApiProviderConfig> | undefined;
+      const isLegacyRemovedSingle = Boolean(
+        rawSingle &&
+          (REMOVED_LEGACY_FF_PROVIDER_IDS.has(String(rawSingle.id || '')) ||
+            String(rawSingle.providerType || '') === 'gameskinbo')
+      );
       const safeSingleProvider =
-        parsed.apiProvider && !isForbiddenLegacyNexffProvider(parsed.apiProvider)
-          ? normalizeStoredProviderConfig(
-              parsed.apiProvider as Partial<StoredApiProviderConfig>,
-              getEnvProviderConfig()
-            )
+        rawSingle && !isLegacyRemovedSingle
+          ? normalizeStoredProviderConfig(rawSingle, getEnvProviderConfig())
           : normalizedRegistry.providers.find(
               (p) => p.id === normalizedRegistry.activeProviderId
             ) || getEnvProviderConfig();

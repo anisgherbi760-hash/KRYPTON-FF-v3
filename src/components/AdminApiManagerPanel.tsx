@@ -17,6 +17,7 @@ import {
   RefreshCw,
   RotateCcw,
   Server,
+  ShieldAlert,
   ShieldCheck,
   Trash2,
   XCircle,
@@ -1895,6 +1896,30 @@ export function AdminApiManagerPanel({
         </div>
       )}
 
+      {/* Official Garena Free Fire API Status Card */}
+      <div
+        data-testid="garena-official-status-card"
+        className="rounded-xl border border-amber-400/35 bg-amber-500/5 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+      >
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <ShieldAlert className="h-4 w-4 text-amber-300 shrink-0" />
+            <h4 className="font-display text-sm font-bold text-[#F8FAFC]">
+              Garena Official API Integration
+            </h4>
+            <span className="rounded border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-200 font-mono-tabular">
+              OFFICIAL PUBLIC API UNAVAILABLE
+            </span>
+          </div>
+          <p className="text-xs text-[#CBD5E1] leading-relaxed">
+            غير متاح حالياً للعامة: لا توفر Garena واجهة REST API عامة رسمية للاستعلام عن ملفات لاعبي Free Fire عبر UID. يقتصر الوصول الرسمي على الشركاء المعتمدين فقط، ولن يتم اختراع مسارات غير موثّقة أو استخدام نقاط نهاية داخلية، ولا يمكن تعيينه كمزود أساسي.
+          </p>
+        </div>
+        <span className="shrink-0 self-start sm:self-center rounded-lg border border-white/10 bg-[#080B16] px-3 py-1.5 text-[11px] font-mono-tabular text-[#94A3B8]">
+          Primary Eligible: No
+        </span>
+      </div>
+
       {/* Supplementary Providers Section: Priority 2 MobileVerso · Priority 3 NexFF */}
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
@@ -2581,6 +2606,85 @@ export function AdminApiManagerPanel({
             </button>
           </div>
 
+          {/* Quick Preset Selector for Known Providers */}
+          {!editorDraft.id && (
+            <div className="rounded-lg border border-[#00E5FF]/25 bg-[#080B16] p-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-xs font-bold text-[#00E5FF]">
+                  Quick Provider Setup (Auto-Configures Base URL & Endpoint)
+                </label>
+                <span className="text-[10px] text-[#94A3B8]">
+                  اختر مزوداً معروفاً لملء الإعدادات تلقائياً
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {[
+                  {
+                    label: 'AuraFFX (DevYasinX)',
+                    name: 'AuraFFX (DevYasinX) FF API',
+                    baseUrl: 'https://auraffxserverinfocheckerapi.onrender.com',
+                    endpoint: '/api/player',
+                    httpMethod: 'GET' as ApiHttpMethod,
+                    authType: 'none' as ApiAuthType,
+                    regionParam: '',
+                    regions: ['AUTO', 'IND', 'BD', 'ME', 'BR', 'SG', 'ID', 'TH', 'EU'] as ApiRegionCode[],
+                  },
+                  {
+                    label: 'NFTOKEN',
+                    name: 'NFTOKEN',
+                    baseUrl: 'https://api.nftoken.com.br',
+                    endpoint: '/freefire/player/{uid}',
+                    httpMethod: 'GET' as ApiHttpMethod,
+                    authType: 'none' as ApiAuthType,
+                    regionParam: 'region',
+                    regions: ['ME', 'EU', 'BR', 'IND', 'SG', 'ID', 'TH'] as ApiRegionCode[],
+                  },
+                  {
+                    label: 'mobileVerso',
+                    name: 'mobileVerso',
+                    baseUrl: 'https://mobileverso.com.br',
+                    endpoint: '/en/freefire/player/{uid}',
+                    httpMethod: 'GET' as ApiHttpMethod,
+                    authType: 'none' as ApiAuthType,
+                    regionParam: '',
+                    regions: ['AUTO', 'BR', 'ME', 'IND', 'EU', 'SG', 'ID', 'TH'] as ApiRegionCode[],
+                  },
+                  {
+                    label: 'Supplementary (NexFF)',
+                    name: 'Supplementary Provider',
+                    baseUrl: 'https://nexff.vercel.app',
+                    endpoint: '/api/freefire/get',
+                    httpMethod: 'GET' as ApiHttpMethod,
+                    authType: 'none' as ApiAuthType,
+                    regionParam: 'region',
+                    regions: ['AUTO', 'ME', 'IND', 'BD', 'BR', 'SG', 'ID', 'TH', 'EU'] as ApiRegionCode[],
+                  },
+                ].map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() =>
+                      setEditorDraft({
+                        ...editorDraft,
+                        name: preset.name,
+                        baseUrl: preset.baseUrl,
+                        endpoint: preset.endpoint,
+                        httpMethod: preset.httpMethod,
+                        authType: preset.authType,
+                        regionParam: preset.regionParam,
+                        supportedRegions: preset.regions,
+                        timeoutMs: 8000,
+                      })
+                    }
+                    className="rounded-lg border border-white/15 bg-[#0E1326] px-2.5 py-1.5 text-[11px] font-semibold text-[#F8FAFC] hover:border-[#00E5FF]/60 hover:text-[#00E5FF] cursor-pointer transition-colors"
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Core Connection Fields */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             <div>
@@ -2699,7 +2803,7 @@ export function AdminApiManagerPanel({
                   placeholder={
                     editorDraft.authType === 'none'
                       ? 'Authentication set to None'
-                      : 'e.g. FREEFIRE_COMMUNITY_API_KEY'
+                      : 'e.g. CUSTOM_FF_API_KEY'
                   }
                   className="w-full sm:w-auto sm:flex-1 sm:min-w-[200px] min-w-0 rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 font-mono-tabular text-[#F8FAFC] disabled:opacity-50 min-h-[40px]"
                 />
@@ -3099,7 +3203,14 @@ export function AdminApiManagerPanel({
                       {prov.name}
                     </span>
                     <span className="text-[10px] text-[#94A3B8]">
-                      · {prov.providerType === 'nftoken' ? 'NFTOKEN Native' : prov.providerType === 'gameskinbo' ? 'GameSkinbo Session' : 'Custom REST'}
+                      ·{' '}
+                      {prov.providerType === 'nftoken'
+                        ? 'NFTOKEN Native'
+                        : prov.providerType === 'mobileverso'
+                        ? 'mobileVerso Native'
+                        : prov.providerType === 'supplementary'
+                        ? 'Supplementary (NexFF)'
+                        : 'Custom REST'}
                     </span>
                     <span
                       className={`rounded border px-2 py-0.5 text-[10px] font-bold ${badge.className}`}
@@ -3205,23 +3316,6 @@ export function AdminApiManagerPanel({
                     </div>
                   )}
 
-                  {prov.id === 'freefire-community-api' && (
-                    <div className="rounded-lg border border-amber-400/30 bg-amber-500/10 px-2.5 py-2 text-[11px] text-amber-200 leading-relaxed">
-                      يتطلب هذا المزوّد الرسمي متغير البيئة <code className="font-mono-tabular text-amber-100">{prov.apiKeyEnvVar || 'FREEFIRE_COMMUNITY_API_KEY'}</code> على الخادم لإرسال Header{' '}
-                      <code className="font-mono-tabular text-amber-100">x-api-key</code> من{' '}
-                      <a
-                        href="https://developers.freefirecommunity.com/ar/id-checker"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="underline text-[#00E5FF] hover:text-[#38EEFF]"
-                      >
-                        developers.freefirecommunity.com/ar/id-checker
-                      </a>
-                      . يتم إرسال <code className="font-mono-tabular text-amber-100">User-Agent</code> المخصص وتحويل رمز المنطقة إلى أحرف صغيرة تلقائياً.
-                      {!prov.hasApiKey && ' أضف المتغير FREEFIRE_COMMUNITY_API_KEY في ملف البيئة على الخادم ثم فعّل المزوّد واختبره.'}
-                    </div>
-                  )}
-
                   {(prov.lastError || lastFailureEntry?.errorMessage) && (
                     <div className="rounded-lg border border-red-400/25 bg-red-500/10 px-2.5 py-1.5 text-[11px] font-mono-tabular text-red-200 break-words">
                       Last Error: {prov.lastError || lastFailureEntry?.errorMessage}
@@ -3320,14 +3414,14 @@ export function AdminApiManagerPanel({
                       disabled={!canActivate || busyAction === `activate:${prov.id}`}
                       title={
                         canActivate
-                          ? 'Activate this provider immediately'
+                          ? 'Set this provider as Primary immediately'
                           : 'Run & pass Test Provider while enabled first'
                       }
                       onClick={() => void handleActivateProvider(prov)}
                       className="inline-flex items-center gap-1 rounded-lg bg-[#00E5FF] px-3 py-1.5 font-bold text-[#080B16] hover:bg-[#38EEFF] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap shrink-0"
                     >
                       <Zap className="h-3 w-3" />
-                      <span>Activate</span>
+                      <span>Set as Primary</span>
                     </button>
                   )}
 

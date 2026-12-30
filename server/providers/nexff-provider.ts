@@ -31,6 +31,15 @@ export const NEXFF_DEFAULT_HEALTH_ENDPOINT = '/api/health';
 export interface NexffSupplementaryData {
   uid: string;
   region: string;
+  nickname?: string;
+  level?: number;
+  likes?: number;
+  accountRegion?: string;
+  brRank?: string;
+  csRank?: string;
+  guildName?: string;
+  guildId?: string;
+  signature?: string;
   avatarId?: string;
   bannerId?: string;
   avatarUrl?: string;
@@ -89,7 +98,9 @@ export function recordNexffLookupOutcome(ok: boolean, httpStatus: number): void 
 }
 
 export function resolveNexffEnvBaseUrl(): string {
-  const envUrl = process.env.NEXFF_API_BASE_URL?.trim();
+  const envUrl =
+    process.env.NEXFF_BASE_URL?.trim() ||
+    process.env.NEXFF_API_BASE_URL?.trim();
   if (envUrl && /^https:\/\//i.test(envUrl)) {
     return envUrl.replace(/\/+$/, '');
   }
@@ -753,6 +764,9 @@ export async function fetchNexffSupplementaryData(
       characterName = itemsById[characterId].name;
     }
   }
+  if (!characterName) {
+    characterName = asNonEmptyStr(dataObj.characterName);
+  }
 
   // Filter known broken gameskinbo banner URL from NexFF response
   const rawBannerUrl = asNonEmptyStr(dataObj.bannerUrl);
@@ -813,9 +827,71 @@ export async function fetchNexffSupplementaryData(
     }
   }
 
+  const basicInfo =
+    dataObj.basicInfo && typeof dataObj.basicInfo === 'object'
+      ? (dataObj.basicInfo as Record<string, unknown>)
+      : null;
+  const clanBasicInfo =
+    dataObj.clanBasicInfo && typeof dataObj.clanBasicInfo === 'object'
+      ? (dataObj.clanBasicInfo as Record<string, unknown>)
+      : null;
+  const socialInfo =
+    dataObj.socialInfo && typeof dataObj.socialInfo === 'object'
+      ? (dataObj.socialInfo as Record<string, unknown>)
+      : null;
+
+  const nickname =
+    asNonEmptyStr(basicInfo?.nickname) ||
+    asNonEmptyStr(dataObj.nickname) ||
+    asNonEmptyStr(dataObj.name) ||
+    asNonEmptyStr(rawInner?.nickname) ||
+    asNonEmptyStr(rawInner?.name);
+  const level =
+    asNum(basicInfo?.level) ??
+    asNum(dataObj.level) ??
+    asNum(rawInner?.level);
+  const likes =
+    asNum(basicInfo?.liked) ??
+    asNum(basicInfo?.likes) ??
+    asNum(dataObj.likes) ??
+    asNum(rawInner?.likes);
+  const accountRegion =
+    asNonEmptyStr(basicInfo?.region) ||
+    asNonEmptyStr(dataObj.region) ||
+    asNonEmptyStr(rawInner?.region);
+  const brRank =
+    asNonEmptyStr(basicInfo?.rank) ||
+    asNonEmptyStr(dataObj.br_rank) ||
+    asNonEmptyStr(dataObj.rank);
+  const csRank =
+    asNonEmptyStr(basicInfo?.csRank) ||
+    asNonEmptyStr(dataObj.cs_rank) ||
+    asNonEmptyStr(dataObj.csRank);
+  const guildName =
+    asNonEmptyStr(clanBasicInfo?.clanName) ||
+    asNonEmptyStr(dataObj.guild_name) ||
+    asNonEmptyStr(dataObj.guildName);
+  const guildId =
+    asNonEmptyStr(clanBasicInfo?.clanId) ||
+    asNonEmptyStr(dataObj.guild_id) ||
+    asNonEmptyStr(dataObj.guildId);
+  const signature =
+    asNonEmptyStr(socialInfo?.signature) ||
+    asNonEmptyStr(dataObj.signature) ||
+    asNonEmptyStr(rawInner?.signature);
+
   const out: NexffSupplementaryData = {
     uid: cleanUid,
-    region: cleanRegion,
+    region: accountRegion || cleanRegion,
+    nickname,
+    level,
+    likes,
+    accountRegion,
+    brRank,
+    csRank,
+    guildName,
+    guildId,
+    signature,
     avatarId,
     bannerId,
     avatarUrl,

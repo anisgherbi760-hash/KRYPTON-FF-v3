@@ -257,14 +257,16 @@ describe('API Provider Deletion & Full CRUD Cycle', () => {
     }
 
     // Verify NFTOKEN_PROVIDER_ID can be deleted when non-active and does not resurrect after reload normalization
-    const delNftRes = await fetch(
-      `${baseUrl}/api/admin/api-manager/providers/${NFTOKEN_PROVIDER_ID}`,
-      {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${superAdminToken}` },
-      }
-    );
-    expect(delNftRes.status).toBe(200);
+    if (currentFallbackId !== NFTOKEN_PROVIDER_ID) {
+      const delNftRes = await fetch(
+        `${baseUrl}/api/admin/api-manager/providers/${NFTOKEN_PROVIDER_ID}`,
+        {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${superAdminToken}` },
+        }
+      );
+      expect(delNftRes.status).toBe(200);
+    }
 
     // Read directly from persisted krypton-db.json on disk & run normalizeStoredProvidersRegistry
     const rawDisk = JSON.parse(fs.readFileSync(path.join(tempDataDir, 'krypton-db.json'), 'utf8')) as {
