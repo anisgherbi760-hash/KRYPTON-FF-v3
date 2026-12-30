@@ -379,6 +379,10 @@ export function runDeduplicatedLookup<T>(
   return promise;
 }
 
+export function isLookupInFlight(key: string): boolean {
+  return inFlightLookups.has(key);
+}
+
 export function clearInFlightLookups(): void {
   inFlightLookups.clear();
 }

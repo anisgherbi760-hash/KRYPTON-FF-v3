@@ -29,6 +29,14 @@
       ]
     },
     {
+      "source": "/firebase-messaging-sw.js",
+      "headers": [
+        { "key": "Content-Type", "value": "application/javascript; charset=utf-8" },
+        { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" },
+        { "key": "Service-Worker-Allowed", "value": "/" }
+      ]
+    },
+    {
       "source": "/registerSW.js",
       "headers": [
         { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
@@ -166,7 +174,7 @@
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api/index" },
     {
-      "source": "/((?!api/|assets/|src/|\\.well-known/|robots\\.txt|sitemap\\.xml|llms\\.txt|sw\\.js|registerSW\\.js|workbox-.*\\.js|manifest\\.webmanifest|pwa-.*\\.png|apple-touch-icon\\.png|favicon\\.(?:ico|svg)).*)",
+      "source": "/((?!api/|assets/|src/|\\.well-known/|robots\\.txt|sitemap\\.xml|llms\\.txt|sw\\.js|firebase-messaging-sw\\.js|registerSW\\.js|workbox-.*\\.js|manifest\\.webmanifest|pwa-.*\\.png|apple-touch-icon\\.png|favicon\\.(?:ico|svg)).*)",
       "destination": "/index.html"
     }
   ]

@@ -47,6 +47,7 @@ import type {
   PubgRegionCode,
   PubgRequestParamsConfig,
   PubgResponseMapping,
+  PushCampaignRecord,
   SecurityAlertRecord,
   SecurityEventRecord,
   SecuritySelfScanResult,
@@ -235,7 +236,22 @@ export interface KryptonDatabase {
   lastSecurityScan: SecuritySelfScanResult | null;
   likesProvider?: (FreeFireLikesProviderPublicConfig & { apiKey: string | null; encryptedApiKey?: string | null }) | null;
   likesLogs?: FreeFireLikesLog[];
+  pushSubscriptions?: StoredPushSubscriptionRecord[];
+  pushNotificationCampaigns?: PushCampaignRecord[];
   vpnProtection?: unknown;
+}
+
+export interface StoredPushSubscriptionRecord {
+  id: string;
+  userId: string;
+  fcmToken: string;
+  platform: string;
+  browser: string;
+  isActive: boolean;
+  lastFailureReason?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  lastSeenAt: string;
 }
 
 export const ALL_ADMIN_PERMISSIONS: AdminPermission[] = [
@@ -1082,18 +1098,23 @@ export function normalizeStoredProviderConfig(
     typeof raw?.id === 'string' && raw.id.trim()
       ? raw.id.trim().slice(0, 64)
       : envDefault.id;
-  const isDefaultNftoken = safeId === NFTOKEN_PROVIDER_ID;
-  const rawBaseUrl =
+  const isDefaultNftoken = safeId === NFTOKEN_PROVIDER_ID || safeId === 'nftoken-native';
+  const rawBaseInput =
     typeof raw?.baseUrl === 'string' && raw.baseUrl.trim()
       ? raw.baseUrl.trim().replace(/\/+$/, '')
       : envDefault.baseUrl;
-  const rawEndpoint =
+  const isLegacyNftokenDomain = /https?:\/\/api\.nftoken\.com\.br/i.test(rawBaseInput);
+  const rawBaseUrl = isLegacyNftokenDomain ? NFTOKEN_BASE_URL : rawBaseInput;
+  const rawEndpointInput =
     typeof raw?.endpoint === 'string' && raw.endpoint.trim()
       ? raw.endpoint.trim()
       : envDefault.endpoint || NFTOKEN_ENDPOINT;
-  const normalizedEndpoint = rawEndpoint.startsWith('/')
-    ? rawEndpoint
-    : `/${rawEndpoint}`;
+  const normalizedEndpoint =
+    isLegacyNftokenDomain || rawEndpointInput === '/freefire/player/{uid}'
+      ? NFTOKEN_ENDPOINT
+      : rawEndpointInput.startsWith('/')
+      ? rawEndpointInput
+      : `/${rawEndpointInput}`;
 
   const inferred = inferProviderTypeAndEndpoint(rawBaseUrl, normalizedEndpoint);
   const providerType: FreeFireProviderType =
@@ -1563,6 +1584,12 @@ export function toPublicProviderConfig(
   const envKeyConfigured = Boolean(envVarName && process.env[envVarName]?.trim());
   const hasEncryptedKey = Boolean(encryptedApiKey);
   const hasApiKey = hasEncryptedKey || envKeyConfigured || Boolean(rest.hasApiKey);
+  const successCount = Number(rest.successCount ?? 0);
+  const failedCount = Number(rest.failedCount ?? 0);
+  const totalAttempts = successCount + failedCount;
+  const successRate =
+    totalAttempts > 0 ? Math.round((successCount / totalAttempts) * 100) : 0;
+
   return {
     ...rest,
     apiKeyEnvVar: envVarName,
@@ -1573,8 +1600,9 @@ export function toPublicProviderConfig(
     apiKeyLast4: hasEncryptedKey ? rest.apiKeyLast4 ?? '••••' : null,
     apiKeyUpdatedAt: hasApiKey ? rest.apiKeyUpdatedAt ?? null : null,
     lastSuccessAt: rest.lastSuccessAt ?? null,
-    successCount: Number(rest.successCount ?? 0),
-    failedCount: Number(rest.failedCount ?? 0),
+    successCount,
+    failedCount,
+    successRate,
   };
 }
 
@@ -1934,6 +1962,8 @@ function createInitialDb(): KryptonDatabase {
     loginAttempts: [],
     securityAlerts: [],
     lastSecurityScan: null,
+    pushSubscriptions: [],
+    pushNotificationCampaigns: [],
   };
 }
 
@@ -2176,6 +2206,12 @@ export function getDb(): KryptonDatabase {
         lastSecurityScan: parsed.lastSecurityScan ?? null,
         likesProvider: parsed.likesProvider ?? null,
         likesLogs: Array.isArray(parsed.likesLogs) ? parsed.likesLogs.slice(0, 200) : [],
+        pushSubscriptions: Array.isArray(parsed.pushSubscriptions)
+          ? parsed.pushSubscriptions
+          : [],
+        pushNotificationCampaigns: Array.isArray(parsed.pushNotificationCampaigns)
+          ? parsed.pushNotificationCampaigns.slice(0, 200)
+          : [],
       };
       return dbCache;
     } catch {

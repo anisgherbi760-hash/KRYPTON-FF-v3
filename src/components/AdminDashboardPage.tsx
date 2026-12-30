@@ -113,6 +113,11 @@ const AdminMediaMonitorPanel = lazy(() =>
 const AdminPubgProvidersPanel = lazy(() =>
   import('./AdminPubgProvidersPanel.tsx').then((m) => ({ default: m.AdminPubgProvidersPanel }))
 );
+const AdminPushNotificationsPanel = lazy(() =>
+  import('./AdminPushNotificationsPanel.tsx').then((m) => ({
+    default: m.AdminPushNotificationsPanel,
+  }))
+);
 const AdminStudioBiosPanel = lazy(() =>
   import('./AdminStudioBiosPanel.tsx').then((m) => ({ default: m.AdminStudioBiosPanel }))
 );
@@ -260,7 +265,7 @@ const SIDEBAR_ITEMS: {
   { id: 'gallery', label: { ar: 'إدارة المعرض والوسائط', en: 'Gallery & Media', fr: 'Galerie' }, icon: ImageIcon },
   { id: 'faqs', label: { ar: 'الأسئلة الشائعة', en: 'FAQ Management', fr: 'FAQ' }, icon: HelpCircle },
   { id: 'content', label: { ar: 'محتوى ونصوص الموقع', en: 'Website Content', fr: 'Contenu Site' }, icon: Globe },
-  { id: 'notifications', label: { ar: 'بث الإشعارات', en: 'Broadcast Notifications', fr: 'Notifications' }, icon: Bell },
+  { id: 'notifications', label: { ar: 'إشعارات Push والبث', en: 'Push & Notifications', fr: 'Notifications Push' }, icon: Bell },
   { id: 'analytics', label: { ar: 'التحليلات والمخططات', en: 'Analytics & Charts', fr: 'Analytiques' }, icon: BarChart3 },
   { id: 'logs', label: { ar: 'سجلات النشاط والرقابة', en: 'Audit Logs', fr: "Journaux d'activité" }, icon: FileText },
   { id: 'error_logs', label: { ar: 'سجل الأخطاء التقنية', en: 'Error Logs', fr: 'Journaux erreurs' }, icon: AlertTriangle },
@@ -4215,55 +4220,67 @@ export function AdminDashboardPage({
 
           {/* 13. NOTIFICATIONS */}
           {activeSection === 'notifications' && (
-            <form
-              onSubmit={handleSendBroadcast}
-              className="rounded-xl border border-white/10 bg-[#0E1326] p-5 space-y-4 text-xs max-w-2xl"
-            >
-              <h3 className="font-display text-sm font-bold text-[#F8FAFC]">
-                Broadcast System Notification
-              </h3>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <select
-                  value={notifTarget}
-                  onChange={(e) => setNotifTarget(e.target.value as 'all' | 'user')}
-                  className="rounded-lg border border-white/10 bg-[#080B16] px-3 py-2"
-                >
-                  <option value="all">All Active Users</option>
-                  <option value="user">Specific User ID</option>
-                </select>
-                {notifTarget === 'user' && (
-                  <input
-                    required
-                    value={notifUserId}
-                    onChange={(e) => setNotifUserId(e.target.value)}
-                    placeholder="Target User UUID"
-                    className="rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 font-mono-tabular"
-                  />
-                )}
-              </div>
-              <input
-                required
-                value={notifTitle}
-                onChange={(e) => setNotifTitle(e.target.value)}
-                placeholder="Notification Title"
-                className="w-full rounded-lg border border-white/10 bg-[#080B16] px-3 py-2"
-              />
-              <textarea
-                required
-                rows={3}
-                value={notifBody}
-                onChange={(e) => setNotifBody(e.target.value)}
-                placeholder="Notification message..."
-                className="w-full rounded-lg border border-white/10 bg-[#080B16] p-3"
-              />
-              <button
-                type="submit"
-                disabled={savingFlag}
-                className="rounded-xl bg-[#00E5FF] px-5 py-2.5 font-bold text-[#080B16] cursor-pointer"
+            <div className="space-y-6">
+              <Suspense
+                fallback={
+                  <div className="rounded-xl border border-white/10 bg-[#0E1326] p-6 text-xs text-[#94A3B8]">
+                    Loading Push Notifications console...
+                  </div>
+                }
               >
-                Send Notification
-              </button>
-            </form>
+                <AdminPushNotificationsPanel authToken={authToken} />
+              </Suspense>
+
+              <form
+                onSubmit={handleSendBroadcast}
+                className="rounded-xl border border-white/10 bg-[#0E1326] p-5 space-y-4 text-xs max-w-2xl"
+              >
+                <h3 className="font-display text-sm font-bold text-[#F8FAFC]">
+                  In-App System Notification (Internal Bell Inbox)
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <select
+                    value={notifTarget}
+                    onChange={(e) => setNotifTarget(e.target.value as 'all' | 'user')}
+                    className="rounded-lg border border-white/10 bg-[#080B16] px-3 py-2"
+                  >
+                    <option value="all">All Active Users</option>
+                    <option value="user">Specific User ID</option>
+                  </select>
+                  {notifTarget === 'user' && (
+                    <input
+                      required
+                      value={notifUserId}
+                      onChange={(e) => setNotifUserId(e.target.value)}
+                      placeholder="Target User UUID"
+                      className="rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 font-mono-tabular"
+                    />
+                  )}
+                </div>
+                <input
+                  required
+                  value={notifTitle}
+                  onChange={(e) => setNotifTitle(e.target.value)}
+                  placeholder="Notification Title"
+                  className="w-full rounded-lg border border-white/10 bg-[#080B16] px-3 py-2"
+                />
+                <textarea
+                  required
+                  rows={3}
+                  value={notifBody}
+                  onChange={(e) => setNotifBody(e.target.value)}
+                  placeholder="Notification message..."
+                  className="w-full rounded-lg border border-white/10 bg-[#080B16] p-3"
+                />
+                <button
+                  type="submit"
+                  disabled={savingFlag}
+                  className="rounded-xl bg-[#00E5FF] px-5 py-2.5 font-bold text-[#080B16] cursor-pointer"
+                >
+                  Send In-App Notification
+                </button>
+              </form>
+            </div>
           )}
 
           {/* 14. ANALYTICS */}

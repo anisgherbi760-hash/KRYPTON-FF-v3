@@ -156,9 +156,10 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Skip Vite dev-sw helper files so no recursion happens
+  // Skip Vite dev-sw helper files and FCM push worker so no recursion/conflict happens
   if (
     url.pathname === '/sw.js' ||
+    url.pathname === '/firebase-messaging-sw.js' ||
     url.pathname === '/dev-sw.js' ||
     url.pathname.startsWith('/workbox-')
   ) {

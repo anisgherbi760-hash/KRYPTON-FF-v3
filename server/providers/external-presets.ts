@@ -9,8 +9,8 @@ import type { StoredApiProviderConfig } from '../store.ts';
  *    - Health endpoint: GET /health
  *
  * 2. NFTOKEN
- *    - Official Base URL: https://api.nftoken.com.br
- *    - Verified endpoint: GET /freefire/player/{uid}
+ *    - Official Base URL: https://api2.nftoken.info
+ *    - Verified endpoint: GET /player-info?uid={uid}&region={IND|BD}
  *    - Native provider adapter with direct binary image streaming & account parsing
  *
  * 3. mobileVerso
@@ -122,7 +122,7 @@ export function getNftokenProviderPreset(
     seedProvider?.baseUrl ||
     (envBase && /^https:\/\//i.test(envBase)
       ? envBase.replace(/\/+$/, '')
-      : 'https://api.nftoken.com.br');
+      : 'https://api2.nftoken.info');
   const now = new Date().toISOString();
 
   return {
@@ -131,7 +131,7 @@ export function getNftokenProviderPreset(
     providerType: 'nftoken',
     name: 'NFTOKEN',
     baseUrl,
-    endpoint: '/freefire/player/{uid}',
+    endpoint: '/player-info',
     status: 'active',
     enabled: true,
     httpMethod: 'GET',
@@ -143,8 +143,8 @@ export function getNftokenProviderPreset(
       regionParam: 'region',
       extraParams: {},
     },
-    testUid: '1633864660',
-    supportedRegions: ['ME', 'EU', 'BR', 'IND', 'SG', 'ID', 'TH'],
+    testUid: '338277714',
+    supportedRegions: ['AUTO', 'IND', 'BD'],
     timeoutMs: 8000,
     retryCount: 1,
     cacheTtlSeconds: 300,

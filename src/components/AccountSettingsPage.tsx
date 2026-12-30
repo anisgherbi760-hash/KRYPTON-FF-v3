@@ -59,6 +59,7 @@ import type {
   PublicAppConfig,
 } from '../types/krypton.ts';
 import { ImageCropModal, type CropMode } from './ImageCropModal.tsx';
+import { PushNotificationButton } from './PushNotificationButton.tsx';
 import { resolveAvatarSrc, UserAvatar } from './UserAvatar.tsx';
 
 interface AccountSettingsPageProps {
@@ -1099,48 +1100,57 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
           </div>
 
           {/* Right Quick Actions Card */}
-          <div className="rounded-2xl border border-white/10 bg-[#0E1326]/90 p-5 sm:p-6 space-y-4 h-fit">
-            <h2 className="font-display text-base font-bold text-[#F8FAFC]">
-              {isAr ? 'تخصيص سريع' : 'Quick Actions'}
-            </h2>
-            <div className="space-y-2.5">
-              {profileSettings?.allowCustomAvatarUpload !== false && (
+          <div className="space-y-4 h-fit">
+            <div className="rounded-2xl border border-white/10 bg-[#0E1326]/90 p-5 sm:p-6 space-y-4">
+              <h2 className="font-display text-base font-bold text-[#F8FAFC]">
+                {isAr ? 'تخصيص سريع' : 'Quick Actions'}
+              </h2>
+              <div className="space-y-2.5">
+                {profileSettings?.allowCustomAvatarUpload !== false && (
+                  <button
+                    type="button"
+                    onClick={() => avatarInputRef.current?.click()}
+                    className="w-full min-h-[44px] flex items-center gap-3 rounded-xl border border-[#00E5FF]/35 bg-[#00E5FF]/10 px-4 py-2.5 text-xs font-bold text-[#00E5FF] hover:bg-[#00E5FF]/15 transition cursor-pointer"
+                  >
+                    <Upload className="h-4 w-4" />
+                    <span>{isAr ? 'رفع وقص صورة شخصية جديدة' : 'Upload & Crop Avatar'}</span>
+                  </button>
+                )}
+                {profileSettings?.allowCustomBannerUpload !== false && (
+                  <button
+                    type="button"
+                    onClick={() => bannerInputRef.current?.click()}
+                    className="w-full min-h-[44px] flex items-center gap-3 rounded-xl border border-white/10 bg-white/5 px-4 py-2.5 text-xs font-semibold text-[#F8FAFC] hover:bg-white/10 transition cursor-pointer"
+                  >
+                    <Camera className="h-4 w-4 text-[#A855F7]" />
+                    <span>{isAr ? 'رفع وقص غلاف الحساب' : 'Upload & Crop Banner'}</span>
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => avatarInputRef.current?.click()}
-                  className="w-full min-h-[44px] flex items-center gap-3 rounded-xl border border-[#00E5FF]/35 bg-[#00E5FF]/10 px-4 py-2.5 text-xs font-bold text-[#00E5FF] hover:bg-[#00E5FF]/15 transition cursor-pointer"
+                  onClick={() => setActiveTab('settings')}
+                  className="w-full min-h-[44px] flex items-center gap-3 rounded-xl border border-white/10 bg-[#080B16]/60 px-4 py-2.5 text-xs font-semibold text-[#CBD5E1] hover:text-white transition cursor-pointer"
                 >
-                  <Upload className="h-4 w-4" />
-                  <span>{isAr ? 'رفع وقص صورة شخصية جديدة' : 'Upload & Crop Avatar'}</span>
+                  <Palette className="h-4 w-4 text-[#00FF87]" />
+                  <span>{isAr ? 'تخصيص الألوان والخصوصية' : 'Customize Theme & Privacy'}</span>
                 </button>
-              )}
-              {profileSettings?.allowCustomBannerUpload !== false && (
                 <button
                   type="button"
-                  onClick={() => bannerInputRef.current?.click()}
-                  className="w-full min-h-[44px] flex items-center gap-3 rounded-xl border border-white/10 bg-white/5 px-4 py-2.5 text-xs font-semibold text-[#F8FAFC] hover:bg-white/10 transition cursor-pointer"
+                  onClick={onLogout}
+                  className="w-full min-h-[44px] flex items-center gap-3 rounded-xl border border-red-400/25 bg-red-500/10 px-4 py-2.5 text-xs font-semibold text-red-300 hover:bg-red-500/15 transition cursor-pointer"
                 >
-                  <Camera className="h-4 w-4 text-[#A855F7]" />
-                  <span>{isAr ? 'رفع وقص غلاف الحساب' : 'Upload & Crop Banner'}</span>
+                  <LogOut className="h-4 w-4" />
+                  <span>{isAr ? 'تسجيل الخروج' : 'Sign Out'}</span>
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setActiveTab('settings')}
-                className="w-full min-h-[44px] flex items-center gap-3 rounded-xl border border-white/10 bg-[#080B16]/60 px-4 py-2.5 text-xs font-semibold text-[#CBD5E1] hover:text-white transition cursor-pointer"
-              >
-                <Palette className="h-4 w-4 text-[#00FF87]" />
-                <span>{isAr ? 'تخصيص الألوان والخصوصية' : 'Customize Theme & Privacy'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={onLogout}
-                className="w-full min-h-[44px] flex items-center gap-3 rounded-xl border border-red-400/25 bg-red-500/10 px-4 py-2.5 text-xs font-semibold text-red-300 hover:bg-red-500/15 transition cursor-pointer"
-              >
-                <LogOut className="h-4 w-4" />
-                <span>{isAr ? 'تسجيل الخروج' : 'Sign Out'}</span>
-              </button>
+              </div>
             </div>
+
+            <PushNotificationButton
+              currentUser={currentUser}
+              authToken={authToken}
+              onRequireAuth={() => onOpenAuth('login')}
+              compact
+            />
           </div>
         </div>
       )}
@@ -1536,7 +1546,8 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
 
       {/* TAB: SETTINGS & PRIVACY */}
       {activeTab === 'settings' && (
-        <form onSubmit={(e) => void handleSaveProfileSettings(e)} className="space-y-5">
+        <div className="space-y-5">
+          <form onSubmit={(e) => void handleSaveProfileSettings(e)} className="space-y-5">
           <div className="rounded-2xl border border-white/10 bg-[#0E1326]/90 p-5 sm:p-6 space-y-5">
             <h2 className="font-display text-lg font-bold text-[#F8FAFC]">
               {isAr ? 'تعديل الملف الشخصي' : 'Edit Profile Details'}
@@ -1733,6 +1744,12 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
             </div>
           </div>
         </form>
+        <PushNotificationButton
+          currentUser={currentUser}
+          authToken={authToken}
+          onRequireAuth={() => onOpenAuth('login')}
+        />
+        </div>
       )}
 
       {/* Preview Modal before applying Library Image */}

@@ -1,4 +1,4 @@
-import { AlertTriangle, Loader2, RefreshCw, Sparkles, WifiOff } from 'lucide-react';
+import { AlertTriangle, Bell, Loader2, RefreshCw, Sparkles, WifiOff, X } from 'lucide-react';
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import type {
   AuthDeepLinkPayload,
@@ -28,6 +28,10 @@ import {
 } from './lib/api.ts';
 import { markServerOnline, useServerConnectivity } from './lib/connectivity.ts';
 import { I18nProvider, useI18n, type SupportedLanguage } from './lib/i18n.ts';
+import {
+  subscribeForegroundPushMessages,
+  type ForegroundPushMessage,
+} from './lib/pushClient.ts';
 import {
   clearViewCache,
   setComplaintsCache,
@@ -390,6 +394,7 @@ function KryptonApp() {
   const [aiClientContext, setAiClientContext] = useState<AiClientContext>({
     page: checkIsAdminPath() ? 'admin' : checkIsPubgPath() ? 'pubg' : 'home',
   });
+  const [foregroundPush, setForegroundPush] = useState<ForegroundPushMessage | null>(null);
   const authTokenRef = useRef<string | null>(authToken);
   const activeUserIdRef = useRef<string | null>(currentUser?.id ?? null);
   const bootstrapStartedRef = useRef(false);
@@ -914,6 +919,39 @@ function KryptonApp() {
       configAbortRef.current?.abort();
     };
   }, [loadConfigAndContent, hydrateSession]);
+
+  // Listen to FCM foreground messages ONLY when user already granted permission (never auto-prompt)
+  useEffect(() => {
+    if (
+      !currentUser ||
+      typeof window === 'undefined' ||
+      !('Notification' in window) ||
+      Notification.permission !== 'granted'
+    ) {
+      return;
+    }
+    let active = true;
+    let unsubscribeFn = () => {};
+    let dismissTimer = 0;
+
+    void subscribeForegroundPushMessages((msg) => {
+      if (!active) return;
+      setForegroundPush(msg);
+      if (dismissTimer) window.clearTimeout(dismissTimer);
+      dismissTimer = window.setTimeout(() => {
+        if (active) setForegroundPush(null);
+      }, 12_000);
+    }).then((unsub) => {
+      if (active) unsubscribeFn = unsub;
+      else unsub();
+    });
+
+    return () => {
+      active = false;
+      if (dismissTimer) window.clearTimeout(dismissTimer);
+      unsubscribeFn();
+    };
+  }, [currentUser]);
 
   // Keep feature flags synced on focus and automatically resync session/data when real connectivity returns
   useEffect(() => {
@@ -1670,6 +1708,59 @@ function KryptonApp() {
               {ackingWarning ? 'جاري التأكيد...' : 'فهمت التحذير، المتابعة'}
             </button>
           </div>
+        </div>
+      )}
+      {foregroundPush && (
+        <div
+          role="status"
+          dir="rtl"
+          className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-5 sm:w-96 z-[920] rounded-2xl border border-orange-500/45 bg-[#0E1326]/95 p-4 shadow-[0_20px_50px_rgba(0,0,0,0.85)] backdrop-blur-md space-y-2"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-orange-500/20 text-orange-400">
+                <Bell className="h-4 w-4" />
+              </span>
+              <span className="text-xs font-extrabold text-white truncate">
+                {foregroundPush.title}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setForegroundPush(null)}
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[#94A3B8] hover:text-white cursor-pointer"
+              aria-label="Close notification"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          {foregroundPush.body && (
+            <p className="text-xs text-[#CBD5E1] leading-relaxed">{foregroundPush.body}</p>
+          )}
+          {foregroundPush.imageUrl && foregroundPush.imageUrl.startsWith('https://') && (
+            <img
+              src={foregroundPush.imageUrl}
+              alt=""
+              className="w-full h-28 rounded-xl object-cover border border-white/10"
+            />
+          )}
+          {foregroundPush.clickUrl && (
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  const target = foregroundPush.clickUrl || '/';
+                  setForegroundPush(null);
+                  if (target.startsWith('/') || target.startsWith('https://')) {
+                    window.location.assign(target);
+                  }
+                }}
+                className="inline-flex items-center gap-1 rounded-lg bg-orange-500/20 border border-orange-400/35 px-3 py-1 text-[11px] font-bold text-orange-200 hover:bg-orange-500/30 cursor-pointer"
+              >
+                فتح الرابط
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

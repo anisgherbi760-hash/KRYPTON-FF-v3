@@ -10,6 +10,7 @@ import type {
   GameType,
   KryptonChallengeType,
   PubgCheckLog,
+  PushCampaignRecord,
   ServerRegion,
   SupabaseDiagnosticStatus,
   UserNotification,
@@ -34,6 +35,7 @@ import {
   type StoredApiProvidersRegistry,
   type StoredHumanChallengeRecord,
   type StoredPubgProvidersRegistry,
+  type StoredPushSubscriptionRecord,
   type StoredUserRecord,
 } from './store.ts';
 
@@ -3181,3 +3183,422 @@ export async function listUserActivitiesFromSupabase(options?: {
     return null;
   }
 }
+
+// ==================================================
+// PUSH SUBSCRIPTIONS & MANUAL CAMPAIGNS (KRYPTON FF PUSH)
+// Uses dedicated PostgreSQL tables (`push_subscriptions`, `push_notification_campaigns`)
+// with automatic app_settings fallback if SQL migration has not been applied yet.
+// ==================================================
+
+const PUSH_SUBSCRIPTIONS_FALLBACK_KEY = 'push_subscriptions_registry';
+const PUSH_CAMPAIGNS_FALLBACK_KEY = 'push_campaigns_registry';
+
+function mapPushSubscriptionRow(
+  row: Record<string, unknown>
+): StoredPushSubscriptionRecord {
+  const now = new Date().toISOString();
+  return {
+    id: String(row.id),
+    userId: String(row.user_id),
+    fcmToken: String(row.fcm_token),
+    platform: String(row.platform || 'web'),
+    browser: String(row.browser || 'unknown'),
+    isActive: row.is_active !== false,
+    lastFailureReason: row.last_failure_reason ? String(row.last_failure_reason) : null,
+    createdAt: String(row.created_at || now),
+    updatedAt: String(row.updated_at || now),
+    lastSeenAt: String(row.last_seen_at || now),
+  };
+}
+
+function mapPushCampaignRow(row: Record<string, unknown>): PushCampaignRecord {
+  return {
+    id: String(row.id),
+    campaignKey: String(row.campaign_key || ''),
+    templateId: (String(row.template_id || 'custom_admin') as PushCampaignRecord['templateId']),
+    title: String(row.title || ''),
+    body: String(row.body || ''),
+    imageUrl: row.image_url ? String(row.image_url) : null,
+    clickUrl: row.click_url ? String(row.click_url) : null,
+    mode:
+      row.mode === 'test_device' || row.mode === 'retry'
+        ? row.mode
+        : 'broadcast',
+    sentByEmail: String(row.sent_by_email || 'admin'),
+    targetedCount: Number(row.targeted_count ?? 0),
+    successCount: Number(row.success_count ?? 0),
+    failureCount: Number(row.failure_count ?? 0),
+    invalidatedCount: Number(row.invalidated_count ?? 0),
+    failedSubscriptionIds: Array.isArray(row.failed_subscription_ids)
+      ? row.failed_subscription_ids.map(String)
+      : [],
+    status:
+      row.status === 'partial' || row.status === 'failed' ? row.status : 'sent',
+    errorSummary: row.error_summary ? String(row.error_summary) : null,
+    createdAt: String(row.created_at || new Date().toISOString()),
+  };
+}
+
+export async function listPushSubscriptionsFromSupabase(): Promise<{
+  ok: boolean;
+  subscriptions: StoredPushSubscriptionRecord[];
+  error?: string;
+}> {
+  const client = getSupabaseAdmin();
+  if (!client) {
+    return { ok: false, subscriptions: [], error: 'Supabase not configured.' };
+  }
+  try {
+    const { data, error } = await client
+      .from('push_subscriptions')
+      .select('*')
+      .order('updated_at', { ascending: false })
+      .limit(5000);
+    if (!error && Array.isArray(data)) {
+      return {
+        ok: true,
+        subscriptions: data.map((r) => mapPushSubscriptionRow(r as Record<string, unknown>)),
+      };
+    }
+    if (error && isSupabaseMissingTableError(error)) {
+      const list = await getAppSettingFromSupabase<StoredPushSubscriptionRecord[]>(
+        PUSH_SUBSCRIPTIONS_FALLBACK_KEY,
+        [],
+        { bypassCache: true }
+      );
+      return {
+        ok: true,
+        subscriptions: Array.isArray(list) ? list : [],
+      };
+    }
+    return {
+      ok: false,
+      subscriptions: [],
+      error: error?.message || 'Failed to read push subscriptions.',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      subscriptions: [],
+      error: err instanceof Error ? err.message : 'Supabase unavailable.',
+    };
+  }
+}
+
+export async function upsertPushSubscriptionInSupabase(
+  record: StoredPushSubscriptionRecord
+): Promise<{ ok: boolean; subscription: StoredPushSubscriptionRecord; error?: string }> {
+  const client = getSupabaseAdmin();
+  if (!client) {
+    return { ok: false, subscription: record, error: 'Supabase not configured.' };
+  }
+  try {
+    const { data: existing } = await client
+      .from('push_subscriptions')
+      .select('id, created_at')
+      .eq('fcm_token', record.fcmToken)
+      .maybeSingle();
+
+    const rowId = existing?.id ? String(existing.id) : record.id;
+    const createdAt = existing?.created_at ? String(existing.created_at) : record.createdAt;
+    const { data, error } = await client
+      .from('push_subscriptions')
+      .upsert(
+        {
+          id: rowId,
+          user_id: record.userId,
+          fcm_token: record.fcmToken,
+          platform: record.platform,
+          browser: record.browser,
+          is_active: record.isActive,
+          last_failure_reason: record.lastFailureReason ?? null,
+          created_at: createdAt,
+          updated_at: record.updatedAt,
+          last_seen_at: record.lastSeenAt,
+        },
+        { onConflict: 'fcm_token' }
+      )
+      .select('*')
+      .single();
+
+    if (!error && data) {
+      return {
+        ok: true,
+        subscription: mapPushSubscriptionRow(data as Record<string, unknown>),
+      };
+    }
+
+    if (error && isSupabaseMissingTableError(error)) {
+      let savedRecord = record;
+      const res = await updateAppSettingAtomicallyInSupabase<StoredPushSubscriptionRecord[]>(
+        PUSH_SUBSCRIPTIONS_FALLBACK_KEY,
+        [],
+        (current) => {
+          const list = Array.isArray(current) ? [...current] : [];
+          const idx = list.findIndex((item) => item.fcmToken === record.fcmToken);
+          if (idx >= 0) {
+            savedRecord = {
+              ...list[idx],
+              ...record,
+              id: list[idx].id,
+              createdAt: list[idx].createdAt,
+            };
+            list[idx] = savedRecord;
+          } else {
+            savedRecord = record;
+            list.unshift(savedRecord);
+          }
+          return list.slice(0, 5000);
+        }
+      );
+      return { ok: res.ok, subscription: savedRecord, error: res.error };
+    }
+
+    return {
+      ok: false,
+      subscription: record,
+      error: error?.message || 'Failed to save push subscription.',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      subscription: record,
+      error: err instanceof Error ? err.message : 'Supabase error.',
+    };
+  }
+}
+
+export async function updatePushSubscriptionsBatchInSupabase(params: {
+  deactivateTokens?: Array<{ fcmToken: string; reason: string }>;
+  touchTokens?: string[];
+  deleteInactive?: boolean;
+  userUnsubscribe?: { userId: string; fcmToken?: string; subscriptionId?: string };
+}): Promise<{ ok: boolean; affected: number; error?: string }> {
+  const client = getSupabaseAdmin();
+  if (!client) {
+    return { ok: false, affected: 0, error: 'Supabase not configured.' };
+  }
+  try {
+    let tableMissing = false;
+    let affected = 0;
+    const now = new Date().toISOString();
+
+    if (params.userUnsubscribe) {
+      let query = client
+        .from('push_subscriptions')
+        .update({ is_active: false, updated_at: now, last_failure_reason: 'user_unsubscribed' })
+        .eq('user_id', params.userUnsubscribe.userId);
+      if (params.userUnsubscribe.subscriptionId) {
+        query = query.eq('id', params.userUnsubscribe.subscriptionId);
+      } else if (params.userUnsubscribe.fcmToken) {
+        query = query.eq('fcm_token', params.userUnsubscribe.fcmToken);
+      }
+      const { data, error } = await query.select('id');
+      if (error && isSupabaseMissingTableError(error)) {
+        tableMissing = true;
+      } else if (error) {
+        return { ok: false, affected: 0, error: error.message };
+      } else {
+        affected += Array.isArray(data) ? data.length : 0;
+      }
+    }
+
+    if (!tableMissing && params.deactivateTokens && params.deactivateTokens.length > 0) {
+      for (const item of params.deactivateTokens) {
+        const { data, error } = await client
+          .from('push_subscriptions')
+          .update({
+            is_active: false,
+            last_failure_reason: item.reason,
+            updated_at: now,
+          })
+          .eq('fcm_token', item.fcmToken)
+          .select('id');
+        if (error && isSupabaseMissingTableError(error)) {
+          tableMissing = true;
+          break;
+        }
+        if (!error && Array.isArray(data)) affected += data.length;
+      }
+    }
+
+    if (!tableMissing && params.touchTokens && params.touchTokens.length > 0) {
+      const { error } = await client
+        .from('push_subscriptions')
+        .update({ last_seen_at: now, updated_at: now })
+        .in('fcm_token', params.touchTokens);
+      if (error && isSupabaseMissingTableError(error)) {
+        tableMissing = true;
+      }
+    }
+
+    if (!tableMissing && params.deleteInactive) {
+      const { data, error } = await client
+        .from('push_subscriptions')
+        .delete()
+        .eq('is_active', false)
+        .select('id');
+      if (error && isSupabaseMissingTableError(error)) {
+        tableMissing = true;
+      } else if (error) {
+        return { ok: false, affected, error: error.message };
+      } else {
+        affected += Array.isArray(data) ? data.length : 0;
+      }
+    }
+
+    if (!tableMissing) {
+      return { ok: true, affected };
+    }
+
+    // Atomic fallback via app_settings if SQL migration hasn't been applied yet
+    let fallbackAffected = 0;
+    const deactivateMap = new Map(
+      (params.deactivateTokens || []).map((d) => [d.fcmToken, d.reason])
+    );
+    const touchSet = new Set(params.touchTokens || []);
+    const res = await updateAppSettingAtomicallyInSupabase<StoredPushSubscriptionRecord[]>(
+      PUSH_SUBSCRIPTIONS_FALLBACK_KEY,
+      [],
+      (current) => {
+        let next = Array.isArray(current) ? [...current] : [];
+        if (params.userUnsubscribe) {
+          const { userId, fcmToken, subscriptionId } = params.userUnsubscribe;
+          next = next.map((sub) => {
+            if (sub.userId !== userId) return sub;
+            if (subscriptionId && sub.id !== subscriptionId) return sub;
+            if (fcmToken && sub.fcmToken !== fcmToken) return sub;
+            if (sub.isActive) fallbackAffected += 1;
+            return {
+              ...sub,
+              isActive: false,
+              lastFailureReason: 'user_unsubscribed',
+              updatedAt: now,
+            };
+          });
+        }
+        if (deactivateMap.size > 0) {
+          next = next.map((sub) => {
+            const reason = deactivateMap.get(sub.fcmToken);
+            if (!reason) return sub;
+            fallbackAffected += 1;
+            return {
+              ...sub,
+              isActive: false,
+              lastFailureReason: reason,
+              updatedAt: now,
+            };
+          });
+        }
+        if (touchSet.size > 0) {
+          next = next.map((sub) =>
+            touchSet.has(sub.fcmToken) ? { ...sub, lastSeenAt: now, updatedAt: now } : sub
+          );
+        }
+        if (params.deleteInactive) {
+          const before = next.length;
+          next = next.filter((sub) => sub.isActive);
+          fallbackAffected += before - next.length;
+        }
+        return next;
+      }
+    );
+    return { ok: res.ok, affected: fallbackAffected, error: res.error };
+  } catch (err) {
+    return {
+      ok: false,
+      affected: 0,
+      error: err instanceof Error ? err.message : 'Supabase push update failed.',
+    };
+  }
+}
+
+export async function listPushCampaignsFromSupabase(limit = 50): Promise<{
+  ok: boolean;
+  campaigns: PushCampaignRecord[];
+  error?: string;
+}> {
+  const client = getSupabaseAdmin();
+  if (!client) {
+    return { ok: false, campaigns: [], error: 'Supabase not configured.' };
+  }
+  try {
+    const { data, error } = await client
+      .from('push_notification_campaigns')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(limit);
+    if (!error && Array.isArray(data)) {
+      return {
+        ok: true,
+        campaigns: data.map((r) => mapPushCampaignRow(r as Record<string, unknown>)),
+      };
+    }
+    if (error && isSupabaseMissingTableError(error)) {
+      const list = await getAppSettingFromSupabase<PushCampaignRecord[]>(
+        PUSH_CAMPAIGNS_FALLBACK_KEY,
+        [],
+        { bypassCache: true }
+      );
+      return {
+        ok: true,
+        campaigns: Array.isArray(list) ? list.slice(0, limit) : [],
+      };
+    }
+    return {
+      ok: false,
+      campaigns: [],
+      error: error?.message || 'Failed to read push campaigns.',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      campaigns: [],
+      error: err instanceof Error ? err.message : 'Supabase unavailable.',
+    };
+  }
+}
+
+export async function appendPushCampaignInSupabase(
+  campaign: PushCampaignRecord
+): Promise<{ ok: boolean; error?: string }> {
+  const client = getSupabaseAdmin();
+  if (!client) return { ok: false, error: 'Supabase not configured.' };
+  try {
+    const { error } = await client.from('push_notification_campaigns').insert({
+      id: campaign.id,
+      campaign_key: campaign.campaignKey,
+      template_id: campaign.templateId,
+      title: campaign.title,
+      body: campaign.body,
+      image_url: campaign.imageUrl ?? null,
+      click_url: campaign.clickUrl ?? null,
+      mode: campaign.mode,
+      sent_by_email: campaign.sentByEmail,
+      targeted_count: campaign.targetedCount,
+      success_count: campaign.successCount,
+      failure_count: campaign.failureCount,
+      invalidated_count: campaign.invalidatedCount,
+      failed_subscription_ids: campaign.failedSubscriptionIds ?? [],
+      status: campaign.status,
+      error_summary: campaign.errorSummary ?? null,
+      created_at: campaign.createdAt,
+    });
+    if (!error) return { ok: true };
+    if (isSupabaseMissingTableError(error)) {
+      const res = await prependAppSettingListInSupabase<PushCampaignRecord>(
+        PUSH_CAMPAIGNS_FALLBACK_KEY,
+        campaign,
+        100
+      );
+      return { ok: res.ok, error: res.error };
+    }
+    return { ok: false, error: error.message };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Supabase unavailable.',
+    };
+  }
+}
+

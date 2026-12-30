@@ -122,21 +122,17 @@ import {
 import {
   acknowledgeProviderAlertById,
   activateApiProviderById,
-  adminTestAccountLookup,
   clearProviderFailureLogs,
   createApiProvider,
-  aggregateLookupFreeFireAccount,
   deleteApiProviderById,
   duplicateApiProviderById,
   reorderApiProviders,
-  fetchActiveProviderImage,
   getApiManagerOverview,
   getAvailableCheckerRegions,
   getProviderFailureLogs,
   getProviderFailureLogsPaginated,
   getProviderMonitoringOverview,
   isFreeFireApiConfiguredAsync,
-  lookupFreeFireAccount,
   reconnectMobileVersoSupplementaryProvider,
   reconnectNexffSupplementaryProvider,
   removeMobileVersoSupplementaryProvider,
@@ -164,6 +160,17 @@ import {
   updateProviderMonitoringConfig,
   updateProviderPriorityOrder,
 } from './server/freefire.ts';
+import { unifiedFreeFireLookupService } from './server/providers/unified-lookup.service.ts';
+import {
+  cleanupInvalidPushSubscriptions,
+  getAdminPushOverview,
+  getPublicPushConfig,
+  listUserPushDevicesMasked,
+  retryFailedPushCampaign,
+  sendManualAdminPushBroadcast,
+  subscribeUserPushDevice,
+  unsubscribeUserPushDevice,
+} from './server/pushNotifications.ts';
 import {
   ALLOWED_LIKES_COUNTS,
   getLikesProviderPublicConfig,
@@ -372,6 +379,7 @@ const likesLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 15, keyP
 const pubgCheckerLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 30, keyPrefix: 'pubg_checker', keyByUser: true });
 const studioBiosLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 30, keyPrefix: 'studio_bios' });
 const complaintSubmitLimiter = createRateLimiter({ windowMs: 15 * 60_000, maxRequests: 6, keyPrefix: 'complaint_submit', keyByUser: true });
+const pushSubscribeLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 20, keyPrefix: 'push_sub', keyByUser: true });
 const apiGeneralLimiter = createRateLimiter({
   windowMs: 60_000,
   maxRequests: 120,
@@ -1996,6 +2004,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       maintenanceMode: sys.maintenanceMode,
       firebaseAuthEnabled: isFirebaseAuthConfigured(),
       firebaseProjectId: getFirebaseProjectId() || null,
+      pushNotificationsEnabled: getPublicPushConfig().vapidConfigured && getPublicPushConfig().fcmServerConfigured,
+      pushVapidConfigured: getPublicPushConfig().vapidConfigured,
       freeFireEnabled: ffUiEnabled,
       pubgEnabled: pubgUiEnabled,
       dnaEnabled,
@@ -2057,8 +2067,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   ): string | undefined {
     if (!msg || isAdmin) return msg;
     return msg
-      .replace(/\b(AuraFFX|MobileVerso|NexFF|GameSkinbo|Jinix6|ansh-ff-api|free-ff-api)\b/gi, 'KRYPTON')
-      .replace(/\s*\([^)]*(?:AuraFFX|MobileVerso|NexFF|GameSkinbo|→|،)[^)]*\)/gi, '')
+      .replace(/\b(AuraFFX|MobileVerso|NexFF|NFTOKEN|GameSkinbo|Jinix6|ansh-ff-api|free-ff-api)\b/gi, 'KRYPTON')
+      .replace(/\s*\([^)]*(?:AuraFFX|MobileVerso|NexFF|NFTOKEN|GameSkinbo|→|،)[^)]*\)/gi, '')
       .replace(/(بجميع مزوّدي الفحص|جميع مزوّدي الفحص|من المزوّدات المتاحة|مزوّد الإعجابات)\s*\([^)]*\)/g, '$1')
       .replace(/مزوّدات [^()]*\(TIMEOUT\)/g, 'الخادم (TIMEOUT)');
   }
@@ -2456,7 +2466,9 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       return;
     }
 
-    const result = await lookupFreeFireAccount(rawUid, regionParsed.data);
+    const result = await unifiedFreeFireLookupService.lookupAccount(rawUid, regionParsed.data, {
+      requestPath: '/api/info',
+    });
     const isAdmin = Boolean(req.adminAccess);
     if (!result.ok) {
       void recordClientActivity(req, {
@@ -2491,6 +2503,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
     res.json({
       ok: true,
+      cached: Boolean(result.cached),
+      cachedAt: result.cachedAt,
       providerStatus: result.providerStatus,
       usedFallback: Boolean(result.usedFallback),
       profile: sanitizeProfileForClient(result.profile, isAdmin),
@@ -2582,7 +2596,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     }
 
     const { uid, region } = parsed.data;
-    const result = await lookupFreeFireAccount(uid, region, {
+    const result = await unifiedFreeFireLookupService.lookupAccount(uid, region, {
       requestPath: '/api/freefire/check-account',
       onProgress: (stage) => {
         emitEvent({
@@ -2663,6 +2677,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         type: 'result',
         stage: 'completed',
         percent: 100,
+        cached: Boolean(result.cached),
+        cachedAt: result.cachedAt,
         profile: sanitizedProfile,
         providerStatus: result.providerStatus,
         providerDiagnostics: sanitizedDiagnostics,
@@ -2673,6 +2689,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
     res.json({
       profile: sanitizedProfile,
+      cached: Boolean(result.cached),
+      cachedAt: result.cachedAt,
       providerStatus: result.providerStatus,
       usedFallback: Boolean(result.usedFallback),
       providerDiagnostics: sanitizedDiagnostics,
@@ -2722,7 +2740,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       return;
     }
 
-    const img = await fetchActiveProviderImage({ kind, uid, region });
+    const img = await unifiedFreeFireLookupService.fetchImage({ kind, uid, region });
     if (!img.ok) {
       res.status(img.status).json({ error: img.error });
       return;
@@ -7694,7 +7712,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       res.status(400).json({ error: 'Invalid UID or region for aggregate test.' });
       return;
     }
-    const agg = await aggregateLookupFreeFireAccount(
+    const agg = await unifiedFreeFireLookupService.aggregateLookup(
       parsed.data.uid,
       parsed.data.region || 'AUTO',
       { bypassCache: true, retryCount: 1 }
@@ -8152,7 +8170,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         return;
       }
 
-      const result = await adminTestAccountLookup({
+      const result = await unifiedFreeFireLookupService.testTargetedAccount({
         providerId: id,
         uid: parsed.data.uid,
         region: parsed.data.region,
@@ -9075,7 +9093,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
       const { uid, region, baseUrl, endpoint, timeoutMs } = parsed.data;
       const hasDraft = Boolean(baseUrl !== undefined || endpoint !== undefined);
-      const result = await adminTestAccountLookup({
+      const result = await unifiedFreeFireLookupService.testTargetedAccount({
         uid,
         region,
         draft: hasDraft ? { baseUrl, endpoint, enabled: true, timeoutMs } : undefined,
@@ -10326,6 +10344,216 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     }
   );
 
+  // ===========================================================================
+  // KRYPTON FF PUSH NOTIFICATIONS (Manual Admin Broadcasts & Device Opt-In)
+  // ===========================================================================
+
+  app.get('/api/push/config', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(getPublicPushConfig());
+  });
+
+  app.get('/api/push/my-devices', requireAuth, async (req, res) => {
+    const userId = req.userRecord?.id;
+    if (!userId) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const devices = await listUserPushDevicesMasked(userId);
+    res.json({ devices });
+  });
+
+  app.post('/api/push/subscribe', requireAuth, pushSubscribeLimiter, async (req, res) => {
+    const userId = req.userRecord?.id;
+    if (!userId) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const schema = z.object({
+      fcmToken: z.string().trim().min(20).max(4096),
+      platform: z.string().trim().max(48).optional(),
+      browser: z.string().trim().max(64).optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'بيانات اشتراك الإشعارات غير صالحة.' });
+      return;
+    }
+    const result = await subscribeUserPushDevice({
+      userId,
+      fcmToken: parsed.data.fcmToken,
+      platform: parsed.data.platform,
+      browser: parsed.data.browser,
+    });
+    if (!result.ok) {
+      res.status(400).json({ error: result.error || 'تعذّر تفعيل الإشعارات.' });
+      return;
+    }
+    const devices = await listUserPushDevicesMasked(userId);
+    res.json({
+      ok: true,
+      device: result.device,
+      deduplicated: Boolean(result.deduplicated),
+      devices,
+    });
+  });
+
+  app.post('/api/push/unsubscribe', requireAuth, async (req, res) => {
+    const userId = req.userRecord?.id;
+    if (!userId) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const schema = z.object({
+      fcmToken: z.string().trim().max(4096).optional(),
+      subscriptionId: z.string().trim().max(120).optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) {
+      res.status(400).json({ error: 'معرف الاشتراك غير صالح.' });
+      return;
+    }
+    const result = await unsubscribeUserPushDevice({
+      userId,
+      fcmToken: parsed.data.fcmToken,
+      subscriptionId: parsed.data.subscriptionId,
+    });
+    if (!result.ok) {
+      res.status(500).json({ error: result.error || 'تعذّر إلغاء اشتراك الإشعارات.' });
+      return;
+    }
+    const devices = await listUserPushDevicesMasked(userId);
+    res.json({ ok: true, deactivatedCount: result.deactivatedCount, devices });
+  });
+
+  app.get('/api/admin/push/overview', requirePermission('notifications'), async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(await getAdminPushOverview());
+  });
+
+  app.post('/api/admin/push/send', requirePermission('notifications'), async (req, res) => {
+    const schema = z.object({
+      title: z.string().trim().min(2).max(100),
+      body: z.string().trim().min(2).max(500),
+      templateId: z
+        .enum([
+          'krypton_update',
+          'krypton_maintenance',
+          'service_restored',
+          'krypton_news',
+          'custom_admin',
+        ])
+        .optional(),
+      imageUrl: z.string().trim().max(500).nullable().optional(),
+      clickUrl: z.string().trim().max(400).nullable().optional(),
+      mode: z.enum(['broadcast', 'test_device']).optional(),
+      allowDuplicate: z.boolean().optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'يرجى التحقق من عنوان ونص وروابط الإشعار قبل الإرسال.' });
+      return;
+    }
+
+    const actorId = req.userRecord?.id || '';
+    const actorEmail = req.userRecord?.email || 'admin';
+    const result = await sendManualAdminPushBroadcast({
+      actorUserId: actorId,
+      actorEmail,
+      title: parsed.data.title,
+      body: parsed.data.body,
+      templateId: parsed.data.templateId,
+      imageUrl: parsed.data.imageUrl,
+      clickUrl: parsed.data.clickUrl,
+      mode: parsed.data.mode || 'broadcast',
+      allowDuplicate: Boolean(parsed.data.allowDuplicate),
+    });
+
+    if (!result.ok) {
+      res.status(result.status).json({
+        error: result.error,
+        missingSetup: result.missingSetup,
+      });
+      return;
+    }
+
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail,
+      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      action:
+        result.campaign.mode === 'test_device'
+          ? 'PUSH_NOTIFICATION_TEST_SENT'
+          : 'PUSH_NOTIFICATION_BROADCAST_SENT',
+      targetType: 'push_campaign',
+      targetId: result.campaign.id,
+      details: {
+        title: result.campaign.title,
+        targetedCount: result.campaign.targetedCount,
+        successCount: result.campaign.successCount,
+        failureCount: result.campaign.failureCount,
+        invalidatedCount: result.campaign.invalidatedCount,
+      },
+      ipAddress: getClientIp(req),
+    });
+
+    res.json({
+      ok: true,
+      campaign: result.campaign,
+      batchesSent: result.batchesSent,
+      overview: await getAdminPushOverview(),
+    });
+  });
+
+  app.post('/api/admin/push/retry-failed', requirePermission('notifications'), async (req, res) => {
+    const schema = z.object({
+      campaignId: z.string().trim().min(4).max(120),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'معرف الحملة غير صالح.' });
+      return;
+    }
+    const actorEmail = req.userRecord?.email || 'admin';
+    const result = await retryFailedPushCampaign({
+      campaignId: parsed.data.campaignId,
+      actorUserId: req.userRecord?.id || '',
+      actorEmail,
+    });
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json({
+      ok: true,
+      campaign: result.campaign,
+      overview: await getAdminPushOverview(),
+    });
+  });
+
+  app.delete('/api/admin/push/invalid-tokens', requirePermission('notifications'), async (req, res) => {
+    const actorEmail = req.userRecord?.email || 'admin';
+    const cleaned = await cleanupInvalidPushSubscriptions();
+    if (!cleaned.ok) {
+      res.status(500).json({ error: cleaned.error || 'تعذّر تنظيف التوكنات المعطلة.' });
+      return;
+    }
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail,
+      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      action: 'PUSH_INVALID_TOKENS_CLEANED',
+      targetType: 'push_subscriptions',
+      details: { removedCount: cleaned.removedCount },
+      ipAddress: getClientIp(req),
+    });
+    res.json({
+      ok: true,
+      removedCount: cleaned.removedCount,
+      overview: await getAdminPushOverview(),
+    });
+  });
+
   app.get('/api/admin/supabase-status', requirePermission('overview'), async (_req, res) => {
     res.json(await getSupabaseDiagnostics());
   });
@@ -10447,7 +10675,9 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       return;
     }
 
-    const result = await lookupFreeFireAccount(uid, regionParsed.data.region);
+    const result = await unifiedFreeFireLookupService.lookupAccount(uid, regionParsed.data.region, {
+      requestPath: '/api/v1/freefire/account',
+    });
     const latencyMs = Date.now() - started;
     if (!result.ok) {
       recordGatewayRequest({

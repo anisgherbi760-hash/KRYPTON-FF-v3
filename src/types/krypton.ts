@@ -229,7 +229,19 @@ export interface FreeFireAccountProfile {
   supplementaryEnriched?: boolean;
   supplementarySourcesUsed?: Array<'mobileverso' | 'nexff'>;
   fieldSources?: Record<string, FreeFireDataSourceTag>;
+  accountType?: string;
+  veteranLabel?: string;
+  isDeleted?: boolean;
+  diamondsSpent?: number;
+  passes?: {
+    booyahPass?: boolean;
+    elitePass?: boolean;
+    badges?: number;
+    level?: number;
+  };
+  extraFields?: Record<string, string | number | boolean>;
   cached?: boolean;
+  cachedAt?: string;
   dataSource: 'live-api';
   checkedAt: string;
 }
@@ -467,6 +479,8 @@ export interface ApiProviderPublicConfig {
   rateLimitPerMinute: number;
   lastStatus: 'untested' | 'ok' | 'degraded' | 'error';
   healthStatus?: ProviderHealthStatus;
+  semanticStatus?: SemanticProviderStatus;
+  successRate?: number;
   circuitState?: ProviderCircuitState;
   circuitCooldownUntil?: string | null;
   consecutiveFailures?: number;
@@ -488,6 +502,28 @@ export interface ApiProviderPublicConfig {
   capabilities: string[];
   createdAt?: string;
   updatedAt?: string;
+}
+
+export type SemanticProviderStatus =
+  | 'WORKING'
+  | 'DEGRADED'
+  | 'DOWN'
+  | 'NOT_CONFIGURED'
+  | 'NOT_VERIFIED';
+
+export interface LookupEngineMetrics {
+  cacheEntries: number;
+  cacheHits: number;
+  cacheMisses: number;
+  dedupHits: number;
+  failoversTriggered: number;
+  activeRequests: number;
+  queuedRequests: number;
+  queueRejections: number;
+  peakConcurrency: number;
+  rejectedQueueOverflow?: number;
+  maxConcurrentPerProvider?: number;
+  maxQueuePerProvider?: number;
 }
 
 export interface ProviderDiagnosticsResult {
@@ -622,6 +658,7 @@ export interface ApiManagerOverview {
   failureLogs?: ProviderFailureLogEntry[];
   monitoring?: ProviderMonitoringConfig;
   alerts?: ProviderAlertEntry[];
+  engineMetrics?: LookupEngineMetrics;
   encryptionConfigured: boolean;
   encryptionSource: 'provider_env' | 'session_fallback';
 }
@@ -1669,6 +1706,8 @@ export interface PublicAppConfig {
   maintenanceMode?: boolean;
   firebaseAuthEnabled?: boolean;
   firebaseProjectId?: string | null;
+  pushNotificationsEnabled?: boolean;
+  pushVapidConfigured?: boolean;
   pubgApiConfigured?: boolean;
   pubgActiveProviderName?: string | null;
   pubgSupportedRegions?: string[];
@@ -2132,4 +2171,74 @@ export interface FreeFireLikesTestResult {
   sample?: Record<string, unknown>;
   testedAt: string;
 }
+
+// ==================================================
+// KRYPTON FF PUSH NOTIFICATIONS (MANUAL ADMIN FCM)
+// ==================================================
+
+export type PushTemplateId =
+  | 'krypton_update'
+  | 'krypton_maintenance'
+  | 'service_restored'
+  | 'krypton_news'
+  | 'custom_admin';
+
+export interface PushDevicePublicRecord {
+  id: string;
+  userId: string;
+  tokenPreview: string;
+  platform: string;
+  browser: string;
+  isActive: boolean;
+  lastFailureReason?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  lastSeenAt: string;
+}
+
+export interface PushCampaignRecord {
+  id: string;
+  campaignKey: string;
+  templateId: PushTemplateId;
+  title: string;
+  body: string;
+  imageUrl?: string | null;
+  clickUrl?: string | null;
+  mode: 'broadcast' | 'test_device' | 'retry';
+  sentByEmail: string;
+  targetedCount: number;
+  successCount: number;
+  failureCount: number;
+  invalidatedCount: number;
+  failedSubscriptionIds?: string[];
+  status: 'sent' | 'partial' | 'failed';
+  errorSummary?: string | null;
+  createdAt: string;
+}
+
+export interface PushOverviewResponse {
+  stats: {
+    totalDevices: number;
+    uniqueUsers: number;
+    activeDevices: number;
+    inactiveDevices: number;
+    invalidTokensCount: number;
+    campaignsSent: number;
+  };
+  lastSent: PushCampaignRecord | null;
+  history: PushCampaignRecord[];
+  configStatus: {
+    vapidConfigured: boolean;
+    fcmServerConfigured: boolean;
+    messagingProjectId: string | null;
+  };
+}
+
+export interface PublicPushConfig {
+  vapidPublicKey: string | null;
+  vapidConfigured: boolean;
+  fcmServerConfigured: boolean;
+  projectId: string | null;
+}
+
 

@@ -1033,6 +1033,50 @@ function mapJsonToProfile(
     ? computeExactAccountAge(accountCreatedAt)
     : undefined;
 
+  const accountType = asCleanOptionalField(
+    rootRecord.account_type ?? rootRecord.accountType ?? rawDataParsed?.AccountType
+  );
+  const veteranLabel = asCleanOptionalField(
+    rootRecord.veteran_label ?? rootRecord.veteranLabel
+  );
+  const isDeleted =
+    typeof rootRecord.is_deleted === 'boolean'
+      ? rootRecord.is_deleted
+      : typeof rootRecord.isDeleted === 'boolean'
+      ? rootRecord.isDeleted
+      : undefined;
+  const diamondsSpent = asNumberOrUndefined(
+    rootRecord.diamonds_spent ?? rootRecord.diamondsSpent ?? diamondCost
+  );
+
+  // Preserve safe unmapped top-level scalar fields into extraFields for flexible provider payloads
+  const knownCoreKeys = new Set([
+    'uid', 'accountId', 'account_id', 'id', 'name', 'nickname', 'level', 'exp',
+    'likes', 'liked', 'region', 'region_name', 'region_flag', 'br_rank', 'br_max_rank',
+    'br_rank_point', 'cs_rank', 'cs_max_rank', 'cs_points', 'guild_name', 'guild_id',
+    'guild_level', 'guild_members', 'guild_capacity', 'guild_owner_id', 'guild_leader_uid',
+    'guild_leader_name', 'guild_leader_level', 'signature', 'gender', 'avatar_id',
+    'character_id', 'character_name', 'created_at', 'last_login', 'credit_score',
+    'prime_level', 'diamond_cost', 'diamonds_spent', 'diamondsSpent', 'bp_badges',
+    'has_elite_pass', 'booyah_pass', 'fire_pass', 'release_version', 'season_id',
+    'account_type', 'accountType', 'veteran_label', 'veteranLabel', 'is_deleted', 'isDeleted',
+    'banner_image', 'raw_data', 'all_fields', 'status', 'success', 'error', 'message',
+  ]);
+  const extraFields: Record<string, string | number | boolean> = {};
+  for (const [k, v] of Object.entries(rootRecord)) {
+    if (knownCoreKeys.has(k)) continue;
+    if (/(api[_-]?key|secret|token|password|cookie|authorization|auth)/i.test(k)) continue;
+    if (v === null || v === undefined || v === 'None' || v === '') continue;
+    if (typeof v === 'string' && v.trim() && v.length <= 160) {
+      extraFields[k] = v.trim();
+    } else if (typeof v === 'number' && Number.isFinite(v)) {
+      extraFields[k] = v;
+    } else if (typeof v === 'boolean') {
+      extraFields[k] = v;
+    }
+    if (Object.keys(extraFields).length >= 25) break;
+  }
+
   const profile: FreeFireAccountProfile = {
     uid: resolvedUid,
     region,
@@ -1064,6 +1108,10 @@ function mapJsonToProfile(
     primeLevel: primeLevel !== undefined ? Math.trunc(primeLevel) : undefined,
     titleId,
     diamondCost: diamondCost !== undefined ? Math.trunc(diamondCost) : undefined,
+    diamondsSpent: diamondsSpent !== undefined ? Math.trunc(diamondsSpent) : undefined,
+    accountType,
+    veteranLabel,
+    isDeleted,
     signature,
     gender,
     accountCreatedAt,
@@ -1095,6 +1143,7 @@ function mapJsonToProfile(
     avatarUrl: safeAvatarUrl,
     bannerUrl: safeBannerUrl,
     banStatus,
+    extraFields: Object.keys(extraFields).length > 0 ? extraFields : undefined,
     providerName: config.name,
     fieldSources,
     cached: false,

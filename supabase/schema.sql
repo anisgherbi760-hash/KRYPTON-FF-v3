@@ -593,4 +593,61 @@ $$;
 revoke all on function public.krypton_redeem_referral(uuid, text, text, integer) from public, anon, authenticated;
 grant execute on function public.krypton_redeem_referral(uuid, text, text, integer) to service_role;
 
+-- 14. Web Push Notification Device Subscriptions & Manual Admin Broadcast History
+create table if not exists public.push_subscriptions (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.users (id) on delete cascade,
+  fcm_token text not null unique,
+  platform text not null default 'web',
+  browser text not null default 'unknown',
+  is_active boolean not null default true,
+  last_failure_reason text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  last_seen_at timestamptz not null default now()
+);
+
+create index if not exists idx_push_subscriptions_user_id on public.push_subscriptions(user_id);
+create index if not exists idx_push_subscriptions_active on public.push_subscriptions(is_active, last_seen_at desc);
+
+create table if not exists public.push_notification_campaigns (
+  id uuid primary key default gen_random_uuid(),
+  campaign_key text not null,
+  template_id text not null default 'custom_admin',
+  title text not null,
+  body text not null,
+  image_url text,
+  click_url text,
+  mode text not null default 'broadcast' check (mode in ('broadcast', 'test_device', 'retry')),
+  sent_by_email text not null,
+  targeted_count integer not null default 0,
+  success_count integer not null default 0,
+  failure_count integer not null default 0,
+  invalidated_count integer not null default 0,
+  failed_subscription_ids jsonb not null default '[]'::jsonb,
+  status text not null default 'sent' check (status in ('sent', 'partial', 'failed')),
+  error_summary text,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_push_campaigns_created_at on public.push_notification_campaigns(created_at desc);
+create index if not exists idx_push_campaigns_key on public.push_notification_campaigns(campaign_key, created_at desc);
+
+alter table public.push_subscriptions enable row level security;
+alter table public.push_notification_campaigns enable row level security;
+
+drop policy if exists "push_subscriptions_service_role_all" on public.push_subscriptions;
+create policy "push_subscriptions_service_role_all" on public.push_subscriptions for all to service_role using (true) with check (true);
+drop policy if exists "push_subscriptions_select_own" on public.push_subscriptions;
+create policy "push_subscriptions_select_own" on public.push_subscriptions for select to authenticated using (auth.uid() = user_id);
+drop policy if exists "push_subscriptions_insert_own" on public.push_subscriptions;
+create policy "push_subscriptions_insert_own" on public.push_subscriptions for insert to authenticated with check (auth.uid() = user_id);
+drop policy if exists "push_subscriptions_update_own" on public.push_subscriptions;
+create policy "push_subscriptions_update_own" on public.push_subscriptions for update to authenticated using (auth.uid() = user_id) with check (auth.uid() = user_id);
+drop policy if exists "push_subscriptions_delete_own" on public.push_subscriptions;
+create policy "push_subscriptions_delete_own" on public.push_subscriptions for delete to authenticated using (auth.uid() = user_id);
+
+drop policy if exists "push_notification_campaigns_service_role_all" on public.push_notification_campaigns;
+create policy "push_notification_campaigns_service_role_all" on public.push_notification_campaigns for all to service_role using (true) with check (true);
+
 notify pgrst, 'reload schema';

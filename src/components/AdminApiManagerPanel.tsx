@@ -41,38 +41,65 @@ import type {
   ProviderDiagnosticsResult,
   ProviderFailureLogEntry,
   ProviderHealthStatus,
+  SemanticProviderStatus,
 } from '../types/krypton.ts';
+
+const SEMANTIC_STATUS_META: Record<
+  SemanticProviderStatus,
+  { label: string; className: string }
+> = {
+  WORKING: {
+    label: 'WORKING',
+    className: 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300',
+  },
+  DEGRADED: {
+    label: 'DEGRADED',
+    className: 'border-amber-400/40 bg-amber-500/15 text-amber-200',
+  },
+  DOWN: {
+    label: 'DOWN',
+    className: 'border-red-400/45 bg-red-500/15 text-red-300',
+  },
+  NOT_CONFIGURED: {
+    label: 'NOT CONFIGURED',
+    className: 'border-orange-400/45 bg-orange-500/15 text-orange-200',
+  },
+  NOT_VERIFIED: {
+    label: 'NOT VERIFIED',
+    className: 'border-slate-500/35 bg-slate-500/15 text-slate-300',
+  },
+};
 
 const HEALTH_STATUS_META: Record<
   ProviderHealthStatus,
   { label: string; className: string }
 > = {
   connected: {
-    label: 'Connected',
+    label: 'WORKING',
     className: 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300',
   },
   healthy: {
-    label: 'Healthy',
+    label: 'WORKING',
     className: 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300',
   },
   slow: {
-    label: 'Slow',
+    label: 'DEGRADED (Slow)',
     className: 'border-amber-400/40 bg-amber-500/15 text-amber-200',
   },
   auth_failed: {
-    label: 'Authentication Failed',
+    label: 'DOWN (Auth Failed)',
     className: 'border-red-400/45 bg-red-500/15 text-red-300',
   },
   invalid_response: {
-    label: 'Invalid Response',
+    label: 'DOWN (Invalid JSON)',
     className: 'border-orange-400/45 bg-orange-500/15 text-orange-200',
   },
   timeout: {
-    label: 'Timeout',
+    label: 'DOWN (Timeout)',
     className: 'border-amber-400/45 bg-amber-500/15 text-amber-200',
   },
   server_error: {
-    label: 'Server Error',
+    label: 'DOWN (Server Error)',
     className: 'border-red-400/45 bg-red-500/15 text-red-300',
   },
   disabled: {
@@ -80,7 +107,7 @@ const HEALTH_STATUS_META: Record<
     className: 'border-white/15 bg-white/5 text-[#94A3B8]',
   },
   untested: {
-    label: 'Untested',
+    label: 'NOT VERIFIED',
     className: 'border-slate-500/30 bg-slate-500/10 text-slate-300',
   },
 };
@@ -88,6 +115,13 @@ const HEALTH_STATUS_META: Record<
 function resolveHealthBadge(prov: ApiProviderPublicConfig) {
   if (prov.status === 'disabled' || !prov.enabled) {
     return HEALTH_STATUS_META.disabled;
+  }
+  if (prov.semanticStatus && SEMANTIC_STATUS_META[prov.semanticStatus]) {
+    const sem = SEMANTIC_STATUS_META[prov.semanticStatus];
+    if (prov.semanticStatus === 'DOWN' && prov.healthStatus && HEALTH_STATUS_META[prov.healthStatus]) {
+      return HEALTH_STATUS_META[prov.healthStatus];
+    }
+    return sem;
   }
   const key = prov.healthStatus;
   if (key && HEALTH_STATUS_META[key]) {
@@ -1527,6 +1561,23 @@ export function AdminApiManagerPanel({
         </div>
       )}
 
+      {manager && !manager.encryptionConfigured && (
+        <div
+          role="alert"
+          className="rounded-xl border border-amber-400/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-100 flex items-start gap-2.5"
+        >
+          <ShieldAlert className="h-4 w-4 text-amber-300 shrink-0 mt-0.5" />
+          <div className="space-y-0.5">
+            <div className="font-bold text-amber-200">
+              تنبيه أمان الإنتاج: متغير PROVIDER_ENCRYPTION_SECRET غير مضبوط
+            </div>
+            <p className="text-[11px] text-amber-100/90 leading-relaxed">
+              يعتمد النظام حالياً على مفتاح جلسة مؤقت لتشفير مفاتيح API. في بيئات Serverless مثل Vercel قد لا تبقى المفاتيح المحفوظة في قاعدة البيانات صالحة بعد إعادة تشغيل السيرفر ما لم يتم ضبط <code className="font-mono-tabular">PROVIDER_ENCRYPTION_SECRET</code> أو استخدام <code className="font-mono-tabular">env var</code>.
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Top Runtime Overview Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 font-mono-tabular">
         <div className="rounded-xl border border-white/10 bg-[#0E1326] p-4 space-y-1">
@@ -1636,28 +1687,42 @@ export function AdminApiManagerPanel({
           latencySamples.length > 0
             ? Math.round(latencySamples.reduce((a, b) => a + b, 0) / latencySamples.length)
             : 0;
+        const em = manager?.engineMetrics;
         return (
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 text-xs font-mono-tabular">
-            <div className="rounded-xl border border-[#00FF87]/25 bg-[#0E1326] p-3">
-              <div className="text-[10px] uppercase text-[#94A3B8]">Working</div>
-              <div className="mt-1 text-lg font-bold text-[#00FF87]">{workingCount}</div>
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 text-xs font-mono-tabular">
+              <div className="rounded-xl border border-[#00FF87]/25 bg-[#0E1326] p-3">
+                <div className="text-[10px] uppercase text-[#94A3B8]">Working</div>
+                <div className="mt-1 text-lg font-bold text-[#00FF87]">{workingCount}</div>
+              </div>
+              <div className="rounded-xl border border-red-500/25 bg-[#0E1326] p-3">
+                <div className="text-[10px] uppercase text-[#94A3B8]">Down / Error</div>
+                <div className="mt-1 text-lg font-bold text-red-400">{downCount}</div>
+              </div>
+              <div className="rounded-xl border border-amber-400/25 bg-[#0E1326] p-3">
+                <div className="text-[10px] uppercase text-[#94A3B8]">Admin Disabled</div>
+                <div className="mt-1 text-lg font-bold text-amber-300">{disabledCount}</div>
+              </div>
+              <div className="rounded-xl border border-[#00E5FF]/25 bg-[#0E1326] p-3">
+                <div className="text-[10px] uppercase text-[#94A3B8]">Success Rate</div>
+                <div className="mt-1 text-lg font-bold text-[#00E5FF]">{overallRate}%</div>
+              </div>
+              <div className="rounded-xl border border-white/10 bg-[#0E1326] p-3">
+                <div className="text-[10px] uppercase text-[#94A3B8]">Avg Latency</div>
+                <div className="mt-1 text-lg font-bold text-[#F8FAFC]">{fleetAvgLatency}ms</div>
+              </div>
             </div>
-            <div className="rounded-xl border border-red-500/25 bg-[#0E1326] p-3">
-              <div className="text-[10px] uppercase text-[#94A3B8]">Down / Error</div>
-              <div className="mt-1 text-lg font-bold text-red-400">{downCount}</div>
-            </div>
-            <div className="rounded-xl border border-amber-400/25 bg-[#0E1326] p-3">
-              <div className="text-[10px] uppercase text-[#94A3B8]">Admin Disabled</div>
-              <div className="mt-1 text-lg font-bold text-amber-300">{disabledCount}</div>
-            </div>
-            <div className="rounded-xl border border-[#00E5FF]/25 bg-[#0E1326] p-3">
-              <div className="text-[10px] uppercase text-[#94A3B8]">Success Rate</div>
-              <div className="mt-1 text-lg font-bold text-[#00E5FF]">{overallRate}%</div>
-            </div>
-            <div className="rounded-xl border border-white/10 bg-[#0E1326] p-3">
-              <div className="text-[10px] uppercase text-[#94A3B8]">Avg Latency</div>
-              <div className="mt-1 text-lg font-bold text-[#F8FAFC]">{fleetAvgLatency}ms</div>
-            </div>
+            {em && (
+              <div className="rounded-xl border border-white/10 bg-[#0E1326] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-[11px] font-mono-tabular text-[#94A3B8]">
+                <span className="font-bold text-[#00E5FF]">KRYPTON Intelligent Engine</span>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                  <span>Cache: <strong className="text-[#F8FAFC]">{em.cacheEntries}</strong> entries ({em.cacheHits} hits / {em.cacheMisses} misses)</span>
+                  <span>Dedup Coalesced: <strong className="text-[#F8FAFC]">{em.dedupHits}</strong></span>
+                  <span>Auto Failovers: <strong className="text-amber-300">{em.failoversTriggered}</strong></span>
+                  <span>Queue: <strong className="text-[#F8FAFC]">{em.activeRequests}</strong> active · {em.queuedRequests} waiting (peak {em.peakConcurrency})</span>
+                </div>
+              </div>
+            )}
           </div>
         );
       })()}
@@ -2635,13 +2700,13 @@ export function AdminApiManagerPanel({
                   },
                   {
                     label: 'NFTOKEN',
-                    name: 'NFTOKEN',
-                    baseUrl: 'https://api.nftoken.com.br',
-                    endpoint: '/freefire/player/{uid}',
+                    name: 'NFTOKEN API',
+                    baseUrl: 'https://api2.nftoken.info',
+                    endpoint: '/player-info',
                     httpMethod: 'GET' as ApiHttpMethod,
                     authType: 'none' as ApiAuthType,
                     regionParam: 'region',
-                    regions: ['ME', 'EU', 'BR', 'IND', 'SG', 'ID', 'TH'] as ApiRegionCode[],
+                    regions: ['AUTO', 'IND', 'BD'] as ApiRegionCode[],
                   },
                   {
                     label: 'mobileVerso',
@@ -3288,6 +3353,15 @@ export function AdminApiManagerPanel({
                     </span>
                     <span className="text-red-300">
                       Failed: <strong>{prov.failedCount ?? 0}</strong>
+                    </span>
+                    <span className="text-[#00E5FF]">
+                      Success Rate: <strong>
+                        {typeof prov.successRate === 'number'
+                          ? `${prov.successRate}%`
+                          : (prov.successCount || 0) + (prov.failedCount || 0) > 0
+                          ? `${Math.round(((prov.successCount || 0) / ((prov.successCount || 0) + (prov.failedCount || 0))) * 100)}%`
+                          : '—'}
+                      </strong>
                     </span>
                     {prov.lastHttpStatus ? (
                       <span className="text-[#94A3B8]">HTTP: {prov.lastHttpStatus}</span>

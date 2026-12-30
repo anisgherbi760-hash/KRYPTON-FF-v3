@@ -26,7 +26,10 @@ import type {
   ProviderMonitoringConfig,
   ProviderStatusType,
 } from '../src/types/krypton.ts';
-import { aggregateFreeFireProviders } from './provider-aggregation.service.ts';
+import {
+  aggregateFreeFireProviders,
+  validateProviderData,
+} from './provider-aggregation.service.ts';
 import {
   encryptSecret,
   extractApiKeyLast4,
@@ -39,6 +42,7 @@ import {
   consumeProviderRateLimit,
   getProviderCircuitSnapshot,
   isFailoverEligibleFailure,
+  isLookupInFlight,
   isNonRetryableProviderFailure,
   maskUidForLog,
   recordProviderCircuitOutcome,
@@ -48,6 +52,21 @@ import {
   sanitizeProviderErrorText,
   type FreeFireProviderAdapter,
 } from './providers/adapter.ts';
+import {
+  clearIntelligentEngineCache,
+  computeProviderSuccessRate,
+  getCachedLookupResult,
+  getLookupEngineMetrics,
+  mapProviderSemanticStatus,
+  ProviderQueueOverloadedError,
+  recordEngineCacheHit,
+  recordEngineCacheMiss,
+  recordEngineDedupHit,
+  recordEngineFailover,
+  selectOrderedProviders,
+  setCachedLookupResult,
+  withProviderSlot,
+} from './providers/intelligent-engine.ts';
 import {
   computeJsonSchemaFingerprint,
   computeProviderQualityScore,
@@ -74,11 +93,13 @@ import {
 } from './providers/image-validator.ts';
 import {
   clearMobileVersoCache,
+  computeExactAccountAge,
   getDefaultMobileVersoConfig,
   mergeMobileVersoIntoProfile,
   MOBILEVERSO_DEFAULT_PLAYER_PATH,
   MOBILEVERSO_SUPPLEMENTARY_ID,
   MobileVersoProvider,
+  parseExactTimestamp,
   testMobileVersoConnection,
 } from './providers/mobileverso-provider.ts';
 import {
@@ -139,6 +160,7 @@ import { clearSystemStatusCache } from './system-status.ts';
 
 export function clearProviderCache(providerId?: string): void {
   clearGenericProviderCache(providerId);
+  clearIntelligentEngineCache();
   if (!providerId || providerId === NFTOKEN_PROVIDER_ID) {
     clearNftokenCache();
   }
@@ -297,9 +319,13 @@ function enrichPublicProviderRuntime(cfg: StoredApiProviderConfig): ApiProviderP
           ? 'server_error'
           : 'untested');
   const quality = computeProviderQualityScore(pub, circuit.circuitState);
+  const successRate = pub.successRate ?? computeProviderSuccessRate(cfg);
+  const semanticStatus = mapProviderSemanticStatus(cfg, circuit.circuitState);
   return {
     ...pub,
     healthStatus: resolvedHealth,
+    semanticStatus,
+    successRate,
     circuitState: circuit.circuitState,
     circuitCooldownUntil: circuit.cooldownUntil,
     consecutiveFailures: circuit.consecutiveFailures,
@@ -448,6 +474,7 @@ export async function getApiManagerOverview(): Promise<ApiManagerOverview> {
     alerts: (reg.alerts || []).slice(0, 50),
     encryptionConfigured: enc.encryptionConfigured,
     encryptionSource: enc.encryptionSource,
+    engineMetrics: getLookupEngineMetrics(),
   };
 }
 
@@ -781,9 +808,10 @@ export async function createApiProvider(
     return { ok: false, error: saved.error || 'فشل حفظ المزود الجديد.' };
   }
 
+  clearProviderCache(next.id);
   return {
     ok: true,
-    provider: toPublicProviderConfig(next),
+    provider: enrichPublicProviderRuntime(next),
     overview: await getApiManagerOverview(),
   };
 }
@@ -986,9 +1014,10 @@ export async function setApiProviderStatusById(
     return { ok: false, error: saved.error || 'تعذّر تغيير حالة المزود.' };
   }
 
+  clearProviderCache(next.id);
   return {
     ok: true,
-    provider: toPublicProviderConfig(next),
+    provider: enrichPublicProviderRuntime(next),
     overview: await getApiManagerOverview(),
   };
 }
@@ -1064,7 +1093,7 @@ export async function testApiProviderById(
       testedAt: new Date().toISOString(),
     };
 
-  } else if (isNftokenNativeProvider(effectiveCfg) && !options.testUid) {
+  } else if (isNftokenNativeProvider(effectiveCfg)) {
     result = await testNftokenConnection(effectiveCfg, {
       testUid: options.testUid,
       fetchImpl: options.fetchImpl,
@@ -1413,6 +1442,7 @@ export async function setFallbackProviderById(
   if (!saved.ok) {
     return { ok: false, error: saved.error || 'تعذّر حفظ المزود الاحتياطي.' };
   }
+  clearProviderCache();
   return { ok: true, overview: await getApiManagerOverview() };
 }
 
@@ -1467,6 +1497,7 @@ export async function updateProviderPriorityOrder(
   if (!saved.ok) {
     return { ok: false, error: saved.error || 'تعذّر حفظ ترتيب أولويات المزودين.' };
   }
+  clearProviderCache();
   return { ok: true, overview: await getApiManagerOverview() };
 }
 
@@ -2078,11 +2109,34 @@ const PROVIDER_ADAPTERS: FreeFireProviderAdapter[] = [
         };
       }
       const p = res.data;
+      const hasValidMvIdentity = Boolean(
+        (p.nickname && p.nickname.trim()) ||
+          (typeof p.level === 'number' && p.level > 0) ||
+          (typeof p.likes === 'number' && p.likes > 0) ||
+          p.brRank ||
+          p.csRank ||
+          p.guildName ||
+          (p.images.equippedItems && p.images.equippedItems.length > 0)
+      );
+      if (!hasValidMvIdentity) {
+        return {
+          ok: false,
+          status: 502,
+          httpStatus: p.httpStatus || 502,
+          error: 'أرجع مزوّد MobileVerso استجابة فارغة بدون بيانات لاعب صالحة.',
+          errorCode: 'PROVIDER_UNAVAILABLE',
+          upstreamOutage: true,
+          latencyMs: p.latencyMs || 0,
+          contentType: p.contentType || 'application/json',
+          endpointTested,
+          diagnosticDetail: 'EMPTY_RESPONSE: MobileVerso payload contained no verifiable player identity.',
+        };
+      }
       const profile: FreeFireAccountProfile = {
         uid: p.uid,
-        nickname: p.nickname || p.uid,
-        level: p.level ?? 1,
-        likes: p.likes ?? 0,
+        nickname: p.nickname || '',
+        level: p.level ?? null,
+        likes: p.likes ?? null,
         region: (p.region || region || 'ME') as ApiRegionCode,
         banStatus: 'Unknown',
         dataSource: 'live-api',
@@ -2115,7 +2169,11 @@ const PROVIDER_ADAPTERS: FreeFireProviderAdapter[] = [
         titleName: p.titleName,
         providerName: cfg.name,
         providerStatus: 'ok',
-        fieldSources: { nickname: 'mobileverso', level: 'mobileverso', likes: 'mobileverso' },
+        fieldSources: {
+          ...(p.nickname ? { nickname: 'mobileverso' as const } : {}),
+          ...(p.level !== undefined && p.level !== null ? { level: 'mobileverso' as const } : {}),
+          ...(p.likes !== undefined && p.likes !== null ? { likes: 'mobileverso' as const } : {}),
+        },
       };
       return {
         ok: true,
@@ -2196,11 +2254,37 @@ const PROVIDER_ADAPTERS: FreeFireProviderAdapter[] = [
         };
       }
       const d = res.data;
+      const resolvedNickname = (d.nickname || d.characterName || '').trim();
+      const hasValidSuppIdentity = Boolean(
+        resolvedNickname ||
+          (typeof d.level === 'number' && d.level > 0) ||
+          (typeof d.primeLevel === 'number' && d.primeLevel > 0) ||
+          (typeof d.likes === 'number' && d.likes > 0) ||
+          d.brRank ||
+          d.csRank ||
+          d.guildName ||
+          (d.equippedItems && d.equippedItems.length > 0)
+      );
+      if (!hasValidSuppIdentity) {
+        return {
+          ok: false,
+          status: 502,
+          httpStatus: d.httpStatus || 502,
+          error: 'أرجع المزوّد التكميلي استجابة فارغة بدون بيانات لاعب صالحة.',
+          errorCode: 'PROVIDER_UNAVAILABLE',
+          upstreamOutage: true,
+          latencyMs: d.latencyMs || 0,
+          contentType: d.contentType || 'application/json',
+          endpointTested,
+          diagnosticDetail: 'EMPTY_RESPONSE: Supplementary payload contained no verifiable player identity.',
+        };
+      }
       const profile: FreeFireAccountProfile = {
         uid: d.uid,
-        nickname: d.nickname || d.characterName || d.uid,
-        level: d.level ?? d.primeLevel ?? 1,
-        likes: d.likes ?? 0,
+        nickname: resolvedNickname,
+        level: d.level ?? d.primeLevel ?? null,
+        exp: d.exp,
+        likes: d.likes ?? null,
         region: (d.accountRegion || d.region || region || 'ME') as ApiRegionCode,
         accountRegion: d.accountRegion || d.region,
         banStatus: 'Unknown',
@@ -2210,22 +2294,48 @@ const PROVIDER_ADAPTERS: FreeFireProviderAdapter[] = [
         bannerUrl: d.bannerUrl,
         characterName: d.characterName,
         characterId: d.characterId,
+        equippedSkills: d.equippedSkills,
         petName: d.petName,
         petLevel: d.petLevel,
         petId: d.petId,
+        petExp: d.petExp,
+        petSkinId: d.petSkinId,
+        primeLevel: d.primeLevel,
         brRank: d.brRank,
+        brMaxRank: d.brMaxRank,
+        brPoints: d.brPoints,
         csRank: d.csRank,
+        csMaxRank: d.csMaxRank,
+        csStars: d.csStars,
         guildName: d.guildName,
         guildId: d.guildId,
+        guildLevel: d.guildLevel,
+        guildMembers: d.guildMembers,
+        guildCapacity: d.guildCapacity,
+        guildCaptainId: d.guildCaptainId,
         signature: d.signature,
+        gender: d.gender,
+        accountType: d.accountType,
+        veteranLabel: d.veteranLabel,
+        isDeleted: d.isDeleted,
+        accountCreatedAt: d.createdAt,
+        lastLogin: d.lastLoginAt,
+        releaseVersion: d.releaseVersion,
+        seasonId: d.seasonId,
+        creditScore: d.creditScore,
+        diamondsSpent: d.diamondsSpent,
+        hasBooyahPass: d.hasBooyahPass,
+        booyahPassBadges: d.booyahPassBadges,
+        passes: d.passes,
+        extraFields: d.extraFields,
         equippedItems: d.equippedItems,
         badges: d.badges,
         decorations: d.decorations,
         providerName: cfg.name,
         providerStatus: 'ok',
         fieldSources: {
-          nickname: 'nexff',
-          ...(d.level !== undefined ? { level: 'nexff' as const } : {}),
+          ...(resolvedNickname ? { nickname: 'nexff' as const } : {}),
+          ...(d.level !== undefined || d.primeLevel !== undefined ? { level: 'nexff' as const } : {}),
           ...(d.likes !== undefined ? { likes: 'nexff' as const } : {}),
         },
       };
@@ -2461,11 +2571,44 @@ async function executeProviderWithRetries(
   }
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    lastResult = await executeSingleProviderLookup(uid, region, cfg, {
-      fetchImpl: options.fetchImpl,
-      bypassCache: options.bypassCache,
-      timeoutMs: options.timeoutMs,
-    });
+    try {
+      lastResult = await withProviderSlot(cfg.id, () =>
+        executeSingleProviderLookup(uid, region, cfg, {
+          fetchImpl: options.fetchImpl,
+          bypassCache: options.bypassCache,
+          timeoutMs: options.timeoutMs,
+        })
+      );
+    } catch (err) {
+      if (err instanceof ProviderQueueOverloadedError) {
+        lastResult = {
+          ok: false,
+          status: 429,
+          httpStatus: 429,
+          contentType: 'none',
+          latencyMs: 0,
+          endpointTested: endpointFallback,
+          error: err.message,
+          errorCode: 'PROVIDER_UNAVAILABLE',
+          diagnosticDetail: err.message,
+          upstreamOutage: true,
+        };
+      } else {
+        const msg = err instanceof Error ? err.message : 'Unexpected provider execution error';
+        lastResult = {
+          ok: false,
+          status: 502,
+          httpStatus: 502,
+          contentType: 'none',
+          latencyMs: 0,
+          endpointTested: endpointFallback,
+          error: msg,
+          errorCode: 'PROVIDER_UNAVAILABLE',
+          diagnosticDetail: msg,
+          upstreamOutage: true,
+        };
+      }
+    }
 
     const errCode: LookupErrorCode | undefined = lastResult.ok
       ? undefined
@@ -2841,6 +2984,38 @@ async function applySmartSupplementaryEnrichment(
   return enriched;
 }
 
+function hydrateProfileTimestamps(profile: FreeFireAccountProfile): FreeFireAccountProfile {
+  let next = profile;
+  const createdTs = profile.accountCreatedAt ? parseExactTimestamp(profile.accountCreatedAt) : undefined;
+  const loginTs = profile.lastLogin ? parseExactTimestamp(profile.lastLogin) : undefined;
+
+  if (createdTs && (!profile.accountCreatedDate || !profile.accountCreatedTime)) {
+    next = {
+      ...next,
+      accountCreatedAt: next.accountCreatedAt || createdTs.iso,
+      accountCreatedDate: next.accountCreatedDate || createdTs.date,
+      accountCreatedTime: next.accountCreatedTime || createdTs.time,
+      accountCreatedTimezone: next.accountCreatedTimezone || createdTs.timezone,
+    };
+  }
+  if (loginTs && (!profile.lastLoginDate || !profile.lastLoginTime)) {
+    next = {
+      ...next,
+      lastLogin: next.lastLogin || loginTs.iso,
+      lastLoginDate: next.lastLoginDate || loginTs.date,
+      lastLoginTime: next.lastLoginTime || loginTs.time,
+      lastLoginTimezone: next.lastLoginTimezone || loginTs.timezone,
+    };
+  }
+  if (next.accountCreatedAt && !next.accountAge) {
+    const computedAge = computeExactAccountAge(next.accountCreatedAt);
+    if (computedAge) {
+      next = { ...next, accountAge: computedAge };
+    }
+  }
+  return next;
+}
+
 export async function lookupFreeFireAccount(
   uid: string,
   region: ApiRegionCode,
@@ -2852,6 +3027,7 @@ export async function lookupFreeFireAccount(
     timeoutMs?: number;
     retryCount?: number;
     bypassCache?: boolean;
+    useCache?: boolean;
     requestPath?: string;
   } = {}
 ): Promise<
@@ -2862,6 +3038,8 @@ export async function lookupFreeFireAccount(
       contentType?: string;
       latencyMs?: number;
       usedFallback?: boolean;
+      cached?: boolean;
+      cachedAt?: string;
       providerStatus: ProviderStatusType;
       providerDiagnostics: LookupProviderDiagnostics;
     }
@@ -2916,7 +3094,14 @@ export async function lookupFreeFireAccount(
     };
   }
 
-  if (!isConfigValidAndEnabled(activeCfg)) {
+  const useLiveGuards = !options.fetchImpl;
+  const { ordered: orderedProviders, activeSkippedReason } = selectOrderedProviders(
+    reg,
+    cleanRegion,
+    { useLiveGuards }
+  );
+
+  if (orderedProviders.length === 0) {
     const diagnostics: LookupProviderDiagnostics = {
       requestedUid: cleanUid,
       requestedRegion: cleanRegion,
@@ -2939,121 +3124,42 @@ export async function lookupFreeFireAccount(
       errorCode: 'PROVIDER_UNAVAILABLE',
       providerStatus: 'disabled',
       providerDiagnostics: diagnostics,
-      diagnosticDetail: `Provider ${activeCfg.id} is disabled or invalid.`,
+      diagnosticDetail: `All Free Fire providers are disabled or invalid (${activeSkippedReason || 'NONE_ENABLED'}).`,
     };
   }
 
-  const runLookupFlow = async (): Promise<
-    | {
-        ok: true;
-        profile: FreeFireAccountProfile;
-        httpStatus?: number;
-        contentType?: string;
-        latencyMs?: number;
-        usedFallback?: boolean;
-        providerStatus: ProviderStatusType;
-        providerDiagnostics: LookupProviderDiagnostics;
-      }
-    | {
-        ok: false;
-        status: number;
-        error: string;
-        errorCode: LookupErrorCode;
-        providerStatus: ProviderStatusType;
-        providerDiagnostics: LookupProviderDiagnostics;
-        httpStatus?: number;
-        contentType?: string;
-        diagnosticDetail?: string;
-        latencyMs?: number;
-      }
-  > => {
-  const telemetryHooks: Array<(target: StoredApiProvidersRegistry) => void> = [];
-  options.onProgress?.('fetching');
-  const primaryExec = await executeProviderWithRetries(
-    cleanUid,
-    cleanRegion,
-    activeCfg,
-    {
-      fetchImpl: options.fetchImpl,
-      bypassCache: options.bypassCache,
-      timeoutMs: options.timeoutMs,
-      retryCount: options.retryCount,
+  const shouldUseCache =
+    options.useCache ?? (!options.fetchImpl && !options.bypassCache);
+
+  if (shouldUseCache) {
+    const cachedHit = getCachedLookupResult(cleanUid, cleanRegion);
+    if (cachedHit) {
+      recordEngineCacheHit();
+      options.onProgress?.('fetching');
+      options.onProgress?.('processing');
+      return cachedHit;
     }
-  );
-  allAttempts.push(...primaryExec.attempts);
-  const primaryRes = primaryExec.result;
-  const primaryLatency =
-    primaryRes.latencyMs ?? Math.max(1, Date.now() - startedAt);
-  telemetryHooks.push((target) =>
-    recordProviderTelemetryOnRegistry(target, activeCfg.id, {
-      ...primaryRes,
-      latencyMs: primaryLatency,
-    })
-  );
-
-  if (primaryRes.ok) {
-    options.onProgress?.('processing');
-    const primaryLabel =
-      activeCfg.id === AURAFFX_FF_PROVIDER_ID ? 'auraffx' : 'primary';
-    const enrichedProfile = await applySmartSupplementaryEnrichment(
-      primaryRes.profile,
-      reg,
-      cleanUid,
-      cleanRegion,
-      primaryLabel,
-      { ...options, telemetryHooks }
-    );
-    await persistLookupTelemetryHooks(reg, telemetryHooks).catch(() => {});
-    const diagnostics: LookupProviderDiagnostics = {
-      requestedUid: cleanUid,
-      requestedRegion: cleanRegion,
-      providerStatus: 'ok',
-      activeProviderId: activeCfg.id,
-      activeProviderName: activeCfg.name,
-      servedByProviderId: activeCfg.id,
-      servedByProviderName: activeCfg.name,
-      usedFallback: false,
-      totalAttempts: allAttempts.length,
-      totalLatencyMs: Math.max(1, Date.now() - startedAt),
-      attempts: allAttempts,
-    };
-    return {
-      ...primaryRes,
-      usedFallback: false,
-      providerStatus: 'ok',
-      providerDiagnostics: diagnostics,
-      profile: {
-        ...enrichedProfile,
-        providerStatus: 'ok',
-        providerDiagnostics: diagnostics,
-      },
-    };
+    recordEngineCacheMiss();
   }
 
-  // Stop immediately only on invalid UID or a verified 404/PLAYER_NOT_FOUND JSON response.
-  // Fail over on upstream outage, timeout, auth failures (401/403), rate limit (429), or unsupported region.
-  const shouldFallback = isFailoverEligibleFailure(primaryRes);
+  const runLookupFlow = async () => {
+    const telemetryHooks: Array<(target: StoredApiProvidersRegistry) => void> = [];
+    options.onProgress?.('fetching');
 
-  const failureRecords: Array<{
-    provider: StoredApiProviderConfig;
-    res: Extract<
-      Awaited<ReturnType<typeof executeSingleProviderLookup>>,
-      { ok: false }
-    >;
-  }> = [{ provider: activeCfg, res: primaryRes }];
+    const failureRecords: Array<{
+      provider: StoredApiProviderConfig;
+      res: Extract<
+        Awaited<ReturnType<typeof executeSingleProviderLookup>>,
+        { ok: false }
+      >;
+    }> = [];
 
-  if (shouldFallback) {
-    const fallbackCandidates = buildFallbackCandidates(
-      reg,
-      activeCfg,
-      cleanRegion
-    );
-
-    for (const fallbackCfg of fallbackCandidates) {
-      const fbExec = await executeProviderWithRetries(
+    for (let i = 0; i < orderedProviders.length; i += 1) {
+      const candidateCfg = orderedProviders[i];
+      const exec = await executeProviderWithRetries(
         cleanUid,
         cleanRegion,
-        fallbackCfg,
+        candidateCfg,
         {
           fetchImpl: options.fetchImpl,
           bypassCache: options.bypassCache,
@@ -3061,223 +3167,273 @@ export async function lookupFreeFireAccount(
           retryCount: options.retryCount,
         }
       );
-      allAttempts.push(...fbExec.attempts);
-      const fbRes = fbExec.result;
+      allAttempts.push(...exec.attempts);
+      const res = exec.result;
+      const attemptLatency = res.latencyMs ?? Math.max(1, Date.now() - startedAt);
       telemetryHooks.push((target) =>
-        recordProviderTelemetryOnRegistry(target, fallbackCfg.id, fbRes)
+        recordProviderTelemetryOnRegistry(target, candidateCfg.id, {
+          ...res,
+          latencyMs: attemptLatency,
+        })
       );
 
-      if (fbRes.ok) {
+      if (res.ok) {
         options.onProgress?.('processing');
-        const enrichedFallback = await applySmartSupplementaryEnrichment(
-          fbRes.profile,
+        const servedByNonActive = candidateCfg.id !== activeCfg.id;
+        const primaryHadFailure = failureRecords.length > 0 || Boolean(activeSkippedReason);
+        const usedFallback = servedByNonActive && primaryHadFailure;
+        const primaryLabel: 'auraffx' | 'primary' | 'fallback' = usedFallback
+          ? 'fallback'
+          : candidateCfg.id === AURAFFX_FF_PROVIDER_ID
+          ? 'auraffx'
+          : 'primary';
+
+        const enriched = await applySmartSupplementaryEnrichment(
+          res.profile,
           reg,
           cleanUid,
           cleanRegion,
-          'fallback',
+          primaryLabel,
           { ...options, telemetryHooks }
         );
-        const primaryClass = classifyProviderHealthStatus({
-          ok: false,
-          httpStatus: primaryRes.httpStatus ?? primaryRes.status,
-          latencyMs: primaryLatency,
-          errorCode: primaryRes.errorCode,
-          error: primaryRes.error,
-          contentType: primaryRes.contentType,
-        });
-        telemetryHooks.push((target) => {
-          appendFailureLog(target, {
-            path: options.requestPath || '/api/freefire/check-account',
-            providerId: activeCfg.id,
-            providerName: activeCfg.name,
-            httpStatus: primaryRes.httpStatus ?? primaryRes.status,
-            errorCode: primaryRes.errorCode,
-            healthStatus: primaryClass.healthStatus,
-            errorMessage: primaryRes.error,
-            latencyMs: primaryLatency,
-            failureCount: Math.max(1, getProviderCircuitSnapshot(activeCfg.id).consecutiveFailures || (activeCfg.failedCount ?? 0) + 1),
-            usedFallback: true,
-            fallbackProviderId: fallbackCfg.id,
-            fallbackProviderName: fallbackCfg.name,
-            region: cleanRegion,
-            uidMasked: maskUidForLog(cleanUid),
-            source: 'lookup',
-          });
-          appendChangeLog(target, {
-            action: 'PROVIDER_FAILOVER_USED',
-            providerId: fallbackCfg.id,
-            providerName: fallbackCfg.name,
-            actorEmail: 'system-failover',
-            details: `Primary "${activeCfg.name}" failed (${primaryRes.errorCode} · HTTP ${primaryRes.status}); served via Fallback "${fallbackCfg.name}" with region "${cleanRegion}".`,
-            httpStatus: fbRes.httpStatus,
-            latencyMs: fbRes.latencyMs,
-            ok: true,
-          });
-        });
+        const hydratedProfile = hydrateProfileTimestamps(enriched);
+
+        if (usedFallback) {
+          recordEngineFailover();
+          const primaryFailure = failureRecords[0];
+          const primaryFailureLatency = primaryFailure?.res.latencyMs ?? 0;
+          if (primaryFailure) {
+            const primaryClass = classifyProviderHealthStatus({
+              ok: false,
+              httpStatus: primaryFailure.res.httpStatus ?? primaryFailure.res.status,
+              latencyMs: primaryFailureLatency,
+              errorCode: primaryFailure.res.errorCode,
+              error: primaryFailure.res.error,
+              contentType: primaryFailure.res.contentType,
+            });
+            telemetryHooks.push((target) =>
+              appendFailureLog(target, {
+                path: options.requestPath || '/api/freefire/check-account',
+                providerId: primaryFailure.provider.id,
+                providerName: primaryFailure.provider.name,
+                httpStatus: primaryFailure.res.httpStatus ?? primaryFailure.res.status,
+                errorCode: primaryFailure.res.errorCode,
+                healthStatus: primaryClass.healthStatus,
+                errorMessage: primaryFailure.res.error,
+                latencyMs: primaryFailureLatency,
+                failureCount: Math.max(
+                  1,
+                  getProviderCircuitSnapshot(primaryFailure.provider.id).consecutiveFailures ||
+                    (primaryFailure.provider.failedCount ?? 0) + 1
+                ),
+                usedFallback: true,
+                fallbackProviderId: candidateCfg.id,
+                fallbackProviderName: candidateCfg.name,
+                region: cleanRegion,
+                uidMasked: maskUidForLog(cleanUid),
+                source: 'lookup',
+              })
+            );
+          }
+          telemetryHooks.push((target) =>
+            appendChangeLog(target, {
+              action: 'PROVIDER_FAILOVER_USED',
+              providerId: candidateCfg.id,
+              providerName: candidateCfg.name,
+              actorEmail: 'system-failover',
+              details: primaryFailure
+                ? `Primary "${primaryFailure.provider.name}" failed (${primaryFailure.res.errorCode} · HTTP ${primaryFailure.res.status}); served via Fallback "${candidateCfg.name}" with region "${cleanRegion}".`
+                : `Primary "${activeCfg.name}" skipped (${activeSkippedReason}); intelligently routed to "${candidateCfg.name}" (${cleanRegion}).`,
+              httpStatus: res.httpStatus,
+              latencyMs: res.latencyMs,
+              ok: true,
+            })
+          );
+        }
+
         await persistLookupTelemetryHooks(reg, telemetryHooks).catch(() => {});
 
+        const statusVal: ProviderStatusType = usedFallback ? 'degraded' : 'ok';
         const diagnostics: LookupProviderDiagnostics = {
           requestedUid: cleanUid,
           requestedRegion: cleanRegion,
-          providerStatus: 'degraded',
+          providerStatus: statusVal,
           activeProviderId: activeCfg.id,
           activeProviderName: activeCfg.name,
-          servedByProviderId: fallbackCfg.id,
-          servedByProviderName: fallbackCfg.name,
-          usedFallback: true,
+          servedByProviderId: candidateCfg.id,
+          servedByProviderName: candidateCfg.name,
+          usedFallback,
           totalAttempts: allAttempts.length,
           totalLatencyMs: Math.max(1, Date.now() - startedAt),
           attempts: allAttempts,
         };
 
-        return {
-          ...fbRes,
-          usedFallback: true,
-          providerStatus: 'degraded',
+        const finalPayload = {
+          ...res,
+          usedFallback,
+          cached: false,
+          providerStatus: statusVal,
           providerDiagnostics: diagnostics,
           profile: {
-            ...enrichedFallback,
-            providerName: `${fallbackCfg.name} (Fallback)`,
-            providerStatus: 'degraded',
+            ...hydratedProfile,
+            providerName: usedFallback ? `${candidateCfg.name} (Fallback)` : candidateCfg.name,
+            providerStatus: statusVal,
             providerDiagnostics: diagnostics,
           },
         };
+
+        if (shouldUseCache) {
+          setCachedLookupResult(
+            cleanUid,
+            cleanRegion,
+            finalPayload,
+            candidateCfg.cacheTtlSeconds ?? 180
+          );
+        }
+
+        return finalPayload;
       }
 
-      failureRecords.push({ provider: fallbackCfg, res: fbRes });
+      failureRecords.push({ provider: candidateCfg, res });
+      if (!isFailoverEligibleFailure(res)) {
+        break;
+      }
     }
-  }
 
-  options.onProgress?.('processing');
-  // Record structured failure logs for upstream failures (skip pure user INVALID_UID / ACCOUNT_NOT_FOUND)
-  for (const fr of failureRecords) {
-    if (fr.res.errorCode === 'INVALID_UID' || fr.res.errorCode === 'ACCOUNT_NOT_FOUND') continue;
-    const fClass = classifyProviderHealthStatus({
-      ok: false,
-      httpStatus: fr.res.httpStatus ?? fr.res.status,
-      latencyMs: fr.res.latencyMs ?? 0,
-      errorCode: fr.res.errorCode,
-      error: fr.res.error,
-      contentType: fr.res.contentType,
-    });
-    telemetryHooks.push((target) =>
-      appendFailureLog(target, {
-        path: options.requestPath || '/api/freefire/check-account',
-        providerId: fr.provider.id,
-        providerName: fr.provider.name,
+    options.onProgress?.('processing');
+    for (const fr of failureRecords) {
+      if (fr.res.errorCode === 'INVALID_UID' || fr.res.errorCode === 'ACCOUNT_NOT_FOUND') continue;
+      const fClass = classifyProviderHealthStatus({
+        ok: false,
         httpStatus: fr.res.httpStatus ?? fr.res.status,
-        errorCode: fr.res.errorCode,
-        healthStatus: fClass.healthStatus,
-        errorMessage: fr.res.error,
         latencyMs: fr.res.latencyMs ?? 0,
-        failureCount: Math.max(
-          1,
-          getProviderCircuitSnapshot(fr.provider.id).consecutiveFailures ||
-            (fr.provider.failedCount ?? 0) + 1
-        ),
-        usedFallback: failureRecords.length > 1,
-        region: cleanRegion,
-        uidMasked: maskUidForLog(cleanUid),
-        source: 'lookup',
-      })
+        errorCode: fr.res.errorCode,
+        error: fr.res.error,
+        contentType: fr.res.contentType,
+      });
+      telemetryHooks.push((target) =>
+        appendFailureLog(target, {
+          path: options.requestPath || '/api/freefire/check-account',
+          providerId: fr.provider.id,
+          providerName: fr.provider.name,
+          httpStatus: fr.res.httpStatus ?? fr.res.status,
+          errorCode: fr.res.errorCode,
+          healthStatus: fClass.healthStatus,
+          errorMessage: fr.res.error,
+          latencyMs: fr.res.latencyMs ?? 0,
+          failureCount: Math.max(
+            1,
+            getProviderCircuitSnapshot(fr.provider.id).consecutiveFailures ||
+              (fr.provider.failedCount ?? 0) + 1
+          ),
+          usedFallback: failureRecords.length > 1,
+          region: cleanRegion,
+          uidMasked: maskUidForLog(cleanUid),
+          source: 'lookup',
+        })
+      );
+    }
+    await persistLookupTelemetryHooks(reg, telemetryHooks).catch(() => {});
+
+    const firstRes = failureRecords[0].res;
+    const notFoundHit = failureRecords.find(
+      (f) => f.res.errorCode === 'ACCOUNT_NOT_FOUND'
     );
+    const outageHit = failureRecords.find(
+      (f) => f.res.errorCode === 'PROVIDER_UNAVAILABLE'
+    );
+    const timeoutHit = failureRecords.find(
+      (f) => f.res.errorCode === 'TIMEOUT'
+    );
+    const regionHit = failureRecords.find(
+      (f) => f.res.errorCode === 'REGION_UNSUPPORTED'
+    );
+    const invalidHit = failureRecords.find(
+      (f) => f.res.errorCode === 'INVALID_UID'
+    );
+
+    let finalErrorCode: LookupErrorCode = firstRes.errorCode;
+    let finalStatus = firstRes.status;
+    let finalMessage = firstRes.error;
+    let finalDetail = firstRes.diagnosticDetail;
+
+    if (invalidHit) {
+      finalErrorCode = 'INVALID_UID';
+      finalStatus = 400;
+      finalMessage = invalidHit.res.error;
+      finalDetail = invalidHit.res.diagnosticDetail;
+    } else if (notFoundHit) {
+      finalErrorCode = 'ACCOUNT_NOT_FOUND';
+      finalStatus = 404;
+      finalMessage = notFoundHit.res.error;
+      finalDetail = notFoundHit.res.diagnosticDetail;
+    } else if (
+      timeoutHit &&
+      !outageHit &&
+      failureRecords.every(
+        (f) =>
+          f.res.errorCode === 'TIMEOUT' ||
+          f.res.errorCode === 'REGION_UNSUPPORTED'
+      )
+    ) {
+      finalErrorCode = 'TIMEOUT';
+      finalStatus = 504;
+      finalMessage =
+        failureRecords.length > 1
+          ? `انتهت مهلة الاتصال بجميع مزوّدي الفحص (${failureRecords.map((f) => f.provider.name).join('، ')}) أثناء فحص المنطقة ${cleanRegion}.`
+          : timeoutHit.res.error;
+      finalDetail = timeoutHit.res.diagnosticDetail;
+    } else if (outageHit || timeoutHit) {
+      finalErrorCode = 'PROVIDER_UNAVAILABLE';
+      finalStatus = 503;
+      finalMessage =
+        failureRecords.length > 1
+          ? `جميع مزوّدي الفحص (${failureRecords.map((f) => f.provider.name).join(' → ')}) غير متاحين حالياً أو متعطلون مؤقتاً للمنطقة ${cleanRegion}. لم يتم اعتبار الحساب غير موجود.`
+          : outageHit?.res.error || timeoutHit!.res.error;
+      finalDetail = outageHit?.res.diagnosticDetail || timeoutHit?.res.diagnosticDetail;
+    } else if (regionHit) {
+      finalErrorCode = 'REGION_UNSUPPORTED';
+      finalStatus = 400;
+      finalMessage = `المنطقة (${cleanRegion}) غير مدعومة حالياً من المزوّدات المتاحة (${failureRecords.map((f) => f.provider.name).join('، ')}).`;
+      finalDetail = regionHit.res.diagnosticDetail;
+    }
+
+    const finalProviderStatus = mapErrorCodeToProviderStatus(finalErrorCode);
+    const diagnostics: LookupProviderDiagnostics = {
+      requestedUid: cleanUid,
+      requestedRegion: cleanRegion,
+      providerStatus: finalProviderStatus,
+      activeProviderId: activeCfg.id,
+      activeProviderName: activeCfg.name,
+      usedFallback: failureRecords.length > 1,
+      errorCode: finalErrorCode,
+      totalAttempts: allAttempts.length,
+      totalLatencyMs: Math.max(1, Date.now() - startedAt),
+      attempts: allAttempts,
+    };
+
+    return {
+      ok: false as const,
+      status: finalStatus,
+      httpStatus: finalStatus,
+      contentType: firstRes.contentType,
+      latencyMs: Math.max(1, Date.now() - startedAt),
+      error: finalMessage,
+      errorCode: finalErrorCode,
+      providerStatus: finalProviderStatus,
+      providerDiagnostics: diagnostics,
+      diagnosticDetail: sanitizeProviderErrorText(finalDetail),
+    };
+  };
+
+  const dedupKey = `ff-lookup:${cleanUid}:${cleanRegion}:${activeCfg.id}`;
+  if (shouldUseCache && isLookupInFlight(dedupKey)) {
+    recordEngineDedupHit();
   }
-  await persistLookupTelemetryHooks(reg, telemetryHooks).catch(() => {});
-
-  // Classify final aggregate error deterministically:
-  const notFoundHit = failureRecords.find(
-    (f) => f.res.errorCode === 'ACCOUNT_NOT_FOUND'
-  );
-  const outageHit = failureRecords.find(
-    (f) => f.res.errorCode === 'PROVIDER_UNAVAILABLE'
-  );
-  const timeoutHit = failureRecords.find(
-    (f) => f.res.errorCode === 'TIMEOUT'
-  );
-  const regionHit = failureRecords.find(
-    (f) => f.res.errorCode === 'REGION_UNSUPPORTED'
-  );
-  const invalidHit = failureRecords.find(
-    (f) => f.res.errorCode === 'INVALID_UID'
-  );
-
-  let finalErrorCode: LookupErrorCode = primaryRes.errorCode;
-  let finalStatus = primaryRes.status;
-  let finalMessage = primaryRes.error;
-  let finalDetail = primaryRes.diagnosticDetail;
-
-  if (invalidHit) {
-    finalErrorCode = 'INVALID_UID';
-    finalStatus = 400;
-    finalMessage = invalidHit.res.error;
-    finalDetail = invalidHit.res.diagnosticDetail;
-  } else if (notFoundHit) {
-    finalErrorCode = 'ACCOUNT_NOT_FOUND';
-    finalStatus = 404;
-    finalMessage = notFoundHit.res.error;
-    finalDetail = notFoundHit.res.diagnosticDetail;
-  } else if (
-    timeoutHit &&
-    !outageHit &&
-    failureRecords.every(
-      (f) =>
-        f.res.errorCode === 'TIMEOUT' ||
-        f.res.errorCode === 'REGION_UNSUPPORTED'
-    )
-  ) {
-    finalErrorCode = 'TIMEOUT';
-    finalStatus = 504;
-    finalMessage =
-      failureRecords.length > 1
-        ? `انتهت مهلة الاتصال بجميع مزوّدي الفحص (${failureRecords.map((f) => f.provider.name).join('، ')}) أثناء فحص المنطقة ${cleanRegion}.`
-        : timeoutHit.res.error;
-    finalDetail = timeoutHit.res.diagnosticDetail;
-  } else if (outageHit || timeoutHit) {
-    finalErrorCode = 'PROVIDER_UNAVAILABLE';
-    finalStatus = 503;
-    finalMessage =
-      failureRecords.length > 1
-        ? `جميع مزوّدي الفحص (${failureRecords.map((f) => f.provider.name).join(' → ')}) غير متاحين حالياً أو متعطلون مؤقتاً للمنطقة ${cleanRegion}. لم يتم اعتبار الحساب غير موجود.`
-        : outageHit?.res.error || timeoutHit!.res.error;
-    finalDetail = outageHit?.res.diagnosticDetail || timeoutHit?.res.diagnosticDetail;
-  } else if (regionHit) {
-    finalErrorCode = 'REGION_UNSUPPORTED';
-    finalStatus = 400;
-    finalMessage = `المنطقة (${cleanRegion}) غير مدعومة حالياً من المزوّدات المتاحة (${failureRecords.map((f) => f.provider.name).join('، ')}).`;
-    finalDetail = regionHit.res.diagnosticDetail;
-  }
-
-  const finalProviderStatus = mapErrorCodeToProviderStatus(finalErrorCode);
-  const diagnostics: LookupProviderDiagnostics = {
-    requestedUid: cleanUid,
-    requestedRegion: cleanRegion,
-    providerStatus: finalProviderStatus,
-    activeProviderId: activeCfg.id,
-    activeProviderName: activeCfg.name,
-    usedFallback: failureRecords.length > 1,
-    errorCode: finalErrorCode,
-    totalAttempts: allAttempts.length,
-    totalLatencyMs: Math.max(1, Date.now() - startedAt),
-    attempts: allAttempts,
-  };
-
-  return {
-    ok: false,
-    status: finalStatus,
-    httpStatus: finalStatus,
-    contentType: primaryRes.contentType,
-    latencyMs: Math.max(1, Date.now() - startedAt),
-    error: finalMessage,
-    errorCode: finalErrorCode,
-    providerStatus: finalProviderStatus,
-    providerDiagnostics: diagnostics,
-    diagnosticDetail: sanitizeProviderErrorText(finalDetail),
-  };
-  };
 
   return runDeduplicatedLookup(
-    `ff-lookup:${cleanUid}:${cleanRegion}:${activeCfg.id}`,
-    !options.fetchImpl && !options.bypassCache,
+    dedupKey,
+    shouldUseCache,
     runLookupFlow
   );
 }
@@ -3381,10 +3537,65 @@ export async function adminTestAccountLookup(params: {
     };
   }
 
-  return executeSingleProviderLookup(params.uid, params.region, effectiveCfg, {
-    bypassCache: true,
-    fetchImpl: params.fetchImpl,
-  });
+  const endpointFallback = `${(effectiveCfg.baseUrl || '').replace(/\/+$/, '')}${effectiveCfg.endpoint || ''}`;
+  let singleRes: Awaited<ReturnType<typeof executeSingleProviderLookup>>;
+  try {
+    singleRes = await withProviderSlot(effectiveCfg.id, () =>
+      executeSingleProviderLookup(params.uid, params.region, effectiveCfg, {
+        bypassCache: true,
+        fetchImpl: params.fetchImpl,
+      })
+    );
+  } catch (err) {
+    if (err instanceof ProviderQueueOverloadedError) {
+      return {
+        ok: false as const,
+        status: 429,
+        httpStatus: 429,
+        contentType: 'none',
+        endpointTested: endpointFallback,
+        error: err.message,
+        errorCode: 'PROVIDER_UNAVAILABLE' as const,
+        diagnosticDetail: sanitizeProviderErrorText(err.message),
+        latencyMs: 0,
+      };
+    }
+    const msg = err instanceof Error ? err.message : 'Unexpected provider execution error';
+    return {
+      ok: false as const,
+      status: 502,
+      httpStatus: 502,
+      contentType: 'none',
+      endpointTested: endpointFallback,
+      error: sanitizeProviderErrorText(msg),
+      errorCode: 'PROVIDER_UNAVAILABLE' as const,
+      diagnosticDetail: sanitizeProviderErrorText(msg),
+      latencyMs: 0,
+    };
+  }
+
+  if (singleRes.ok) {
+    const validCheck = validateProviderData(singleRes.profile, params.uid);
+    if (!validCheck.valid) {
+      return {
+        ok: false as const,
+        status: 502,
+        httpStatus: singleRes.httpStatus ?? 200,
+        contentType: singleRes.contentType ?? 'application/json',
+        endpointTested: singleRes.endpointTested,
+        error: `المزوّد (${effectiveCfg.name}) أعاد استجابة HTTP 200 فارغة أو غير صالحة.`,
+        errorCode: 'PROVIDER_UNAVAILABLE' as const,
+        diagnosticDetail: sanitizeProviderErrorText(validCheck.reason || 'Empty/invalid HTTP 200 payload'),
+        latencyMs: singleRes.latencyMs ?? 0,
+      };
+    }
+    return {
+      ...singleRes,
+      profile: hydrateProfileTimestamps(singleRes.profile),
+    };
+  }
+
+  return singleRes;
 }
 
 // ============================================================

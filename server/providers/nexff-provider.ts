@@ -33,23 +33,54 @@ export interface NexffSupplementaryData {
   region: string;
   nickname?: string;
   level?: number;
+  exp?: number;
   likes?: number;
   accountRegion?: string;
   brRank?: string;
+  brMaxRank?: string;
+  brPoints?: number;
   csRank?: string;
+  csMaxRank?: string;
+  csStars?: number;
   guildName?: string;
   guildId?: string;
+  guildLevel?: number;
+  guildMembers?: number;
+  guildCapacity?: number;
+  guildCaptainId?: string;
   signature?: string;
+  gender?: string;
+  accountType?: string;
+  veteranLabel?: string;
+  isDeleted?: boolean;
+  createdAt?: string;
+  lastLoginAt?: string;
+  releaseVersion?: string;
+  seasonId?: number;
+  creditScore?: number;
+  diamondsSpent?: number;
+  hasBooyahPass?: boolean;
+  booyahPassBadges?: number;
+  passes?: {
+    booyahPass?: boolean;
+    elitePass?: boolean;
+    badges?: number;
+    level?: number;
+  };
   avatarId?: string;
   bannerId?: string;
   avatarUrl?: string;
   bannerUrl?: string;
   characterId?: string;
   characterName?: string;
+  equippedSkills?: string[];
   petId?: string;
   petName?: string;
   petLevel?: number;
+  petExp?: number;
+  petSkinId?: string;
   primeLevel?: number;
+  extraFields?: Record<string, string | number | boolean>;
   itemsById: Record<string, FreeFireEquippedItem>;
   equippedItems: FreeFireEquippedItem[];
   badges: FreeFireBadgeItem[];
@@ -532,10 +563,21 @@ export async function testNexffConnection(
     lookupRes.json.data && typeof lookupRes.json.data === 'object'
       ? (lookupRes.json.data as Record<string, unknown>)
       : lookupRes.json;
+  const playerObj =
+    dataObj.player && typeof dataObj.player === 'object'
+      ? (dataObj.player as Record<string, unknown>)
+      : null;
+  const basicObj =
+    dataObj.basicInfo && typeof dataObj.basicInfo === 'object'
+      ? (dataObj.basicInfo as Record<string, unknown>)
+      : null;
   const hasRealAccountData = Boolean(
-    asNonEmptyStr(dataObj.nickname) ||
+    asNonEmptyStr(playerObj?.nickname) ||
+      asNonEmptyStr(playerObj?.name) ||
+      asNonEmptyStr(basicObj?.nickname) ||
+      asNonEmptyStr(dataObj.nickname) ||
       asNonEmptyStr(dataObj.name) ||
-      (dataObj.raw && typeof dataObj.raw === 'object' && asNonEmptyStr((dataObj.raw as Record<string, unknown>).name)) ||
+      (dataObj.raw && typeof dataObj.raw === 'object' && (asNonEmptyStr((dataObj.raw as Record<string, unknown>).name) || asNonEmptyStr((dataObj.raw as Record<string, unknown>).nickname))) ||
       (dataObj.items && typeof dataObj.items === 'object' && Object.keys(dataObj.items as Record<string, unknown>).length > 0)
   );
 
@@ -827,6 +869,80 @@ export async function fetchNexffSupplementaryData(
     }
   }
 
+  const playerObj =
+    dataObj.player && typeof dataObj.player === 'object'
+      ? (dataObj.player as Record<string, unknown>)
+      : null;
+  const playerRanks =
+    playerObj?.ranks && typeof playerObj.ranks === 'object'
+      ? (playerObj.ranks as Record<string, unknown>)
+      : null;
+  const playerBr =
+    playerRanks?.br && typeof playerRanks.br === 'object'
+      ? (playerRanks.br as Record<string, unknown>)
+      : null;
+  const playerCs =
+    playerRanks?.cs && typeof playerRanks.cs === 'object'
+      ? (playerRanks.cs as Record<string, unknown>)
+      : null;
+  const playerAppearance =
+    playerObj?.appearance && typeof playerObj.appearance === 'object'
+      ? (playerObj.appearance as Record<string, unknown>)
+      : null;
+  const playerGuild =
+    playerObj?.guild && typeof playerObj.guild === 'object'
+      ? (playerObj.guild as Record<string, unknown>)
+      : null;
+  const playerPet =
+    playerObj?.pet && typeof playerObj.pet === 'object'
+      ? (playerObj.pet as Record<string, unknown>)
+      : null;
+  const playerSocial =
+    playerObj?.social && typeof playerObj.social === 'object'
+      ? (playerObj.social as Record<string, unknown>)
+      : null;
+  const playerHonor =
+    playerObj?.honor && typeof playerObj.honor === 'object'
+      ? (playerObj.honor as Record<string, unknown>)
+      : null;
+  const playerPasses =
+    playerObj?.passes && typeof playerObj.passes === 'object'
+      ? (playerObj.passes as Record<string, unknown>)
+      : null;
+
+  if (playerAppearance) {
+    if (!avatarId) avatarId = asNonEmptyStr(playerAppearance.avatarId);
+    if (!bannerId) bannerId = asNonEmptyStr(playerAppearance.bannerId);
+    if (!characterId) characterId = asNonEmptyStr(playerAppearance.characterId);
+  }
+  if (!characterName && characterId && itemsById[characterId]) {
+    characterName = itemsById[characterId].name;
+  }
+  if (playerPet) {
+    if (!petId) petId = asNonEmptyStr(playerPet.id);
+    if (!petName) petName = asNonEmptyStr(playerPet.name);
+    if (petLevel === undefined) petLevel = asNum(playerPet.level);
+  }
+  const petExp = asNum(playerPet?.exp ?? rawInner?.pet_exp);
+  const petSkinId = asNonEmptyStr(playerPet?.skinId ?? playerPet?.skin_id ?? rawInner?.pet_skin_id);
+  const equippedSkillsRaw = Array.isArray(playerAppearance?.skills)
+    ? (playerAppearance.skills as unknown[]).map((s) => asNonEmptyStr(s)).filter((s): s is string => Boolean(s))
+    : [];
+  const equippedSkills = equippedSkillsRaw.length > 0 ? Array.from(new Set(equippedSkillsRaw)) : undefined;
+
+  if (!avatarUrl && avatarId) {
+    avatarUrl = await resolveVerifiedItemIconUrl(avatarId, 'avatar', {
+      fetchImpl: options.imageProbeImpl,
+      skipLiveProbe: skipProbe,
+    });
+  }
+  if (!bannerUrl && bannerId) {
+    bannerUrl = await resolveVerifiedItemIconUrl(bannerId, 'banner', {
+      fetchImpl: options.imageProbeImpl,
+      skipLiveProbe: skipProbe,
+    });
+  }
+
   const basicInfo =
     dataObj.basicInfo && typeof dataObj.basicInfo === 'object'
       ? (dataObj.basicInfo as Record<string, unknown>)
@@ -841,67 +957,178 @@ export async function fetchNexffSupplementaryData(
       : null;
 
   const nickname =
+    asNonEmptyStr(playerObj?.nickname) ||
+    asNonEmptyStr(playerObj?.name) ||
     asNonEmptyStr(basicInfo?.nickname) ||
     asNonEmptyStr(dataObj.nickname) ||
+    asNonEmptyStr(dataObj.characterName) ||
     asNonEmptyStr(dataObj.name) ||
     asNonEmptyStr(rawInner?.nickname) ||
     asNonEmptyStr(rawInner?.name);
   const level =
+    asNum(playerObj?.level) ??
     asNum(basicInfo?.level) ??
     asNum(dataObj.level) ??
     asNum(rawInner?.level);
+  const exp =
+    asNum(playerObj?.exp) ??
+    asNum(basicInfo?.exp) ??
+    asNum(dataObj.exp);
   const likes =
+    asNum(playerObj?.likes) ??
+    asNum(playerObj?.liked) ??
     asNum(basicInfo?.liked) ??
     asNum(basicInfo?.likes) ??
     asNum(dataObj.likes) ??
     asNum(rawInner?.likes);
   const accountRegion =
+    asNonEmptyStr(playerObj?.region) ||
     asNonEmptyStr(basicInfo?.region) ||
     asNonEmptyStr(dataObj.region) ||
     asNonEmptyStr(rawInner?.region);
   const brRank =
+    asNonEmptyStr(playerBr?.rank) ||
     asNonEmptyStr(basicInfo?.rank) ||
     asNonEmptyStr(dataObj.br_rank) ||
     asNonEmptyStr(dataObj.rank);
+  const brMaxRank = asNonEmptyStr(playerBr?.maxRank ?? basicInfo?.maxRank);
+  const brPoints = asNum(playerBr?.points ?? basicInfo?.rankingPoints);
   const csRank =
+    asNonEmptyStr(playerCs?.rank) ||
     asNonEmptyStr(basicInfo?.csRank) ||
     asNonEmptyStr(dataObj.cs_rank) ||
     asNonEmptyStr(dataObj.csRank);
+  const csMaxRank = asNonEmptyStr(playerCs?.maxRank ?? basicInfo?.csMaxRank);
+  const csStars = asNum(playerCs?.stars ?? playerCs?.points ?? basicInfo?.csRankingPoints);
   const guildName =
+    asNonEmptyStr(playerGuild?.name) ||
     asNonEmptyStr(clanBasicInfo?.clanName) ||
     asNonEmptyStr(dataObj.guild_name) ||
     asNonEmptyStr(dataObj.guildName);
   const guildId =
+    asNonEmptyStr(playerGuild?.id) ||
     asNonEmptyStr(clanBasicInfo?.clanId) ||
     asNonEmptyStr(dataObj.guild_id) ||
     asNonEmptyStr(dataObj.guildId);
+  const guildLevel = asNum(playerGuild?.level ?? clanBasicInfo?.clanLevel);
+  const guildMembers = asNum(playerGuild?.members ?? clanBasicInfo?.memberNum);
+  const guildCapacity = asNum(playerGuild?.capacity ?? clanBasicInfo?.capacity);
+  const guildCaptainId = asNonEmptyStr(playerGuild?.ownerId ?? playerGuild?.captainId ?? clanBasicInfo?.captainId);
   const signature =
+    asNonEmptyStr(playerSocial?.signature) ||
     asNonEmptyStr(socialInfo?.signature) ||
     asNonEmptyStr(dataObj.signature) ||
     asNonEmptyStr(rawInner?.signature);
+  const gender = asNonEmptyStr(playerSocial?.gender ?? dataObj.gender);
+
+  const accountType = asNonEmptyStr(playerObj?.accountType ?? dataObj.accountType);
+  const veteranLabel = asNonEmptyStr(playerObj?.veteranLabel ?? dataObj.veteranLabel);
+  const isDeleted =
+    typeof playerObj?.isDeleted === 'boolean'
+      ? playerObj.isDeleted
+      : typeof dataObj.isDeleted === 'boolean'
+      ? dataObj.isDeleted
+      : undefined;
+  const createdAt = asNonEmptyStr(playerObj?.createdAt ?? dataObj.createdAt ?? basicInfo?.createAt);
+  const lastLoginAt = asNonEmptyStr(playerObj?.lastLoginAt ?? dataObj.lastLoginAt ?? basicInfo?.lastLoginAt);
+  const releaseVersion = asNonEmptyStr(playerObj?.releaseVersion ?? dataObj.releaseVersion);
+  const seasonId = asNum(playerObj?.seasonId ?? dataObj.seasonId ?? basicInfo?.seasonId);
+  const creditScore = asNum(playerHonor?.creditScore ?? dataObj.creditScore);
+  const diamondsSpent = asNum(playerObj?.diamondsSpent ?? dataObj.diamondsSpent);
+  const booyahPassBadges = asNum(playerPasses?.badges ?? playerPasses?.bpBadges ?? dataObj.bp_badges);
+  const hasBooyahPass =
+    typeof playerPasses?.booyahPass === 'boolean'
+      ? playerPasses.booyahPass
+      : typeof playerPasses?.elitePass === 'boolean'
+      ? playerPasses.elitePass
+      : undefined;
+  const passes = playerPasses
+    ? {
+        booyahPass: typeof playerPasses.booyahPass === 'boolean' ? playerPasses.booyahPass : undefined,
+        elitePass: typeof playerPasses.elitePass === 'boolean' ? playerPasses.elitePass : undefined,
+        badges: booyahPassBadges !== undefined ? Math.trunc(booyahPassBadges) : undefined,
+        level: asNum(playerPasses.level),
+      }
+    : undefined;
+
+  if (primeLevel === undefined) {
+    primeLevel = asNum(dataObj.primeLevel ?? playerObj?.primeLevel ?? rawInner?.prime_level);
+  }
+
+  // Capture any extra safe scalar fields from playerObj or dataObj
+  const knownNexffKeys = new Set([
+    'uid', 'nickname', 'name', 'level', 'exp', 'likes', 'liked', 'region', 'accountType',
+    'createdAt', 'lastLoginAt', 'releaseVersion', 'seasonId', 'veteranLabel', 'isDeleted',
+    'ranks', 'appearance', 'guild', 'pet', 'social', 'honor', 'diamondsSpent', 'passes',
+    'items', 'raw', 'basicInfo', 'clanBasicInfo', 'socialInfo', 'bannerUrl', 'avatarUrl',
+    'characterName', 'signature', 'primeLevel',
+  ]);
+  const extraFields: Record<string, string | number | boolean> = {};
+  for (const srcObj of [playerObj, dataObj]) {
+    if (!srcObj) continue;
+    for (const [k, v] of Object.entries(srcObj)) {
+      if (knownNexffKeys.has(k) || k in extraFields) continue;
+      if (/(api[_-]?key|secret|token|password|cookie|authorization)/i.test(k)) continue;
+      if (v === null || v === undefined || v === '') continue;
+      if (typeof v === 'string' && v.trim() && v.length <= 160) {
+        extraFields[k] = v.trim();
+      } else if (typeof v === 'number' && Number.isFinite(v)) {
+        extraFields[k] = v;
+      } else if (typeof v === 'boolean') {
+        extraFields[k] = v;
+      }
+      if (Object.keys(extraFields).length >= 25) break;
+    }
+  }
 
   const out: NexffSupplementaryData = {
     uid: cleanUid,
     region: accountRegion || cleanRegion,
     nickname,
     level,
+    exp,
     likes,
     accountRegion,
     brRank,
+    brMaxRank,
+    brPoints,
     csRank,
+    csMaxRank,
+    csStars,
     guildName,
     guildId,
+    guildLevel,
+    guildMembers,
+    guildCapacity,
+    guildCaptainId,
     signature,
+    gender,
+    accountType,
+    veteranLabel,
+    isDeleted,
+    createdAt,
+    lastLoginAt,
+    releaseVersion,
+    seasonId: seasonId !== undefined ? Math.trunc(seasonId) : undefined,
+    creditScore,
+    diamondsSpent,
+    hasBooyahPass,
+    booyahPassBadges,
+    passes,
     avatarId,
     bannerId,
     avatarUrl,
     bannerUrl,
     characterId,
     characterName,
+    equippedSkills,
     petId,
     petName,
     petLevel,
+    petExp,
+    petSkinId,
     primeLevel,
+    extraFields: Object.keys(extraFields).length > 0 ? extraFields : undefined,
     itemsById,
     equippedItems,
     badges,
@@ -1156,6 +1383,44 @@ export function mergeNexffIntoProfile(
     if (nexff.equippedItems.length > 0) fieldSources.supplementaryItems = 'nexff';
   }
 
+  const exp = primary.exp ?? nexff.exp;
+  const brMaxRank = primary.brMaxRank || nexff.brMaxRank;
+  const brPoints = primary.brPoints ?? nexff.brPoints;
+  const csMaxRank = primary.csMaxRank || nexff.csMaxRank;
+  const csStars = primary.csStars ?? nexff.csStars;
+  const guildLevel = primary.guildLevel ?? nexff.guildLevel;
+  const guildMembers = primary.guildMembers ?? nexff.guildMembers;
+  const guildCapacity = primary.guildCapacity ?? nexff.guildCapacity;
+  const guildCaptainId = primary.guildCaptainId || nexff.guildCaptainId;
+  const creditScore = primary.creditScore ?? nexff.creditScore;
+  const releaseVersion = primary.releaseVersion || nexff.releaseVersion;
+  const seasonId = primary.seasonId ?? nexff.seasonId;
+  const gender = primary.gender || nexff.gender;
+  const accountType = primary.accountType || nexff.accountType;
+  const veteranLabel = primary.veteranLabel || nexff.veteranLabel;
+  const isDeleted = primary.isDeleted ?? nexff.isDeleted;
+  const diamondsSpent = primary.diamondsSpent ?? nexff.diamondsSpent;
+  const hasBooyahPass = primary.hasBooyahPass ?? nexff.hasBooyahPass;
+  const booyahPassBadges = primary.booyahPassBadges ?? nexff.booyahPassBadges;
+  const passes = primary.passes || nexff.passes;
+  const accountCreatedAt = primary.accountCreatedAt || nexff.createdAt;
+  const lastLogin = primary.lastLogin || nexff.lastLoginAt;
+  const equippedSkills =
+    primary.equippedSkills && primary.equippedSkills.length > 0
+      ? primary.equippedSkills
+      : nexff.equippedSkills;
+  const petExp = primary.petExp ?? nexff.petExp;
+  const petSkinId = primary.petSkinId || nexff.petSkinId;
+  const mergedExtraFields =
+    primary.extraFields || nexff.extraFields
+      ? { ...(nexff.extraFields || {}), ...(primary.extraFields || {}) }
+      : undefined;
+
+  if (!primary.accountCreatedAt && nexff.createdAt) fieldSources.accountCreatedAt = 'nexff';
+  if (!primary.lastLogin && nexff.lastLoginAt) fieldSources.lastLogin = 'nexff';
+  if (primary.diamondsSpent == null && nexff.diamondsSpent != null) fieldSources.diamondsSpent = 'nexff';
+  if (!primary.accountType && nexff.accountType) fieldSources.accountType = 'nexff';
+
   const mergedItems = Array.from(itemMap.values());
   const mergedBadges = Array.from(badgeMap.values());
   const mergedDecorations = Array.from(decoMap.values());
@@ -1167,6 +1432,29 @@ export function mergeNexffIntoProfile(
 
   return {
     ...primary,
+    exp,
+    brMaxRank,
+    brPoints,
+    csMaxRank,
+    csStars,
+    guildLevel,
+    guildMembers,
+    guildCapacity,
+    guildCaptainId,
+    creditScore,
+    releaseVersion,
+    seasonId,
+    gender,
+    accountType,
+    veteranLabel,
+    isDeleted,
+    diamondsSpent,
+    hasBooyahPass,
+    booyahPassBadges,
+    passes,
+    accountCreatedAt,
+    lastLogin,
+    equippedSkills,
     avatarUrl,
     bannerUrl,
     characterId,
@@ -1174,7 +1462,10 @@ export function mergeNexffIntoProfile(
     petId,
     petName,
     petLevel,
+    petExp,
+    petSkinId,
     primeLevel,
+    extraFields: mergedExtraFields,
     equippedItems: mergedItems.length > 0 ? mergedItems : primary.equippedItems,
     badges: mergedBadges.length > 0 ? mergedBadges : primary.badges,
     decorations: mergedDecorations.length > 0 ? mergedDecorations : primary.decorations,

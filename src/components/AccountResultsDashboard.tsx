@@ -276,7 +276,11 @@ export function AccountResultsDashboard({
                 {profile.seasonId ? ` S${profile.seasonId}` : ''}
               </span>
             )}
-            {profile.cached && <span className="text-[#00E5FF]">· Cached</span>}
+            {profile.cached && (
+              <span className="text-[#00E5FF]">
+                · Cached{profile.cachedAt ? ` (${profile.cachedAt.slice(11, 16)} UTC)` : ''}
+              </span>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-2 text-[#E2E8F0]">
             {(profile.accountRegion || profile.regionName) && (
@@ -459,13 +463,65 @@ export function AccountResultsDashboard({
               <div className="text-[10px] font-mono-tabular text-[#00E5FF] inline-flex items-center gap-1">
                 <Crown className="h-3 w-3" />
                 <span>
-                  {typeof profile.booyahPassBadges === 'number'
-                    ? `${profile.booyahPassBadges} BP Badges`
+                  {typeof (profile.booyahPassBadges ?? profile.passes?.badges) === 'number'
+                    ? `${profile.booyahPassBadges ?? profile.passes?.badges} BP Badges`
                     : profile.valuation?.rarityTier || '—'}
                 </span>
               </div>
             </div>
           </div>
+
+          {(profile.accountType ||
+            profile.veteranLabel ||
+            typeof (profile.diamondsSpent ?? profile.diamondCost) === 'number' ||
+            profile.passes?.booyahPass ||
+            profile.passes?.elitePass ||
+            profile.isDeleted ||
+            (profile.extraFields && Object.keys(profile.extraFields).length > 0)) && (
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 text-xs font-mono-tabular">
+              {profile.accountType && (
+                <div className="rounded-xl border border-white/10 bg-[#0C1124] px-3 py-2.5">
+                  <div className="text-[10px] text-[#94A3B8]">نوع الحساب / Account Type</div>
+                  <div className="font-bold text-[#F8FAFC] mt-0.5 truncate">{profile.accountType}</div>
+                </div>
+              )}
+              {profile.veteranLabel && (
+                <div className="rounded-xl border border-white/10 bg-[#0C1124] px-3 py-2.5">
+                  <div className="text-[10px] text-[#94A3B8]">تصنيف القدم / Veteran</div>
+                  <div className="font-bold text-[#00E5FF] mt-0.5 truncate">{profile.veteranLabel}</div>
+                </div>
+              )}
+              {typeof profile.diamondsSpent === 'number' && (
+                <div className="rounded-xl border border-white/10 bg-[#0C1124] px-3 py-2.5">
+                  <div className="text-[10px] text-[#94A3B8]">إنفاق الجواهر / Diamonds Spent</div>
+                  <div className="font-bold text-[#00E5FF] mt-0.5">{profile.diamondsSpent.toLocaleString()}</div>
+                </div>
+              )}
+              {(profile.passes?.booyahPass !== undefined || profile.passes?.elitePass !== undefined || typeof profile.passes?.level === 'number') && (
+                <div className="rounded-xl border border-white/10 bg-[#0C1124] px-3 py-2.5">
+                  <div className="text-[10px] text-[#94A3B8]">حالة الباس / Passes</div>
+                  <div className="font-bold text-[#F8FAFC] mt-0.5 truncate">
+                    {[
+                      profile.passes?.booyahPass ? 'Booyah Pass' : null,
+                      profile.passes?.elitePass ? 'Elite Pass' : null,
+                      typeof profile.passes?.level === 'number' ? `Lv.${profile.passes.level}` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ') || '—'}
+                  </div>
+                </div>
+              )}
+              {profile.extraFields &&
+                Object.entries(profile.extraFields)
+                  .slice(0, 8)
+                  .map(([key, value]) => (
+                    <div key={key} className="rounded-xl border border-white/10 bg-[#0C1124] px-3 py-2.5">
+                      <div className="text-[10px] text-[#94A3B8] truncate">{key}</div>
+                      <div className="font-bold text-[#F8FAFC] mt-0.5 truncate">{String(value)}</div>
+                    </div>
+                  ))}
+            </div>
+          )}
         </section>
 
         {/* 3. Account Creation Date & Time · 4. Last Login Date & Time · 13. Account Age */}

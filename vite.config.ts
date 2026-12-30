@@ -50,7 +50,7 @@ export default defineConfig(async () => {
             globIgnores: ['**/*.map'],
             navigateFallback: 'index.html',
             navigateFallbackAllowlist: [/^\/(?!api\/|admin)/],
-            navigateFallbackDenylist: [/^\/api\//, /^\/admin/],
+            navigateFallbackDenylist: [/^\/api\//, /^\/admin/, /^\/firebase-messaging-sw\.js$/],
             runtimeCaching: [
               {
                 urlPattern: /^\/api\/.*/i,
@@ -61,6 +61,7 @@ export default defineConfig(async () => {
                   sameOrigin &&
                   !url.pathname.startsWith('/api/') &&
                   !url.pathname.startsWith('/admin') &&
+                  url.pathname !== '/firebase-messaging-sw.js' &&
                   /\.(?:js|mjs|css|json|webmanifest|woff2?)$/i.test(url.pathname),
                 handler: 'StaleWhileRevalidate',
                 options: {

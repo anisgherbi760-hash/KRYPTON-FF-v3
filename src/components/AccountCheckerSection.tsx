@@ -591,23 +591,50 @@ export function AccountCheckerSection({
         }
         let errorMessage = '';
         if (result.error) {
-          errorMessage = result.errorCode
-            ? `[${result.errorCode}] ${result.error}`
-            : result.error;
+          errorMessage =
+            isAdmin && result.errorCode
+              ? `[${result.errorCode}] ${result.error}`
+              : result.error;
         } else if (result.errorCode === 'INVALID_UID') {
-          errorMessage = 'معرّف اللاعب (UID) غير صالح. أدخل 6 إلى 12 رقماً.';
+          errorMessage =
+            lang === 'en'
+              ? 'Invalid Player ID (UID). Please enter 6 to 12 digits.'
+              : lang === 'fr'
+              ? 'UID invalide. Veuillez saisir 6 à 12 chiffres.'
+              : 'معرّف اللاعب (UID) غير صالح. أدخل 6 إلى 12 رقماً.';
         } else if (result.errorCode === 'REGION_UNSUPPORTED') {
-          errorMessage = `المنطقة المختارة غير مدعومة لدى المزوّدين المتاحين حالياً.`;
+          errorMessage =
+            lang === 'en'
+              ? 'The selected region is not currently supported.'
+              : lang === 'fr'
+              ? 'La région sélectionnée n’est pas prise en charge actuellement.'
+              : 'المنطقة المختارة غير متوفرة حالياً.';
         } else if (result.errorCode === 'TIMEOUT' || result.status === 504) {
           errorMessage = isAdmin && activeProviderLabel
             ? `انتهت مهلة الاتصال بمزوّدات ${activeProviderLabel} (TIMEOUT). يرجى المحاولة لاحقاً.`
-            : 'انتهت مهلة الاتصال بالخادم (TIMEOUT). يرجى المحاولة لاحقاً.';
+            : lang === 'en'
+            ? 'The lookup request timed out. Please try again shortly.'
+            : lang === 'fr'
+            ? 'Délai de connexion dépassé. Veuillez réessayer.'
+            : 'استغرقت عملية الفحص وقتاً أطول من المعتاد. يرجى المحاولة مرة أخرى بعد قليل.';
         } else if (result.errorCode === 'ACCOUNT_NOT_FOUND' || result.status === 404) {
-          errorMessage = 'لم يتم العثور على الحساب لهذا الـ UID (404 Not Found).';
+          errorMessage =
+            lang === 'en'
+              ? 'No Free Fire account was found for this UID.'
+              : lang === 'fr'
+              ? 'Aucun compte Free Fire trouvé pour cet UID.'
+              : 'لم يتم العثور على حساب Free Fire مطابق لهذا المعرّف (UID).';
         } else if (result.status === 403) {
-          errorMessage = 'تم رفض الوصول من خادم الفحص (403 Forbidden).';
+          errorMessage = isAdmin
+            ? 'تم رفض الوصول من خادم الفحص (403 Forbidden).'
+            : 'تعذّر إتمام الطلب حالياً. يرجى المحاولة لاحقاً.';
         } else if (result.status === 429) {
-          errorMessage = 'تم تجاوز حد الطلبات المسموح به، يرجى الانتظار قليلاً (429).';
+          errorMessage =
+            lang === 'en'
+              ? 'Too many requests right now. Please wait a few seconds.'
+              : lang === 'fr'
+              ? 'Trop de demandes. Veuillez patienter quelques secondes.'
+              : 'تم إرسال طلبات كثيرة خلال وقت قصير، يرجى الانتظار قليلاً ثم المحاولة.';
         } else if (result.status === 0) {
           const reachable = await probeServerReachability({ force: true });
           errorMessage = reachable
@@ -615,7 +642,13 @@ export function AccountCheckerSection({
             : getNetworkOfflineMessage('freefire', lang);
         } else if (result.errorCode === 'PROVIDER_UNAVAILABLE' || result.status >= 500) {
           markServerOnline();
-          errorMessage = `المزوّدات متعطلة مؤقتاً (${result.status || 503}) · هذا خلل مؤقت في الخدمة وليس دليلاً على عدم وجود الحساب.`;
+          errorMessage = isAdmin
+            ? `المزوّدات متعطلة مؤقتاً (${result.status || 503}) · هذا خلل مؤقت في الخدمة وليس دليلاً على عدم وجود الحساب.`
+            : lang === 'en'
+            ? 'The lookup service is temporarily busy. Please try again in a few moments.'
+            : lang === 'fr'
+            ? 'Le service de vérification est temporairement occupé. Veuillez réessayer.'
+            : 'خدمة الفحص مشغولة أو غير متاحة مؤقتاً. يرجى المحاولة بعد قليل (لا يعني ذلك عدم وجود الحساب).';
         } else {
           markServerOnline();
           errorMessage = isAdmin && activeProviderLabel

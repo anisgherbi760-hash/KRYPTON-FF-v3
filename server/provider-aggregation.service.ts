@@ -158,7 +158,15 @@ export function normalizeProviderResponse(
   const obj = raw as Record<string, unknown>;
   const out: Partial<FreeFireAccountProfile> = {};
 
-  const uid = pickString(obj, ['uid', 'accountId', 'account_id', 'basicInfo.accountId', 'id']);
+  const uid = pickString(obj, [
+    'uid',
+    'accountId',
+    'account_id',
+    'basicInfo.accountId',
+    'player.uid',
+    'data.player.uid',
+    'id',
+  ]);
   if (uid && /^\d{5,14}$/.test(uid)) out.uid = uid;
 
   const nickname = pickString(obj, [
@@ -168,34 +176,112 @@ export function normalizeProviderResponse(
     'name',
     'basicInfo.nickname',
     'profile.nickname',
+    'player.nickname',
+    'player.name',
+    'data.player.nickname',
+    'data.player.name',
   ]);
   if (nickname) out.nickname = nickname;
 
-  const level = pickNumber(obj, ['level', 'player_level', 'basicInfo.level', 'profile.level']);
+  const level = pickNumber(obj, [
+    'level',
+    'player_level',
+    'basicInfo.level',
+    'profile.level',
+    'player.level',
+    'data.player.level',
+  ]);
   if (level !== undefined && level >= 0 && level <= 200) out.level = Math.round(level);
 
-  const likes = pickNumber(obj, ['likes', 'total_likes', 'liked', 'basicInfo.liked', 'basicInfo.likes']);
+  const likes = pickNumber(obj, [
+    'likes',
+    'total_likes',
+    'liked',
+    'basicInfo.liked',
+    'basicInfo.likes',
+    'player.likes',
+    'data.player.likes',
+  ]);
   if (likes !== undefined && likes >= 0) out.likes = Math.round(likes);
 
-  const region = pickString(obj, ['region', 'player_region', 'server', 'basicInfo.region']);
+  const region = pickString(obj, [
+    'region',
+    'player_region',
+    'server',
+    'basicInfo.region',
+    'player.region',
+    'data.player.region',
+  ]);
   if (region) out.region = region.toUpperCase() as FreeFireAccountProfile['region'];
 
-  const brRank = pickString(obj, ['brRank', 'rank', 'br_rank', 'basicInfo.rank']);
+  const brRank = pickString(obj, [
+    'brRank',
+    'rank',
+    'br_rank',
+    'basicInfo.rank',
+    'player.ranks.br.rank',
+    'data.player.ranks.br.rank',
+  ]);
   if (brRank !== undefined) out.brRank = brRank;
 
-  const csRank = pickString(obj, ['csRank', 'cs_rank', 'basicInfo.csRank']);
+  const brMaxRank = pickString(obj, [
+    'brMaxRank',
+    'br_max_rank',
+    'basicInfo.maxRank',
+    'player.ranks.br.maxRank',
+    'data.player.ranks.br.maxRank',
+  ]);
+  if (brMaxRank !== undefined) out.brMaxRank = brMaxRank;
+
+  const csRank = pickString(obj, [
+    'csRank',
+    'cs_rank',
+    'basicInfo.csRank',
+    'player.ranks.cs.rank',
+    'data.player.ranks.cs.rank',
+  ]);
   if (csRank !== undefined) out.csRank = csRank;
 
-  const brPoints = pickNumber(obj, ['brPoints', 'rankPoints', 'rankingPoints', 'basicInfo.rankingPoints']);
+  const csMaxRank = pickString(obj, [
+    'csMaxRank',
+    'cs_max_rank',
+    'basicInfo.csMaxRank',
+    'player.ranks.cs.maxRank',
+    'data.player.ranks.cs.maxRank',
+  ]);
+  if (csMaxRank !== undefined) out.csMaxRank = csMaxRank;
+
+  const brPoints = pickNumber(obj, [
+    'brPoints',
+    'rankPoints',
+    'rankingPoints',
+    'basicInfo.rankingPoints',
+    'player.ranks.br.points',
+    'data.player.ranks.br.points',
+  ]);
   if (brPoints !== undefined && brPoints >= 0) out.brPoints = Math.round(brPoints);
 
-  const csStars = pickNumber(obj, ['csStars', 'csRankPoints', 'csRankingPoints', 'basicInfo.csRankingPoints']);
+  const csStars = pickNumber(obj, [
+    'csStars',
+    'csRankPoints',
+    'csRankingPoints',
+    'basicInfo.csRankingPoints',
+    'player.ranks.cs.stars',
+    'data.player.ranks.cs.stars',
+  ]);
   if (csStars !== undefined && csStars >= 0) out.csStars = Math.round(csStars);
 
-  const exp = pickNumber(obj, ['exp', 'basicInfo.exp']);
+  const exp = pickNumber(obj, ['exp', 'basicInfo.exp', 'player.exp', 'data.player.exp']);
   if (exp !== undefined && exp >= 0) out.exp = Math.round(exp);
 
-  const signature = pickString(obj, ['signature', 'bio', 'socialInfo.signature', 'basicInfo.signature']);
+  const signature = pickString(obj, [
+    'signature',
+    'bio',
+    'socialInfo.signature',
+    'basicInfo.signature',
+    'player.social.signature',
+    'data.player.social.signature',
+  ]);
   if (signature) out.signature = signature;
 
   const guildName = pickString(obj, [
@@ -204,10 +290,27 @@ export function normalizeProviderResponse(
     'clanName',
     'clanBasicInfo.clanName',
     'guildInfo.name',
+    'player.guild.name',
+    'data.player.guild.name',
   ]);
   if (guildName) out.guildName = guildName;
 
-  const guildLevel = pickNumber(obj, ['guildLevel', 'clanBasicInfo.clanLevel', 'guildInfo.level']);
+  const guildId = pickString(obj, [
+    'guildId',
+    'clanId',
+    'clanBasicInfo.clanId',
+    'player.guild.id',
+    'data.player.guild.id',
+  ]);
+  if (guildId) out.guildId = guildId;
+
+  const guildLevel = pickNumber(obj, [
+    'guildLevel',
+    'clanBasicInfo.clanLevel',
+    'guildInfo.level',
+    'player.guild.level',
+    'data.player.guild.level',
+  ]);
   if (guildLevel !== undefined && guildLevel >= 0) out.guildLevel = Math.round(guildLevel);
 
   const avatarUrl = pickString(obj, ['avatarUrl', 'avatar', 'profilePic']);
@@ -216,14 +319,42 @@ export function normalizeProviderResponse(
   const bannerUrl = pickString(obj, ['bannerUrl', 'banner']);
   if (bannerUrl && /^https?:\/\//i.test(bannerUrl)) out.bannerUrl = bannerUrl;
 
-  const accountCreatedAt = pickString(obj, ['accountCreatedAt', 'createdAt', 'createAt', 'basicInfo.createAt']);
+  const accountCreatedAt = pickString(obj, [
+    'accountCreatedAt',
+    'createdAt',
+    'createAt',
+    'basicInfo.createAt',
+    'player.createdAt',
+    'data.player.createdAt',
+  ]);
   if (accountCreatedAt) out.accountCreatedAt = accountCreatedAt;
 
-  const lastLogin = pickString(obj, ['lastLogin', 'lastLoginAt', 'basicInfo.lastLoginAt']);
+  const lastLogin = pickString(obj, [
+    'lastLogin',
+    'lastLoginAt',
+    'basicInfo.lastLoginAt',
+    'player.lastLoginAt',
+    'data.player.lastLoginAt',
+  ]);
   if (lastLogin) out.lastLogin = lastLogin;
 
+  const accountType = pickString(obj, ['accountType', 'player.accountType', 'data.player.accountType']);
+  if (accountType) out.accountType = accountType;
+
+  const veteranLabel = pickString(obj, ['veteranLabel', 'player.veteranLabel', 'data.player.veteranLabel']);
+  if (veteranLabel) out.veteranLabel = veteranLabel;
+
+  const diamondsSpent = pickNumber(obj, ['diamondsSpent', 'diamondCost', 'player.diamondsSpent', 'data.player.diamondsSpent']);
+  if (diamondsSpent !== undefined && diamondsSpent >= 0) out.diamondsSpent = Math.round(diamondsSpent);
+
+  if (obj.passes && typeof obj.passes === 'object') {
+    out.passes = obj.passes as FreeFireAccountProfile['passes'];
+  }
   if (obj.accountAge && typeof obj.accountAge === 'object') {
     out.accountAge = obj.accountAge as FreeFireAccountProfile['accountAge'];
+  }
+  if (obj.extraFields && typeof obj.extraFields === 'object' && !Array.isArray(obj.extraFields)) {
+    out.extraFields = obj.extraFields as Record<string, string | number | boolean>;
   }
 
   out.dataSource = 'live-api';
@@ -235,18 +366,25 @@ export function normalizeProviderResponse(
   if (Array.isArray(obj.equippedItems) && obj.equippedItems.length > 0) {
     out.equippedItems = obj.equippedItems as FreeFireAccountProfile['equippedItems'];
   }
+  if (Array.isArray(obj.emotes) && obj.emotes.length > 0) {
+    out.emotes = obj.emotes as FreeFireAccountProfile['emotes'];
+  }
+  if (Array.isArray(obj.decorations) && obj.decorations.length > 0) {
+    out.decorations = obj.decorations as FreeFireAccountProfile['decorations'];
+  }
   if (obj.brStats && typeof obj.brStats === 'object') {
     out.brStats = obj.brStats as FreeFireAccountProfile['brStats'];
   }
-  const petName = pickString(obj, ['petName', 'petInfo.name']);
+  const petName = pickString(obj, ['petName', 'petInfo.name', 'player.pet.name', 'data.player.pet.name']);
   if (petName) out.petName = petName;
-  const petLevel = pickNumber(obj, ['petLevel', 'petInfo.level']);
+  const petLevel = pickNumber(obj, ['petLevel', 'petInfo.level', 'player.pet.level', 'data.player.pet.level']);
   if (petLevel !== undefined && petLevel >= 0) out.petLevel = Math.round(petLevel);
+  const creditScore = pickNumber(obj, ['creditScore', 'player.honor.creditScore', 'data.player.honor.creditScore']);
+  if (creditScore !== undefined && creditScore >= 0) {
+    out.creditScore = Math.round(creditScore);
+  }
   if (typeof obj.primeLevel === 'number' && Number.isFinite(obj.primeLevel)) {
     out.primeLevel = obj.primeLevel;
-  }
-  if (typeof obj.creditScore === 'number' && Number.isFinite(obj.creditScore)) {
-    out.creditScore = obj.creditScore;
   }
   if (typeof obj.booyahPassBadges === 'number' && Number.isFinite(obj.booyahPassBadges)) {
     out.booyahPassBadges = obj.booyahPassBadges;
@@ -256,7 +394,8 @@ export function normalizeProviderResponse(
 }
 
 /**
- * Validates that a normalized candidate contains at least basic real player identity fields.
+ * Validates that a normalized candidate contains genuine player identity fields.
+ * Rejects empty HTTP 200 JSON or fabricated UID-only / zero-value placeholders.
  */
 export function validateProviderData(
   candidate: Partial<FreeFireAccountProfile>,
@@ -265,16 +404,29 @@ export function validateProviderData(
   if (!candidate || typeof candidate !== 'object') {
     return { valid: false, reason: 'Empty payload object' };
   }
+
+  const nickIsUidStub =
+    Boolean(expectedUid) &&
+    typeof candidate.nickname === 'string' &&
+    candidate.nickname.trim() === expectedUid &&
+    !(typeof candidate.level === 'number' && candidate.level > 0) &&
+    !(typeof candidate.likes === 'number' && candidate.likes > 0) &&
+    !isMeaningfulValue(candidate.brRank) &&
+    !isMeaningfulValue(candidate.guildName);
+
+  if (nickIsUidStub) {
+    return { valid: false, reason: 'Fabricated UID stub without real player metadata' };
+  }
+
   const hasIdentity =
     isMeaningfulValue(candidate.nickname) ||
     (typeof candidate.level === 'number' && candidate.level > 0) ||
-    (typeof candidate.likes === 'number' && candidate.likes >= 0) ||
+    (typeof candidate.likes === 'number' && candidate.likes > 0) ||
     isMeaningfulValue(candidate.brRank) ||
     isMeaningfulValue(candidate.csRank) ||
     isMeaningfulValue(candidate.signature) ||
     isMeaningfulValue(candidate.accountCreatedAt) ||
-    isMeaningfulValue(candidate.guildName) ||
-    isMeaningfulValue(candidate.region);
+    isMeaningfulValue(candidate.guildName);
 
   if (!hasIdentity) {
     return { valid: false, reason: 'No meaningful player fields returned' };
@@ -479,7 +631,31 @@ export function mergeProviderResults(
 
     if (entries.length === 0) continue;
 
-    // Deduplicate arrays (badges/equippedItems) gently by preserving the richest list
+    // Merge extraFields maps cleanly across providers without losing unique scalar keys
+    if (key === 'extraFields') {
+      const combinedExtra: Record<string, string | number | boolean> = {};
+      for (const e of entries) {
+        if (e.value && typeof e.value === 'object' && !Array.isArray(e.value)) {
+          for (const [ek, ev] of Object.entries(e.value as Record<string, string | number | boolean>)) {
+            if (!(ek in combinedExtra) && isMeaningfulValue(ev)) {
+              combinedExtra[ek] = ev;
+            }
+          }
+        }
+      }
+      if (Object.keys(combinedExtra).length > 0) {
+        merged[key] = combinedExtra;
+        fieldAssignments[key] = {
+          providerId: entries[0].providerId,
+          providerName: entries[0].providerName,
+          fetchedAt: entries[0].fetchedAt,
+          latencyMs: entries[0].latencyMs,
+        };
+      }
+      continue;
+    }
+
+    // Deduplicate arrays (badges/equippedItems) gently by preserving the richest merged set
     const { chosen, conflict } = resolveFieldConflicts(key, entries);
     merged[key] = chosen.value;
     fieldAssignments[key] = {
