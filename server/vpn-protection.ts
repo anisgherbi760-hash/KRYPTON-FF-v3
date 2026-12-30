@@ -23,7 +23,7 @@ import {
   getAppSettingFromSupabase,
   isSupabaseConfigured,
   persistAppSettingToSupabase,
-  updateAppSettingAtomicallyInSupabase,
+  updateAppSettingAtomicallyInSupabaseUnlocked,
   withAppSettingLock,
 } from './supabase.ts';
 import { getAccountVpnSummaryCounts } from './vpn-account-bans.ts';
@@ -302,7 +302,7 @@ export async function updateVpnProtectionStateAtomically(
   return withAppSettingLock(SUPABASE_SETTINGS_KEY, async () => {
     if (isSupabaseConfigured()) {
       const fallback = normalizeState(null);
-      const res = await updateAppSettingAtomicallyInSupabase<StoredVpnProtectionState>(
+      const res = await updateAppSettingAtomicallyInSupabaseUnlocked<StoredVpnProtectionState>(
         SUPABASE_SETTINGS_KEY,
         fallback,
         (raw) => {

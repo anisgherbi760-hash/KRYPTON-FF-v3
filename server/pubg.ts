@@ -42,7 +42,7 @@ import {
 import {
   getPubgProvidersRegistryFromSupabase,
   isSupabaseConfigured,
-  savePubgProvidersRegistryToSupabase,
+  savePubgProvidersRegistryToSupabaseUnlocked,
   updatePubgProvidersRegistryAtomicallyInSupabase,
   withAppSettingLock,
 } from './supabase.ts';
@@ -116,7 +116,7 @@ async function persistPubgRegistry(
     db.pubgProvidersRegistry = cleanRegistry;
 
     if (isSupabaseConfigured()) {
-      const saved = await savePubgProvidersRegistryToSupabase(cleanRegistry);
+      const saved = await savePubgProvidersRegistryToSupabaseUnlocked(cleanRegistry);
       if (!saved.ok) {
         return {
           ok: false,

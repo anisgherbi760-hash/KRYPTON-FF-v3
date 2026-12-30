@@ -130,7 +130,7 @@ import {
   getApiProvidersRegistryFromSupabase,
   isSupabaseConfigured,
   resetProviderConfigInSupabase,
-  saveApiProvidersRegistryToSupabase,
+  saveApiProvidersRegistryToSupabaseUnlocked,
   updateApiProvidersRegistryAtomicallyInSupabase,
   withAppSettingLock,
 } from './supabase.ts';
@@ -358,7 +358,7 @@ export async function persistRegistry(
       getEnvProviderConfig();
 
     if (isSupabaseConfigured()) {
-      const saved = await saveApiProvidersRegistryToSupabase(cleanRegistry);
+      const saved = await saveApiProvidersRegistryToSupabaseUnlocked(cleanRegistry);
       if (!saved.ok) {
         return {
           ok: false,

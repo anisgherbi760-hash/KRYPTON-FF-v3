@@ -21,7 +21,7 @@ import {
 import {
   getAiIntegrationsFromSupabase,
   isSupabaseConfigured,
-  saveAiIntegrationsToSupabase,
+  saveAiIntegrationsToSupabaseUnlocked,
   withAppSettingLock,
 } from './supabase.ts';
 
@@ -290,7 +290,7 @@ export async function persistAiIntegrationsRegistry(
     db.aiIntegrations = norm;
 
     if (isSupabaseConfigured()) {
-      const saved = await saveAiIntegrationsToSupabase(norm);
+      const saved = await saveAiIntegrationsToSupabaseUnlocked(norm);
       if (!saved.ok) {
         return {
           ok: false,

@@ -50,10 +50,10 @@ import {
   getAppSettingFromSupabase,
   getAppSettingStrictFromSupabase,
   isSupabaseConfigured,
-  mergeAppSettingKeyInSupabase,
+  mergeAppSettingKeyInSupabaseUnlocked,
   persistAppSettingToSupabase,
-  prependAppSettingListInSupabase,
-  updateAppSettingAtomicallyInSupabase,
+  prependAppSettingListInSupabaseUnlocked,
+  updateAppSettingAtomicallyInSupabaseUnlocked,
   withAppSettingLock,
 } from './supabase.ts';
 import { getLatestTelemetryForUser } from './clientTelemetry.ts';
@@ -305,7 +305,7 @@ export async function saveProfileSettings(
     });
 
     if (isSupabaseConfigured()) {
-      const res = await updateAppSettingAtomicallyInSupabase<ProfileSystemSettings>(
+      const res = await updateAppSettingAtomicallyInSupabaseUnlocked<ProfileSystemSettings>(
         'profile_settings_config',
         DEFAULT_PROFILE_SETTINGS,
         (currentRaw) => {
@@ -404,7 +404,7 @@ export async function saveUserProfileMeta(
         ...meta,
         updatedAt: new Date().toISOString(),
       };
-      const mergedRes = await mergeAppSettingKeyInSupabase<UserProfileMeta>(
+      const mergedRes = await mergeAppSettingKeyInSupabaseUnlocked<UserProfileMeta>(
         'user_profiles_meta',
         userId,
         next
@@ -468,7 +468,7 @@ export async function recordAvatarUploadLog(params: {
   await withAppSettingLock('avatar_upload_logs', async () => {
     const db = getDb();
     if (isSupabaseConfigured()) {
-      const res = await prependAppSettingListInSupabase<AvatarUploadLogEntry>(
+      const res = await prependAppSettingListInSupabaseUnlocked<AvatarUploadLogEntry>(
         'avatar_upload_logs',
         entry,
         200
@@ -955,7 +955,7 @@ export async function updateSingleFeatureFlag(
     };
 
     if (isSupabaseConfigured()) {
-      const res = await updateAppSettingAtomicallyInSupabase<FeatureFlagsMap>(
+      const res = await updateAppSettingAtomicallyInSupabaseUnlocked<FeatureFlagsMap>(
         'feature_flags',
         DEFAULT_FEATURE_FLAGS,
         (currentRaw) => buildUpdatedMap(currentRaw).nextMap

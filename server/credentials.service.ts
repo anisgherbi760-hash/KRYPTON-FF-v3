@@ -24,7 +24,7 @@ import {
 import {
   getApiCredentialsFromSupabase,
   isSupabaseConfigured,
-  saveApiCredentialsToSupabase,
+  saveApiCredentialsToSupabaseUnlocked,
   withAppSettingLock,
 } from './supabase.ts';
 
@@ -156,7 +156,7 @@ export async function persistApiCredentials(
     const db = getDb();
     db.apiCredentials = list;
     if (isSupabaseConfigured()) {
-      const saved = await saveApiCredentialsToSupabase(list);
+      const saved = await saveApiCredentialsToSupabaseUnlocked(list);
       if (!saved.ok) {
         return { ok: false, error: saved.error || 'Failed to persist credentials.' };
       }

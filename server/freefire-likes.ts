@@ -37,7 +37,7 @@ import {
   getAppSettingFromSupabase,
   isSupabaseConfigured,
   persistAppSettingToSupabase,
-  prependAppSettingListInSupabase,
+  prependAppSettingListInSupabaseUnlocked,
   withAppSettingLock,
 } from './supabase.ts';
 import { clearSystemStatusCache } from './system-status.ts';
@@ -641,7 +641,7 @@ export async function appendLikesLog(entry: FreeFireLikesLog): Promise<void> {
     if (!Array.isArray(db.likesLogs)) db.likesLogs = [];
 
     if (isSupabaseConfigured()) {
-      const res = await prependAppSettingListInSupabase<FreeFireLikesLog>(
+      const res = await prependAppSettingListInSupabaseUnlocked<FreeFireLikesLog>(
         LIKES_LOGS_SETTING_KEY,
         entry,
         100

@@ -97,6 +97,11 @@ export function AdminCentralSettingsPanel({
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const loadAbortRef = useRef<AbortController | null>(null);
   const saveAbortRef = useRef<AbortController | null>(null);
+  const onSettingsSavedRef = useRef(onSettingsSaved);
+
+  useEffect(() => {
+    onSettingsSavedRef.current = onSettingsSaved;
+  }, [onSettingsSaved]);
 
   useEffect(() => {
     if (initialSettings && !saved) {
@@ -135,6 +140,7 @@ export function AdminCentralSettingsPanel({
         supabaseConfigured?: boolean;
         error?: string;
       }>(res);
+      if (controller.signal.aborted) return;
       if (!res.ok || !parsed.ok || !parsed.data?.system) {
         const msg = parsed.data?.error || parsed.error || `Failed to load settings (HTTP ${res.status}).`;
         setSaveError(msg);
@@ -145,7 +151,6 @@ export function AdminCentralSettingsPanel({
       if (typeof parsed.data.supabaseConfigured === 'boolean') {
         setSupabaseConfigured(parsed.data.supabaseConfigured);
       }
-      onSettingsSaved(parsed.data.system);
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') return;
       setSaveError(err instanceof Error ? err.message : 'Network error loading settings.');
@@ -154,7 +159,7 @@ export function AdminCentralSettingsPanel({
         setLoading(false);
       }
     }
-  }, [authToken, onSettingsSaved]);
+  }, [authToken]);
 
   useEffect(() => {
     void loadSettings();
@@ -166,7 +171,7 @@ export function AdminCentralSettingsPanel({
   };
 
   const handleSave = async () => {
-    if (!draft) return;
+    if (!draft || saving || resetting) return;
     saveAbortRef.current?.abort();
     const controller = new AbortController();
     saveAbortRef.current = controller;
@@ -193,6 +198,7 @@ export function AdminCentralSettingsPanel({
         details?: string[];
         error?: string;
       }>(res);
+      if (controller.signal.aborted) return;
       if (!res.ok || !parsed.ok || !parsed.data?.system) {
         const detail = parsed.data?.details?.length ? ` (${parsed.data.details.join(', ')})` : '';
         const msg = (parsed.data?.error || parsed.error || `Save failed (HTTP ${res.status}).`) + detail;
@@ -205,7 +211,7 @@ export function AdminCentralSettingsPanel({
       if (typeof parsed.data.supabaseConfigured === 'boolean') {
         setSupabaseConfigured(parsed.data.supabaseConfigured);
       }
-      onSettingsSaved(parsed.data.system);
+      onSettingsSavedRef.current(parsed.data.system);
       onNotice(
         isAr
           ? 'تم حفظ جميع الإعدادات في قاعدة البيانات بنجاح.'
@@ -224,6 +230,10 @@ export function AdminCentralSettingsPanel({
   };
 
   const handleReset = async () => {
+    if (resetting || saving) return;
+    saveAbortRef.current?.abort();
+    const controller = new AbortController();
+    saveAbortRef.current = controller;
     setResetting(true);
     setSaveError(null);
     try {
@@ -232,12 +242,14 @@ export function AdminCentralSettingsPanel({
         cache: 'no-store',
         credentials: 'include',
         headers: getAuthHeaders(authToken),
+        signal: controller.signal,
       });
       const parsed = await readJsonSafe<{
         system?: SystemSettings;
         supabaseConfigured?: boolean;
         error?: string;
       }>(res);
+      if (controller.signal.aborted) return;
       if (!res.ok || !parsed.ok || !parsed.data?.system) {
         const msg = parsed.data?.error || parsed.error || `Reset failed (HTTP ${res.status}).`;
         setSaveError(msg);
@@ -247,18 +259,21 @@ export function AdminCentralSettingsPanel({
       setSaved(parsed.data.system);
       setDraft(parsed.data.system);
       setConfirmResetOpen(false);
-      onSettingsSaved(parsed.data.system);
+      onSettingsSavedRef.current(parsed.data.system);
       onNotice(
         isAr
           ? 'تمت استعادة الإعدادات الافتراضية وحفظها بنجاح.'
           : 'Default settings restored and persisted.'
       );
     } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return;
       const msg = err instanceof Error ? err.message : 'Failed to reset settings.';
       setSaveError(msg);
       onError(msg);
     } finally {
-      setResetting(false);
+      if (saveAbortRef.current === controller) {
+        setResetting(false);
+      }
     }
   };
 
