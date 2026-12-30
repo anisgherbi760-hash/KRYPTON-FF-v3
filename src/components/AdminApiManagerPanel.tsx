@@ -239,6 +239,7 @@ export function AdminApiManagerPanel({
 
   const [editorDraft, setEditorDraft] = useState<ProviderFormDraft | null>(null);
   const [confirmDeleteTarget, setConfirmDeleteTarget] = useState<ApiProviderPublicConfig | null>(null);
+  const [deleteModalError, setDeleteModalError] = useState<string | null>(null);
   const [confirmResetDefault, setConfirmResetDefault] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [localNotice, setLocalNotice] = useState<string | null>(null);
@@ -788,7 +789,7 @@ export function AdminApiManagerPanel({
 
   const handleDeleteProvider = async (id: string, name: string) => {
     reportError(null);
-    setConfirmDeleteTarget(null);
+    setDeleteModalError(null);
     setBusyAction(`delete:${id}`);
     try {
       const res = await fetch(
@@ -806,13 +807,16 @@ export function AdminApiManagerPanel({
         error?: string;
       }>(res);
       if (!res.ok || !parsed.ok || !parsed.data?.manager) {
-        reportError(
+        const msg =
           parsed.data?.error ||
-            parsed.error ||
-            `تعذّر حذف المزود ${name} (HTTP ${res.status}).`
-        );
+          parsed.error ||
+          `تعذّر حذف المزود ${name} (HTTP ${res.status}).`;
+        setDeleteModalError(msg);
+        reportError(msg);
         return;
       }
+      setConfirmDeleteTarget(null);
+      setDeleteModalError(null);
       setManager(parsed.data.manager);
       onProviderChanged();
       reportNotice(
@@ -821,9 +825,9 @@ export function AdminApiManagerPanel({
           : `تم حذف المزود (${name}) من قاعدة البيانات بنجاح.`
       );
     } catch (err) {
-      reportError(
-        err instanceof Error ? err.message : 'تعذّر الاتصال بالخادم لحذف المزود.'
-      );
+      const msg = err instanceof Error ? err.message : 'تعذّر الاتصال بالخادم لحذف المزود.';
+      setDeleteModalError(msg);
+      reportError(msg);
     } finally {
       setBusyAction(null);
     }
@@ -3910,11 +3914,23 @@ export function AdminApiManagerPanel({
                 </p>
               </div>
             </div>
+            {deleteModalError && (
+              <div
+                role="alert"
+                className="rounded-lg border border-red-400/40 bg-red-500/10 px-3 py-2 text-xs text-red-200"
+              >
+                {deleteModalError}
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-2.5">
               <button
                 type="button"
-                onClick={() => setConfirmDeleteTarget(null)}
-                className="min-h-[40px] rounded-xl border border-white/15 px-4 py-2 text-xs text-[#CBD5E1] cursor-pointer"
+                disabled={busyAction === `delete:${confirmDeleteTarget.id}`}
+                onClick={() => {
+                  setDeleteModalError(null);
+                  setConfirmDeleteTarget(null);
+                }}
+                className="min-h-[40px] rounded-xl border border-white/15 px-4 py-2 text-xs text-[#CBD5E1] disabled:opacity-50 cursor-pointer"
               >
                 Cancel
               </button>

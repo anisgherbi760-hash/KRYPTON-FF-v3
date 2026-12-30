@@ -6,6 +6,9 @@ import {
   Bell,
   Bot,
   CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Crosshair,
   Database,
   Dna,
@@ -23,6 +26,8 @@ import {
   LogOut,
   Menu,
   MessageSquare,
+  PanelLeftClose,
+  PanelLeftOpen,
   RefreshCw,
   Search,
   Send,
@@ -35,7 +40,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
 import { useI18n } from '../lib/i18n.ts';
 import type {
@@ -68,24 +73,76 @@ import type {
   WebsiteContentConfig,
 } from '../types/krypton.ts';
 import { NFTOKEN_SUPPORTED_REGIONS } from '../types/krypton.ts';
-import { AdminAdminsManager } from './AdminAdminsManager.tsx';
-import { AdminAiAssistantPanel } from './AdminAiAssistantPanel.tsx';
-import { AdminAiIntegrationsPanel } from './AdminAiIntegrationsPanel.tsx';
-import { AdminApiGatewayPanel } from './AdminApiGatewayPanel.tsx';
-import { AdminApiManagerPanel } from './AdminApiManagerPanel.tsx';
-import { AdminCharts } from './AdminCharts.tsx';
-import { AdminFeatureManagerPanel } from './AdminFeatureManagerPanel.tsx';
-import { AdminLikesProviderCard } from './AdminLikesProviderCard.tsx';
-import { AdminLiveStatusPanel } from './AdminLiveStatusPanel.tsx';
-import { AdminMediaMonitorPanel } from './AdminMediaMonitorPanel.tsx';
-import { AdminPubgProvidersPanel } from './AdminPubgProvidersPanel.tsx';
-import { AdminStudioBiosPanel } from './AdminStudioBiosPanel.tsx';
-import { AdminVisitorAnalyticsPanel } from './AdminVisitorAnalyticsPanel.tsx';
-import { AdminVpnProtectionPanel } from './AdminVpnProtectionPanel.tsx';
-import { ApiCredentialsManager } from './ApiCredentialsManager.tsx';
 import { BrandLogo } from './BrandLogo.tsx';
 import { LanguageDropdown } from './LanguageDropdown.tsx';
 import { UserAvatar } from './UserAvatar.tsx';
+
+const AdminAdminsManager = lazy(() =>
+  import('./AdminAdminsManager.tsx').then((m) => ({ default: m.AdminAdminsManager }))
+);
+const AdminAiAssistantPanel = lazy(() =>
+  import('./AdminAiAssistantPanel.tsx').then((m) => ({ default: m.AdminAiAssistantPanel }))
+);
+const AdminAiIntegrationsPanel = lazy(() =>
+  import('./AdminAiIntegrationsPanel.tsx').then((m) => ({ default: m.AdminAiIntegrationsPanel }))
+);
+const AdminApiGatewayPanel = lazy(() =>
+  import('./AdminApiGatewayPanel.tsx').then((m) => ({ default: m.AdminApiGatewayPanel }))
+);
+const AdminApiManagerPanel = lazy(() =>
+  import('./AdminApiManagerPanel.tsx').then((m) => ({ default: m.AdminApiManagerPanel }))
+);
+const AdminCentralSettingsPanel = lazy(() =>
+  import('./AdminCentralSettingsPanel.tsx').then((m) => ({ default: m.AdminCentralSettingsPanel }))
+);
+const AdminCharts = lazy(() =>
+  import('./AdminCharts.tsx').then((m) => ({ default: m.AdminCharts }))
+);
+const AdminFeatureManagerPanel = lazy(() =>
+  import('./AdminFeatureManagerPanel.tsx').then((m) => ({ default: m.AdminFeatureManagerPanel }))
+);
+const AdminLikesProviderCard = lazy(() =>
+  import('./AdminLikesProviderCard.tsx').then((m) => ({ default: m.AdminLikesProviderCard }))
+);
+const AdminLiveStatusPanel = lazy(() =>
+  import('./AdminLiveStatusPanel.tsx').then((m) => ({ default: m.AdminLiveStatusPanel }))
+);
+const AdminMediaMonitorPanel = lazy(() =>
+  import('./AdminMediaMonitorPanel.tsx').then((m) => ({ default: m.AdminMediaMonitorPanel }))
+);
+const AdminPubgProvidersPanel = lazy(() =>
+  import('./AdminPubgProvidersPanel.tsx').then((m) => ({ default: m.AdminPubgProvidersPanel }))
+);
+const AdminStudioBiosPanel = lazy(() =>
+  import('./AdminStudioBiosPanel.tsx').then((m) => ({ default: m.AdminStudioBiosPanel }))
+);
+const AdminVisitorAnalyticsPanel = lazy(() =>
+  import('./AdminVisitorAnalyticsPanel.tsx').then((m) => ({ default: m.AdminVisitorAnalyticsPanel }))
+);
+const AdminVpnProtectionPanel = lazy(() =>
+  import('./AdminVpnProtectionPanel.tsx').then((m) => ({ default: m.AdminVpnProtectionPanel }))
+);
+const ApiCredentialsManager = lazy(() =>
+  import('./ApiCredentialsManager.tsx').then((m) => ({ default: m.ApiCredentialsManager }))
+);
+
+function AdminPanelSkeleton() {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="rounded-xl border border-white/10 bg-[#0E1326] p-6 space-y-4 animate-pulse"
+    >
+      <div className="h-5 w-48 rounded bg-white/10" />
+      <div className="h-3 w-80 max-w-full rounded bg-white/5" />
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-2">
+        <div className="h-24 rounded-lg bg-white/5" />
+        <div className="h-24 rounded-lg bg-white/5" />
+        <div className="h-24 rounded-lg bg-white/5" />
+      </div>
+    </div>
+  );
+}
 
 export type AdminSectionId = AdminPermission;
 export type AdminNavId = AdminSectionId | 'error_logs';
@@ -102,34 +159,82 @@ interface AdminDashboardPageProps {
 interface AdminCategory {
   id: string;
   label: { ar: string; en: string; fr: string };
+  description: { ar: string; en: string; fr: string };
   sections: AdminNavId[];
 }
 
 const ADMIN_CATEGORIES: AdminCategory[] = [
   {
-    id: 'core',
-    label: { ar: 'الرئيسية والتحليلات', en: 'Core & Analytics', fr: 'Principal & Analytique' },
-    sections: ['overview', 'analytics', 'logs', 'error_logs'],
+    id: 'dashboard',
+    label: { ar: 'لوحة التحكم', en: 'Dashboard', fr: 'Tableau de bord' },
+    description: { ar: 'ملخص الأداء والإحصاءات الحية للمنصة.', en: 'Live platform metrics and analytics overview.', fr: 'Vue d’ensemble et analytique en direct.' },
+    sections: ['overview', 'analytics'],
   },
   {
-    id: 'operations',
-    label: { ar: 'اللاعبون والعمليات', en: 'Players & Operations', fr: 'Joueurs & Opérations' },
-    sections: ['users', 'admins', 'complaints', 'dna'],
+    id: 'freefire',
+    label: { ar: 'إدارة Free Fire', en: 'Free Fire Management', fr: 'Gestion Free Fire' },
+    description: { ar: 'أدوات فحص حسابات Free Fire ومزود الإعجابات.', en: 'Free Fire UID lookup tools and likes provider.', fr: 'Outils UID Free Fire et fournisseur likes.' },
+    sections: ['uid_checker', 'likes_provider'],
   },
   {
-    id: 'gaming_apis',
-    label: { ar: 'الألعاب ومزودو API', en: 'Gaming & API Integrations', fr: 'Jeux & APIs' },
-    sections: ['uid_checker', 'likes_provider', 'providers', 'pubg_providers', 'api_credentials', 'api_monitoring'],
+    id: 'pubg',
+    label: { ar: 'إدارة PUBG', en: 'PUBG Management', fr: 'Gestion PUBG' },
+    description: { ar: 'إدارة مستقلة تماماً لمزودي فحص PUBG Mobile.', en: 'Isolated PUBG Mobile lookup providers.', fr: 'Fournisseurs PUBG Mobile isolés.' },
+    sections: ['pubg_providers'],
   },
   {
-    id: 'content_ai',
-    label: { ar: 'المحتوى والذكاء الاصطناعي', en: 'Content & AI', fr: 'Contenu & IA' },
-    sections: ['ai', 'ai_integrations', 'gallery', 'faqs', 'content', 'notifications'],
+    id: 'apis',
+    label: { ar: 'API والتكاملات', en: 'API & Integrations', fr: 'API & Intégrations' },
+    description: { ar: 'مزودو Free Fire، خزنة المفاتيح المشفرة، والمراقبة.', en: 'FF providers, encrypted credentials vault, and monitoring.', fr: 'Fournisseurs FF, clés chiffrées et suivi.' },
+    sections: ['providers', 'api_credentials', 'api_monitoring'],
   },
   {
-    id: 'system_security',
-    label: { ar: 'الأمان وإعدادات النظام', en: 'Security & System', fr: 'Sécurité & Système' },
-    sections: ['features', 'security', 'verification', 'settings'],
+    id: 'ai_mgmt',
+    label: { ar: 'إدارة الذكاء الاصطناعي', en: 'AI Management', fr: 'Gestion IA' },
+    description: { ar: 'إعدادات المساعد وتكاملات نماذج AI للإدارة.', en: 'Admin assistant and AI provider integrations.', fr: 'Assistant et intégrations IA.' },
+    sections: ['ai', 'ai_integrations'],
+  },
+  {
+    id: 'users_mgmt',
+    label: { ar: 'إدارة المستخدمين', en: 'Users Management', fr: 'Utilisateurs' },
+    description: { ar: 'إدارة حسابات اللاعبين وصلاحيات المشرفين (RBAC).', en: 'Player accounts and admin RBAC roles.', fr: 'Comptes joueurs et rôles RBAC.' },
+    sections: ['users', 'admins'],
+  },
+  {
+    id: 'security_mgmt',
+    label: { ar: 'الأمان والحماية', en: 'Security & Protection', fr: 'Sécurité' },
+    description: { ar: 'مركز الأمان، حظر VPN/IP، والتحقق البشري.', en: 'Security center, VPN/IP rules, and verification.', fr: 'Sécurité, VPN/IP et vérification.' },
+    sections: ['security', 'verification'],
+  },
+  {
+    id: 'db_system',
+    label: { ar: 'قاعدة البيانات والنظام', en: 'Database & System', fr: 'Base & Système' },
+    description: { ar: 'تشخيص النظام والميزات وبطاقات DNA دون أزرار حذف.', en: 'Feature flags, DNA records, and safe diagnostics.', fr: 'Fonctionnalités, DNA et diagnostics.' },
+    sections: ['features', 'dna'],
+  },
+  {
+    id: 'website',
+    label: { ar: 'إعدادات الموقع', en: 'Website Settings', fr: 'Paramètres site' },
+    description: { ar: 'المحتوى، المعرض، الأسئلة الشائعة، وبث الإشعارات.', en: 'Content, gallery, FAQs, and notifications.', fr: 'Contenu, galerie, FAQ et alertes.' },
+    sections: ['content', 'gallery', 'faqs', 'notifications'],
+  },
+  {
+    id: 'logs_mgmt',
+    label: { ar: 'السجلات والمراقبة', en: 'Logs & Monitoring', fr: 'Journaux & Suivi' },
+    description: { ar: 'سجل الرقابة غير القابل للتعديل وسجل الأخطاء التقنية.', en: 'Immutable audit trail and technical error logs.', fr: 'Audit immuable et journaux erreurs.' },
+    sections: ['logs', 'error_logs'],
+  },
+  {
+    id: 'support',
+    label: { ar: 'الشكاوى والدعم', en: 'Complaints & Support', fr: 'Support' },
+    description: { ar: 'مراجعة تذاكر الدعم والرد على شكاوى اللاعبين.', en: 'Review and resolve player support tickets.', fr: 'Traiter les tickets et plaintes.' },
+    sections: ['complaints'],
+  },
+  {
+    id: 'admin_settings',
+    label: { ar: 'إعدادات الإدارة', en: 'Admin Settings', fr: 'Réglages Admin' },
+    description: { ar: 'الإعدادات المركزية للمهل والحدود والتخزين المؤقت والصيانة.', en: 'Central settings for timeouts, cache, limits, and maintenance.', fr: 'Réglages centraux système et maintenance.' },
+    sections: ['settings'],
   },
 ];
 
@@ -195,10 +300,83 @@ export function AdminDashboardPage({
     }
     return hasPerm(item.id);
   });
-  const [activeSection, setActiveSection] = useState<AdminNavId>(
-    visibleSections[0]?.id || 'overview'
-  );
+  const [activeSection, setActiveSectionState] = useState<AdminNavId>(() => {
+    try {
+      const saved = window.localStorage.getItem('krypton_admin_active_section') as AdminNavId | null;
+      if (saved && visibleSections.some((v) => v.id === saved)) return saved;
+    } catch {
+      // Ignore storage access errors
+    }
+    return visibleSections[0]?.id || 'overview';
+  });
+  const [sectionHistory, setSectionHistory] = useState<AdminNavId[]>([]);
+  const setActiveSection = useCallback((nextId: AdminNavId) => {
+    setActiveSectionState((prev) => {
+      if (prev === nextId) return prev;
+      setSectionHistory((h) => [...h.slice(-8), prev]);
+      try {
+        window.localStorage.setItem('krypton_admin_active_section', nextId);
+      } catch {
+        // Ignore storage errors
+      }
+      return nextId;
+    });
+  }, []);
+  const handleBackSection = useCallback(() => {
+    setSectionHistory((prev) => {
+      if (prev.length === 0) {
+        setActiveSectionState(visibleSections[0]?.id || 'overview');
+        return [];
+      }
+      const target = prev[prev.length - 1];
+      setActiveSectionState(target);
+      try {
+        window.localStorage.setItem('krypton_admin_active_section', target);
+      } catch {
+        // Ignore storage errors
+      }
+      return prev.slice(0, -1);
+    });
+  }, [visibleSections]);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('krypton_admin_sidebar_collapsed') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [openCategories, setOpenCategories] = useState<Record<string, boolean>>(() => {
+    try {
+      const raw = window.localStorage.getItem('krypton_admin_open_cats');
+      if (raw) return JSON.parse(raw) as Record<string, boolean>;
+    } catch {
+      // Ignore parse errors
+    }
+    return { dashboard: true, freefire: true, apis: true, admin_settings: true };
+  });
+  const toggleCategory = useCallback((catId: string) => {
+    setOpenCategories((prev) => {
+      const next = { ...prev, [catId]: !prev[catId] };
+      try {
+        window.localStorage.setItem('krypton_admin_open_cats', JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+  const toggleSidebarCollapse = useCallback(() => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('krypton_admin_sidebar_collapsed', next ? '1' : '0');
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  }, []);
   const [sidebarSearch, setSidebarSearch] = useState('');
   const { lang, setLang } = useI18n();
 
@@ -321,6 +499,10 @@ export function AdminDashboardPage({
   // Activity Logs
   const [auditLogs, setAuditLogs] = useState<AdminAuditLog[]>([]);
   const [logSearch, setLogSearch] = useState('');
+  const [logActionFilter, setLogActionFilter] = useState('all');
+  const [logRoleFilter, setLogRoleFilter] = useState('all');
+  const [logDateFilter, setLogDateFilter] = useState('');
+  const [logPage, setLogPage] = useState(1);
 
   // Security Center
   const [securitySettings, setSecuritySettings] = useState<SecuritySettings | null>(null);
@@ -1219,41 +1401,61 @@ export function AdminDashboardPage({
   const stats = overview?.stats;
   const activeNavMeta =
     SIDEBAR_ITEMS.find((s) => s.id === activeSection) || SIDEBAR_ITEMS[0];
+  const activeCategoryMeta =
+    ADMIN_CATEGORIES.find((c) => c.sections.includes(activeSection)) || ADMIN_CATEGORIES[0];
+
+  useEffect(() => {
+    if (activeCategoryMeta && !openCategories[activeCategoryMeta.id]) {
+      setOpenCategories((prev) => ({ ...prev, [activeCategoryMeta.id]: true }));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeCategoryMeta?.id]);
 
   return (
     <div
       dir={lang === 'ar' ? 'rtl' : 'ltr'}
       className="min-h-dvh w-full overflow-x-clip bg-[#080B16] text-[#F8FAFC] flex"
     >
-      {/* Desktop Sidebar (260px) */}
-      <aside className="hidden lg:flex lg:w-[268px] lg:flex-col lg:shrink-0 border-e border-white/10 bg-[#080B16] lg:sticky lg:top-0 lg:h-dvh">
-        <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between gap-2">
-          <BrandLogo size="sm" showWordmark />
-          <span className="text-[10px] font-mono-tabular uppercase text-[#00E5FF] shrink-0">
-            {currentUser.adminRole?.replace('_', ' ') || 'ADMIN'}
-          </span>
+      {/* Desktop Collapsible Sidebar */}
+      <aside
+        className={`hidden lg:flex ${
+          sidebarCollapsed ? 'lg:w-[76px]' : 'lg:w-[272px]'
+        } lg:flex-col lg:shrink-0 border-e border-white/10 bg-[#080B16] lg:sticky lg:top-0 lg:h-dvh transition-[width] duration-200`}
+      >
+        <div className="px-4 py-4 border-b border-white/10 flex items-center justify-between gap-2">
+          {!sidebarCollapsed && <BrandLogo size="sm" showWordmark />}
+          <button
+            type="button"
+            onClick={toggleSidebarCollapse}
+            aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg border border-white/10 bg-[#0E1326] text-[#CBD5E1] hover:border-[#00E5FF]/50 hover:text-white cursor-pointer shrink-0"
+          >
+            {sidebarCollapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
+          </button>
         </div>
 
-        <div className="px-3 pt-3">
-          <div className="relative">
-            <Search className="h-3.5 w-3.5 text-[#64748B] absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="search"
-              value={sidebarSearch}
-              onChange={(e) => setSidebarSearch(e.target.value)}
-              placeholder={
-                lang === 'ar'
-                  ? 'بحث سريع في الأقسام...'
-                  : lang === 'fr'
-                  ? 'Filtrer les sections...'
-                  : 'Quick filter sections...'
-              }
-              className="w-full rounded-xl border border-white/10 bg-[#0E1326] ps-8 pe-3 py-2 text-xs text-[#F8FAFC] placeholder:text-[#64748B] focus:border-[#00E5FF]/60 focus:outline-none"
-            />
+        {!sidebarCollapsed && (
+          <div className="px-3 pt-3">
+            <div className="relative">
+              <Search className="h-3.5 w-3.5 text-[#64748B] absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={sidebarSearch}
+                onChange={(e) => setSidebarSearch(e.target.value)}
+                placeholder={
+                  lang === 'ar'
+                    ? 'بحث سريع في الأقسام...'
+                    : lang === 'fr'
+                    ? 'Filtrer les sections...'
+                    : 'Quick filter sections...'
+                }
+                className="w-full rounded-xl border border-white/10 bg-[#0E1326] ps-8 pe-3 py-2 text-xs text-[#F8FAFC] placeholder:text-[#64748B] focus:border-[#00E5FF]/60 focus:outline-none"
+              />
+            </div>
           </div>
-        </div>
+        )}
 
-        <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-3.5">
+        <nav className="flex-1 overflow-y-auto px-2.5 py-3 space-y-2">
           {ADMIN_CATEGORIES.map((cat) => {
             const q = sidebarSearch.trim().toLowerCase();
             const catSections = cat.sections.filter((sId) => {
@@ -1261,6 +1463,8 @@ export function AdminDashboardPage({
               if (!found) return false;
               if (!q) return true;
               return (
+                cat.label.ar.toLowerCase().includes(q) ||
+                cat.label.en.toLowerCase().includes(q) ||
                 found.label.ar.toLowerCase().includes(q) ||
                 found.label.en.toLowerCase().includes(q) ||
                 found.label.fr.toLowerCase().includes(q) ||
@@ -1268,65 +1472,97 @@ export function AdminDashboardPage({
               );
             });
             if (catSections.length === 0) return null;
+            const isOpen = sidebarCollapsed || Boolean(q) || Boolean(openCategories[cat.id]);
+            const hasActiveChild = catSections.includes(activeSection);
             return (
-              <div key={cat.id} className="space-y-1 rounded-xl border border-white/5 bg-[#0E1326]/35 p-1.5">
-                <div className="px-2.5 pt-1 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-[#94A3B8]/70">
-                  {cat.label[lang]}
-                </div>
-                {catSections.map((sId) => {
-                  const item = visibleSections.find((v) => v.id === sId);
-                  if (!item) return null;
-                  const Icon = item.icon;
-                  const active = activeSection === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => {
-                        setActiveSection(item.id);
-                        setNotice(null);
-                        setError(null);
-                      }}
-                      className={`w-full flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium transition-all cursor-pointer ${
-                        active
-                          ? 'bg-[#00E5FF] text-[#080B16] font-bold shadow-md shadow-[#00E5FF]/20'
-                          : 'text-[#94A3B8] hover:bg-[#0E1326] hover:text-[#F8FAFC]'
-                      }`}
-                    >
-                      <Icon className="h-4 w-4 shrink-0" />
-                      <span className="truncate">{item.label[lang]}</span>
-                    </button>
-                  );
-                })}
+              <div
+                key={cat.id}
+                className={`rounded-xl border ${
+                  hasActiveChild ? 'border-[#00E5FF]/25 bg-[#0E1326]/60' : 'border-white/5 bg-[#0E1326]/25'
+                } p-1`}
+              >
+                {!sidebarCollapsed && (
+                  <button
+                    type="button"
+                    onClick={() => toggleCategory(cat.id)}
+                    aria-expanded={isOpen}
+                    className="w-full flex items-center justify-between gap-2 px-2 py-1.5 text-[11px] font-semibold text-[#CBD5E1] hover:text-white cursor-pointer"
+                  >
+                    <span className="truncate">{cat.label[lang]}</span>
+                    {isOpen ? (
+                      <ChevronDown className="h-3.5 w-3.5 text-[#64748B] shrink-0" />
+                    ) : (
+                      <ChevronRight className={`h-3.5 w-3.5 text-[#64748B] shrink-0 ${lang === 'ar' ? 'rotate-180' : ''}`} />
+                    )}
+                  </button>
+                )}
+                {isOpen && (
+                  <div className="space-y-0.5 pt-0.5">
+                    {catSections.map((sId) => {
+                      const item = visibleSections.find((v) => v.id === sId);
+                      if (!item) return null;
+                      const Icon = item.icon;
+                      const active = activeSection === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          title={sidebarCollapsed ? item.label[lang] : undefined}
+                          onClick={() => {
+                            setActiveSection(item.id);
+                            setNotice(null);
+                            setError(null);
+                          }}
+                          className={`w-full flex items-center ${
+                            sidebarCollapsed ? 'justify-center px-2' : 'gap-2.5 px-2.5'
+                          } rounded-lg py-2 text-xs font-medium transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[#00E5FF] text-[#080B16] font-bold'
+                              : 'text-[#94A3B8] hover:bg-[#0E1326] hover:text-[#F8FAFC]'
+                          }`}
+                        >
+                          <Icon className="h-4 w-4 shrink-0" />
+                          {!sidebarCollapsed && <span className="truncate">{item.label[lang]}</span>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             );
           })}
         </nav>
 
-        <div className="p-3 border-t border-white/10 space-y-2">
+        <div className="p-2.5 border-t border-white/10 space-y-2">
           <button
             type="button"
+            title={sidebarCollapsed ? 'Back to Public Site' : undefined}
             onClick={onBackToSite}
             className="w-full flex items-center justify-center gap-2 rounded-xl border border-white/10 bg-[#0E1326] py-2 text-xs text-[#F8FAFC] hover:border-[#E2E8F0] cursor-pointer"
           >
-            <ArrowLeft className={`h-3.5 w-3.5 ${lang === 'ar' ? 'rotate-180' : ''}`} />
-            <span>
-              {lang === 'ar'
-                ? 'العودة للموقع العام'
-                : lang === 'fr'
-                ? 'Retour au site'
-                : 'Back to Public Site'}
-            </span>
+            <ArrowLeft className={`h-3.5 w-3.5 shrink-0 ${lang === 'ar' ? 'rotate-180' : ''}`} />
+            {!sidebarCollapsed && (
+              <span className="truncate">
+                {lang === 'ar'
+                  ? 'العودة للموقع العام'
+                  : lang === 'fr'
+                  ? 'Retour au site'
+                  : 'Back to Public Site'}
+              </span>
+            )}
           </button>
           <button
             type="button"
+            title={sidebarCollapsed ? 'Sign Out' : undefined}
             onClick={onLogout}
             className="w-full flex items-center justify-center gap-2 rounded-xl border border-red-400/30 py-2 text-xs text-red-300 hover:bg-red-500/10 cursor-pointer"
           >
-            <LogOut className="h-3.5 w-3.5" />
-            <span>
-              {lang === 'ar' ? 'تسجيل الخروج' : lang === 'fr' ? 'Déconnexion' : 'Sign Out'}
-            </span>
+            <LogOut className="h-3.5 w-3.5 shrink-0" />
+            {!sidebarCollapsed && (
+              <span className="truncate">
+                {lang === 'ar' ? 'تسجيل الخروج' : lang === 'fr' ? 'Déconnexion' : 'Sign Out'}
+              </span>
+            )}
           </button>
         </div>
       </aside>
@@ -1450,12 +1686,37 @@ export function AdminDashboardPage({
               <Menu className="h-4 w-4" />
             </button>
             <div className="min-w-0">
-              <div className="text-[10px] sm:text-[11px] font-mono-tabular text-[#94A3B8] truncate">
-                KRYPTON FF ADMIN / {activeNavMeta.label[lang].toUpperCase()}
+              <div className="flex items-center gap-1.5 text-[10px] sm:text-[11px] text-[#94A3B8] truncate">
+                <button
+                  type="button"
+                  onClick={() => setActiveSection('overview')}
+                  className="hover:text-[#00E5FF] cursor-pointer whitespace-nowrap"
+                >
+                  {lang === 'ar' ? 'الإدارة' : 'Admin'}
+                </button>
+                <span aria-hidden="true">/</span>
+                <span className="truncate">{activeCategoryMeta.label[lang]}</span>
+                <span aria-hidden="true">/</span>
+                <span className="text-[#E2E8F0] truncate">{activeNavMeta.label[lang]}</span>
               </div>
-              <h1 className="font-display text-sm sm:text-lg font-bold text-[#F8FAFC] truncate">
-                {activeNavMeta.label[lang]}
-              </h1>
+              <div className="flex items-center gap-2 min-w-0">
+                {sectionHistory.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleBackSection}
+                    aria-label="Back to previous section"
+                    className="inline-flex items-center justify-center rounded-md border border-white/10 px-1.5 py-0.5 text-[11px] text-[#CBD5E1] hover:border-[#00E5FF]/50 hover:text-white cursor-pointer shrink-0"
+                  >
+                    <ChevronLeft className={`h-3.5 w-3.5 ${lang === 'ar' ? 'rotate-180' : ''}`} />
+                  </button>
+                )}
+                <h1 className="font-display text-sm sm:text-lg font-bold text-[#F8FAFC] truncate">
+                  {activeNavMeta.label[lang]}
+                </h1>
+              </div>
+              <p className="hidden sm:block text-[11px] text-[#94A3B8] truncate">
+                {activeCategoryMeta.description[lang]}
+              </p>
             </div>
           </div>
 
@@ -1486,6 +1747,7 @@ export function AdminDashboardPage({
         </header>
 
         <main className="flex-1 p-3 sm:p-6 space-y-5 sm:space-y-6 max-w-[1440px] w-full mx-auto min-w-0">
+          <Suspense fallback={<AdminPanelSkeleton />}>
           {error && (
             <div className="rounded-xl border border-red-400/35 bg-red-500/10 px-4 py-3 text-xs text-red-200 flex items-center gap-2">
               <ShieldAlert className="h-4 w-4 shrink-0" />
@@ -1552,7 +1814,7 @@ export function AdminDashboardPage({
                   { label: lang === 'ar' ? 'بطاقات DNA المنشأة' : lang === 'fr' ? 'Cartes DNA' : 'DNA Cards Minted', value: stats.totalDnaCards, tone: 'text-[#00E5FF]', accent: 'border-t-[#00E5FF]/75' },
                   { label: lang === 'ar' ? 'طلبات الذكاء الاصطناعي' : lang === 'fr' ? 'Requêtes IA' : 'AI Requests', value: stats.aiRequestsTotal, tone: 'text-[#00FF87]', accent: 'border-t-[#00E5FF]/75' },
                   { label: lang === 'ar' ? 'الشكاوى المفتوحة' : lang === 'fr' ? 'Plaintes ouvertes' : 'Open Complaints', value: stats.openComplaints, tone: stats.openComplaints > 0 ? 'text-amber-300' : 'text-[#E2E8F0]', accent: 'border-t-amber-400/75' },
-                  { label: lang === 'ar' ? 'مزود AuraFFX الرئيسي' : lang === 'fr' ? 'AuraFFX (Principal)' : 'AuraFFX (Primary)', value: effAura, tone: stateColor(effAura), accent: effAura === 'ONLINE' ? 'border-t-[#00E5FF]' : 'border-t-red-400' },
+                  { label: overview.liveStatus?.primaryProvider.name ? `${overview.liveStatus.primaryProvider.name} (Primary)` : (lang === 'ar' ? 'مزود FF الأساسي' : 'Primary FF Provider'), value: effAura, tone: stateColor(effAura), accent: effAura === 'ONLINE' ? 'border-t-[#00E5FF]' : 'border-t-red-400' },
                   { label: lang === 'ar' ? 'مزود فحص PUBG' : lang === 'fr' ? 'API PUBG' : 'PUBG API Provider', value: effPubg, tone: stateColor(effPubg), accent: effPubg === 'ONLINE' ? 'border-t-[#00E5FF]/80' : 'border-t-red-400' },
                 ];
                 return (
@@ -4051,91 +4313,185 @@ export function AdminDashboardPage({
             </div>
           )}
 
-          {/* 15. ACTIVITY LOGS (Immutable Read-Only) */}
-          {activeSection === 'logs' && (
-            <div className="space-y-4 text-xs">
-              <input
-                value={logSearch}
-                onChange={(e) => setLogSearch(e.target.value)}
-                placeholder="Filter immutable audit logs by action or email..."
-                className="w-full max-w-md rounded-xl border border-white/10 bg-[#080B16] px-3.5 py-2"
-              />
-              <div className="rounded-xl border border-white/10 bg-[#0E1326] overflow-hidden">
-                {/* Mobile Cards (< md) */}
-                <div className="md:hidden divide-y divide-white/10 font-mono-tabular">
-                  {auditLogs
-                    .filter((l) => {
-                      if (!logSearch.trim()) return true;
-                      const q = logSearch.trim().toLowerCase();
-                      return (
-                        l.action.toLowerCase().includes(q) ||
-                        l.actorEmail.toLowerCase().includes(q) ||
-                        (l.targetEmail || '').toLowerCase().includes(q)
-                      );
-                    })
-                    .map((l) => (
-                      <div key={l.id} className="p-3.5 space-y-1.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-bold text-[#00E5FF] break-all">{l.action}</span>
-                          <span className="text-[10px] text-[#64748B] shrink-0">
-                            {l.createdAt.slice(0, 19).replace('T', ' ')}
-                          </span>
-                        </div>
-                        <div className="text-[#F8FAFC] break-all">
-                          {l.actorEmail} ({l.actorRole})
-                        </div>
-                        <div className="text-[11px] text-[#94A3B8] break-all">
-                          {l.targetEmail || l.targetId || l.targetType} · IP: {l.ipAddress || '-'}
-                        </div>
-                      </div>
+          {/* 15. ACTIVITY LOGS (Immutable Read-Only with Filters & Pagination) */}
+          {activeSection === 'logs' && (() => {
+            const uniqueActions = Array.from(new Set(auditLogs.map((l) => l.action))).sort();
+            const uniqueRoles = Array.from(new Set(auditLogs.map((l) => l.actorRole))).sort();
+            const filteredLogs = auditLogs.filter((l) => {
+              if (logActionFilter !== 'all' && l.action !== logActionFilter) return false;
+              if (logRoleFilter !== 'all' && l.actorRole !== logRoleFilter) return false;
+              if (logDateFilter && !l.createdAt.startsWith(logDateFilter)) return false;
+              if (!logSearch.trim()) return true;
+              const q = logSearch.trim().toLowerCase();
+              return (
+                l.action.toLowerCase().includes(q) ||
+                l.actorEmail.toLowerCase().includes(q) ||
+                (l.targetEmail || '').toLowerCase().includes(q) ||
+                (l.targetType || '').toLowerCase().includes(q)
+              );
+            });
+            const pageSize = 25;
+            const totalPages = Math.max(1, Math.ceil(filteredLogs.length / pageSize));
+            const safePage = Math.min(logPage, totalPages);
+            const pagedLogs = filteredLogs.slice((safePage - 1) * pageSize, safePage * pageSize);
+            return (
+              <div className="space-y-4 text-xs">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <input
+                    value={logSearch}
+                    onChange={(e) => {
+                      setLogSearch(e.target.value);
+                      setLogPage(1);
+                    }}
+                    placeholder={lang === 'ar' ? 'بحث بالإجراء أو البريد...' : 'Filter by action or email...'}
+                    className="w-full sm:max-w-xs rounded-xl border border-white/10 bg-[#080B16] px-3.5 py-2 min-h-[40px]"
+                  />
+                  <select
+                    value={logActionFilter}
+                    onChange={(e) => {
+                      setLogActionFilter(e.target.value);
+                      setLogPage(1);
+                    }}
+                    className="rounded-xl border border-white/10 bg-[#080B16] px-3 py-2 text-[#F8FAFC] min-h-[40px]"
+                  >
+                    <option value="all">{lang === 'ar' ? 'كل الإجراءات' : 'All Actions'}</option>
+                    {uniqueActions.map((act) => (
+                      <option key={act} value={act}>{act}</option>
                     ))}
+                  </select>
+                  <select
+                    value={logRoleFilter}
+                    onChange={(e) => {
+                      setLogRoleFilter(e.target.value);
+                      setLogPage(1);
+                    }}
+                    className="rounded-xl border border-white/10 bg-[#080B16] px-3 py-2 text-[#F8FAFC] min-h-[40px]"
+                  >
+                    <option value="all">{lang === 'ar' ? 'كل الصلاحيات' : 'All Roles'}</option>
+                    {uniqueRoles.map((role) => (
+                      <option key={role} value={role}>{role}</option>
+                    ))}
+                  </select>
+                  <input
+                    type="date"
+                    value={logDateFilter}
+                    onChange={(e) => {
+                      setLogDateFilter(e.target.value);
+                      setLogPage(1);
+                    }}
+                    className="rounded-xl border border-white/10 bg-[#080B16] px-3 py-2 text-[#F8FAFC] min-h-[40px] font-mono-tabular"
+                  />
+                  {(logActionFilter !== 'all' || logRoleFilter !== 'all' || logDateFilter || logSearch) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLogSearch('');
+                        setLogActionFilter('all');
+                        setLogRoleFilter('all');
+                        setLogDateFilter('');
+                        setLogPage(1);
+                      }}
+                      className="min-h-[40px] rounded-xl border border-white/10 px-3 py-2 text-[#94A3B8] hover:text-white cursor-pointer"
+                    >
+                      {lang === 'ar' ? 'مسح الفلاتر' : 'Clear'}
+                    </button>
+                  )}
+                  <span className="ms-auto font-mono-tabular text-[11px] text-[#94A3B8]">
+                    {filteredLogs.length} {lang === 'ar' ? 'سجل' : 'records'}
+                  </span>
                 </div>
-                {/* Desktop Table (>= md) */}
-                <div className="hidden md:block overflow-x-auto">
-                  <table className="w-full text-left font-mono-tabular">
-                    <thead className="border-b border-white/10 bg-[#080B16] text-[#94A3B8]">
-                      <tr>
-                        <th className="px-4 py-3">Timestamp</th>
-                        <th className="px-4 py-3">Actor</th>
-                        <th className="px-4 py-3">Action</th>
-                        <th className="px-4 py-3">Target</th>
-                        <th className="px-4 py-3">IP</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-white/10">
-                      {auditLogs
-                        .filter((l) => {
-                          if (!logSearch.trim()) return true;
-                          const q = logSearch.trim().toLowerCase();
-                          return (
-                            l.action.toLowerCase().includes(q) ||
-                            l.actorEmail.toLowerCase().includes(q) ||
-                            (l.targetEmail || '').toLowerCase().includes(q)
-                          );
-                        })
-                        .map((l) => (
-                          <tr key={l.id}>
-                            <td className="px-4 py-2.5 text-[#94A3B8]">
-                              {l.createdAt.slice(0, 19).replace('T', ' ')}
-                            </td>
-                            <td className="px-4 py-2.5 text-[#F8FAFC]">
+
+                <div className="rounded-xl border border-white/10 bg-[#0E1326] overflow-hidden">
+                  {pagedLogs.length === 0 ? (
+                    <div className="p-8 text-center text-[#94A3B8]">
+                      {lang === 'ar' ? 'لا توجد سجلات مطابقة للفلاتر الحالية.' : 'No audit logs match the current filters.'}
+                    </div>
+                  ) : (
+                    <>
+                      {/* Mobile Cards (< md) */}
+                      <div className="md:hidden divide-y divide-white/10 font-mono-tabular">
+                        {pagedLogs.map((l) => (
+                          <div key={l.id} className="p-3.5 space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold text-[#00E5FF] break-all">{l.action}</span>
+                              <span className="text-[10px] text-[#64748B] shrink-0">
+                                {l.createdAt.slice(0, 19).replace('T', ' ')}
+                              </span>
+                            </div>
+                            <div className="text-[#F8FAFC] break-all">
                               {l.actorEmail} ({l.actorRole})
-                            </td>
-                            <td className="px-4 py-2.5 text-[#E2E8F0]">{l.action}</td>
-                            <td className="px-4 py-2.5 text-[#94A3B8]">
-                              {l.targetEmail || l.targetId || l.targetType}
-                            </td>
-                            <td className="px-4 py-2.5 text-[#94A3B8]">
-                              {l.ipAddress || '-'}
-                            </td>
-                          </tr>
+                            </div>
+                            <div className="text-[11px] text-[#94A3B8] break-all">
+                              {l.targetEmail || l.targetId || l.targetType} · IP: {l.ipAddress || '-'}
+                            </div>
+                          </div>
                         ))}
-                    </tbody>
-                  </table>
+                      </div>
+                      {/* Desktop Table (>= md) */}
+                      <div className="hidden md:block overflow-x-auto">
+                        <table className="w-full text-left font-mono-tabular">
+                          <thead className="border-b border-white/10 bg-[#080B16] text-[#94A3B8]">
+                            <tr>
+                              <th className="px-4 py-3">Timestamp</th>
+                              <th className="px-4 py-3">Actor</th>
+                              <th className="px-4 py-3">Action</th>
+                              <th className="px-4 py-3">Target</th>
+                              <th className="px-4 py-3">IP</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-white/10">
+                            {pagedLogs.map((l) => (
+                              <tr key={l.id} className="hover:bg-white/[0.02]">
+                                <td className="px-4 py-2.5 text-[#94A3B8] whitespace-nowrap">
+                                  {l.createdAt.slice(0, 19).replace('T', ' ')}
+                                </td>
+                                <td className="px-4 py-2.5 text-[#F8FAFC]">
+                                  {l.actorEmail} ({l.actorRole})
+                                </td>
+                                <td className="px-4 py-2.5 text-[#E2E8F0]">{l.action}</td>
+                                <td className="px-4 py-2.5 text-[#94A3B8]">
+                                  {l.targetEmail || l.targetId || l.targetType}
+                                </td>
+                                <td className="px-4 py-2.5 text-[#94A3B8]">
+                                  {l.ipAddress || '-'}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </>
+                  )}
                 </div>
+
+                {totalPages > 1 && (
+                  <div className="flex items-center justify-between gap-3 font-mono-tabular text-[11px]">
+                    <span className="text-[#94A3B8]">
+                      Page {safePage} / {totalPages}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={safePage <= 1}
+                        onClick={() => setLogPage((p) => Math.max(1, p - 1))}
+                        className="min-h-[36px] rounded-lg border border-white/10 bg-[#0E1326] px-3 py-1.5 text-[#F8FAFC] disabled:opacity-40 cursor-pointer"
+                      >
+                        {lang === 'ar' ? 'السابق' : 'Prev'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={safePage >= totalPages}
+                        onClick={() => setLogPage((p) => Math.min(totalPages, p + 1))}
+                        className="min-h-[36px] rounded-lg border border-white/10 bg-[#0E1326] px-3 py-1.5 text-[#F8FAFC] disabled:opacity-40 cursor-pointer"
+                      >
+                        {lang === 'ar' ? 'التالي' : 'Next'}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           {/* 15B. STRUCTURED ERROR LOGS (Cursor-Paginated & Resolvable) */}
           {activeSection === 'error_logs' && (
@@ -4943,257 +5299,28 @@ export function AdminDashboardPage({
             </div>
           )}
 
-          {/* 17. SYSTEM SETTINGS */}
-          {activeSection === 'settings' && systemSettings && (
-            <div className="space-y-6 text-xs max-w-4xl">
-              {/* Dedicated Maintenance Mode Status Center */}
-              <div
-                className={`rounded-2xl border p-5 transition-all ${
-                  systemSettings.maintenanceMode
-                    ? 'border-amber-500/50 bg-amber-950/20 shadow-lg shadow-amber-500/10'
-                    : 'border-emerald-500/30 bg-emerald-950/10'
-                }`}
-              >
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div className="flex items-start gap-3.5">
-                    <div
-                      className={`mt-0.5 rounded-xl p-2.5 ${
-                        systemSettings.maintenanceMode
-                          ? 'bg-amber-500/20 text-amber-300'
-                          : 'bg-emerald-500/20 text-emerald-400'
-                      }`}
-                    >
-                      {systemSettings.maintenanceMode ? (
-                        <AlertTriangle className="h-6 w-6 animate-pulse" />
-                      ) : (
-                        <ShieldCheck className="h-6 w-6" />
-                      )}
-                    </div>
-                    <div>
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <h3 className="font-display text-base font-bold text-[#F8FAFC]">
-                          {systemSettings.maintenanceMode
-                            ? (lang === 'ar' ? 'وضع الصيانة نشط حالياً' : 'Maintenance Mode is ACTIVE')
-                            : (lang === 'ar' ? 'الموقع متاح ونشط للجميع (وضع الصيانة معطّل)' : 'Platform is Live (Maintenance Mode Inactive)')}
-                        </h3>
-                        <span
-                          className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
-                            systemSettings.maintenanceMode
-                              ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                              : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                          }`}
-                        >
-                          {systemSettings.maintenanceMode ? 'Maintenance ON' : 'Live 100%'}
-                        </span>
-                      </div>
-                      <p className="mt-1 text-xs text-[#94A3B8] leading-relaxed">
-                        {systemSettings.maintenanceMode
-                          ? (lang === 'ar'
-                              ? 'يتم حظر جميع الزوار وتظهر لهم شاشة الصيانة. المشرفون فقط هم من يمكنهم الدخول والعمل.'
-                              : 'All public visitors are blocked with the maintenance screen. Only authenticated admins have access.')
-                          : (lang === 'ar'
-                              ? 'جميع الزوار واللاعبين يمكنهم فحص حسابات Free Fire وPUBG وزيادة الإعجابات وإنشاء بطاقات DNA والتسجيل دون قيود.'
-                              : 'All Free Fire and PUBG checkers, likes orders, DNA minting, and registrations are operating normally.')}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="shrink-0 flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={savingFlag}
-                      onClick={() => void handleToggleMaintenanceEmergency(!systemSettings.maintenanceMode)}
-                      className={`min-h-[42px] px-4 py-2 rounded-xl font-bold text-xs cursor-pointer transition-all flex items-center gap-2 ${
-                        systemSettings.maintenanceMode
-                          ? 'bg-emerald-500 hover:bg-emerald-400 text-black shadow-lg shadow-emerald-500/20'
-                          : 'bg-amber-500 hover:bg-amber-400 text-black shadow-lg shadow-amber-500/20'
-                      }`}
-                    >
-                      <Lock className="h-4 w-4" />
-                      <span>
-                        {systemSettings.maintenanceMode
-                          ? (lang === 'ar' ? 'تعطيل وضع الصيانة فوراً (تشغيل الموقع)' : 'Deactivate Maintenance (Go Live)')
-                          : (lang === 'ar' ? 'تفعيل وضع الصيانة المجدولة' : 'Enable Maintenance Mode')}
-                      </span>
-                    </button>
-                  </div>
-                </div>
-
-                {systemSettings.maintenanceMode && (
-                  <div className="mt-4 pt-4 border-t border-amber-500/20 space-y-2">
-                    <label className="block text-xs font-semibold text-amber-200">
-                      {lang === 'ar' ? 'رسالة الصيانة المعروضة للزوار:' : 'Public Maintenance Notice:'}
-                    </label>
-                    <div className="flex gap-2">
-                      <input
-                        value={systemSettings.maintenanceMessage}
-                        onChange={(e) =>
-                          setSystemSettings({
-                            ...systemSettings,
-                            maintenanceMessage: e.target.value,
-                          })
-                        }
-                        placeholder={lang === 'ar' ? 'اكتب رسالة الصيانة هنا...' : 'Enter maintenance message...'}
-                        className="flex-1 rounded-xl border border-white/10 bg-[#080B16] px-3.5 py-2.5 text-xs text-white"
-                      />
-                      <button
-                        type="button"
-                        disabled={savingFlag}
-                        onClick={() =>
-                          void handleSaveJsonSetting<{ system?: SystemSettings }>(
-                            '/api/admin/settings/system',
-                            { system: systemSettings },
-                            lang === 'ar' ? 'تم حفظ رسالة الصيانة.' : 'Maintenance message saved.',
-                            (data) => {
-                              if (data?.system) {
-                                setSystemSettings(data.system);
-                                setOverview((prev) =>
-                                  prev ? { ...prev, systemSettings: data.system! } : prev
-                                );
-                              }
-                            }
-                          )
-                        }
-                        className="rounded-xl bg-[#00E5FF] px-4 py-2 font-bold text-[#080B16] text-xs cursor-pointer"
-                      >
-                        {lang === 'ar' ? 'حفظ الرسالة' : 'Save'}
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Platform Feature Toggles */}
-              <div className="rounded-2xl border border-white/10 bg-[#0E1326] p-5 space-y-4">
-                <div>
-                  <h3 className="font-display text-sm font-bold text-[#F8FAFC]">
-                    {lang === 'ar' ? 'التحكم في أقسام وميزات المنصة' : 'Section Visibility & Platform Feature Toggles'}
-                  </h3>
-                  <p className="text-[#94A3B8] text-xs mt-1">
-                    {lang === 'ar'
-                      ? 'تعطيل أي قسم يخفيه فوراً عن الزوار ويعيد رمز 503 للطلبات العامة دون حذف أي بيانات أو سجلات.'
-                      : 'Disabling a section hides it from users and returns 503 on its public APIs without deleting any database records.'}
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {[
-                    { key: 'registrationEnabled', ar: 'تسجيل مستخدمين جدد', en: 'Allow New User Registrations' },
-                    { key: 'freeFireEnabled', ar: 'قسم فحص حسابات Free Fire', en: 'Show Free Fire UID Checker' },
-                    { key: 'pubgEnabled', ar: 'قسم فحص حسابات PUBG Mobile', en: 'Enable PUBG Mobile Checker' },
-                    { key: 'dnaEnabled', ar: 'مولّد بطاقات KRYPTON DNA المجانية', en: 'Enable Free KRYPTON DNA Card Generator' },
-                    { key: 'aiEnabled', ar: 'مساعد الذكاء الاصطناعي (KRYPTON AI)', en: 'Show KRYPTON AI Assistant' },
-                    { key: 'complaintsEnabled', ar: 'قسم الشكاوى والدعم الفني', en: 'Show Player Complaints Section' },
-                  ].map((feat) => (
-                    <label
-                      key={feat.key}
-                      className="flex items-center gap-3 rounded-xl border border-white/10 bg-[#080B16] p-3 cursor-pointer hover:border-[#00E5FF]/50 transition-colors"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={Boolean(systemSettings[feat.key as keyof SystemSettings])}
-                        onChange={(e) =>
-                          setSystemSettings({
-                            ...systemSettings,
-                            [feat.key]: e.target.checked,
-                          })
-                        }
-                        className="h-4 w-4 accent-[#00E5FF] rounded"
-                      />
-                      <div className="min-w-0">
-                        <div className="font-semibold text-[#F8FAFC] truncate">
-                          {lang === 'ar' ? feat.ar : feat.en}
-                        </div>
-                        <div className="text-[10px] text-[#94A3B8] truncate">
-                          {lang === 'ar' ? feat.en : feat.ar}
-                        </div>
-                      </div>
-                    </label>
-                  ))}
-                </div>
-
-                <div className="pt-2">
-                  <button
-                    type="button"
-                    disabled={savingFlag}
-                    onClick={() =>
-                      void handleSaveJsonSetting<{ system?: SystemSettings }>(
-                        '/api/admin/settings/system',
-                        { system: systemSettings },
-                        lang === 'ar' ? 'تم حفظ إعدادات النظام بنجاح.' : 'System settings updated.',
-                        (data) => {
-                          if (data?.system) {
-                            setSystemSettings(data.system);
-                            setOverview((prev) =>
-                              prev ? { ...prev, systemSettings: data.system! } : prev
-                            );
-                          }
-                          void fetchLiveStatus({ live: false });
-                        }
-                      )
-                    }
-                    className="rounded-xl bg-[#00E5FF] px-5 py-2.5 font-bold text-[#080B16] cursor-pointer hover:bg-[#e0bc46] transition-colors shadow-md shadow-[#00E5FF]/20"
-                  >
-                    {lang === 'ar' ? 'حفظ إعدادات النظام' : 'Save System Settings'}
-                  </button>
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-white/10 bg-[#0E1326] p-5 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-2.5">
-                    <Database className="h-5 w-5 text-[#E2E8F0]" />
-                    <div>
-                      <div className="font-bold text-[#F8FAFC]">
-                        Supabase Connection & Schema Diagnostics
-                      </div>
-                      <div className="text-[#94A3B8] font-mono-tabular">
-                        {supabaseHealthMsg ||
-                          (overview?.supabaseConnected
-                            ? 'Connected'
-                            : 'Click to verify live database tables & bucket')}
-                      </div>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleCheckSupabaseHealth()}
-                    className="rounded-xl border border-[#E2E8F0]/40 px-4 py-2 text-[#E2E8F0] cursor-pointer"
-                  >
-                    Run Check
-                  </button>
-                </div>
-
-                {supabaseDiag && (
-                  <div className="rounded-lg border border-white/10 bg-[#080B16] p-3 space-y-1.5 font-mono-tabular text-[11px]">
-                    <div>
-                      Status: <strong className="text-[#E2E8F0]">{supabaseDiag.status}</strong> ·
-                      Latency: {supabaseDiag.latencyMs ?? '-'}ms · Storage Bucket:{' '}
-                      {supabaseDiag.storageBucketOk === null
-                        ? 'N/A'
-                        : supabaseDiag.storageBucketOk
-                        ? 'OK'
-                        : 'Missing/Inaccessible'}
-                    </div>
-                    {supabaseDiag.missingEnvVars.length > 0 && (
-                      <div className="text-amber-300">
-                        Missing Env: {supabaseDiag.missingEnvVars.join(', ')}
-                      </div>
-                    )}
-                    {supabaseDiag.missingTables.length > 0 && (
-                      <div className="text-red-300">
-                        Missing Tables (run supabase/schema.sql):{' '}
-                        {supabaseDiag.missingTables.join(', ')}
-                      </div>
-                    )}
-                    {supabaseDiag.details && (
-                      <div className="text-[#94A3B8]">{supabaseDiag.details}</div>
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
+          {/* 17. CENTRAL ADMIN SETTINGS */}
+          {activeSection === 'settings' && (
+            <AdminCentralSettingsPanel
+              authToken={authToken}
+              lang={lang}
+              initialSettings={systemSettings}
+              supabaseConnected={Boolean(overview?.supabaseConnected)}
+              supabaseDiag={supabaseDiag}
+              supabaseHealthMsg={supabaseHealthMsg}
+              onRunSupabaseCheck={() => handleCheckSupabaseHealth()}
+              onSettingsSaved={(next) => {
+                setSystemSettings(next);
+                setOverview((prev) => (prev ? { ...prev, systemSettings: next } : prev));
+                void fetchLiveStatus({ live: false });
+              }}
+              onToggleMaintenance={handleToggleMaintenanceEmergency}
+              onNavigateSection={(sec) => setActiveSection(sec)}
+              onNotice={showNotice}
+              onError={(msg) => setError(msg)}
+            />
           )}
+          </Suspense>
         </main>
       </div>
     </div>

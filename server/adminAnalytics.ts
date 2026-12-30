@@ -663,6 +663,12 @@ function parseBooleanSetting(value: unknown, fallback: boolean): boolean {
   return fallback;
 }
 
+function clampIntSetting(value: unknown, fallback: number, min: number, max: number): number {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(num)));
+}
+
 export function normalizeSystemSettings(
   raw: Partial<SystemSettings> & { topupEnabled?: boolean }
 ): SystemSettings {
@@ -677,6 +683,14 @@ export function normalizeSystemSettings(
     ? (raw.defaultMusicTrack as MusicTrackId)
     : DEFAULT_SYSTEM_SETTINGS.defaultMusicTrack;
 
+  const lang = raw.defaultLanguage === 'en' || raw.defaultLanguage === 'fr' || raw.defaultLanguage === 'ar'
+    ? raw.defaultLanguage
+    : (DEFAULT_SYSTEM_SETTINGS.defaultLanguage ?? 'ar');
+
+  const theme = raw.defaultTheme === 'light' || raw.defaultTheme === 'dark'
+    ? raw.defaultTheme
+    : (DEFAULT_SYSTEM_SETTINGS.defaultTheme ?? 'dark');
+
   return {
     maintenanceMode: parseBooleanSetting(
       raw.maintenanceMode,
@@ -684,7 +698,7 @@ export function normalizeSystemSettings(
     ),
     maintenanceMessage:
       typeof raw.maintenanceMessage === 'string' && raw.maintenanceMessage.trim()
-        ? raw.maintenanceMessage
+        ? raw.maintenanceMessage.trim().slice(0, 500)
         : DEFAULT_SYSTEM_SETTINGS.maintenanceMessage,
     registrationEnabled: parseBooleanSetting(
       raw.registrationEnabled,
@@ -717,6 +731,35 @@ export function normalizeSystemSettings(
       1,
       Math.max(0, Number(raw.defaultMusicVolume ?? DEFAULT_SYSTEM_SETTINGS.defaultMusicVolume))
     ),
+    siteName:
+      typeof raw.siteName === 'string' && raw.siteName.trim()
+        ? raw.siteName.trim().slice(0, 80)
+        : (DEFAULT_SYSTEM_SETTINGS.siteName ?? 'KRYPTON FF'),
+    siteTagline:
+      typeof raw.siteTagline === 'string' && raw.siteTagline.trim()
+        ? raw.siteTagline.trim().slice(0, 160)
+        : (DEFAULT_SYSTEM_SETTINGS.siteTagline ?? 'Free Fire & PUBG Account Intelligence'),
+    defaultLanguage: lang,
+    defaultTheme: theme,
+    freeFireTimeoutMs: clampIntSetting(raw.freeFireTimeoutMs, DEFAULT_SYSTEM_SETTINGS.freeFireTimeoutMs ?? 8000, 1500, 30000),
+    freeFireCacheTtlSeconds: clampIntSetting(raw.freeFireCacheTtlSeconds, DEFAULT_SYSTEM_SETTINGS.freeFireCacheTtlSeconds ?? 300, 0, 3600),
+    freeFireRateLimitPerMin: clampIntSetting(raw.freeFireRateLimitPerMin, DEFAULT_SYSTEM_SETTINGS.freeFireRateLimitPerMin ?? 30, 5, 300),
+    pubgTimeoutMs: clampIntSetting(raw.pubgTimeoutMs, DEFAULT_SYSTEM_SETTINGS.pubgTimeoutMs ?? 8000, 1500, 30000),
+    pubgCacheTtlSeconds: clampIntSetting(raw.pubgCacheTtlSeconds, DEFAULT_SYSTEM_SETTINGS.pubgCacheTtlSeconds ?? 300, 0, 3600),
+    pubgRateLimitPerMin: clampIntSetting(raw.pubgRateLimitPerMin, DEFAULT_SYSTEM_SETTINGS.pubgRateLimitPerMin ?? 30, 5, 300),
+    globalApiTimeoutMs: clampIntSetting(raw.globalApiTimeoutMs, DEFAULT_SYSTEM_SETTINGS.globalApiTimeoutMs ?? 12000, 2000, 45000),
+    providerFailoverEnabled: parseBooleanSetting(raw.providerFailoverEnabled, DEFAULT_SYSTEM_SETTINGS.providerFailoverEnabled ?? true),
+    providerCircuitThreshold: clampIntSetting(raw.providerCircuitThreshold, DEFAULT_SYSTEM_SETTINGS.providerCircuitThreshold ?? 3, 1, 20),
+    maxConcurrentChecks: clampIntSetting(raw.maxConcurrentChecks, DEFAULT_SYSTEM_SETTINGS.maxConcurrentChecks ?? 5, 1, 25),
+    cacheEnabled: parseBooleanSetting(raw.cacheEnabled, DEFAULT_SYSTEM_SETTINGS.cacheEnabled ?? true),
+    lazyLoadAdminPanels: parseBooleanSetting(raw.lazyLoadAdminPanels, DEFAULT_SYSTEM_SETTINGS.lazyLoadAdminPanels ?? true),
+    reducedMotionDefault: parseBooleanSetting(raw.reducedMotionDefault, DEFAULT_SYSTEM_SETTINGS.reducedMotionDefault ?? false),
+    aiMaxTokens: clampIntSetting(raw.aiMaxTokens, DEFAULT_SYSTEM_SETTINGS.aiMaxTokens ?? 1024, 128, 4096),
+    aiTimeoutMs: clampIntSetting(raw.aiTimeoutMs, DEFAULT_SYSTEM_SETTINGS.aiTimeoutMs ?? 15000, 3000, 60000),
+    updatedAt:
+      typeof raw.updatedAt === 'string' && raw.updatedAt.trim()
+        ? raw.updatedAt
+        : undefined,
   };
 }
 
@@ -734,13 +777,17 @@ export async function getSystemSettings(): Promise<SystemSettings> {
 export async function saveSystemSettings(
   settings: SystemSettings
 ): Promise<SystemSettings> {
-  const normalized = normalizeSystemSettings(settings);
-  const db = getDb();
-  db.systemSettings = normalized;
+  const normalized = normalizeSystemSettings({
+    ...settings,
+    updatedAt: new Date().toISOString(),
+  });
   if (isSupabaseConfigured()) {
     await persistSettingStrict('system_settings', normalized);
+    getDb().systemSettings = normalized;
     return normalized;
   }
+  const db = getDb();
+  db.systemSettings = normalized;
   saveDb();
   return normalized;
 }

@@ -1590,6 +1590,27 @@ export interface SystemSettings {
   musicEnabled: boolean;
   defaultMusicTrack: MusicTrackId;
   defaultMusicVolume: number;
+  // Central Admin Settings (persisted to Supabase app_settings.system_settings)
+  siteName?: string;
+  siteTagline?: string;
+  defaultLanguage?: 'ar' | 'en' | 'fr';
+  defaultTheme?: 'dark' | 'light';
+  freeFireTimeoutMs?: number;
+  freeFireCacheTtlSeconds?: number;
+  freeFireRateLimitPerMin?: number;
+  pubgTimeoutMs?: number;
+  pubgCacheTtlSeconds?: number;
+  pubgRateLimitPerMin?: number;
+  globalApiTimeoutMs?: number;
+  providerFailoverEnabled?: boolean;
+  providerCircuitThreshold?: number;
+  maxConcurrentChecks?: number;
+  cacheEnabled?: boolean;
+  lazyLoadAdminPanels?: boolean;
+  reducedMotionDefault?: boolean;
+  aiMaxTokens?: number;
+  aiTimeoutMs?: number;
+  updatedAt?: string;
 }
 
 export type FeatureFlagId =

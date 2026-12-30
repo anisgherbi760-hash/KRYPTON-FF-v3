@@ -247,6 +247,7 @@ import {
   ALL_PUBG_REGIONS,
   DEFAULT_AI_SETTINGS,
   DEFAULT_ROLE_PERMISSIONS,
+  DEFAULT_SYSTEM_SETTINGS,
   getAvatarsDir,
   getDb,
   getOwnerAdminEmailsFromEnv,
@@ -9738,42 +9739,133 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     res.json({ system: next });
   });
 
+  const SystemSettingsPatchSchema = z
+    .object({
+      maintenanceMode: z.boolean().optional(),
+      maintenanceMessage: z.string().trim().min(1).max(500).optional(),
+      registrationEnabled: z.boolean().optional(),
+      freeFireEnabled: z.boolean().optional(),
+      pubgEnabled: z.boolean().optional(),
+      checkerEnabled: z.boolean().optional(),
+      dnaEnabled: z.boolean().optional(),
+      aiEnabled: z.boolean().optional(),
+      complaintsEnabled: z.boolean().optional(),
+      musicEnabled: z.boolean().optional(),
+      defaultMusicTrack: z.enum(['cyber_pulse', 'tactical_night', 'obsidian_chill']).optional(),
+      defaultMusicVolume: z.number().min(0).max(1).optional(),
+      siteName: z.string().trim().min(1).max(80).optional(),
+      siteTagline: z.string().trim().min(1).max(160).optional(),
+      defaultLanguage: z.enum(['ar', 'en', 'fr']).optional(),
+      defaultTheme: z.enum(['dark', 'light']).optional(),
+      freeFireTimeoutMs: z.number().int().min(1500).max(30000).optional(),
+      freeFireCacheTtlSeconds: z.number().int().min(0).max(3600).optional(),
+      freeFireRateLimitPerMin: z.number().int().min(5).max(300).optional(),
+      pubgTimeoutMs: z.number().int().min(1500).max(30000).optional(),
+      pubgCacheTtlSeconds: z.number().int().min(0).max(3600).optional(),
+      pubgRateLimitPerMin: z.number().int().min(5).max(300).optional(),
+      globalApiTimeoutMs: z.number().int().min(2000).max(45000).optional(),
+      providerFailoverEnabled: z.boolean().optional(),
+      providerCircuitThreshold: z.number().int().min(1).max(20).optional(),
+      maxConcurrentChecks: z.number().int().min(1).max(25).optional(),
+      cacheEnabled: z.boolean().optional(),
+      lazyLoadAdminPanels: z.boolean().optional(),
+      reducedMotionDefault: z.boolean().optional(),
+      aiMaxTokens: z.number().int().min(128).max(4096).optional(),
+      aiTimeoutMs: z.number().int().min(3000).max(60000).optional(),
+      updatedAt: z.string().optional(),
+    })
+    .strip();
+
   app.get('/api/admin/settings/system', requirePermission('settings'), async (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ system: await getSystemSettings() });
-  });
-  app.put('/api/admin/settings/system', requirePermission('settings'), async (req, res) => {
-    const current = await getSystemSettings();
-    const incoming =
-      req.body?.system && typeof req.body.system === 'object' ? req.body.system : {};
-    const next = await saveSystemSettings({ ...current, ...incoming });
-    const flagPairs: Array<[keyof typeof next, string]> = [
-      ['freeFireEnabled', 'freefire_ui'],
-      ['pubgEnabled', 'pubg_ui'],
-      ['dnaEnabled', 'dna_card'],
-      ['aiEnabled', 'ai_assistant'],
-      ['complaintsEnabled', 'complaints'],
-    ];
-    for (const [sysKey, flagId] of flagPairs) {
-      if (Object.prototype.hasOwnProperty.call(incoming, sysKey) && typeof next[sysKey] === 'boolean') {
-        await updateSingleFeatureFlag(
-          flagId,
-          { enabled: Boolean(next[sysKey]) },
-          req.userRecord?.email ?? 'admin'
-        );
-      }
-    }
-    clearSystemStatusCache();
-    await recordAuditLog({
-      actorUserId: req.userRecord?.id ?? null,
-      actorEmail: req.userRecord?.email ?? 'admin',
-      actorRole: req.adminAccess?.adminRole ?? 'admin',
-      action: 'SYSTEM_SETTINGS_UPDATED',
-      targetType: 'system_settings',
-      details: { maintenanceMode: next.maintenanceMode },
-      ipAddress: getClientIp(req),
+    const system = await getSystemSettings();
+    res.json({
+      system,
+      supabaseConfigured: isSupabaseConfigured(),
     });
-    res.json({ system: next });
+  });
+
+  app.put('/api/admin/settings/system', requirePermission('settings'), async (req, res) => {
+    const rawIncoming =
+      req.body?.system && typeof req.body.system === 'object' ? req.body.system : {};
+    const parsed = SystemSettingsPatchSchema.safeParse(rawIncoming);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: 'Invalid system settings values.',
+        details: parsed.error.issues.slice(0, 6).map((i) => `${i.path.join('.')}: ${i.message}`),
+      });
+      return;
+    }
+    try {
+      const current = await getSystemSettings();
+      const incoming = parsed.data;
+      const changedKeys = Object.keys(incoming).filter(
+        (k) =>
+          k !== 'updatedAt' &&
+          (incoming as Record<string, unknown>)[k] !==
+            (current as unknown as Record<string, unknown>)[k]
+      );
+      const next = await saveSystemSettings({ ...current, ...incoming });
+      const flagPairs: Array<[keyof typeof next, string]> = [
+        ['freeFireEnabled', 'freefire_ui'],
+        ['pubgEnabled', 'pubg_ui'],
+        ['dnaEnabled', 'dna_card'],
+        ['aiEnabled', 'ai_assistant'],
+        ['complaintsEnabled', 'complaints'],
+      ];
+      for (const [sysKey, flagId] of flagPairs) {
+        if (Object.prototype.hasOwnProperty.call(incoming, sysKey) && typeof next[sysKey] === 'boolean') {
+          await updateSingleFeatureFlag(
+            flagId,
+            { enabled: Boolean(next[sysKey]) },
+            req.userRecord?.email ?? 'admin'
+          );
+        }
+      }
+      clearSystemStatusCache();
+      await recordAuditLog({
+        actorUserId: req.userRecord?.id ?? null,
+        actorEmail: req.userRecord?.email ?? 'admin',
+        actorRole: req.adminAccess?.adminRole ?? 'admin',
+        action: 'SYSTEM_SETTINGS_UPDATED',
+        targetType: 'system_settings',
+        details: { maintenanceMode: next.maintenanceMode, changedKeys },
+        ipAddress: getClientIp(req),
+      });
+      res.json({
+        system: next,
+        supabaseConfigured: isSupabaseConfigured(),
+        changedKeys,
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to persist system settings.',
+      });
+    }
+  });
+
+  app.post('/api/admin/settings/system/reset', requirePermission('settings'), async (req, res) => {
+    try {
+      const next = await saveSystemSettings({ ...DEFAULT_SYSTEM_SETTINGS });
+      clearSystemStatusCache();
+      await recordAuditLog({
+        actorUserId: req.userRecord?.id ?? null,
+        actorEmail: req.userRecord?.email ?? 'admin',
+        actorRole: req.adminAccess?.adminRole ?? 'admin',
+        action: 'SYSTEM_SETTINGS_RESET',
+        targetType: 'system_settings',
+        details: { resetToDefaults: true },
+        ipAddress: getClientIp(req),
+      });
+      res.json({
+        system: next,
+        supabaseConfigured: isSupabaseConfigured(),
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to reset system settings.',
+      });
+    }
   });
 
   // --------------------------------------------------

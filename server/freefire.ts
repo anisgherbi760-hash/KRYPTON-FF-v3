@@ -357,10 +357,6 @@ export async function persistRegistry(
       cleanRegistry.providers[0] ||
       getEnvProviderConfig();
 
-    const db = getDb();
-    db.apiProvidersRegistry = cleanRegistry;
-    db.apiProvider = active;
-
     if (isSupabaseConfigured()) {
       const saved = await saveApiProvidersRegistryToSupabase(cleanRegistry);
       if (!saved.ok) {
@@ -370,7 +366,13 @@ export async function persistRegistry(
           error: saved.error || 'تعذّر حفظ إعدادات مزودي API في قاعدة البيانات.',
         };
       }
+      const db = getDb();
+      db.apiProvidersRegistry = cleanRegistry;
+      db.apiProvider = active;
     } else {
+      const db = getDb();
+      db.apiProvidersRegistry = cleanRegistry;
+      db.apiProvider = active;
       saveDb();
     }
 
@@ -1113,7 +1115,9 @@ export async function testApiProviderById(
     );
     result = {
       ...nexffDiag,
-      healthStatus: nexffDiag.ok ? 'healthy' : 'server_error',
+      // Let classifyProviderHealthStatus below derive the exact ProviderHealthStatus
+      // (healthy, slow, timeout, auth_failed, rate_limited, server_error).
+      healthStatus: undefined,
     };
   } else {
     result = await testGenericProviderConnection(effectiveCfg, {
