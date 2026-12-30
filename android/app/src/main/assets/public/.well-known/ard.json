@@ -1,0 +1,51 @@
+{
+  "$schema": "https://agenticresourcediscovery.org/schema/ard.json",
+  "specVersion": "1.0",
+  "entries": [
+    {
+      "identifier": "urn:air:krypton-ff-v3-chi.vercel.app:web:freefire-checker",
+      "displayName": "KRYPTON FF Free Fire Account Checker",
+      "type": "text/html",
+      "url": "https://krypton-ff-v3-chi.vercel.app/#checker",
+      "description": "Public Free Fire player profile lookup by UID showing level, rank, guild, likes, and KRYPTON DNA card generation without requiring game passwords.",
+      "representativeQueries": [
+        "Check Free Fire account stats by UID on KRYPTON FF",
+        "Generate a KRYPTON DNA card for a Free Fire player",
+        "Verify Free Fire player rank and guild info safely"
+      ]
+    },
+    {
+      "identifier": "urn:air:krypton-ff-v3-chi.vercel.app:web:pubg-checker",
+      "displayName": "KRYPTON FF PUBG Mobile Checker",
+      "type": "text/html",
+      "url": "https://krypton-ff-v3-chi.vercel.app/pubg",
+      "description": "Dedicated PUBG Mobile Player ID lookup interface displaying account rank, clan details, and provider statistics.",
+      "representativeQueries": [
+        "Look up a PUBG Mobile account by Player ID",
+        "Check PUBG Mobile rank and clan stats on KRYPTON FF"
+      ]
+    },
+    {
+      "identifier": "urn:air:krypton-ff-v3-chi.vercel.app:web:krypton-studio",
+      "displayName": "KRYPTON STUDIO Name & Bio Generator",
+      "type": "text/html",
+      "url": "https://krypton-ff-v3-chi.vercel.app/names",
+      "description": "Free Unicode Arabic/English gaming name decorator and colorful Free Fire bio code editor with live preview.",
+      "representativeQueries": [
+        "Generate stylized Arabic and English Free Fire names",
+        "Create a colorful Free Fire bio with hex color tags"
+      ]
+    },
+    {
+      "identifier": "urn:air:krypton-ff-v3-chi.vercel.app:docs:llms-txt",
+      "displayName": "KRYPTON FF Documentation Index (llms.txt)",
+      "type": "text/markdown",
+      "url": "https://krypton-ff-v3-chi.vercel.app/llms.txt",
+      "description": "Concise machine-readable Markdown overview of KRYPTON FF tools, capabilities, and safety policies.",
+      "representativeQueries": [
+        "Summarize what KRYPTON FF offers",
+        "List KRYPTON FF platform features and safety guarantees"
+      ]
+    }
+  ]
+}

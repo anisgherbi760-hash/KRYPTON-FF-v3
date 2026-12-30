@@ -38,10 +38,6 @@ export function HeroSection({
       ? 'Discover every detail of your Free Fire and PUBG Mobile accounts. Explore player statistics, rank, guild info, equipped items, and HD KRYPTON DNA cards.'
       : t.hero.subtitle);
 
-  const isDefaultEnHeadline = lang === 'en' && !customPrefix && !customHighlight;
-  const titlePrefix = customPrefix || t.hero.titlePrefix;
-  const titleHighlight = customHighlight || t.hero.titleHighlight;
-
   return (
     <section id="home" className="relative z-10 overflow-hidden pt-8 pb-10 sm:pt-12 sm:pb-12">
       {/* Original Futuristic Ambient Glow Orbs */}

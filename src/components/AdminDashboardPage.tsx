@@ -10,7 +10,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Crosshair,
-  Database,
   Dna,
   Download,
   Eye,

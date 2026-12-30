@@ -31,7 +31,6 @@ import type {
   FreeFireLikesProviderPublicConfig,
   FreeFireProviderType,
   GalleryMediaItem,
-  GameType,
   HumanVerificationSettings,
   KryptonChallengeType,
   LoginAttemptRecord,

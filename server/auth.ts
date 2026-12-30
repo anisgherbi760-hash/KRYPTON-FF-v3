@@ -9,7 +9,6 @@ import {
   ALL_ADMIN_PERMISSIONS,
   DEFAULT_ROLE_PERMISSIONS,
   getDb,
-  getOwnerAdminEmailsFromEnv,
   isDesignatedAdminEmail,
   normalizeAdminPermissions,
   saveDb,

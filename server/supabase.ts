@@ -23,7 +23,6 @@ import {
   getDb,
   getEnvProviderConfig,
   normalizeAdminPermissions,
-  normalizeStoredProviderConfig,
   normalizeStoredProvidersRegistry,
   type StoredAiIntegrationsRegistry,
   type StoredApiCredentialRecord,
