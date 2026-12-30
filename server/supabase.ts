@@ -19,6 +19,7 @@ import {
   createDefaultPubgProvidersRegistry,
   createSeedAllowlistFromEnv,
   DEFAULT_AI_SETTINGS,
+  getDb,
   getEnvProviderConfig,
   normalizeAdminPermissions,
   normalizeStoredProviderConfig,
@@ -804,11 +805,8 @@ export async function lookupUserByEmailInSupabase(
 > {
   const client = getSupabaseAdmin();
   if (!client) {
-    return {
-      ok: false,
-      code: 'DATABASE_UNAVAILABLE',
-      error: 'Supabase not configured.',
-    };
+    const localUser = getDb().users.find((u) => u.email.toLowerCase() === email.trim().toLowerCase()) ?? null;
+    return { ok: true, user: localUser };
   }
   try {
     const { data, error } = await client
@@ -817,6 +815,12 @@ export async function lookupUserByEmailInSupabase(
       .eq('email', email.trim().toLowerCase())
       .maybeSingle();
     if (error) {
+      const msg = String(error.message || '').toLowerCase();
+      if (msg.includes('fetch failed') || msg.includes('network') || isSupabaseMissingTableError(error)) {
+        console.warn(`[Supabase] lookupUserByEmailInSupabase network/schema fallback to local db: ${error.message}`);
+        const localUser = getDb().users.find((u) => u.email.toLowerCase() === email.trim().toLowerCase()) ?? null;
+        return { ok: true, user: localUser };
+      }
       const classified = buildUsersTableError('lookupUserByEmailInSupabase', error);
       return { ok: false, ...classified };
     }
@@ -826,6 +830,12 @@ export async function lookupUserByEmailInSupabase(
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Supabase query error.';
+    const msgLower = message.toLowerCase();
+    if (msgLower.includes('fetch failed') || msgLower.includes('network') || msgLower.includes('enotfound') || msgLower.includes('econnrefused')) {
+      console.warn(`[Supabase] lookupUserByEmailInSupabase exception fallback to local db: ${message}`);
+      const localUser = getDb().users.find((u) => u.email.toLowerCase() === email.trim().toLowerCase()) ?? null;
+      return { ok: true, user: localUser };
+    }
     console.error(
       `[Supabase] lookupUserByEmailInSupabase exception (host=${getSupabaseHostSafe()}):`,
       message
@@ -842,11 +852,8 @@ export async function lookupUserByIdInSupabase(
 > {
   const client = getSupabaseAdmin();
   if (!client) {
-    return {
-      ok: false,
-      code: 'DATABASE_UNAVAILABLE',
-      error: 'Supabase not configured.',
-    };
+    const localUser = getDb().users.find((u) => u.id === id) ?? null;
+    return { ok: true, user: localUser };
   }
   const now = Date.now();
   const cached = userByIdCache.get(id);
@@ -871,6 +878,11 @@ export async function lookupUserByIdInSupabase(
         .abortSignal(controller.signal)
         .maybeSingle();
       if (error) {
+        const msg = String(error.message || '').toLowerCase();
+        if (msg.includes('fetch failed') || msg.includes('network') || isSupabaseMissingTableError(error)) {
+          const localUser = getDb().users.find((u) => u.id === id) ?? null;
+          return { ok: true, user: localUser };
+        }
         const classified = buildUsersTableError('lookupUserByIdInSupabase', error);
         return { ok: false, ...classified };
       }
@@ -882,6 +894,11 @@ export async function lookupUserByIdInSupabase(
       return { ok: true, user };
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Supabase query error.';
+      const msgLower = message.toLowerCase();
+      if (msgLower.includes('fetch failed') || msgLower.includes('network') || msgLower.includes('enotfound') || msgLower.includes('econnrefused')) {
+        const localUser = getDb().users.find((u) => u.id === id) ?? null;
+        return { ok: true, user: localUser };
+      }
       console.error(
         `[Supabase] lookupUserByIdInSupabase exception (host=${getSupabaseHostSafe()}):`,
         message
