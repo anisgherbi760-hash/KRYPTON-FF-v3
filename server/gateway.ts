@@ -10,9 +10,54 @@ import {
   persistAppSettingToSupabase,
 } from './supabase.ts';
 
-export type GatewayScope = 'freefire:read' | 'pubg:read' | 'stats:read';
+export type GatewayScope =
+  | 'lookup'
+  | 'stats'
+  | 'like'
+  | 'banner'
+  | 'pubg'
+  | 'freefire:read'
+  | 'pubg:read'
+  | 'stats:read';
 
-export const ALL_GATEWAY_SCOPES: GatewayScope[] = ['freefire:read', 'pubg:read', 'stats:read'];
+export type GatewayRateLimitWindow = 'minute' | 'hour' | 'day';
+
+export const CANONICAL_GATEWAY_SCOPES: GatewayScope[] = ['lookup', 'stats', 'like', 'banner', 'pubg'];
+
+export const ALL_GATEWAY_SCOPES: GatewayScope[] = [
+  'lookup',
+  'stats',
+  'like',
+  'banner',
+  'pubg',
+  'freefire:read',
+  'pubg:read',
+  'stats:read',
+];
+
+export function keyHasScope(scopes: GatewayScope[], required: GatewayScope): boolean {
+  if (scopes.includes(required)) return true;
+  if (required === 'freefire:read' && scopes.includes('lookup')) return true;
+  if (required === 'lookup' && scopes.includes('freefire:read')) return true;
+  if (required === 'pubg:read' && scopes.includes('pubg')) return true;
+  if (required === 'pubg' && scopes.includes('pubg:read')) return true;
+  if (required === 'stats:read' && scopes.includes('stats')) return true;
+  if (required === 'stats' && scopes.includes('stats:read')) return true;
+  if (required === 'banner' && (scopes.includes('lookup') || scopes.includes('freefire:read'))) return true;
+  return false;
+}
+
+export function getWindowDurationMs(windowUnit?: GatewayRateLimitWindow): number {
+  switch (windowUnit) {
+    case 'hour':
+      return 60 * 60 * 1000;
+    case 'day':
+      return 24 * 60 * 60 * 1000;
+    case 'minute':
+    default:
+      return 60 * 1000;
+  }
+}
 
 export const USER_MAX_GATEWAY_KEYS = 10;
 export const USER_MAX_RATE_LIMIT_PER_MIN = 60;
@@ -29,7 +74,9 @@ export interface StoredGatewayKey {
   keyPrefix: string;
   keyHash: string;
   scopes: GatewayScope[];
-  rateLimitPerMinute: number;
+  rateLimit: number; // 0 = unlimited
+  rateLimitWindow: GatewayRateLimitWindow;
+  rateLimitPerMinute: number; // for backward compatibility
   enabled: boolean;
   expiresAt?: string | null;
   revokedAt: string | null;
@@ -51,7 +98,9 @@ export interface PublicGatewayKey {
   description: string;
   keyPrefix: string;
   scopes: GatewayScope[];
-  rateLimitPerMinute: number;
+  rateLimit: number; // 0 = unlimited
+  rateLimitWindow: GatewayRateLimitWindow;
+  rateLimitPerMinute: number; // for backward compatibility
   rateLimitUsed: number;
   rateLimitRemaining: number;
   rateLimitResetAt: string | null;
@@ -97,6 +146,7 @@ interface PgGatewayKeyRow {
   key_hash: string;
   scopes: string[] | null;
   rate_limit_per_minute: number;
+  rate_limit_window?: string | null;
   enabled: boolean;
   expires_at: string | null;
   revoked_at: string | null;
@@ -294,14 +344,21 @@ function pgRowToStoredKey(row: PgGatewayKeyRow): StoredGatewayKey {
   const validScopes = Array.isArray(row.scopes)
     ? row.scopes.filter((s): s is GatewayScope => ALL_GATEWAY_SCOPES.includes(s as GatewayScope))
     : [];
+  const rawLimit = Number(row.rate_limit_per_minute);
+  const effectiveLimit = Number.isFinite(rawLimit) && rawLimit >= 0 ? rawLimit : 0;
+  const rawWindow = String(row.rate_limit_window || 'minute').toLowerCase();
+  const validWindow: GatewayRateLimitWindow =
+    rawWindow === 'hour' || rawWindow === 'day' ? rawWindow : 'minute';
   return {
     id: row.id,
     name: row.name,
     description: row.description || '',
     keyPrefix: row.key_prefix,
     keyHash: row.key_hash,
-    scopes: validScopes.length > 0 ? validScopes : ['stats:read'],
-    rateLimitPerMinute: Math.max(1, Math.min(600, Number(row.rate_limit_per_minute) || 30)),
+    scopes: validScopes.length > 0 ? validScopes : ['lookup', 'stats'],
+    rateLimit: effectiveLimit,
+    rateLimitWindow: validWindow,
+    rateLimitPerMinute: effectiveLimit,
     enabled: Boolean(row.enabled),
     expiresAt: row.expires_at ?? null,
     revokedAt: row.revoked_at ?? null,
@@ -341,15 +398,18 @@ function toPublicGatewayKeyWithUsage(
   }
 ): PublicGatewayKey {
   const expired = !k.revokedAt && isGatewayKeyExpired(k.expiresAt, nowMs);
-  const windowStart = nowMs - 60_000;
+  const effectiveLimit = k.rateLimit !== undefined ? k.rateLimit : (k.rateLimitPerMinute ?? 0);
+  const windowDurationMs = getWindowDurationMs(k.rateLimitWindow);
+  const windowStart = nowMs - windowDurationMs;
   const activeHits = (rateWindows.get(k.id) || []).filter((ts) => ts > windowStart);
 
   const rateLimitUsed = usageOverride ? usageOverride.used : activeHits.length;
-  const rateLimitRemaining = Math.max(0, k.rateLimitPerMinute - rateLimitUsed);
+  const rateLimitRemaining =
+    effectiveLimit === 0 ? 999999 : Math.max(0, effectiveLimit - rateLimitUsed);
   const rateLimitResetAt = usageOverride
     ? usageOverride.resetAtIso
     : activeHits.length > 0
-    ? new Date(activeHits[0] + 60_000).toISOString()
+    ? new Date(activeHits[0] + windowDurationMs).toISOString()
     : null;
 
   const todayKey = getUtcDayKey(nowMs);
@@ -362,7 +422,9 @@ function toPublicGatewayKeyWithUsage(
     description: typeof k.description === 'string' ? k.description : '',
     keyPrefix: k.keyPrefix,
     scopes: [...k.scopes],
-    rateLimitPerMinute: k.rateLimitPerMinute,
+    rateLimit: effectiveLimit,
+    rateLimitWindow: k.rateLimitWindow || 'minute',
+    rateLimitPerMinute: effectiveLimit,
     rateLimitUsed,
     rateLimitRemaining,
     rateLimitResetAt,
@@ -510,7 +572,9 @@ function buildNewStoredKeyRecord(input: {
   name: string;
   description?: string;
   scopes: GatewayScope[];
+  rateLimit?: number;
   rateLimitPerMinute?: number;
+  rateLimitWindow?: GatewayRateLimitWindow;
   expiresAt?: string | null;
   createdBy?: string | null;
   ownerUserId?: string | null;
@@ -524,10 +588,17 @@ function buildNewStoredKeyRecord(input: {
   );
   if (validScopes.length === 0) throw new Error('At least one valid scope is required.');
 
-  const rateLimit = Math.max(
-    1,
-    Math.min(600, Math.round(Number(input.rateLimitPerMinute) || 60))
-  );
+  const rawLimit = input.rateLimit !== undefined ? input.rateLimit : input.rateLimitPerMinute;
+  const parsedLimit = Number(rawLimit);
+  const rateLimit = Number.isFinite(parsedLimit) && parsedLimit >= 0
+    ? Math.min(100000, Math.round(parsedLimit))
+    : 0;
+
+  const validWindow: GatewayRateLimitWindow =
+    input.rateLimitWindow === 'hour' || input.rateLimitWindow === 'day'
+      ? input.rateLimitWindow
+      : 'minute';
+
   const normalizedExpiresAt = normalizeOptionalExpiresAt(input.expiresAt);
 
   const secretPart = crypto.randomBytes(24).toString('base64url');
@@ -543,6 +614,8 @@ function buildNewStoredKeyRecord(input: {
     keyPrefix,
     keyHash,
     scopes: validScopes,
+    rateLimit,
+    rateLimitWindow: validWindow,
     rateLimitPerMinute: rateLimit,
     enabled: true,
     expiresAt: normalizedExpiresAt,
@@ -575,7 +648,8 @@ async function syncKeyInsertToPg(record: StoredGatewayKey): Promise<void> {
       key_prefix: record.keyPrefix,
       key_hash: record.keyHash,
       scopes: record.scopes,
-      rate_limit_per_minute: record.rateLimitPerMinute,
+      rate_limit_per_minute: record.rateLimit,
+      rate_limit_window: record.rateLimitWindow,
       enabled: record.enabled,
       expires_at: record.expiresAt ?? null,
       revoked_at: record.revokedAt,
@@ -596,6 +670,8 @@ async function syncKeyUpdateToPg(
     description: string;
     enabled: boolean;
     scopes: GatewayScope[];
+    rateLimit: number;
+    rateLimitWindow: GatewayRateLimitWindow;
     rateLimitPerMinute: number;
     expiresAt: string | null;
     revokedAt: string | null;
@@ -609,7 +685,9 @@ async function syncKeyUpdateToPg(
   if (patch.description !== undefined) payload.description = patch.description;
   if (patch.enabled !== undefined) payload.enabled = patch.enabled;
   if (patch.scopes !== undefined) payload.scopes = patch.scopes;
-  if (patch.rateLimitPerMinute !== undefined) payload.rate_limit_per_minute = patch.rateLimitPerMinute;
+  if (patch.rateLimit !== undefined) payload.rate_limit_per_minute = patch.rateLimit;
+  else if (patch.rateLimitPerMinute !== undefined) payload.rate_limit_per_minute = patch.rateLimitPerMinute;
+  if (patch.rateLimitWindow !== undefined) payload.rate_limit_window = patch.rateLimitWindow;
   if (patch.expiresAt !== undefined) payload.expires_at = patch.expiresAt;
   if (patch.revokedAt !== undefined) payload.revoked_at = patch.revokedAt;
 
@@ -637,7 +715,9 @@ export function createGatewayKey(input: {
   name: string;
   description?: string;
   scopes: GatewayScope[];
+  rateLimit?: number;
   rateLimitPerMinute?: number;
+  rateLimitWindow?: GatewayRateLimitWindow;
   expiresAt?: string | null;
   createdBy?: string | null;
   ownerUserId?: string | null;
@@ -654,7 +734,9 @@ export async function createGatewayKeyAsync(input: {
   name: string;
   description?: string;
   scopes: GatewayScope[];
+  rateLimit?: number;
   rateLimitPerMinute?: number;
+  rateLimitWindow?: GatewayRateLimitWindow;
   expiresAt?: string | null;
   createdBy?: string | null;
   ownerUserId?: string | null;
@@ -674,7 +756,9 @@ export function updateGatewayKey(
     description?: string;
     enabled?: boolean;
     scopes?: GatewayScope[];
+    rateLimit?: number;
     rateLimitPerMinute?: number;
+    rateLimitWindow?: GatewayRateLimitWindow;
     expiresAt?: string | null;
   }
 ): PublicGatewayKey | null {
@@ -700,8 +784,17 @@ export function updateGatewayKey(
     );
     if (validScopes.length > 0) key.scopes = validScopes;
   }
-  if (typeof patch.rateLimitPerMinute === 'number' && Number.isFinite(patch.rateLimitPerMinute)) {
-    key.rateLimitPerMinute = Math.max(1, Math.min(600, Math.round(patch.rateLimitPerMinute)));
+  if (typeof patch.rateLimit === 'number' && Number.isFinite(patch.rateLimit)) {
+    const lim = Math.max(0, Math.min(100000, Math.round(patch.rateLimit)));
+    key.rateLimit = lim;
+    key.rateLimitPerMinute = lim;
+  } else if (typeof patch.rateLimitPerMinute === 'number' && Number.isFinite(patch.rateLimitPerMinute)) {
+    const lim = Math.max(0, Math.min(100000, Math.round(patch.rateLimitPerMinute)));
+    key.rateLimit = lim;
+    key.rateLimitPerMinute = lim;
+  }
+  if (patch.rateLimitWindow === 'minute' || patch.rateLimitWindow === 'hour' || patch.rateLimitWindow === 'day') {
+    key.rateLimitWindow = patch.rateLimitWindow;
   }
 
   saveStore();
@@ -710,6 +803,8 @@ export function updateGatewayKey(
     description: key.description,
     enabled: key.enabled,
     scopes: key.scopes,
+    rateLimit: key.rateLimit,
+    rateLimitWindow: key.rateLimitWindow,
     rateLimitPerMinute: key.rateLimitPerMinute,
     expiresAt: key.expiresAt ?? null,
   });
@@ -723,7 +818,9 @@ export async function updateGatewayKeyAsync(
     description?: string;
     enabled?: boolean;
     scopes?: GatewayScope[];
+    rateLimit?: number;
     rateLimitPerMinute?: number;
+    rateLimitWindow?: GatewayRateLimitWindow;
     expiresAt?: string | null;
   }
 ): Promise<PublicGatewayKey | null> {
@@ -897,18 +994,40 @@ function consumeLocalQuotaAtomic(
       retryAfterSec: number;
       rateLimit: { limit: number; remaining: number; resetAtMs: number };
     } {
-  const windowStart = nowMs - 60_000;
+  const effectiveLimit = match.rateLimit !== undefined ? match.rateLimit : (match.rateLimitPerMinute ?? 0);
+  const windowDurationMs = getWindowDurationMs(match.rateLimitWindow);
+
+  // 0 = unlimited quota
+  if (effectiveLimit === 0) {
+    const todayKey = getUtcDayKey(nowMs);
+    if (match.dayKey !== todayKey) {
+      match.dayKey = todayKey;
+      match.dayCount = 1;
+    } else {
+      match.dayCount = (match.dayCount || 0) + 1;
+    }
+    return {
+      ok: true,
+      rateLimit: {
+        limit: 0,
+        remaining: 999999,
+        resetAtMs: nowMs + windowDurationMs,
+      },
+    };
+  }
+
+  const windowStart = nowMs - windowDurationMs;
   const timestamps = (rateWindows.get(match.id) || []).filter((ts) => ts > windowStart);
-  if (timestamps.length >= match.rateLimitPerMinute) {
+  if (timestamps.length >= effectiveLimit) {
     const oldest = timestamps[0] || nowMs;
-    const resetAtMs = oldest + 60_000;
+    const resetAtMs = oldest + windowDurationMs;
     const retryAfterSec = Math.max(1, Math.ceil((resetAtMs - nowMs) / 1000));
     rateWindows.set(match.id, timestamps);
     return {
       ok: false,
       retryAfterSec,
       rateLimit: {
-        limit: match.rateLimitPerMinute,
+        limit: effectiveLimit,
         remaining: 0,
         resetAtMs,
       },
@@ -928,9 +1047,9 @@ function consumeLocalQuotaAtomic(
   return {
     ok: true,
     rateLimit: {
-      limit: match.rateLimitPerMinute,
-      remaining: Math.max(0, match.rateLimitPerMinute - timestamps.length),
-      resetAtMs: (timestamps[0] || nowMs) + 60_000,
+      limit: effectiveLimit,
+      remaining: Math.max(0, effectiveLimit - timestamps.length),
+      resetAtMs: (timestamps[0] || nowMs) + windowDurationMs,
     },
   };
 }
@@ -967,7 +1086,7 @@ function validateMatchedGatewayKey(
     };
   }
 
-  if (!match.scopes.includes(requiredScope)) {
+  if (!keyHasScope(match.scopes, requiredScope)) {
     return {
       ok: false,
       status: 403,
@@ -1010,11 +1129,13 @@ export function authenticateGatewayKey(
 
   const quota = consumeLocalQuotaAtomic(match, nowMs);
   if (!quota.ok) {
+    const effectiveLimit = match.rateLimit !== undefined ? match.rateLimit : match.rateLimitPerMinute;
+    const windowName = match.rateLimitWindow || 'minute';
     return {
       ok: false,
       status: 429,
       errorCode: 'RATE_LIMIT_EXCEEDED',
-      error: `Rate limit exceeded (${match.rateLimitPerMinute} req/min). Retry in ${quota.retryAfterSec}s.`,
+      error: `Rate limit exceeded (${effectiveLimit} req/${windowName}). Retry in ${quota.retryAfterSec}s.`,
       retryAfterSec: quota.retryAfterSec,
       rateLimit: quota.rateLimit,
     };
@@ -1070,6 +1191,15 @@ export async function authenticateGatewayKeyAsync(
         const match = pgRowToStoredKey(data as PgGatewayKeyRow);
         const validationErr = validateMatchedGatewayKey(match, requiredScope, nowMs);
         if (validationErr) return validationErr;
+
+        if (match.rateLimit === 0) {
+          const quota = consumeLocalQuotaAtomic(match, nowMs);
+          return {
+            ok: true,
+            key: match,
+            rateLimit: quota.rateLimit,
+          };
+        }
 
         const { data: rpcData, error: rpcErr } = await client.rpc(
           'krypton_consume_developer_api_quota',
@@ -1204,7 +1334,7 @@ export function getGatewayDocumentation() {
       {
         method: 'GET',
         path: '/api/v1/freefire/account',
-        scope: 'freefire:read',
+        scope: 'lookup',
         params:
           'uid (required, 6-12 digits), region (optional, default AUTO: AUTO | IND | BD | ME | EU | BR | SG | ID | TH)',
         example: `curl -H "X-API-Key: YOUR_KEY" "${PRODUCTION_API_BASE_URL}/freefire/account?uid=123456789&region=AUTO"`,
@@ -1212,7 +1342,7 @@ export function getGatewayDocumentation() {
       {
         method: 'GET',
         path: '/api/v1/pubg/account',
-        scope: 'pubg:read',
+        scope: 'pubg',
         params:
           'uid (required, 2-32 chars), region (optional, default GLOBAL: AUTO | GLOBAL | ME | EU | ASIA | NA | KRJP | SA | TW | VN)',
         example: `curl -H "X-API-Key: YOUR_KEY" "${PRODUCTION_API_BASE_URL}/pubg/account?uid=5123456789&region=GLOBAL"`,
@@ -1220,7 +1350,7 @@ export function getGatewayDocumentation() {
       {
         method: 'GET',
         path: '/api/v1/health',
-        scope: 'stats:read',
+        scope: 'stats',
         params: 'none',
         example: `curl -H "X-API-Key: YOUR_KEY" "${PRODUCTION_API_BASE_URL}/health"`,
       },
@@ -1379,7 +1509,9 @@ export function createUserGatewayKey(
     name: string;
     description?: string;
     scopes: GatewayScope[];
+    rateLimit?: number;
     rateLimitPerMinute?: number;
+    rateLimitWindow?: GatewayRateLimitWindow;
     expiresAt?: string | null;
     createdBy?: string | null;
   }
@@ -1394,13 +1526,16 @@ export function createUserGatewayKey(
       `Maximum limit of ${USER_MAX_GATEWAY_KEYS} active API keys reached. Revoke or delete an existing key first.`
     );
   }
-  const cappedLimit = Math.max(
-    1,
-    Math.min(USER_MAX_RATE_LIMIT_PER_MIN, Math.round(Number(input.rateLimitPerMinute) || 30))
-  );
+  const rawLimit = input.rateLimit !== undefined ? input.rateLimit : input.rateLimitPerMinute;
+  const parsedLimit = Number(rawLimit);
+  const effectiveLimit = Number.isFinite(parsedLimit) && parsedLimit >= 0
+    ? Math.min(100000, Math.round(parsedLimit))
+    : 0;
   return createGatewayKey({
     ...input,
-    rateLimitPerMinute: cappedLimit,
+    rateLimit: effectiveLimit,
+    rateLimitPerMinute: effectiveLimit,
+    rateLimitWindow: input.rateLimitWindow || 'minute',
     ownerUserId,
   });
 }
@@ -1411,7 +1546,9 @@ export async function createUserGatewayKeyAsync(
     name: string;
     description?: string;
     scopes: GatewayScope[];
+    rateLimit?: number;
     rateLimitPerMinute?: number;
+    rateLimitWindow?: GatewayRateLimitWindow;
     expiresAt?: string | null;
     createdBy?: string | null;
   }
@@ -1424,13 +1561,16 @@ export async function createUserGatewayKeyAsync(
       `Maximum limit of ${USER_MAX_GATEWAY_KEYS} active API keys reached. Revoke or delete an existing key first.`
     );
   }
-  const cappedLimit = Math.max(
-    1,
-    Math.min(USER_MAX_RATE_LIMIT_PER_MIN, Math.round(Number(input.rateLimitPerMinute) || 30))
-  );
+  const rawLimit = input.rateLimit !== undefined ? input.rateLimit : input.rateLimitPerMinute;
+  const parsedLimit = Number(rawLimit);
+  const effectiveLimit = Number.isFinite(parsedLimit) && parsedLimit >= 0
+    ? Math.min(100000, Math.round(parsedLimit))
+    : 0;
   return createGatewayKeyAsync({
     ...input,
-    rateLimitPerMinute: cappedLimit,
+    rateLimit: effectiveLimit,
+    rateLimitPerMinute: effectiveLimit,
+    rateLimitWindow: input.rateLimitWindow || 'minute',
     ownerUserId,
   });
 }
@@ -1443,7 +1583,9 @@ export function updateUserGatewayKey(
     description?: string;
     enabled?: boolean;
     scopes?: GatewayScope[];
+    rateLimit?: number;
     rateLimitPerMinute?: number;
+    rateLimitWindow?: GatewayRateLimitWindow;
     expiresAt?: string | null;
   }
 ): PublicGatewayKey | null {
@@ -1452,12 +1594,14 @@ export function updateUserGatewayKey(
   const owned = store.keys.find((k) => k.id === id && k.ownerUserId === ownerUserId);
   if (!owned || owned.revokedAt) return null;
 
+  const rawLimit = patch.rateLimit !== undefined ? patch.rateLimit : patch.rateLimitPerMinute;
+  const parsedLimit = typeof rawLimit === 'number' && Number.isFinite(rawLimit) ? rawLimit : undefined;
+
   const safePatch = {
     ...patch,
-    rateLimitPerMinute:
-      typeof patch.rateLimitPerMinute === 'number' && Number.isFinite(patch.rateLimitPerMinute)
-        ? Math.max(1, Math.min(USER_MAX_RATE_LIMIT_PER_MIN, Math.round(patch.rateLimitPerMinute)))
-        : undefined,
+    rateLimit: parsedLimit !== undefined ? Math.max(0, Math.min(100000, Math.round(parsedLimit))) : undefined,
+    rateLimitPerMinute: parsedLimit !== undefined ? Math.max(0, Math.min(100000, Math.round(parsedLimit))) : undefined,
+    rateLimitWindow: patch.rateLimitWindow,
   };
   return updateGatewayKey(id, safePatch);
 }
@@ -1470,7 +1614,9 @@ export async function updateUserGatewayKeyAsync(
     description?: string;
     enabled?: boolean;
     scopes?: GatewayScope[];
+    rateLimit?: number;
     rateLimitPerMinute?: number;
+    rateLimitWindow?: GatewayRateLimitWindow;
     expiresAt?: string | null;
   }
 ): Promise<PublicGatewayKey | null> {
@@ -1479,12 +1625,14 @@ export async function updateUserGatewayKeyAsync(
   const owned = ownedKeys.find((k) => k.id === id);
   if (!owned || owned.status === 'revoked') return null;
 
+  const rawLimit = patch.rateLimit !== undefined ? patch.rateLimit : patch.rateLimitPerMinute;
+  const parsedLimit = typeof rawLimit === 'number' && Number.isFinite(rawLimit) ? rawLimit : undefined;
+
   const safePatch = {
     ...patch,
-    rateLimitPerMinute:
-      typeof patch.rateLimitPerMinute === 'number' && Number.isFinite(patch.rateLimitPerMinute)
-        ? Math.max(1, Math.min(USER_MAX_RATE_LIMIT_PER_MIN, Math.round(patch.rateLimitPerMinute)))
-        : undefined,
+    rateLimit: parsedLimit !== undefined ? Math.max(0, Math.min(100000, Math.round(parsedLimit))) : undefined,
+    rateLimitPerMinute: parsedLimit !== undefined ? Math.max(0, Math.min(100000, Math.round(parsedLimit))) : undefined,
+    rateLimitWindow: patch.rateLimitWindow,
   };
   return updateGatewayKeyAsync(id, safePatch);
 }
@@ -1526,11 +1674,14 @@ export function regenerateUserGatewayKey(
       : null;
 
   const previousKey = revokeGatewayKey(owned.id)!;
+  const effectiveLimit = owned.rateLimit !== undefined ? owned.rateLimit : owned.rateLimitPerMinute;
   const created = createGatewayKey({
     name: owned.name,
     description: owned.description,
     scopes: [...owned.scopes],
-    rateLimitPerMinute: Math.min(USER_MAX_RATE_LIMIT_PER_MIN, owned.rateLimitPerMinute),
+    rateLimit: effectiveLimit,
+    rateLimitPerMinute: effectiveLimit,
+    rateLimitWindow: owned.rateLimitWindow || 'minute',
     expiresAt: nextExpiresAt,
     createdBy: owned.createdBy,
     ownerUserId,
@@ -1562,11 +1713,14 @@ export async function regenerateUserGatewayKeyAsync(
 
   const previousKey = await revokeGatewayKeyAsync(owned.id);
   if (!previousKey) return null;
+  const effectiveLimit = owned.rateLimit !== undefined ? owned.rateLimit : owned.rateLimitPerMinute;
   const created = await createGatewayKeyAsync({
     name: owned.name,
     description: owned.description,
     scopes: [...owned.scopes],
-    rateLimitPerMinute: Math.min(USER_MAX_RATE_LIMIT_PER_MIN, owned.rateLimitPerMinute),
+    rateLimit: effectiveLimit,
+    rateLimitPerMinute: effectiveLimit,
+    rateLimitWindow: owned.rateLimitWindow || 'minute',
     expiresAt: nextExpiresAt,
     createdBy: owned.createdBy,
     ownerUserId,

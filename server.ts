@@ -34,6 +34,7 @@ import {
   updateGatewayKey,
   updateUserGatewayKey,
   type GatewayScope,
+  type GatewayRateLimitWindow,
 } from './server/gateway.ts';
 import {
   DEV_GATE_COOKIE,
@@ -11212,10 +11213,12 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   });
 
   const CreateGatewayKeySchema = z.object({
-    name: z.string().trim().min(2).max(80),
+    name: z.string().trim().min(1).max(80),
     description: z.string().trim().max(200).optional(),
-    scopes: z.array(z.enum(['freefire:read', 'pubg:read', 'stats:read'])).min(1),
-    rateLimitPerMinute: z.number().int().min(1).max(600).optional(),
+    scopes: z.array(z.enum(['lookup', 'stats', 'like', 'banner', 'pubg', 'freefire:read', 'pubg:read', 'stats:read'])).min(1),
+    rateLimit: z.number().int().min(0).max(100000).optional(),
+    rateLimitPerMinute: z.number().int().min(0).max(100000).optional(),
+    rateLimitWindow: z.enum(['minute', 'hour', 'day']).default('minute').optional(),
     expiresAt: z.string().trim().max(64).nullable().optional(),
   });
 
@@ -11227,11 +11230,14 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     }
     let created: ReturnType<typeof createGatewayKey>;
     try {
+      const effectiveLimit = parsed.data.rateLimit !== undefined ? parsed.data.rateLimit : parsed.data.rateLimitPerMinute;
       created = createGatewayKey({
         name: parsed.data.name,
         description: parsed.data.description,
         scopes: parsed.data.scopes as GatewayScope[],
-        rateLimitPerMinute: parsed.data.rateLimitPerMinute,
+        rateLimit: effectiveLimit,
+        rateLimitPerMinute: effectiveLimit,
+        rateLimitWindow: (parsed.data.rateLimitWindow || 'minute') as GatewayRateLimitWindow,
         expiresAt: parsed.data.expiresAt ?? null,
         createdBy: req.userRecord?.email ?? req.userRecord?.id ?? null,
       });
@@ -11992,10 +11998,12 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   });
 
   const CreateDeveloperKeySchema = z.object({
-    name: z.string().trim().min(2).max(80),
+    name: z.string().trim().min(1, 'اسم التطبيق / المفتاح مطلوب').max(80),
     description: z.string().trim().max(200).optional(),
-    scopes: z.array(z.enum(['freefire:read', 'pubg:read', 'stats:read'])).min(1),
-    rateLimitPerMinute: z.number().int().min(1).max(USER_MAX_RATE_LIMIT_PER_MIN).optional(),
+    scopes: z.array(z.enum(['lookup', 'stats', 'like', 'banner', 'pubg', 'freefire:read', 'pubg:read', 'stats:read'])).min(1, 'حدد صلاحية واحدة على الأقل'),
+    rateLimit: z.number().int().min(0).max(100000).optional(),
+    rateLimitPerMinute: z.number().int().min(0).max(100000).optional(),
+    rateLimitWindow: z.enum(['minute', 'hour', 'day']).default('minute').optional(),
     expiresAt: z.string().trim().max(64).nullable().optional(),
   });
 
@@ -12006,16 +12014,20 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     }
     const parsed = CreateDeveloperKeySchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: 'Invalid API key configuration.' });
+      res.status(400).json({ error: 'Invalid API key configuration.', details: parsed.error.format() });
       return;
     }
+    const effectiveLimit =
+      parsed.data.rateLimit !== undefined ? parsed.data.rateLimit : parsed.data.rateLimitPerMinute;
     let created: ReturnType<typeof createUserGatewayKey>;
     try {
       created = createUserGatewayKey(req.userRecord.id, {
         name: parsed.data.name,
         description: parsed.data.description,
         scopes: parsed.data.scopes as GatewayScope[],
-        rateLimitPerMinute: parsed.data.rateLimitPerMinute,
+        rateLimit: effectiveLimit,
+        rateLimitPerMinute: effectiveLimit,
+        rateLimitWindow: (parsed.data.rateLimitWindow || 'minute') as GatewayRateLimitWindow,
         expiresAt: parsed.data.expiresAt ?? null,
         createdBy: req.userRecord.email || req.userRecord.id,
       });
@@ -12036,6 +12048,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         name: created.key.name,
         keyPrefix: created.key.keyPrefix,
         scopes: created.key.scopes,
+        rateLimit: created.key.rateLimit,
+        rateLimitWindow: created.key.rateLimitWindow,
         rateLimitPerMinute: created.key.rateLimitPerMinute,
         expiresAt: created.key.expiresAt,
       },
@@ -12048,11 +12062,13 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   });
 
   const UpdateDeveloperKeySchema = z.object({
-    name: z.string().trim().min(2).max(80).optional(),
+    name: z.string().trim().min(1).max(80).optional(),
     description: z.string().trim().max(200).optional(),
     enabled: z.boolean().optional(),
-    scopes: z.array(z.enum(['freefire:read', 'pubg:read', 'stats:read'])).min(1).optional(),
-    rateLimitPerMinute: z.number().int().min(1).max(USER_MAX_RATE_LIMIT_PER_MIN).optional(),
+    scopes: z.array(z.enum(['lookup', 'stats', 'like', 'banner', 'pubg', 'freefire:read', 'pubg:read', 'stats:read'])).min(1).optional(),
+    rateLimit: z.number().int().min(0).max(100000).optional(),
+    rateLimitPerMinute: z.number().int().min(0).max(100000).optional(),
+    rateLimitWindow: z.enum(['minute', 'hour', 'day']).optional(),
     expiresAt: z.string().trim().max(64).nullable().optional(),
   });
 
@@ -12068,8 +12084,13 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     }
     let updated: ReturnType<typeof updateUserGatewayKey>;
     try {
+      const effectiveLimit =
+        parsed.data.rateLimit !== undefined ? parsed.data.rateLimit : parsed.data.rateLimitPerMinute;
       updated = updateUserGatewayKey(req.params.id, req.userRecord.id, {
         ...parsed.data,
+        rateLimit: effectiveLimit,
+        rateLimitPerMinute: effectiveLimit,
+        rateLimitWindow: parsed.data.rateLimitWindow as GatewayRateLimitWindow | undefined,
         scopes: parsed.data.scopes as GatewayScope[] | undefined,
       });
     } catch (err) {

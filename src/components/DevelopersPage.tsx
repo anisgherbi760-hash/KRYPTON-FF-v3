@@ -272,8 +272,10 @@ export function DevelopersPage({
     return false;
   }, []);
 
-  const checkGateStatus = useCallback(async () => {
-    setGateChecking(true);
+  const checkGateStatus = useCallback(async (opts?: { silent?: boolean }) => {
+    if (!opts?.silent) {
+      setGateChecking(true);
+    }
     try {
       const res = await fetch(apiUrl('/api/developer/gate/status'), {
         credentials: 'include',
@@ -284,15 +286,16 @@ export function DevelopersPage({
         setGateStatus(data);
         // STRICT FAIL-CLOSED: unlock only if backend explicitly confirms authenticated && !lockedClosed
         setGateUnlocked(data.authenticated === true && !data.lockedClosed);
-      } else {
-        setGateStatus(null);
+      } else if (res.status === 401 || res.status === 403) {
         setGateUnlocked(false);
+        if (data) setGateStatus(data);
       }
     } catch {
-      setGateStatus(null);
-      setGateUnlocked(false);
+      // Don't flip gateUnlocked on transient network errors
     } finally {
-      setGateChecking(false);
+      if (!opts?.silent) {
+        setGateChecking(false);
+      }
     }
   }, []);
 

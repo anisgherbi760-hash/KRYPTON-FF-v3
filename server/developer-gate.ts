@@ -275,7 +275,10 @@ function getConfig(): StoredDeveloperGateConfig {
   return cachedConfig;
 }
 
-function persistConfig(cfg: StoredDeveloperGateConfig): Promise<void> {
+async function persistConfig(
+  cfg: StoredDeveloperGateConfig,
+  opts?: { requireRemote?: boolean }
+): Promise<void> {
   cfg.updatedAt = new Date().toISOString();
   cachedConfig = cfg;
   if (testMemoryOnlyMode) {
@@ -285,12 +288,19 @@ function persistConfig(cfg: StoredDeveloperGateConfig): Promise<void> {
   if (!isSupabaseConfigured()) {
     return Promise.resolve();
   }
+  if (opts?.requireRemote) {
+    const success = await persistAppSettingToSupabase(DEV_GATE_SETTING_KEY, cfg);
+    if (!success) {
+      throw new Error('Failed to persist developer gate configuration to authoritative database.');
+    }
+    return;
+  }
   persistChain = persistChain
     .then(async () => {
       await persistAppSettingToSupabase(DEV_GATE_SETTING_KEY, cfg);
     })
     .catch(() => {
-      // Keep local/memory authoritative if remote write temporarily fails
+      // Keep local/memory authoritative if background write temporarily fails
     });
   return persistChain;
 }
@@ -305,6 +315,13 @@ export async function hydrateDeveloperGateFromSupabase(): Promise<void> {
     const remote = await getAppSettingFromSupabase<unknown>(DEV_GATE_SETTING_KEY, null);
     if (remote && typeof remote === 'object') {
       const sanitized = sanitizeStoredConfig(remote);
+      // Safety preservation: never overwrite an active local/cached codeHash with null
+      if (!sanitized.codeHash && cachedConfig?.codeHash) {
+        sanitized.codeHash = cachedConfig.codeHash;
+        sanitized.codeSetAt = cachedConfig.codeSetAt;
+        sanitized.codeUpdatedBy = cachedConfig.codeUpdatedBy;
+        sanitized.sessionVersion = Math.max(sanitized.sessionVersion, cachedConfig.sessionVersion);
+      }
       cachedConfig = sanitized;
       writeLocalFile(sanitized);
     } else {
@@ -622,7 +639,7 @@ export async function generateNewDeveloperGateCode(
     cfg.expiresAt = normalizedExp;
   }
   cfg.sessionVersion += 1;
-  await persistConfig(cfg);
+  await persistConfig(cfg, { requireRemote: true });
   return {
     accessCode,
     overview: getDeveloperGateAdminOverview(),
@@ -657,7 +674,7 @@ export async function setCustomDeveloperGateCode(
     cfg.expiresAt = normalizedExp;
   }
   cfg.sessionVersion += 1;
-  await persistConfig(cfg);
+  await persistConfig(cfg, { requireRemote: true });
   return getDeveloperGateAdminOverview();
 }
 
@@ -668,7 +685,7 @@ export async function revokeDeveloperGateCode(actor: string): Promise<DeveloperG
   cfg.codeUpdatedBy = actor;
   cfg.singleUseConsumedAt = null;
   cfg.sessionVersion += 1;
-  await persistConfig(cfg);
+  await persistConfig(cfg, { requireRemote: true });
   return getDeveloperGateAdminOverview();
 }
 

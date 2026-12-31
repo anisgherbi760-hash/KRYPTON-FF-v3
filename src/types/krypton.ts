@@ -2280,7 +2280,17 @@ export interface PublicPushConfig {
 // KRYPTON DEVELOPER API LAB / GATEWAY TYPES
 // ==================================================
 
-export type GatewayScope = 'freefire:read' | 'pubg:read' | 'stats:read';
+export type GatewayScope =
+  | 'lookup'
+  | 'stats'
+  | 'like'
+  | 'banner'
+  | 'pubg'
+  | 'freefire:read'
+  | 'pubg:read'
+  | 'stats:read';
+
+export type GatewayRateLimitWindow = 'minute' | 'hour' | 'day';
 
 export type GatewayKeyStatus = 'active' | 'disabled' | 'revoked' | 'expired';
 
@@ -2290,6 +2300,8 @@ export interface GatewayKeyRow {
   description?: string;
   keyPrefix: string;
   scopes: GatewayScope[];
+  rateLimit?: number; // 0 = unlimited
+  rateLimitWindow?: GatewayRateLimitWindow;
   rateLimitPerMinute: number;
   rateLimitUsed?: number;
   rateLimitRemaining?: number;

@@ -1,4 +1,6 @@
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import type { NextFunction, Request, Response } from 'express';
 import type {
   AdminPermission,
@@ -72,13 +74,39 @@ export function isSessionSecretConfigured(): boolean {
 }
 
 let warnedWeakSessionSecret = false;
+let persistentFileSecret: string | null = null;
 const ephemeralProcessSecret = crypto.randomBytes(32).toString('hex');
+
+function getOrGeneratePersistentDiskSecret(): string {
+  if (persistentFileSecret) return persistentFileSecret;
+  try {
+    const secretPath = path.join(process.cwd(), 'data', '.session-secret');
+    if (fs.existsSync(secretPath)) {
+      const read = fs.readFileSync(secretPath, 'utf8').trim();
+      if (read && read.length >= 32 && !isWeakOrPlaceholderSessionSecret(read)) {
+        persistentFileSecret = read;
+        return persistentFileSecret;
+      }
+    }
+    const newSecret = crypto.randomBytes(32).toString('hex');
+    const dataDir = path.join(process.cwd(), 'data');
+    if (!fs.existsSync(dataDir)) {
+      fs.mkdirSync(dataDir, { recursive: true });
+    }
+    fs.writeFileSync(secretPath, newSecret, { encoding: 'utf8', mode: 0o600 });
+    persistentFileSecret = newSecret;
+    return persistentFileSecret;
+  } catch {
+    return ephemeralProcessSecret;
+  }
+}
 
 export function getSessionSecret(): string {
   const configured = process.env.SESSION_SECRET?.trim();
   if (configured && !isWeakOrPlaceholderSessionSecret(configured)) {
     return configured;
   }
+  const diskSecret = getOrGeneratePersistentDiskSecret();
   if (!warnedWeakSessionSecret) {
     warnedWeakSessionSecret = true;
     const reason = !configured
@@ -88,10 +116,10 @@ export function getSessionSecret(): string {
       : 'weak or known placeholder value';
     const logger = isProductionRuntime() ? console.error : console.warn;
     logger(
-      `[auth] SESSION_SECRET is ${reason}. Using an ephemeral cryptographic key for this process — configure a unique random 32+ char SESSION_SECRET in environment variables.`
+      `[auth] SESSION_SECRET is ${reason}. Using persistent local cryptographic key (data/.session-secret) — configure a unique random 32+ char SESSION_SECRET in environment variables.`
     );
   }
-  return ephemeralProcessSecret;
+  return diskSecret;
 }
 
 export function hashPassword(password: string): string {
