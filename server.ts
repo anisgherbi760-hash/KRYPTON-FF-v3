@@ -32,6 +32,21 @@ import {
   type GatewayScope,
 } from './server/gateway.ts';
 import {
+  DEV_GATE_COOKIE,
+  generateNewDeveloperGateCode,
+  getDeveloperGateAdminOverview,
+  getDeveloperGatePublicStatus,
+  hydrateDeveloperGateFromSupabase,
+  isDeveloperGateEnabled,
+  revokeAllDeveloperGateSessions,
+  revokeDeveloperGateCode,
+  setCustomDeveloperGateCode,
+  signDeveloperGateToken,
+  updateDeveloperGateSettings,
+  verifyDeveloperGateCodeAttempt,
+  verifyDeveloperGateToken,
+} from './server/developer-gate.ts';
+import {
   getVisitorAnalyticsReport,
   recordVisitorHit,
 } from './server/visitorAnalytics.ts';
@@ -399,6 +414,7 @@ const studioBiosLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 30,
 const complaintSubmitLimiter = createRateLimiter({ windowMs: 15 * 60_000, maxRequests: 6, keyPrefix: 'complaint_submit', keyByUser: true });
 const pushSubscribeLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 20, keyPrefix: 'push_sub', keyByUser: true });
 const developerPortalLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 30, keyPrefix: 'dev_portal', keyByUser: true });
+const developerGateAuthLimiter = createRateLimiter({ windowMs: 5 * 60_000, maxRequests: 20, keyPrefix: 'dev_gate_auth' });
 const apiGeneralLimiter = createRateLimiter({
   windowMs: 60_000,
   maxRequests: 120,
@@ -11436,8 +11452,357 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     }
   });
 
-  // Public Developer Portal Documentation (no keys or private logs returned)
-  app.get('/api/developer/docs', (_req, res) => {
+  // ==================================================
+  // DEVELOPER PORTAL ACCESS GATE (Backend Enforced)
+  // ==================================================
+  const requireDeveloperGate = (req: Request, res: Response, next: NextFunction): void => {
+    if (!isDeveloperGateEnabled()) {
+      next();
+      return;
+    }
+    const token = parseCookieHeader(req.headers.cookie, DEV_GATE_COOKIE);
+    if (!verifyDeveloperGateToken(token)) {
+      res.status(403).json({
+        ok: false,
+        errorCode: 'DEV_GATE_REQUIRED',
+        gateRequired: true,
+        error: 'Developer Portal access code authentication is required.',
+      });
+      return;
+    }
+    next();
+  };
+
+  app.get('/api/developer/gate/status', (req, res) => {
+    const status = getDeveloperGatePublicStatus();
+    const token = parseCookieHeader(req.headers.cookie, DEV_GATE_COOKIE);
+    const authenticated = !status.enabled || verifyDeveloperGateToken(token);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      ...status,
+      authenticated,
+    });
+  });
+
+  const DeveloperGateAuthSchema = z.object({
+    code: z.string().trim().min(1).max(128),
+  });
+
+  app.post('/api/developer/gate/authenticate', developerGateAuthLimiter, optionalAuth, async (req, res) => {
+    const secFetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+    if (
+      secFetchSite === 'cross-site' ||
+      (req.headers.origin && !verifySameOriginForCookieMutation(req))
+    ) {
+      res.status(403).json({ ok: false, errorCode: 'CSRF_ORIGIN_DENIED', error: 'Invalid request origin.' });
+      return;
+    }
+    const parsed = DeveloperGateAuthSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ ok: false, errorCode: 'DEV_GATE_INVALID_CODE', error: 'Please enter a Developer Access Code.' });
+      return;
+    }
+    const result = await verifyDeveloperGateCodeAttempt(parsed.data.code, {
+      ip: getClientIp(req),
+      userId: req.userRecord?.id ?? null,
+      email: req.userRecord?.email ?? null,
+    });
+    if (!result.ok) {
+      if (result.retryAfterSec) {
+        res.setHeader('Retry-After', String(result.retryAfterSec));
+      }
+      res.status(result.status).json({
+        ok: false,
+        errorCode: result.errorCode,
+        error: result.error,
+        retryAfterSec: result.retryAfterSec,
+        remainingAttempts: result.remainingAttempts,
+      });
+      return;
+    }
+    const ttlSeconds = result.ttlSeconds || 7200;
+    const sessionVersion = result.sessionVersion || 1;
+    const signedToken = signDeveloperGateToken(sessionVersion, ttlSeconds);
+    setSessionCookie(req, res, DEV_GATE_COOKIE, signedToken, ttlSeconds);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      authenticated: true,
+      expiresInSeconds: ttlSeconds,
+    });
+  });
+
+  app.post('/api/developer/gate/logout', (req, res) => {
+    const secFetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+    if (
+      secFetchSite === 'cross-site' ||
+      (req.headers.origin && !verifySameOriginForCookieMutation(req))
+    ) {
+      res.status(403).json({ ok: false, errorCode: 'CSRF_ORIGIN_DENIED', error: 'Invalid request origin.' });
+      return;
+    }
+    clearSessionCookie(req, res, DEV_GATE_COOKIE);
+    res.json({ ok: true, authenticated: false });
+  });
+
+  // Super Admin ONLY: Developer Portal Security Management
+  app.get('/api/admin/security/developer-portal', requireSuperAdmin, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, security: getDeveloperGateAdminOverview() });
+  });
+
+  const UpdateDevPortalSecuritySchema = z.object({
+    enabled: z.boolean().optional(),
+    usageMode: z.enum(['multi', 'single']).optional(),
+    expiresAt: z.string().trim().max(64).nullable().optional(),
+    maxAttempts: z.number().int().min(1).max(50).optional(),
+    lockoutMinutes: z.number().int().min(1).max(180).optional(),
+    sessionTtlMinutes: z.number().int().min(5).max(1440).optional(),
+  });
+
+  app.patch('/api/admin/security/developer-portal', requireSuperAdmin, async (req, res) => {
+    const parsed = UpdateDevPortalSecuritySchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid developer portal security settings.' });
+      return;
+    }
+    try {
+      const actor = req.userRecord?.email || req.userRecord?.id || 'super_admin';
+      const security = await updateDeveloperGateSettings(parsed.data, actor);
+      await recordAuditLog({
+        actorUserId: req.userRecord?.id ?? null,
+        actorEmail: actor,
+        actorRole: 'super_admin',
+        action: 'developer_portal_security_updated',
+        targetType: 'developer_portal_security',
+        targetId: 'global',
+        details: {
+          enabled: security.enabled,
+          usageMode: security.usageMode,
+          expiresAt: security.expiresAt,
+          maxAttempts: security.maxAttempts,
+          lockoutMinutes: security.lockoutMinutes,
+          sessionTtlMinutes: security.sessionTtlMinutes,
+        },
+        ipAddress: getClientIp(req),
+      }).catch(() => {});
+      res.json({ ok: true, security });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to update settings.' });
+    }
+  });
+
+  const DevPortalCodeOptsSchema = z.object({
+    usageMode: z.enum(['multi', 'single']).optional(),
+    expiresAt: z.string().trim().max(64).nullable().optional(),
+  });
+
+  app.post('/api/admin/security/developer-portal/code/generate', requireSuperAdmin, async (req, res) => {
+    const parsed = DevPortalCodeOptsSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid access code options.' });
+      return;
+    }
+    try {
+      const actor = req.userRecord?.email || req.userRecord?.id || 'super_admin';
+      const generated = await generateNewDeveloperGateCode(parsed.data, actor);
+      await recordAuditLog({
+        actorUserId: req.userRecord?.id ?? null,
+        actorEmail: actor,
+        actorRole: 'super_admin',
+        action: 'developer_portal_code_generated',
+        targetType: 'developer_portal_security',
+        targetId: 'global',
+        details: {
+          usageMode: generated.overview.usageMode,
+          expiresAt: generated.overview.expiresAt,
+          sessionVersion: generated.overview.sessionVersion,
+        },
+        ipAddress: getClientIp(req),
+      }).catch(() => {});
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(201).json({
+        ok: true,
+        accessCode: generated.accessCode,
+        security: generated.overview,
+        note: 'Displayed once only. All previous developer portal sessions have been revoked.',
+      });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to generate access code.' });
+    }
+  });
+
+  const SetCustomDevPortalCodeSchema = z.object({
+    code: z.string().trim().min(6).max(128),
+    usageMode: z.enum(['multi', 'single']).optional(),
+    expiresAt: z.string().trim().max(64).nullable().optional(),
+  });
+
+  app.post('/api/admin/security/developer-portal/code/set', requireSuperAdmin, async (req, res) => {
+    const parsed = SetCustomDevPortalCodeSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Access code must be between 6 and 128 characters.' });
+      return;
+    }
+    try {
+      const actor = req.userRecord?.email || req.userRecord?.id || 'super_admin';
+      const security = await setCustomDeveloperGateCode(
+        parsed.data.code,
+        { usageMode: parsed.data.usageMode, expiresAt: parsed.data.expiresAt },
+        actor
+      );
+      await recordAuditLog({
+        actorUserId: req.userRecord?.id ?? null,
+        actorEmail: actor,
+        actorRole: 'super_admin',
+        action: 'developer_portal_code_changed',
+        targetType: 'developer_portal_security',
+        targetId: 'global',
+        details: {
+          usageMode: security.usageMode,
+          expiresAt: security.expiresAt,
+          sessionVersion: security.sessionVersion,
+        },
+        ipAddress: getClientIp(req),
+      }).catch(() => {});
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true, security });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to update access code.' });
+    }
+  });
+
+  app.post('/api/admin/security/developer-portal/code/revoke', requireSuperAdmin, async (req, res) => {
+    const actor = req.userRecord?.email || req.userRecord?.id || 'super_admin';
+    const security = await revokeDeveloperGateCode(actor);
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: actor,
+      actorRole: 'super_admin',
+      action: 'developer_portal_code_revoked',
+      targetType: 'developer_portal_security',
+      targetId: 'global',
+      details: { sessionVersion: security.sessionVersion },
+      ipAddress: getClientIp(req),
+    }).catch(() => {});
+    res.json({ ok: true, security });
+  });
+
+  app.post('/api/admin/security/developer-portal/sessions/revoke', requireSuperAdmin, async (req, res) => {
+    const actor = req.userRecord?.email || req.userRecord?.id || 'super_admin';
+    const security = await revokeAllDeveloperGateSessions(actor);
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: actor,
+      actorRole: 'super_admin',
+      action: 'developer_portal_sessions_revoked',
+      targetType: 'developer_portal_security',
+      targetId: 'global',
+      details: { sessionVersion: security.sessionVersion },
+      ipAddress: getClientIp(req),
+    }).catch(() => {});
+    res.json({ ok: true, security });
+  });
+
+  // Live API Tester (Gate-protected — forwards caller's X-API-Key to /api/v1/*)
+  app.post('/api/developer/test', requireDeveloperGate, developerPortalLimiter, async (req, res) => {
+    const parsed = GatewayKeyTestSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid API test payload.' });
+      return;
+    }
+    const { apiKey, endpoint, uid, region } = parsed.data;
+    const params = new URLSearchParams();
+    if (endpoint === '/api/v1/freefire/account') {
+      if (uid) params.set('uid', uid);
+      params.set('region', (region || 'AUTO').toUpperCase());
+    } else if (endpoint === '/api/v1/pubg/account') {
+      if (uid) params.set('uid', uid);
+      params.set('region', (region || 'GLOBAL').toUpperCase());
+    }
+    const queryStr = params.toString();
+    const targetPath = queryStr ? `${endpoint}?${queryStr}` : endpoint;
+    const startedAt = Date.now();
+
+    const executeLocalGatewayCall = async (): Promise<globalThis.Response> => {
+      const localPort = req.socket?.localPort;
+      if (localPort && localPort > 0 && !process.env.VERCEL) {
+        try {
+          return await fetch(`http://127.0.0.1:${localPort}${targetPath}`, {
+            method: 'GET',
+            headers: { 'X-API-Key': apiKey },
+            signal: AbortSignal.timeout(15_000),
+          });
+        } catch {
+          // Fall through to isolated loopback listener bound to this Express app
+        }
+      }
+      const tempServer = http.createServer(app);
+      await new Promise<void>((resolve, reject) => {
+        tempServer.once('error', reject);
+        tempServer.listen(0, '127.0.0.1', () => resolve());
+      });
+      try {
+        const addr = tempServer.address();
+        const port = typeof addr === 'object' && addr ? addr.port : 0;
+        if (!port) throw new Error('Unable to bind loopback test port.');
+        return await fetch(`http://127.0.0.1:${port}${targetPath}`, {
+          method: 'GET',
+          headers: { 'X-API-Key': apiKey },
+          signal: AbortSignal.timeout(15_000),
+        });
+      } finally {
+        await new Promise<void>((resolve) => tempServer.close(() => resolve()));
+      }
+    };
+
+    try {
+      const upstreamRes = await executeLocalGatewayCall();
+      const latencyMs = Date.now() - startedAt;
+      const rawText = await upstreamRes.text();
+      let parsedBody: unknown = rawText;
+      try {
+        parsedBody = JSON.parse(rawText);
+      } catch {
+        // Keep raw text when response is not JSON
+      }
+      res.json({
+        ok: upstreamRes.ok,
+        status: upstreamRes.status,
+        statusText: upstreamRes.statusText,
+        endpoint: targetPath,
+        latencyMs,
+        headers: {
+          limit: upstreamRes.headers.get('x-ratelimit-limit'),
+          remaining: upstreamRes.headers.get('x-ratelimit-remaining'),
+          reset: upstreamRes.headers.get('x-ratelimit-reset'),
+          retryAfter: upstreamRes.headers.get('retry-after'),
+        },
+        data: parsedBody,
+        testedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      const latencyMs = Date.now() - startedAt;
+      res.status(502).json({
+        ok: false,
+        status: 502,
+        statusText: 'Bad Gateway',
+        endpoint: targetPath,
+        latencyMs,
+        headers: { limit: null, remaining: null, reset: null, retryAfter: null },
+        data: {
+          ok: false,
+          errorCode: 'GATEWAY_TEST_FAILED',
+          error: err instanceof Error ? err.message : 'Failed to execute gateway test request.',
+        },
+        testedAt: new Date().toISOString(),
+      });
+    }
+  });
+
+  // Gate-Protected Developer Portal Documentation (no keys or private logs returned)
+  app.get('/api/developer/docs', requireDeveloperGate, (_req, res) => {
     res.json({
       documentation: getGatewayDocumentation(),
       limits: {
@@ -11448,8 +11813,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     });
   });
 
-  // Authenticated User Developer Portal (Strict ownerUserId isolation — IDOR safe)
-  app.get('/api/developer/overview', requireAuth, developerPortalLimiter, async (req, res) => {
+  // Authenticated User Developer Portal (Gate + Strict ownerUserId isolation — IDOR safe)
+  app.get('/api/developer/overview', requireDeveloperGate, requireAuth, developerPortalLimiter, async (req, res) => {
     if (!req.userRecord?.id) {
       res.status(401).json({ error: 'Authentication required.' });
       return;
@@ -11478,7 +11843,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     expiresAt: z.string().trim().max(64).nullable().optional(),
   });
 
-  app.post('/api/developer/keys', requireAuth, developerPortalLimiter, async (req, res) => {
+  app.post('/api/developer/keys', requireDeveloperGate, requireAuth, developerPortalLimiter, async (req, res) => {
     if (!req.userRecord?.id) {
       res.status(401).json({ error: 'Authentication required.' });
       return;
@@ -11535,7 +11900,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     expiresAt: z.string().trim().max(64).nullable().optional(),
   });
 
-  app.patch('/api/developer/keys/:id', requireAuth, developerPortalLimiter, async (req, res) => {
+  app.patch('/api/developer/keys/:id', requireDeveloperGate, requireAuth, developerPortalLimiter, async (req, res) => {
     if (!req.userRecord?.id) {
       res.status(401).json({ error: 'Authentication required.' });
       return;
@@ -11579,7 +11944,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     res.json({ key: updated });
   });
 
-  app.post('/api/developer/keys/:id/revoke', requireAuth, developerPortalLimiter, async (req, res) => {
+  app.post('/api/developer/keys/:id/revoke', requireDeveloperGate, requireAuth, developerPortalLimiter, async (req, res) => {
     if (!req.userRecord?.id) {
       res.status(401).json({ error: 'Authentication required.' });
       return;
@@ -11605,7 +11970,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     expiresAt: z.string().trim().max(64).nullable().optional(),
   });
 
-  app.post('/api/developer/keys/:id/regenerate', requireAuth, developerPortalLimiter, async (req, res) => {
+  app.post('/api/developer/keys/:id/regenerate', requireDeveloperGate, requireAuth, developerPortalLimiter, async (req, res) => {
     if (!req.userRecord?.id) {
       res.status(401).json({ error: 'Authentication required.' });
       return;
@@ -11651,7 +12016,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     });
   });
 
-  app.delete('/api/developer/keys/:id', requireAuth, developerPortalLimiter, async (req, res) => {
+  app.delete('/api/developer/keys/:id', requireDeveloperGate, requireAuth, developerPortalLimiter, async (req, res) => {
     if (!req.userRecord?.id) {
       res.status(401).json({ error: 'Authentication required.' });
       return;
@@ -12017,6 +12382,7 @@ if (isDirectExecution) {
         console.log(`KRYPTON FF server listening on http://0.0.0.0:${PORT}`);
         startProviderMonitoringScheduler();
         void hydrateGatewayStoreFromSupabase().catch(() => {});
+        void hydrateDeveloperGateFromSupabase().catch(() => {});
       });
     })
     .catch((err) => {

@@ -10,14 +10,12 @@ import {
   EyeOff,
   KeyRound,
   Lock,
+  LogOut,
   Play,
-  Plus,
   RefreshCw,
-  RotateCw,
   ShieldAlert,
   ShieldCheck,
   Terminal,
-  Trash2,
   Zap,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -29,6 +27,15 @@ import type {
   GatewayKeyRow,
   GatewayScope,
 } from '../types/krypton.ts';
+import {
+  DeveloperApiKeysManager,
+  type CreateApiKeyPayload,
+} from './DeveloperApiKeysManager.tsx';
+import {
+  DeveloperGateScreen,
+  type DeveloperGateStatusPayload,
+} from './DeveloperGateScreen.tsx';
+import { DeveloperHackerBackdrop } from './DeveloperHackerBackdrop.tsx';
 
 interface DevelopersPageProps {
   currentUser: AuthUser | null;
@@ -37,7 +44,6 @@ interface DevelopersPageProps {
   onBackToHome: () => void;
 }
 
-type ExpiryPreset = 'never' | '7d' | '30d' | '90d' | 'custom';
 type CodeSnippetLang = 'curl' | 'javascript' | 'python';
 type LogFilter = 'all' | 'success' | 'errors';
 type PlaygroundEndpoint = '/api/v1/health' | '/api/v1/freefire/account' | '/api/v1/pubg/account';
@@ -56,10 +62,6 @@ interface LiveTestOutput {
   };
   body: unknown;
 }
-
-type ConfirmAction =
-  | { keyId: string; type: 'revoke' | 'regenerate' | 'delete' }
-  | null;
 
 const SCOPE_META: Record<
   GatewayScope,
@@ -93,21 +95,6 @@ const SCOPE_META: Record<
     },
   },
 };
-
-function computeExpiryIso(preset: ExpiryPreset, customValue: string): string | null {
-  if (preset === 'never') return null;
-  const now = Date.now();
-  if (preset === '7d') return new Date(now + 7 * 86_400_000).toISOString();
-  if (preset === '30d') return new Date(now + 30 * 86_400_000).toISOString();
-  if (preset === '90d') return new Date(now + 90 * 86_400_000).toISOString();
-  if (preset === 'custom' && customValue.trim()) {
-    const parsed = Date.parse(customValue);
-    if (Number.isFinite(parsed)) {
-      return new Date(parsed).toISOString();
-    }
-  }
-  return null;
-}
 
 function formatDateTime(iso: string | null | undefined, lang: SupportedLanguage): string {
   if (!iso) {
@@ -418,6 +405,11 @@ export function DevelopersPage({
     };
   }, [isAr, isFr]);
 
+  // Developer Portal Gate state (backend-enforced HttpOnly cookie)
+  const [gateChecking, setGateChecking] = useState<boolean>(true);
+  const [gateStatus, setGateStatus] = useState<DeveloperGateStatusPayload | null>(null);
+  const [gateUnlocked, setGateUnlocked] = useState<boolean>(false);
+
   const [portalData, setPortalData] = useState<DeveloperPortalPayload | null>(null);
   const [publicDocs, setPublicDocs] = useState<{
     documentation: DeveloperPortalPayload['documentation'];
@@ -427,28 +419,6 @@ export function DevelopersPage({
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
-
-  // Create key form state
-  const [newName, setNewName] = useState('');
-  const [newDescription, setNewDescription] = useState('');
-  const [newScopes, setNewScopes] = useState<GatewayScope[]>([
-    'freefire:read',
-    'pubg:read',
-    'stats:read',
-  ]);
-  const [newRateLimit, setNewRateLimit] = useState<number>(30);
-  const [expiryPreset, setExpiryPreset] = useState<ExpiryPreset>('30d');
-  const [customExpiry, setCustomExpiry] = useState<string>('');
-  const [creating, setCreating] = useState<boolean>(false);
-
-  // One-time revealed secret
-  const [revealedSecret, setRevealedSecret] = useState<{
-    plaintextKey: string;
-    keyName: string;
-    note: string;
-  } | null>(null);
-  const [confirmAction, setConfirmAction] = useState<ConfirmAction>(null);
-  const [busyKeyId, setBusyKeyId] = useState<string | null>(null);
 
   // Copy state
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -481,8 +451,63 @@ export function DevelopersPage({
     }
   }, []);
 
+  const checkGateStatus = useCallback(async () => {
+    setGateChecking(true);
+    try {
+      const res = await fetch(apiUrl('/api/developer/gate/status'), {
+        credentials: 'include',
+        cache: 'no-store',
+      });
+      const parsed = await readJsonSafe<DeveloperGateStatusPayload>(res);
+      if (res.ok && parsed.data) {
+        setGateStatus(parsed.data);
+        setGateUnlocked(!parsed.data.enabled || Boolean(parsed.data.authenticated));
+      } else {
+        setGateUnlocked(false);
+      }
+    } catch {
+      setGateUnlocked(false);
+    } finally {
+      setGateChecking(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void checkGateStatus();
+  }, [checkGateStatus]);
+
+  const handleLockGate = useCallback(async () => {
+    try {
+      await fetch(apiUrl('/api/developer/gate/logout'), {
+        method: 'POST',
+        credentials: 'include',
+      });
+    } catch {
+      // ignore network error on lock
+    }
+    setPortalData(null);
+    setPublicDocs(null);
+    setGateUnlocked(false);
+    void checkGateStatus();
+  }, [checkGateStatus]);
+
+  const handleGateRequiredResponse = useCallback(
+    (status: number, errorCode?: string): boolean => {
+      if (status === 403 && errorCode === 'DEV_GATE_REQUIRED') {
+        setGateUnlocked(false);
+        setPortalData(null);
+        setPublicDocs(null);
+        void checkGateStatus();
+        return true;
+      }
+      return false;
+    },
+    [checkGateStatus]
+  );
+
   const loadPortal = useCallback(
     async (silent = false) => {
+      if (!gateUnlocked) return;
       if (silent) setRefreshing(true);
       else setLoading(true);
       setErrorMsg(null);
@@ -492,7 +517,12 @@ export function DevelopersPage({
             headers: getAuthHeaders(authToken),
             credentials: 'include',
           });
-          const parsed = await readJsonSafe<DeveloperPortalPayload & { error?: string }>(res);
+          const parsed = await readJsonSafe<
+            DeveloperPortalPayload & { error?: string; errorCode?: string }
+          >(res);
+          if (handleGateRequiredResponse(res.status, parsed.data?.errorCode)) {
+            return;
+          }
           if (!parsed.ok || !parsed.data) {
             throw new Error(parsed.error || parsed.data?.error || 'Failed to load developer portal.');
           }
@@ -510,7 +540,11 @@ export function DevelopersPage({
             documentation: DeveloperPortalPayload['documentation'];
             limits: DeveloperPortalPayload['limits'];
             error?: string;
+            errorCode?: string;
           }>(res);
+          if (handleGateRequiredResponse(res.status, parsed.data?.errorCode)) {
+            return;
+          }
           if (!parsed.ok || !parsed.data) {
             throw new Error(parsed.error || parsed.data?.error || 'Failed to load API documentation.');
           }
@@ -523,12 +557,14 @@ export function DevelopersPage({
         setRefreshing(false);
       }
     },
-    [authToken, currentUser]
+    [authToken, currentUser, gateUnlocked, handleGateRequiredResponse]
   );
 
   useEffect(() => {
-    void loadPortal(false);
-  }, [loadPortal]);
+    if (gateUnlocked) {
+      void loadPortal(false);
+    }
+  }, [gateUnlocked, loadPortal]);
 
   const activeDocs = portalData?.documentation || publicDocs?.documentation;
   const activeLimits = portalData?.limits || publicDocs?.limits || {
@@ -537,178 +573,128 @@ export function DevelopersPage({
     allowedScopes: ['freefire:read', 'pubg:read', 'stats:read'] as GatewayScope[],
   };
 
-  const toggleScope = (scope: GatewayScope) => {
-    setNewScopes((prev) =>
-      prev.includes(scope)
-        ? prev.length > 1
-          ? prev.filter((s) => s !== scope)
-          : prev
-        : [...prev, scope]
-    );
-  };
-
-  const handleCreateKey = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleCreateKey = async (
+    payload: CreateApiKeyPayload
+  ): Promise<{ plaintextKey?: string } | null> => {
     if (!currentUser) {
       onRequireAuth('login');
-      return;
+      return null;
     }
-    if (newName.trim().length < 2) {
-      setErrorMsg(
-        isAr
-          ? 'يرجى إدخال اسم للمفتاح من حرفين على الأقل.'
-          : isFr
-          ? 'Veuillez saisir un nom d’au moins 2 caractères.'
-          : 'Please enter a key name of at least 2 characters.'
-      );
-      return;
-    }
-    setCreating(true);
     setErrorMsg(null);
     setSuccessMsg(null);
-    try {
-      const expiresAt = computeExpiryIso(expiryPreset, customExpiry);
-      const res = await fetch(apiUrl('/api/developer/keys'), {
-        method: 'POST',
-        headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
-        credentials: 'include',
-        body: JSON.stringify({
-          name: newName.trim(),
-          description: newDescription.trim(),
-          scopes: newScopes,
-          rateLimitPerMinute: Math.max(
-            1,
-            Math.min(activeLimits.maxRateLimitPerMinute, Number(newRateLimit) || 30)
-          ),
-          expiresAt,
-        }),
-      });
-      const parsed = await readJsonSafe<{
-        key?: GatewayKeyRow;
-        plaintextKey?: string;
-        note?: string;
-        error?: string;
-      }>(res);
-      if (!parsed.ok || !parsed.data?.plaintextKey || !parsed.data.key) {
-        throw new Error(parsed.error || parsed.data?.error || 'Failed to create API key.');
-      }
-      setRevealedSecret({
-        plaintextKey: parsed.data.plaintextKey,
-        keyName: parsed.data.key.name,
-        note: parsed.data.note || '',
-      });
-      setTestApiKey(parsed.data.plaintextKey);
-      setNewName('');
-      setNewDescription('');
-      await loadPortal(true);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to create API key.');
-    } finally {
-      setCreating(false);
+    const res = await fetch(apiUrl('/api/developer/keys'), {
+      method: 'POST',
+      headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
+      credentials: 'include',
+      body: JSON.stringify(payload),
+    });
+    const parsed = await readJsonSafe<{
+      key?: GatewayKeyRow;
+      plaintextKey?: string;
+      error?: string;
+      errorCode?: string;
+    }>(res);
+    if (handleGateRequiredResponse(res.status, parsed.data?.errorCode)) {
+      return null;
     }
+    if (!parsed.ok || !parsed.data?.plaintextKey) {
+      throw new Error(parsed.error || parsed.data?.error || 'Failed to create API key.');
+    }
+    await loadPortal(true);
+    return { plaintextKey: parsed.data.plaintextKey };
   };
 
   const handleToggleEnabled = async (key: GatewayKeyRow) => {
-    setBusyKeyId(key.id);
     setErrorMsg(null);
     setSuccessMsg(null);
-    try {
-      const res = await fetch(apiUrl(`/api/developer/keys/${encodeURIComponent(key.id)}`), {
-        method: 'PATCH',
-        headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
-        credentials: 'include',
-        body: JSON.stringify({ enabled: !key.enabled }),
-      });
-      const parsed = await readJsonSafe<{ key?: GatewayKeyRow; error?: string }>(res);
-      if (!parsed.ok) {
-        throw new Error(parsed.error || parsed.data?.error || 'Failed to update key.');
-      }
-      await loadPortal(true);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to update key.');
-    } finally {
-      setBusyKeyId(null);
+    const res = await fetch(apiUrl(`/api/developer/keys/${encodeURIComponent(key.id)}`), {
+      method: 'PATCH',
+      headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
+      credentials: 'include',
+      body: JSON.stringify({ enabled: !key.enabled }),
+    });
+    const parsed = await readJsonSafe<{ error?: string; errorCode?: string }>(res);
+    if (handleGateRequiredResponse(res.status, parsed.data?.errorCode)) return;
+    if (!parsed.ok) {
+      throw new Error(parsed.error || parsed.data?.error || 'Failed to update key.');
     }
+    await loadPortal(true);
   };
 
-  const handleExecuteConfirmAction = async (action: NonNullable<ConfirmAction>) => {
-    setBusyKeyId(action.keyId);
-    setConfirmAction(null);
+  const handleRevokeKey = async (keyId: string) => {
     setErrorMsg(null);
     setSuccessMsg(null);
-    try {
-      if (action.type === 'revoke') {
-        const res = await fetch(
-          apiUrl(`/api/developer/keys/${encodeURIComponent(action.keyId)}/revoke`),
-          {
-            method: 'POST',
-            headers: getAuthHeaders(authToken),
-            credentials: 'include',
-          }
-        );
-        const parsed = await readJsonSafe<{ key?: GatewayKeyRow; error?: string }>(res);
-        if (!parsed.ok) {
-          throw new Error(parsed.error || parsed.data?.error || 'Failed to revoke key.');
-        }
-        setSuccessMsg(
-          isAr
-            ? 'تم إلغاء المفتاح نهائياً وإيقاف وصوله فوراً.'
-            : isFr
-            ? 'Clé révoquée définitivement.'
-            : 'API key permanently revoked.'
-        );
-      } else if (action.type === 'regenerate') {
-        const res = await fetch(
-          apiUrl(`/api/developer/keys/${encodeURIComponent(action.keyId)}/regenerate`),
-          {
-            method: 'POST',
-            headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
-            credentials: 'include',
-            body: JSON.stringify({}),
-          }
-        );
-        const parsed = await readJsonSafe<{
-          key?: GatewayKeyRow;
-          plaintextKey?: string;
-          note?: string;
-          error?: string;
-        }>(res);
-        if (!parsed.ok || !parsed.data?.plaintextKey || !parsed.data.key) {
-          throw new Error(parsed.error || parsed.data?.error || 'Failed to regenerate key.');
-        }
-        setRevealedSecret({
-          plaintextKey: parsed.data.plaintextKey,
-          keyName: parsed.data.key.name,
-          note: parsed.data.note || '',
-        });
-        setTestApiKey(parsed.data.plaintextKey);
-      } else if (action.type === 'delete') {
-        const res = await fetch(
-          apiUrl(`/api/developer/keys/${encodeURIComponent(action.keyId)}`),
-          {
-            method: 'DELETE',
-            headers: getAuthHeaders(authToken),
-            credentials: 'include',
-          }
-        );
-        const parsed = await readJsonSafe<{ ok?: boolean; error?: string }>(res);
-        if (!parsed.ok) {
-          throw new Error(parsed.error || parsed.data?.error || 'Failed to delete key.');
-        }
-        setSuccessMsg(
-          isAr
-            ? 'تم حذف المفتاح من قائمتك.'
-            : isFr
-            ? 'Clé supprimée.'
-            : 'API key deleted.'
-        );
+    const res = await fetch(
+      apiUrl(`/api/developer/keys/${encodeURIComponent(keyId)}/revoke`),
+      {
+        method: 'POST',
+        headers: getAuthHeaders(authToken),
+        credentials: 'include',
       }
-      await loadPortal(true);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Action failed.');
-    } finally {
-      setBusyKeyId(null);
+    );
+    const parsed = await readJsonSafe<{ error?: string; errorCode?: string }>(res);
+    if (handleGateRequiredResponse(res.status, parsed.data?.errorCode)) return;
+    if (!parsed.ok) {
+      throw new Error(parsed.error || parsed.data?.error || 'Failed to revoke key.');
     }
+    setSuccessMsg(
+      isAr
+        ? 'تم إلغاء المفتاح نهائياً وإيقاف وصوله فوراً.'
+        : isFr
+        ? 'Clé révoquée définitivement.'
+        : 'API key permanently revoked.'
+    );
+    await loadPortal(true);
+  };
+
+  const handleRegenerateKey = async (
+    key: GatewayKeyRow
+  ): Promise<{ plaintextKey?: string } | null> => {
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    const res = await fetch(
+      apiUrl(`/api/developer/keys/${encodeURIComponent(key.id)}/regenerate`),
+      {
+        method: 'POST',
+        headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
+        credentials: 'include',
+        body: JSON.stringify({}),
+      }
+    );
+    const parsed = await readJsonSafe<{
+      plaintextKey?: string;
+      error?: string;
+      errorCode?: string;
+    }>(res);
+    if (handleGateRequiredResponse(res.status, parsed.data?.errorCode)) return null;
+    if (!parsed.ok || !parsed.data?.plaintextKey) {
+      throw new Error(parsed.error || parsed.data?.error || 'Failed to regenerate key.');
+    }
+    await loadPortal(true);
+    return { plaintextKey: parsed.data.plaintextKey };
+  };
+
+  const handleDeleteKey = async (key: GatewayKeyRow) => {
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    const res = await fetch(apiUrl(`/api/developer/keys/${encodeURIComponent(key.id)}`), {
+      method: 'DELETE',
+      headers: getAuthHeaders(authToken),
+      credentials: 'include',
+    });
+    const parsed = await readJsonSafe<{ ok?: boolean; error?: string; errorCode?: string }>(res);
+    if (handleGateRequiredResponse(res.status, parsed.data?.errorCode)) return;
+    if (!parsed.ok) {
+      throw new Error(parsed.error || parsed.data?.error || 'Failed to delete key.');
+    }
+    setSuccessMsg(
+      isAr
+        ? 'تم حذف المفتاح من قائمتك.'
+        : isFr
+        ? 'Clé supprimée.'
+        : 'API key deleted.'
+    );
+    await loadPortal(true);
   };
 
   const handleRunLiveTest = async (e: React.FormEvent) => {
@@ -725,47 +711,54 @@ export function DevelopersPage({
       return;
     }
 
-    const params = new URLSearchParams();
-    if (testEndpoint === '/api/v1/freefire/account') {
-      if (testUid.trim()) params.set('uid', testUid.trim());
-      params.set('region', (testRegion || 'AUTO').toUpperCase());
-    } else if (testEndpoint === '/api/v1/pubg/account') {
-      if (testUid.trim()) params.set('uid', testUid.trim());
-      params.set('region', (testRegion || 'GLOBAL').toUpperCase());
-    }
-    const qs = params.toString();
-    const targetPath = qs ? `${testEndpoint}?${qs}` : testEndpoint;
-
     setTesting(true);
     setErrorMsg(null);
     const started = performance.now();
     try {
-      const res = await fetch(apiUrl(targetPath), {
-        method: 'GET',
-        headers: { 'X-API-Key': keyTrimmed },
-        credentials: 'omit',
+      const res = await fetch(apiUrl('/api/developer/test'), {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          apiKey: keyTrimmed,
+          endpoint: testEndpoint,
+          uid: testEndpoint === '/api/v1/health' ? undefined : testUid.trim() || undefined,
+          region:
+            testEndpoint === '/api/v1/health'
+              ? undefined
+              : (testRegion || (testEndpoint === '/api/v1/pubg/account' ? 'GLOBAL' : 'AUTO')).toUpperCase(),
+        }),
       });
-      const latencyMs = Math.max(1, Math.round(performance.now() - started));
-      const text = await res.text();
-      let parsedBody: unknown = text;
-      try {
-        parsedBody = JSON.parse(text);
-      } catch {
-        // leave plain text
+      const parsed = await readJsonSafe<{
+        ok?: boolean;
+        status?: number;
+        statusText?: string;
+        endpoint?: string;
+        latencyMs?: number;
+        headers?: LiveTestOutput['headers'];
+        data?: unknown;
+        error?: string;
+        errorCode?: string;
+      }>(res);
+      if (handleGateRequiredResponse(res.status, parsed.data?.errorCode)) {
+        return;
+      }
+      if (!parsed.data || typeof parsed.data.status !== 'number') {
+        throw new Error(parsed.data?.error || 'Live API test failed.');
       }
       setTestOutput({
-        ok: res.ok,
-        status: res.status,
-        statusText: res.statusText,
-        endpoint: targetPath,
-        latencyMs,
-        headers: {
-          limit: res.headers.get('x-ratelimit-limit'),
-          remaining: res.headers.get('x-ratelimit-remaining'),
-          reset: res.headers.get('x-ratelimit-reset'),
-          retryAfter: res.headers.get('retry-after'),
+        ok: Boolean(parsed.data.ok),
+        status: parsed.data.status,
+        statusText: parsed.data.statusText || '',
+        endpoint: parsed.data.endpoint || testEndpoint,
+        latencyMs: parsed.data.latencyMs ?? Math.max(1, Math.round(performance.now() - started)),
+        headers: parsed.data.headers || {
+          limit: null,
+          remaining: null,
+          reset: null,
+          retryAfter: null,
         },
-        body: parsedBody,
+        body: parsed.data.data,
       });
       if (currentUser) {
         void loadPortal(true);
@@ -775,7 +768,7 @@ export function DevelopersPage({
         ok: false,
         status: 0,
         statusText: 'Network Error',
-        endpoint: targetPath,
+        endpoint: testEndpoint,
         latencyMs: Math.max(1, Math.round(performance.now() - started)),
         headers: { limit: null, remaining: null, reset: null, retryAfter: null },
         body: { error: err instanceof Error ? err.message : 'Request failed' },
@@ -802,56 +795,86 @@ export function DevelopersPage({
     };
   }, [originBase]);
 
-  const renderStatusBadge = (status: GatewayKeyRow['status']) => {
-    const styles: Record<GatewayKeyRow['status'], string> = {
-      active: 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300',
-      disabled: 'border-amber-500/40 bg-amber-500/15 text-amber-300',
-      revoked: 'border-rose-500/40 bg-rose-500/15 text-rose-300',
-      expired: 'border-orange-500/40 bg-orange-500/15 text-orange-300',
-    };
-    const labelMap: Record<GatewayKeyRow['status'], string> = {
-      active: txt.statusActive,
-      disabled: txt.statusDisabled,
-      revoked: txt.statusRevoked,
-      expired: txt.statusExpired,
-    };
+  // Wait for backend gate status check before rendering anything sensitive
+  if (gateChecking) {
     return (
-      <span
-        className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-bold ${styles[status]}`}
-      >
-        {labelMap[status]}
-      </span>
+      <div className="relative min-h-[calc(100vh-4rem)] w-full flex items-center justify-center bg-[#030504] text-[#00FF87] font-mono text-xs">
+        <DeveloperHackerBackdrop />
+        <div className="relative z-10 flex items-center gap-2 rounded-lg border border-[#00FF87]/30 bg-[#050907]/90 px-4 py-3">
+          <span className="h-2 w-2 rounded-full bg-[#00FF87] animate-pulse" />
+          <span>{isAr ? 'جاري التحقق من بوابة المطورين...' : 'CHECKING ACCESS GATE...'}</span>
+        </div>
+      </div>
     );
-  };
+  }
+
+  // Strictly render Hacker Authentication screen until backend unlocks HttpOnly session
+  if (!gateUnlocked) {
+    return (
+      <DeveloperGateScreen
+        lang={lang}
+        status={gateStatus}
+        onAuthenticated={() => {
+          setGateUnlocked(true);
+          void checkGateStatus();
+        }}
+        onBackHome={onBackToHome}
+        onRefreshStatus={() => void checkGateStatus()}
+      />
+    );
+  }
 
   return (
-    <div dir={dir} className="mx-auto max-w-6xl px-3 sm:px-6 py-6 sm:py-10 space-y-6">
-      {/* Top Back Bar & Hero Header */}
-      <section className="rounded-2xl border border-[#FF8C33]/30 bg-gradient-to-br from-[#0E1326]/95 via-[#0B1020]/95 to-[#17111A]/95 p-5 sm:p-7 shadow-[0_20px_50px_-24px_rgba(255,140,51,0.35)]">
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-          <button
-            type="button"
-            onClick={onBackToHome}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#080B16]/80 px-3 py-1.5 text-xs font-semibold text-[#94A3B8] hover:text-[#F8FAFC] hover:border-[#FF8C33]/50 transition-colors cursor-pointer"
-          >
-            {isAr ? <ArrowRight className="h-3.5 w-3.5" /> : <ArrowLeft className="h-3.5 w-3.5" />}
-            <span>{txt.backHome}</span>
-          </button>
-          <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#FF8C33]/40 bg-[#FF8C33]/12 px-2.5 py-1 text-[11px] font-bold text-[#FFB26B]">
-            <Terminal className="h-3.5 w-3.5 text-[#FF8C33]" />
-            <span>{txt.badge}</span>
-          </span>
-        </div>
+    <div className="relative min-h-[calc(100vh-4rem)] w-full bg-[#030504] text-[#E6FFF2] overflow-x-hidden">
+      <DeveloperHackerBackdrop />
+      <div dir={dir} className="relative z-10 mx-auto max-w-6xl px-3 sm:px-6 py-6 sm:py-10 space-y-6">
+        {/* Top Back Bar & Cyber Hacker Hero Header */}
+        <section className="relative rounded-xl border border-[#00FF87]/35 bg-[#050907]/92 backdrop-blur-md p-5 sm:p-7 shadow-[0_0_50px_rgba(0,255,135,0.06)]">
+          <span className="pointer-events-none absolute -top-px -left-px h-3.5 w-3.5 border-t-2 border-l-2 border-[#00FF87]" />
+          <span className="pointer-events-none absolute -top-px -right-px h-3.5 w-3.5 border-t-2 border-r-2 border-[#FF6B00]" />
+          <span className="pointer-events-none absolute -bottom-px -left-px h-3.5 w-3.5 border-b-2 border-l-2 border-[#FF6B00]" />
+          <span className="pointer-events-none absolute -bottom-px -right-px h-3.5 w-3.5 border-b-2 border-r-2 border-[#00FF87]" />
 
-        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5">
-          <div className="space-y-2 max-w-2xl">
-            <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-[#F8FAFC]">
-              {txt.title}
-            </h1>
-            <p className="text-xs sm:text-sm leading-relaxed text-[#CBD5E1]">{txt.subtitle}</p>
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+            <button
+              type="button"
+              onClick={onBackToHome}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#00FF87]/25 bg-[#030604] px-3 py-1.5 font-mono text-xs text-[#82BDA0] hover:text-[#00FF87] hover:border-[#00FF87]/55 transition-colors cursor-pointer"
+            >
+              {isAr ? <ArrowRight className="h-3.5 w-3.5" /> : <ArrowLeft className="h-3.5 w-3.5" />}
+              <span>{txt.backHome}</span>
+            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-[#00FF87]/40 bg-[#00FF87]/10 px-2.5 py-1 font-mono text-[11px] font-bold text-[#00FF87]">
+                <Terminal className="h-3.5 w-3.5" />
+                <span>{txt.badge}</span>
+              </span>
+              {gateStatus?.enabled && (
+                <button
+                  type="button"
+                  onClick={() => void handleLockGate()}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-[#FF6B00]/45 bg-[#FF6B00]/10 px-2.5 py-1 font-mono text-[11px] font-bold text-[#FF8C33] hover:bg-[#FF6B00]/20 cursor-pointer transition-colors"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span>{isAr ? 'قفل البوابة' : 'LOCK GATE'}</span>
+                </button>
+              )}
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2 min-w-0 lg:min-w-[300px]">
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5">
+            <div className="space-y-2 max-w-2xl">
+              <div className="font-mono text-[10px] uppercase tracking-[0.22em] text-[#FF8C33]">
+                KRYPTON://DEVELOPER-TERMINAL
+              </div>
+              <h1 className="dev-hacker-glitch text-2xl sm:text-3xl font-black tracking-tight text-[#00FF87] font-mono">
+                {txt.title}
+                <span className="dev-hacker-caret text-[#FF6B00]">_</span>
+              </h1>
+              <p className="text-xs sm:text-sm leading-relaxed text-[#9BC4AE]">{txt.subtitle}</p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2 min-w-0 lg:min-w-[300px]">
             <div className="rounded-xl border border-white/10 bg-[#080B16]/90 px-3.5 py-2.5 flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <div className="text-[10px] font-bold uppercase tracking-wider text-[#94A3B8]">
@@ -962,64 +985,8 @@ export function DevelopersPage({
         </div>
       </section>
 
-      {/* One-time Secret Key Banner */}
-      {revealedSecret && (
-        <section className="rounded-2xl border-2 border-[#FF8C33]/70 bg-gradient-to-r from-[#FF5E1A]/18 via-[#19110D] to-[#0E1326] p-4 sm:p-5 space-y-3">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h3 className="text-sm sm:text-base font-extrabold text-[#FFB26B]">
-                {txt.oneTimeBannerTitle} — {revealedSecret.keyName}
-              </h3>
-              <p className="text-xs text-[#E2E8F0] mt-0.5">{txt.oneTimeBannerSub}</p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setRevealedSecret(null)}
-              className="rounded-lg border border-white/15 bg-black/30 px-2.5 py-1 text-xs font-semibold text-[#CBD5E1] hover:text-white cursor-pointer"
-            >
-              {txt.dismiss}
-            </button>
-          </div>
-          <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-            <code
-              dir="ltr"
-              className="flex-1 rounded-xl border border-[#FF8C33]/40 bg-[#080B16] px-3 py-2.5 text-xs sm:text-sm font-mono-tabular text-[#FF9E44] break-all select-all"
-            >
-              {revealedSecret.plaintextKey}
-            </code>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => void copyText('new-secret', revealedSecret.plaintextKey)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#FF6B1A] hover:bg-[#FF7F33] px-3.5 py-2.5 text-xs font-bold text-[#080B16] cursor-pointer"
-              >
-                {copiedId === 'new-secret' ? (
-                  <Check className="h-3.5 w-3.5" />
-                ) : (
-                  <Copy className="h-3.5 w-3.5" />
-                )}
-                <span>{copiedId === 'new-secret' ? txt.copied : txt.copy}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setTestApiKey(revealedSecret.plaintextKey);
-                  document
-                    .getElementById('dev-live-playground')
-                    ?.scrollIntoView({ behavior: 'smooth' });
-                }}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[#00E5FF]/40 bg-[#00E5FF]/12 px-3.5 py-2.5 text-xs font-bold text-[#00E5FF] hover:bg-[#00E5FF]/20 cursor-pointer"
-              >
-                <Play className="h-3.5 w-3.5" />
-                <span>{txt.testThisKey}</span>
-              </button>
-            </div>
-          </div>
-        </section>
-      )}
-
-      {/* Authenticated Keys Workspace OR Guest Prompt */}
-      <section className="rounded-2xl border border-white/10 bg-[#0E1326]/90 p-4 sm:p-6 space-y-5">
+      {/* Authenticated Keys Workspace OR Guest Prompt (Unified Legacy System) */}
+      <section className="rounded-xl border border-[#00FF87]/25 bg-[#050907]/90 p-4 sm:p-6 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-base sm:text-lg font-extrabold text-[#F8FAFC] flex items-center gap-2">
@@ -1104,315 +1071,26 @@ export function DevelopersPage({
               </div>
             )}
 
-            {/* Create New API Key Form */}
-            <form
-              onSubmit={(e) => void handleCreateKey(e)}
-              className="rounded-xl border border-white/10 bg-[#080B16]/80 p-4 space-y-4"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-bold text-[#F8FAFC] flex items-center gap-1.5">
-                  <Plus className="h-4 w-4 text-[#FF8C33]" />
-                  <span>{txt.createKeyTitle}</span>
-                </h3>
-                <span className="text-[11px] font-mono-tabular text-[#94A3B8]">
-                  Max {activeLimits.maxRateLimitPerMinute} req/min · {activeLimits.maxKeysPerUser} keys
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <label className="block space-y-1">
-                  <span className="text-xs font-semibold text-[#CBD5E1]">{txt.keyNameLabel}</span>
-                  <input
-                    type="text"
-                    required
-                    minLength={2}
-                    maxLength={80}
-                    value={newName}
-                    onChange={(e) => setNewName(e.target.value)}
-                    placeholder={txt.keyNamePlaceholder}
-                    className="w-full rounded-xl border border-white/12 bg-[#0E1326] px-3 py-2 text-xs sm:text-sm text-[#F8FAFC] placeholder:text-[#64748B] focus:border-[#FF8C33] focus:outline-none"
-                  />
-                </label>
-
-                <label className="block space-y-1">
-                  <span className="text-xs font-semibold text-[#CBD5E1]">{txt.keyDescLabel}</span>
-                  <input
-                    type="text"
-                    maxLength={200}
-                    value={newDescription}
-                    onChange={(e) => setNewDescription(e.target.value)}
-                    placeholder={txt.keyDescPlaceholder}
-                    className="w-full rounded-xl border border-white/12 bg-[#0E1326] px-3 py-2 text-xs sm:text-sm text-[#F8FAFC] placeholder:text-[#64748B] focus:border-[#FF8C33] focus:outline-none"
-                  />
-                </label>
-              </div>
-
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
-                {/* Scopes */}
-                <div className="lg:col-span-6 space-y-1.5">
-                  <div className="text-xs font-semibold text-[#CBD5E1]">{txt.scopesLabel}</div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    {activeLimits.allowedScopes.map((scope) => {
-                      const checked = newScopes.includes(scope);
-                      return (
-                        <button
-                          key={scope}
-                          type="button"
-                          onClick={() => toggleScope(scope)}
-                          className={`rounded-xl border px-2.5 py-2 text-start transition-colors cursor-pointer ${
-                            checked
-                              ? 'border-[#FF8C33]/60 bg-[#FF8C33]/12 text-[#F8FAFC]'
-                              : 'border-white/10 bg-[#0E1326] text-[#94A3B8] hover:border-white/25'
-                          }`}
-                        >
-                          <div className="text-[11px] font-bold font-mono-tabular text-[#FF9E44]">
-                            {scope}
-                          </div>
-                          <div className="text-[11px] font-semibold mt-0.5">
-                            {SCOPE_META[scope].label[lang]}
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Rate Limit */}
-                <label className="lg:col-span-2 block space-y-1.5">
-                  <span className="text-xs font-semibold text-[#CBD5E1]">{txt.rateLimitLabel}</span>
-                  <input
-                    type="number"
-                    min={1}
-                    max={activeLimits.maxRateLimitPerMinute}
-                    value={newRateLimit}
-                    onChange={(e) =>
-                      setNewRateLimit(
-                        Math.max(
-                          1,
-                          Math.min(activeLimits.maxRateLimitPerMinute, Number(e.target.value) || 1)
-                        )
-                      )
-                    }
-                    className="w-full rounded-xl border border-white/12 bg-[#0E1326] px-3 py-2 text-xs sm:text-sm font-mono-tabular text-[#F8FAFC] focus:border-[#FF8C33] focus:outline-none"
-                  />
-                </label>
-
-                {/* Expiration */}
-                <div className="lg:col-span-4 space-y-1.5">
-                  <label className="block text-xs font-semibold text-[#CBD5E1]">
-                    {txt.expiryLabel}
-                  </label>
-                  <div className="flex flex-col sm:flex-row gap-2">
-                    <select
-                      value={expiryPreset}
-                      onChange={(e) => setExpiryPreset(e.target.value as ExpiryPreset)}
-                      className="flex-1 rounded-xl border border-white/12 bg-[#0E1326] px-3 py-2 text-xs sm:text-sm text-[#F8FAFC] focus:border-[#FF8C33] focus:outline-none"
-                    >
-                      <option value="30d">{txt.expiry30d}</option>
-                      <option value="7d">{txt.expiry7d}</option>
-                      <option value="90d">{txt.expiry90d}</option>
-                      <option value="never">{txt.expiryNever}</option>
-                      <option value="custom">{txt.expiryCustom}</option>
-                    </select>
-                    {expiryPreset === 'custom' && (
-                      <input
-                        type="datetime-local"
-                        value={customExpiry}
-                        onChange={(e) => setCustomExpiry(e.target.value)}
-                        className="flex-1 rounded-xl border border-white/12 bg-[#0E1326] px-2.5 py-2 text-xs text-[#F8FAFC] focus:border-[#FF8C33] focus:outline-none"
-                      />
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex justify-end">
-                <button
-                  type="submit"
-                  disabled={creating}
-                  className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#FF5E1A] to-[#FF8C33] px-4 py-2 text-xs sm:text-sm font-extrabold text-[#080B16] hover:brightness-110 transition-all cursor-pointer disabled:opacity-50"
-                >
-                  <KeyRound className="h-4 w-4" />
-                  <span>{creating ? txt.creatingBtn : txt.createBtn}</span>
-                </button>
-              </div>
-            </form>
-
-            {/* User Keys List */}
-            {!portalData?.keys?.length ? (
-              <div className="rounded-xl border border-dashed border-white/15 bg-[#080B16]/50 p-6 text-center space-y-1">
-                <div className="text-sm font-bold text-[#F8FAFC]">{txt.noKeysTitle}</div>
-                <div className="text-xs text-[#94A3B8]">{txt.noKeysDesc}</div>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {portalData.keys.map((k) => {
-                  const isRevoked = k.status === 'revoked';
-                  const isBusy = busyKeyId === k.id;
-                  const limit = Math.max(1, k.rateLimitPerMinute || 30);
-                  const remaining =
-                    typeof k.rateLimitRemaining === 'number' ? k.rateLimitRemaining : limit;
-                  const usedPct = Math.min(100, Math.round(((limit - remaining) / limit) * 100));
-                  const pendingConfirm =
-                    confirmAction && confirmAction.keyId === k.id ? confirmAction : null;
-
-                  return (
-                    <div
-                      key={k.id}
-                      className="rounded-xl border border-white/10 bg-[#080B16]/90 p-4 space-y-3"
-                    >
-                      <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div className="space-y-1 min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-sm font-extrabold text-[#F8FAFC]">{k.name}</span>
-                            {renderStatusBadge(k.status)}
-                            <code
-                              dir="ltr"
-                              className="rounded bg-white/5 border border-white/10 px-2 py-0.5 text-[11px] font-mono-tabular text-[#00E5FF]"
-                            >
-                              {k.keyPrefix}...
-                            </code>
-                          </div>
-                          {k.description && (
-                            <p className="text-xs text-[#94A3B8]">{k.description}</p>
-                          )}
-                          <div className="flex flex-wrap gap-1.5 pt-0.5" dir="ltr">
-                            {k.scopes.map((sc) => (
-                              <span
-                                key={sc}
-                                className="rounded bg-[#FF8C33]/12 border border-[#FF8C33]/30 px-2 py-0.5 text-[10px] font-mono-tabular text-[#FFB26B]"
-                              >
-                                {sc}
-                              </span>
-                            ))}
-                          </div>
-                        </div>
-
-                        {/* Actions */}
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {!isRevoked && (
-                            <>
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => void handleToggleEnabled(k)}
-                                className="rounded-lg border border-white/12 bg-[#0E1326] px-2.5 py-1.5 text-[11px] font-semibold text-[#CBD5E1] hover:border-[#00E5FF]/50 cursor-pointer disabled:opacity-50"
-                              >
-                                {k.enabled ? txt.disableAction : txt.enableAction}
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() =>
-                                  setConfirmAction({ keyId: k.id, type: 'regenerate' })
-                                }
-                                className="inline-flex items-center gap-1 rounded-lg border border-[#00E5FF]/35 bg-[#00E5FF]/10 px-2.5 py-1.5 text-[11px] font-semibold text-[#00E5FF] hover:bg-[#00E5FF]/20 cursor-pointer disabled:opacity-50"
-                              >
-                                <RotateCw className="h-3 w-3" />
-                                <span>{txt.regenerateAction}</span>
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => setConfirmAction({ keyId: k.id, type: 'revoke' })}
-                                className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-amber-300 hover:bg-amber-500/20 cursor-pointer disabled:opacity-50"
-                              >
-                                {txt.revokeAction}
-                              </button>
-                            </>
-                          )}
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => setConfirmAction({ keyId: k.id, type: 'delete' })}
-                            className="inline-flex items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-rose-300 hover:bg-rose-500/20 cursor-pointer disabled:opacity-50"
-                          >
-                            <Trash2 className="h-3 w-3" />
-                            <span>{txt.deleteAction}</span>
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* Inline Two-Step Confirm Bar */}
-                      {pendingConfirm && (
-                        <div className="rounded-lg border border-amber-500/45 bg-amber-500/12 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-                          <span className="text-amber-100 font-semibold">
-                            {pendingConfirm.type === 'revoke'
-                              ? txt.confirmRevoke
-                              : pendingConfirm.type === 'regenerate'
-                              ? txt.confirmRegenerate
-                              : txt.confirmDelete}
-                          </span>
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => void handleExecuteConfirmAction(pendingConfirm)}
-                              className="rounded-md bg-amber-400 px-2.5 py-1 text-[11px] font-bold text-[#080B16] cursor-pointer"
-                            >
-                              {txt.confirmYes}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmAction(null)}
-                              className="rounded-md border border-white/15 px-2.5 py-1 text-[11px] text-[#CBD5E1] cursor-pointer"
-                            >
-                              {txt.cancel}
-                            </button>
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Key Dates, Quotas, & Usage */}
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-white/8 text-[11px]">
-                        <div>
-                          <div className="text-[#64748B] flex items-center gap-1">
-                            <Clock className="h-3 w-3" />
-                            <span>{txt.createdLabel}</span>
-                          </div>
-                          <div className="text-[#E2E8F0] font-medium mt-0.5">
-                            {formatDateTime(k.createdAt, lang)}
-                          </div>
-                        </div>
-                        <div>
-                          <div className="text-[#64748B]">{txt.expiresLabel}</div>
-                          <div className="text-[#E2E8F0] font-medium mt-0.5">
-                            {formatDateTime(k.expiresAt, lang)}
-                          </div>
-                        </div>
-                        <div>
-                          <div className="text-[#64748B]">{txt.lastUsedLabel}</div>
-                          <div className="text-[#E2E8F0] font-medium mt-0.5">
-                            {formatDateTime(k.lastUsedAt, lang)}
-                          </div>
-                        </div>
-                        <div>
-                          <div className="text-[#64748B]">{txt.totalUsageLabel}</div>
-                          <div className="text-[#E2E8F0] font-mono-tabular font-bold mt-0.5">
-                            {k.totalRequests} req ({k.successCount} ok / {k.failureCount} err)
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Remaining Rate-Limit Bar */}
-                      <div className="space-y-1">
-                        <div className="flex items-center justify-between text-[11px]">
-                          <span className="text-[#94A3B8]">{txt.quotaLabel}</span>
-                          <span className="font-mono-tabular font-bold text-[#FF9E44]">
-                            {remaining} / {limit} req/min
-                          </span>
-                        </div>
-                        <div className="h-1.5 w-full rounded-full bg-white/8 overflow-hidden">
-                          <div
-                            className="h-full rounded-full bg-gradient-to-r from-[#FF5E1A] to-[#00E5FF] transition-all"
-                            style={{ width: `${Math.max(4, 100 - usedPct)}%` }}
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+            {/* Restored Legacy API Key Creation & Management System (Unified Component) */}
+            <DeveloperApiKeysManager
+              keys={portalData?.keys || []}
+              loading={loading}
+              lang={lang}
+              maxRateLimit={activeLimits.maxRateLimitPerMinute}
+              maxKeys={activeLimits.maxKeysPerUser}
+              variant="hacker"
+              onCreate={handleCreateKey}
+              onToggleEnabled={handleToggleEnabled}
+              onRevoke={handleRevokeKey}
+              onRegenerate={handleRegenerateKey}
+              onDelete={handleDeleteKey}
+              onUseInTester={(plainKey) => {
+                setTestApiKey(plainKey);
+                document
+                  .getElementById('dev-live-playground')
+                  ?.scrollIntoView({ behavior: 'smooth' });
+              }}
+            />
           </>
         )}
       </section>
@@ -1420,7 +1098,7 @@ export function DevelopersPage({
       {/* Live API Playground */}
       <section
         id="dev-live-playground"
-        className="rounded-2xl border border-[#00E5FF]/25 bg-[#0E1326]/90 p-4 sm:p-6 space-y-4"
+        className="rounded-xl border border-[#00FF87]/35 bg-[#050907]/92 backdrop-blur-md p-4 sm:p-6 space-y-4 shadow-[0_0_40px_rgba(0,255,135,0.05)]"
       >
         <div>
           <h2 className="text-base sm:text-lg font-extrabold text-[#F8FAFC] flex items-center gap-2">
@@ -1751,6 +1429,7 @@ export function DevelopersPage({
           </div>
         </section>
       )}
+      </div>
     </div>
   );
 }

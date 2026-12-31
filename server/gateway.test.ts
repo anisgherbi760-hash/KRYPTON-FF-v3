@@ -27,6 +27,7 @@ const {
 const { createApp } = await import('../server.ts');
 const { signAuthToken } = await import('./auth.ts');
 const { getDb, saveDb } = await import('./store.ts');
+const { resetDeveloperGateForTests } = await import('./developer-gate.ts');
 
 test('API Gateway: creates hashed key with description/expiresAt, enforces scopes, expiration & rate limits, and never stores plaintext key', () => {
   resetGatewayStoreForTests();
@@ -382,6 +383,7 @@ test('Developer API Lab HTTP RBAC & Live Gateway Tester integration', async () =
 
 test('Public Developer Portal E2E: guest gating, self-service key lifecycle, live /api/v1/* usage, and strict IDOR isolation', async () => {
   resetGatewayStoreForTests();
+  resetDeveloperGateForTests({ enabled: false });
   const db = getDb();
   const now = new Date().toISOString();
 

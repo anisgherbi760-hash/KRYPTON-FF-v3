@@ -127,6 +127,11 @@ const AdminVisitorAnalyticsPanel = lazy(() =>
 const AdminVpnProtectionPanel = lazy(() =>
   import('./AdminVpnProtectionPanel.tsx').then((m) => ({ default: m.AdminVpnProtectionPanel }))
 );
+const AdminDeveloperPortalSecurityPanel = lazy(() =>
+  import('./AdminDeveloperPortalSecurityPanel.tsx').then((m) => ({
+    default: m.AdminDeveloperPortalSecurityPanel,
+  }))
+);
 const ApiCredentialsManager = lazy(() =>
   import('./ApiCredentialsManager.tsx').then((m) => ({ default: m.ApiCredentialsManager }))
 );
@@ -4719,6 +4724,9 @@ export function AdminDashboardPage({
           {activeSection === 'security' && (
             <div className="space-y-6 text-xs">
               <AdminVpnProtectionPanel authToken={authToken} />
+              {isSuperAdmin && (
+                <AdminDeveloperPortalSecurityPanel authToken={authToken} lang={lang} />
+              )}
 
               {/* Top Status & Self-Scan Bar */}
               <div className="rounded-xl border border-white/10 bg-[#0E1326] p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
