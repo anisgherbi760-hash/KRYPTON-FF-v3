@@ -26,8 +26,16 @@ interface AttemptLog {
   reason: string;
 }
 
+interface ApiAccessPolicy {
+  mode: 'api_key_required' | 'open';
+  globalIpRateLimitEnabled: boolean;
+  globalIpRateLimitMax: number;
+  globalIpRateLimitWindowSec: number;
+}
+
 interface DeveloperPortalSecurityOverview {
   enabled: boolean;
+  disabledBehavior: 'locked' | 'open';
   configured: boolean;
   expired: boolean;
   revoked: boolean;
@@ -43,6 +51,7 @@ interface DeveloperPortalSecurityOverview {
   lockoutMinutes: number;
   sessionTtlMinutes: number;
   sessionVersion: number;
+  apiAccessPolicy: ApiAccessPolicy;
   successfulAttempts: number;
   failedAttempts: number;
   activeLockouts: number;
@@ -75,11 +84,17 @@ export const AdminDeveloperPortalSecurityPanel: React.FC<Props> = ({ authToken, 
   const [revealedCode, setRevealedCode] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
+  const [disabledBehavior, setDisabledBehavior] = useState<'locked' | 'open'>('locked');
   const [usageMode, setUsageMode] = useState<'multi' | 'single'>('multi');
   const [expiresAtInput, setExpiresAtInput] = useState('');
   const [maxAttempts, setMaxAttempts] = useState(5);
   const [lockoutMinutes, setLockoutMinutes] = useState(15);
   const [sessionTtlMinutes, setSessionTtlMinutes] = useState(120);
+
+  const [apiMode, setApiMode] = useState<'api_key_required' | 'open'>('api_key_required');
+  const [globalIpLimitEnabled, setGlobalIpLimitEnabled] = useState(true);
+  const [globalIpLimitMax, setGlobalIpLimitMax] = useState(120);
+  const [globalIpLimitWindowSec, setGlobalIpLimitWindowSec] = useState(60);
 
   const [customCode, setCustomCode] = useState('');
   const [showCustomCode, setShowCustomCode] = useState(false);
@@ -92,11 +107,18 @@ export const AdminDeveloperPortalSecurityPanel: React.FC<Props> = ({ authToken, 
 
   const applyServerState = useCallback((sec: DeveloperPortalSecurityOverview) => {
     setData(sec);
+    setDisabledBehavior(sec.disabledBehavior === 'open' ? 'open' : 'locked');
     setUsageMode(sec.usageMode);
     setExpiresAtInput(toDatetimeLocalValue(sec.expiresAt));
     setMaxAttempts(sec.maxAttempts);
     setLockoutMinutes(sec.lockoutMinutes);
     setSessionTtlMinutes(sec.sessionTtlMinutes);
+    if (sec.apiAccessPolicy) {
+      setApiMode(sec.apiAccessPolicy.mode === 'open' ? 'open' : 'api_key_required');
+      setGlobalIpLimitEnabled(Boolean(sec.apiAccessPolicy.globalIpRateLimitEnabled));
+      setGlobalIpLimitMax(sec.apiAccessPolicy.globalIpRateLimitMax || 120);
+      setGlobalIpLimitWindowSec(sec.apiAccessPolicy.globalIpRateLimitWindowSec || 60);
+    }
   }, []);
 
   const fetchOverview = useCallback(async () => {
@@ -186,6 +208,7 @@ export const AdminDeveloperPortalSecurityPanel: React.FC<Props> = ({ authToken, 
       '/api/admin/security/developer-portal',
       'PATCH',
       {
+        disabledBehavior,
         usageMode,
         expiresAt: expiresAtIso,
         maxAttempts: Math.max(1, Math.min(50, Math.floor(Number(maxAttempts) || 5))),
@@ -193,6 +216,26 @@ export const AdminDeveloperPortalSecurityPanel: React.FC<Props> = ({ authToken, 
         sessionTtlMinutes: Math.max(5, Math.min(1440, Math.floor(Number(sessionTtlMinutes) || 120))),
       },
       isAr ? 'تم حفظ سياسات حماية بوابة المطورين.' : 'Developer Portal security policy saved.'
+    );
+  };
+
+  const handleSaveApiPolicy = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await runAction(
+      'api-policy',
+      '/api/admin/security/developer-portal',
+      'PATCH',
+      {
+        apiAccessPolicy: {
+          mode: apiMode,
+          globalIpRateLimitEnabled: globalIpLimitEnabled,
+          globalIpRateLimitMax: Math.max(5, Math.min(10000, Math.floor(Number(globalIpLimitMax) || 120))),
+          globalIpRateLimitWindowSec: Math.max(10, Math.min(3600, Math.floor(Number(globalIpLimitWindowSec) || 60))),
+        },
+      },
+      isAr
+        ? 'تم تحديث سياسة الوصول العام للـ API وحدود الطلبات حسب IP.'
+        : 'Public API access policy and global IP rate limit updated.'
     );
   };
 
@@ -275,10 +318,15 @@ export const AdminDeveloperPortalSecurityPanel: React.FC<Props> = ({ authToken, 
   const statusLabel = (() => {
     if (!data) return { text: '...', tone: 'text-[#94A3B8] border-white/10 bg-white/5' };
     if (!data.enabled)
-      return {
-        text: isAr ? 'البوابة معطلة' : 'Gate Disabled',
-        tone: 'text-[#94A3B8] border-white/15 bg-white/5',
-      };
+      return data.disabledBehavior === 'open'
+        ? {
+            text: isAr ? 'مفتوح بدون كود (بأمر المشرف)' : 'Open Access (Admin Override)',
+            tone: 'text-[#FFB347] border-[#FFB347]/40 bg-[#FFB347]/10',
+          }
+        : {
+            text: isAr ? 'معطلة — مقفل (Fail-Closed)' : 'Disabled — Locked Closed',
+            tone: 'text-[#FF4757] border-[#FF4757]/35 bg-[#FF4757]/10',
+          };
     if (!data.configured)
       return {
         text: data.revoked
@@ -517,6 +565,26 @@ export const AdminDeveloperPortalSecurityPanel: React.FC<Props> = ({ authToken, 
             </label>
 
             <label className="col-span-2 space-y-1 text-[11px] text-[#94A3B8]">
+              <span>
+                {isAr
+                  ? 'السلوك عند تعطيل البوابة (Fail-Closed افتراضياً)'
+                  : 'Behavior When Gate Is Disabled (Fail-Closed Default)'}
+              </span>
+              <select
+                value={disabledBehavior}
+                onChange={(e) => setDisabledBehavior(e.target.value === 'open' ? 'open' : 'locked')}
+                className="w-full rounded-lg border border-white/10 bg-[#0C1120] px-2.5 py-2 font-mono text-xs text-[#F8FAFC]"
+              >
+                <option value="locked">
+                  {isAr ? 'مقفل للجميع (آمن - موصى به)' : 'Locked Closed (Fail-Closed — Recommended)'}
+                </option>
+                <option value="open">
+                  {isAr ? 'فتح /developers بدون كود (تحذير)' : 'Open Without Code (Explicit Override)'}
+                </option>
+              </select>
+            </label>
+
+            <label className="col-span-2 space-y-1 text-[11px] text-[#94A3B8]">
               <span>{isAr ? 'مدة صلاحية جلسة البوابة (دقيقة)' : 'Portal Session TTL (minutes)'}</span>
               <input
                 type="number"
@@ -642,6 +710,112 @@ export const AdminDeveloperPortalSecurityPanel: React.FC<Props> = ({ authToken, 
           )}
         </div>
       </div>
+
+      {/* Public API Access Policy (/api/v1/*) */}
+      <form
+        onSubmit={handleSaveApiPolicy}
+        className="rounded-xl border border-[#FF6B00]/25 bg-[#080B16] p-3.5 space-y-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h5 className="font-mono text-xs font-bold text-[#F8FAFC]">
+              {isAr ? 'سياسة الوصول للـ API العام (/api/v1/*)' : 'Public API Access Policy (/api/v1/*)'}
+            </h5>
+            <p className="text-[11px] text-[#94A3B8]">
+              {isAr
+                ? 'يتحكم في اشتراط API Key للطلبات الخارجية وحد الطلبات العام لكل IP (لا يؤثر على مسارات الإدارة).'
+                : 'Controls whether external /api/v1/* calls require an API key and enforces global IP rate limiting.'}
+            </p>
+          </div>
+          <span
+            className={`rounded-md border px-2 py-0.5 font-mono text-[10px] font-semibold ${
+              apiMode === 'open'
+                ? 'border-[#FFB347]/40 bg-[#FFB347]/10 text-[#FFB347]'
+                : 'border-[#00FF87]/35 bg-[#00FF87]/10 text-[#00FF87]'
+            }`}
+          >
+            {apiMode === 'open'
+              ? isAr
+                ? 'وصول مفتوح'
+                : 'OPEN ACCESS'
+              : isAr
+              ? 'مفتاح API إلزامي'
+              : 'API KEY REQUIRED'}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+          <label className="sm:col-span-2 space-y-1 text-[11px] text-[#94A3B8]">
+            <span>{isAr ? 'وضع المصادقة' : 'Authentication Mode'}</span>
+            <select
+              value={apiMode}
+              onChange={(e) => setApiMode(e.target.value === 'open' ? 'open' : 'api_key_required')}
+              className="w-full rounded-lg border border-white/10 bg-[#0C1120] px-2.5 py-2 font-mono text-xs text-[#F8FAFC]"
+            >
+              <option value="api_key_required">
+                {isAr ? 'مفتاح API إلزامي (موصى به)' : 'API Key Required (Recommended)'}
+              </option>
+              <option value="open">
+                {isAr ? 'مفتوح بدون مفتاح (مع حد IP)' : 'Open (Global IP Rate Limit Enforced)'}
+              </option>
+            </select>
+          </label>
+
+          <label className="space-y-1 text-[11px] text-[#94A3B8]">
+            <span>{isAr ? 'حد الطلبات / IP' : 'Max Req / IP'}</span>
+            <input
+              type="number"
+              min={5}
+              max={10000}
+              value={globalIpLimitMax}
+              onChange={(e) => setGlobalIpLimitMax(Number(e.target.value))}
+              className="w-full rounded-lg border border-white/10 bg-[#0C1120] px-2.5 py-2 font-mono text-xs text-[#F8FAFC] tabular-nums"
+            />
+          </label>
+
+          <label className="space-y-1 text-[11px] text-[#94A3B8]">
+            <span>{isAr ? 'النافذة (ثانية)' : 'Window (sec)'}</span>
+            <input
+              type="number"
+              min={10}
+              max={3600}
+              value={globalIpLimitWindowSec}
+              onChange={(e) => setGlobalIpLimitWindowSec(Number(e.target.value))}
+              className="w-full rounded-lg border border-white/10 bg-[#0C1120] px-2.5 py-2 font-mono text-xs text-[#F8FAFC] tabular-nums"
+            />
+          </label>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <label className="inline-flex items-center gap-2 text-xs text-[#CBD5E1] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={globalIpLimitEnabled}
+              onChange={(e) => setGlobalIpLimitEnabled(e.target.checked)}
+              className="accent-[#00FF87]"
+            />
+            <span>
+              {isAr
+                ? 'تفعيل الحد العام للطلبات حسب عنوان IP'
+                : 'Enable global IP rate limiting on /api/v1/*'}
+            </span>
+          </label>
+
+          <button
+            type="submit"
+            disabled={Boolean(busy)}
+            className="rounded-lg bg-[#FF6B00] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#FF8C33] disabled:opacity-50"
+          >
+            {busy === 'api-policy'
+              ? isAr
+                ? 'جاري الحفظ...'
+                : 'Saving...'
+              : isAr
+              ? 'حفظ سياسة الـ API'
+              : 'Save API Policy'}
+          </button>
+        </div>
+      </form>
 
       {/* Recent attempts log */}
       <div className="rounded-xl border border-white/10 bg-[#080B16] overflow-hidden">

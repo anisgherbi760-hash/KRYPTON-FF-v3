@@ -1595,6 +1595,340 @@ export async function deleteUserGatewayKeyAsync(id: string, ownerUserId: string)
   return deleteGatewayKeyAsync(id);
 }
 
+export function getGatewayStorageInfo() {
+  const pgActive = canUseGatewayPgTables();
+  const supabaseActive = isSupabaseConfigured();
+  const localWritable = isWritableLocalFs();
+  const mode: 'supabase_pg' | 'supabase_settings' | 'local_json' | 'memory_only' = pgActive
+    ? 'supabase_pg'
+    : supabaseActive
+    ? 'supabase_settings'
+    : localWritable
+    ? 'local_json'
+    : 'memory_only';
+  return {
+    mode,
+    persistent: mode === 'supabase_pg' || mode === 'supabase_settings' || mode === 'local_json',
+    supabaseConfigured: supabaseActive,
+    pgTablesActive: pgActive,
+    localFileFallback: localWritable,
+    pepperConfigured: Boolean(
+      (process.env.API_KEY_PEPPER && process.env.API_KEY_PEPPER.trim().length >= 12) ||
+        (process.env.PROVIDER_ENCRYPTION_SECRET &&
+          process.env.PROVIDER_ENCRYPTION_SECRET.trim().length >= 12)
+    ),
+    hashingScheme: 'HMAC-SHA256 (hmac_v1) + legacy SHA-256 verification',
+  };
+}
+
+export function getGatewayOpenApiSpec(
+  baseUrl: string = PRODUCTION_API_BASE_URL,
+  options?: { pubgAvailable?: boolean }
+) {
+  const cleanBase = baseUrl.replace(/\/+$/, '').replace(/\/api\/v1$/, '');
+  const pubgAvailable = Boolean(options?.pubgAvailable);
+  return {
+    openapi: '3.0.3',
+    info: {
+      title: 'KRYPTON FF Developer API',
+      version: '1.0.0',
+      description:
+        'Production REST API Gateway for KRYPTON FF. Authenticate every request with X-API-Key or Authorization: Bearer <key>. Developer Portal access codes are NEVER accepted as API keys.',
+    },
+    servers: [
+      {
+        url: cleanBase,
+        description: 'KRYPTON API Gateway',
+      },
+    ],
+    components: {
+      securitySchemes: {
+        ApiKeyAuth: {
+          type: 'apiKey',
+          in: 'header',
+          name: 'X-API-Key',
+          description: 'KRYPTON API key (prefix kff_live_...).',
+        },
+        BearerAuth: {
+          type: 'http',
+          scheme: 'bearer',
+          description: 'Pass the same kff_live_... API key as a Bearer token.',
+        },
+      },
+      headers: {
+        RateLimitLimit: {
+          description: 'Maximum requests allowed per minute for this key.',
+          schema: { type: 'integer' },
+        },
+        RateLimitRemaining: {
+          description: 'Remaining requests allowed in the current minute window.',
+          schema: { type: 'integer' },
+        },
+        RateLimitReset: {
+          description: 'Unix timestamp (seconds) when the rate-limit window resets.',
+          schema: { type: 'integer' },
+        },
+        RetryAfter: {
+          description: 'Seconds to wait before retrying on HTTP 429.',
+          schema: { type: 'integer' },
+        },
+      },
+      schemas: {
+        ErrorResponse: {
+          type: 'object',
+          properties: {
+            ok: { type: 'boolean', example: false },
+            errorCode: { type: 'string', example: 'API_KEY_MISSING' },
+            error: { type: 'string', example: 'API key is required.' },
+          },
+          required: ['ok', 'errorCode', 'error'],
+        },
+      },
+    },
+    security: [{ ApiKeyAuth: [] }, { BearerAuth: [] }],
+    paths: {
+      '/api/v1/health': {
+        get: {
+          tags: ['System'],
+          summary: 'API Gateway Health Check',
+          description: 'Requires scope: stats:read. Validates your API key and returns live gateway latency.',
+          responses: {
+            '200': {
+              description: 'Gateway healthy',
+              headers: {
+                'X-RateLimit-Limit': { $ref: '#/components/headers/RateLimitLimit' },
+                'X-RateLimit-Remaining': { $ref: '#/components/headers/RateLimitRemaining' },
+                'X-RateLimit-Reset': { $ref: '#/components/headers/RateLimitReset' },
+              },
+              content: {
+                'application/json': {
+                  example: {
+                    ok: true,
+                    version: '1.0',
+                    service: 'KRYPTON API Gateway',
+                    timestamp: '2026-12-31T10:00:00.000Z',
+                    latencyMs: 2,
+                  },
+                },
+              },
+            },
+            '401': {
+              description: 'Missing or invalid API key',
+              content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+            },
+            '403': {
+              description: 'Key disabled, expired, revoked, or missing stats:read scope',
+              content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+            },
+            '429': {
+              description: 'Rate limit exceeded',
+              headers: { 'Retry-After': { $ref: '#/components/headers/RetryAfter' } },
+              content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+            },
+          },
+        },
+      },
+      '/api/v1/freefire/account': {
+        get: {
+          tags: ['Free Fire'],
+          summary: 'Lookup Free Fire Account',
+          description: 'Requires scope: freefire:read. Returns sanitized public Free Fire player profile data.',
+          parameters: [
+            {
+              name: 'uid',
+              in: 'query',
+              required: true,
+              description: 'Free Fire player UID (6-12 digits).',
+              schema: { type: 'string', pattern: '^\\d{6,12}$', example: '123456789' },
+            },
+            {
+              name: 'region',
+              in: 'query',
+              required: false,
+              description: 'Optional region code (defaults to AUTO).',
+              schema: {
+                type: 'string',
+                enum: ['AUTO', 'IND', 'BD', 'ME', 'EU', 'BR', 'SG', 'ID', 'TH'],
+                default: 'AUTO',
+              },
+            },
+          ],
+          responses: {
+            '200': {
+              description: 'Free Fire profile found',
+              headers: {
+                'X-RateLimit-Limit': { $ref: '#/components/headers/RateLimitLimit' },
+                'X-RateLimit-Remaining': { $ref: '#/components/headers/RateLimitRemaining' },
+                'X-RateLimit-Reset': { $ref: '#/components/headers/RateLimitReset' },
+              },
+              content: {
+                'application/json': {
+                  example: {
+                    ok: true,
+                    game: 'freefire',
+                    data: { uid: 'YOUR_UID', region: 'AUTO', nickname: 'PLAYER_NAME', level: 68 },
+                    meta: { latencyMs: 312, timestamp: '2026-12-31T10:00:00.000Z' },
+                  },
+                },
+              },
+            },
+            '400': {
+              description: 'Invalid UID or unsupported region',
+              content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+            },
+            '401': {
+              description: 'Missing or invalid API key',
+              content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+            },
+            '403': {
+              description: 'Insufficient scope or inactive key',
+              content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+            },
+            '429': {
+              description: 'Rate limit exceeded',
+              headers: { 'Retry-After': { $ref: '#/components/headers/RetryAfter' } },
+              content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+            },
+            '503': {
+              description: 'Upstream service unavailable',
+              content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+            },
+          },
+        },
+      },
+      '/api/v1/pubg/account': {
+        get: {
+          tags: ['PUBG Mobile'],
+          summary: pubgAvailable
+            ? 'Lookup PUBG Mobile Account'
+            : 'Lookup PUBG Mobile Account (Provider Currently Unavailable)',
+          description: pubgAvailable
+            ? 'Requires scope: pubg:read. Returns PUBG Mobile player stats.'
+            : 'Requires scope: pubg:read. No active PUBG provider is currently configured on this server; requests return HTTP 503 PROVIDER_UNAVAILABLE.',
+          parameters: [
+            {
+              name: 'uid',
+              in: 'query',
+              required: true,
+              description: 'PUBG player UID or ID (2-32 characters).',
+              schema: { type: 'string', minLength: 2, maxLength: 32, example: '5123456789' },
+            },
+            {
+              name: 'region',
+              in: 'query',
+              required: false,
+              description: 'Optional region code (defaults to GLOBAL).',
+              schema: {
+                type: 'string',
+                enum: ['AUTO', 'GLOBAL', 'ME', 'EU', 'ASIA', 'NA', 'KRJP', 'SA', 'TW', 'VN'],
+                default: 'GLOBAL',
+              },
+            },
+          ],
+          responses: {
+            '200': { description: 'PUBG profile found (when a live provider is active)' },
+            '400': {
+              description: 'Invalid UID',
+              content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+            },
+            '401': {
+              description: 'Missing or invalid API key',
+              content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+            },
+            '403': {
+              description: 'Insufficient scope or inactive key',
+              content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+            },
+            '429': {
+              description: 'Rate limit exceeded',
+              headers: { 'Retry-After': { $ref: '#/components/headers/RetryAfter' } },
+              content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+            },
+            '503': {
+              description: 'PUBG Mobile provider unavailable',
+              content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+            },
+          },
+        },
+      },
+    },
+  };
+}
+
+export function getGatewayPostmanCollection(baseUrl: string = PRODUCTION_API_BASE_URL) {
+  const cleanHost = baseUrl.replace(/\/+$/, '').replace(/\/api\/v1$/, '');
+  return {
+    info: {
+      name: 'KRYPTON FF Developer API v1',
+      description:
+        'Official Postman Collection for the real endpoints exposed by KRYPTON API Gateway. Set the apiKey collection variable to your kff_live_... key.',
+      schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json',
+    },
+    variable: [
+      { key: 'baseUrl', value: cleanHost, type: 'string' },
+      { key: 'apiKey', value: 'YOUR_API_KEY', type: 'string' },
+      { key: 'ffUid', value: 'YOUR_UID', type: 'string' },
+      { key: 'ffRegion', value: 'AUTO', type: 'string' },
+      { key: 'pubgUid', value: 'YOUR_UID', type: 'string' },
+      { key: 'pubgRegion', value: 'GLOBAL', type: 'string' },
+    ],
+    auth: {
+      type: 'apikey',
+      apikey: [
+        { key: 'key', value: 'X-API-Key', type: 'string' },
+        { key: 'value', value: '{{apiKey}}', type: 'string' },
+        { key: 'in', value: 'header', type: 'string' },
+      ],
+    },
+    item: [
+      {
+        name: 'System Health',
+        request: {
+          method: 'GET',
+          header: [{ key: 'X-API-Key', value: '{{apiKey}}' }],
+          url: {
+            raw: '{{baseUrl}}/api/v1/health',
+            host: ['{{baseUrl}}'],
+            path: ['api', 'v1', 'health'],
+          },
+        },
+      },
+      {
+        name: 'Free Fire Account Lookup',
+        request: {
+          method: 'GET',
+          header: [{ key: 'X-API-Key', value: '{{apiKey}}' }],
+          url: {
+            raw: '{{baseUrl}}/api/v1/freefire/account?uid={{ffUid}}&region={{ffRegion}}',
+            host: ['{{baseUrl}}'],
+            path: ['api', 'v1', 'freefire', 'account'],
+            query: [
+              { key: 'uid', value: '{{ffUid}}' },
+              { key: 'region', value: '{{ffRegion}}' },
+            ],
+          },
+        },
+      },
+      {
+        name: 'PUBG Mobile Account Lookup',
+        request: {
+          method: 'GET',
+          header: [{ key: 'Authorization', value: 'Bearer {{apiKey}}' }],
+          url: {
+            raw: '{{baseUrl}}/api/v1/pubg/account?uid={{pubgUid}}&region={{pubgRegion}}',
+            host: ['{{baseUrl}}'],
+            path: ['api', 'v1', 'pubg', 'account'],
+            query: [
+              { key: 'uid', value: '{{pubgUid}}' },
+              { key: 'region', value: '{{pubgRegion}}' },
+            ],
+          },
+        },
+      },
+    ],
+  };
+}
+
 function buildPortalSummaryPayload(
   keys: PublicGatewayKey[],
   logs: GatewayRequestLog[],
@@ -1632,9 +1966,10 @@ function buildPortalSummaryPayload(
       maxRateLimitPerMinute: USER_MAX_RATE_LIMIT_PER_MIN,
       allowedScopes: ALL_GATEWAY_SCOPES,
     },
+    storage: getGatewayStorageInfo(),
     keys,
-    recentLogs: logs.slice(0, 60),
-    recentErrors: logs.filter((l) => !l.success).slice(0, 30),
+    recentLogs: logs.slice(0, 150),
+    recentErrors: logs.filter((l) => !l.success).slice(0, 60),
     documentation: getGatewayDocumentation(),
   };
 }
@@ -1660,7 +1995,7 @@ export async function getDeveloperPortalDataAsync(ownerUserId: string) {
         .select('*')
         .eq('user_id', ownerUserId)
         .order('created_at', { ascending: false })
-        .limit(60);
+        .limit(150);
       if (!logsErr && Array.isArray(logsData) && (keys.length > 0 || logsData.length > 0)) {
         const logs = (logsData as PgGatewayLogRow[]).map(pgLogToGatewayLog);
         const weightedLatency = keys.reduce((acc, k) => acc + k.avgLatencyMs * k.totalRequests, 0);

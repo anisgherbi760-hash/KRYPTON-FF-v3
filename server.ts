@@ -9,6 +9,7 @@ import { fileURLToPath } from 'url';
 import { z } from 'zod';
 import {
   ALL_GATEWAY_SCOPES,
+  PRODUCTION_API_BASE_URL,
   USER_MAX_GATEWAY_KEYS,
   USER_MAX_RATE_LIMIT_PER_MIN,
   authenticateGatewayKey,
@@ -20,6 +21,9 @@ import {
   getDeveloperPortalDataAsync,
   getGatewayAnalytics,
   getGatewayDocumentation,
+  getGatewayOpenApiSpec,
+  getGatewayPostmanCollection,
+  getGatewayStorageInfo,
   hydrateGatewayStoreFromSupabase,
   listGatewayKeys,
   listGatewayKeysByOwner,
@@ -33,11 +37,13 @@ import {
 } from './server/gateway.ts';
 import {
   DEV_GATE_COOKIE,
+  checkGlobalPublicApiIpRateLimit,
   generateNewDeveloperGateCode,
+  getDeveloperGateAccessDecision,
   getDeveloperGateAdminOverview,
   getDeveloperGatePublicStatus,
+  getPublicApiAccessPolicy,
   hydrateDeveloperGateFromSupabase,
-  isDeveloperGateEnabled,
   revokeAllDeveloperGateSessions,
   revokeDeveloperGateCode,
   setCustomDeveloperGateCode,
@@ -10967,24 +10973,56 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     return null;
   };
 
-  app.get('/api/v1/health', (req, res) => {
-    const started = Date.now();
-    const auth = authenticateGatewayKey(extractGatewayApiKey(req), 'stats:read');
+  const authorizePublicGatewayRequest = (
+    req: Request,
+    res: Response,
+    requiredScope: GatewayScope
+  ): { ok: true; keyId: string; keyPrefix: string } | { ok: false } => {
+    const globalLimit = checkGlobalPublicApiIpRateLimit(getClientIp(req));
+    res.setHeader('X-RateLimit-Limit', String(globalLimit.limit));
+    res.setHeader('X-RateLimit-Remaining', String(globalLimit.remaining));
+    res.setHeader('X-RateLimit-Reset', String(Math.ceil(globalLimit.resetAtMs / 1000)));
+    if (!globalLimit.allowed) {
+      if (globalLimit.retryAfterSec) {
+        res.setHeader('Retry-After', String(globalLimit.retryAfterSec));
+      }
+      res.status(429).json({
+        ok: false,
+        errorCode: 'GLOBAL_RATE_LIMIT_EXCEEDED',
+        error: 'Global IP rate limit exceeded. Please retry shortly.',
+      });
+      return { ok: false };
+    }
+
+    const suppliedKey = extractGatewayApiKey(req);
+    const policy = getPublicApiAccessPolicy();
+    if (policy.mode === 'open' && !suppliedKey) {
+      return { ok: true, keyId: 'public', keyPrefix: 'public_open' };
+    }
+
+    const auth = authenticateGatewayKey(suppliedKey, requiredScope);
     if (!auth.ok) {
       if (auth.retryAfterSec) {
         res.setHeader('Retry-After', String(auth.retryAfterSec));
         res.setHeader('X-RateLimit-Remaining', '0');
       }
       res.status(auth.status).json({ ok: false, errorCode: auth.errorCode, error: auth.error });
-      return;
+      return { ok: false };
     }
     res.setHeader('X-RateLimit-Limit', String(auth.rateLimit.limit));
     res.setHeader('X-RateLimit-Remaining', String(auth.rateLimit.remaining));
     res.setHeader('X-RateLimit-Reset', String(Math.ceil(auth.rateLimit.resetAtMs / 1000)));
+    return { ok: true, keyId: auth.key.id, keyPrefix: auth.key.keyPrefix };
+  };
+
+  app.get('/api/v1/health', (req, res) => {
+    const started = Date.now();
+    const auth = authorizePublicGatewayRequest(req, res, 'stats:read');
+    if (!auth.ok) return;
     const latencyMs = Date.now() - started;
     recordGatewayRequest({
-      keyId: auth.key.id,
-      keyPrefix: auth.key.keyPrefix,
+      keyId: auth.keyId,
+      keyPrefix: auth.keyPrefix,
       endpoint: '/api/v1/health',
       method: 'GET',
       status: 200,
@@ -11002,26 +11040,16 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
   app.get('/api/v1/freefire/account', async (req, res) => {
     const started = Date.now();
-    const auth = authenticateGatewayKey(extractGatewayApiKey(req), 'freefire:read');
-    if (!auth.ok) {
-      if (auth.retryAfterSec) {
-        res.setHeader('Retry-After', String(auth.retryAfterSec));
-        res.setHeader('X-RateLimit-Remaining', '0');
-      }
-      res.status(auth.status).json({ ok: false, errorCode: auth.errorCode, error: auth.error });
-      return;
-    }
-    res.setHeader('X-RateLimit-Limit', String(auth.rateLimit.limit));
-    res.setHeader('X-RateLimit-Remaining', String(auth.rateLimit.remaining));
-    res.setHeader('X-RateLimit-Reset', String(Math.ceil(auth.rateLimit.resetAtMs / 1000)));
+    const auth = authorizePublicGatewayRequest(req, res, 'freefire:read');
+    if (!auth.ok) return;
 
     const uid = typeof req.query.uid === 'string' ? req.query.uid.trim() : '';
     const regionRaw = typeof req.query.region === 'string' ? req.query.region.trim().toUpperCase() : 'AUTO';
     if (!/^\d{6,12}$/.test(uid)) {
       const latencyMs = Date.now() - started;
       recordGatewayRequest({
-        keyId: auth.key.id,
-        keyPrefix: auth.key.keyPrefix,
+        keyId: auth.keyId,
+        keyPrefix: auth.keyPrefix,
         endpoint: '/api/v1/freefire/account',
         method: 'GET',
         status: 400,
@@ -11041,8 +11069,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     if (!regionParsed.success) {
       const latencyMs = Date.now() - started;
       recordGatewayRequest({
-        keyId: auth.key.id,
-        keyPrefix: auth.key.keyPrefix,
+        keyId: auth.keyId,
+        keyPrefix: auth.keyPrefix,
         endpoint: '/api/v1/freefire/account',
         method: 'GET',
         status: 400,
@@ -11064,8 +11092,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     const latencyMs = Date.now() - started;
     if (!result.ok) {
       recordGatewayRequest({
-        keyId: auth.key.id,
-        keyPrefix: auth.key.keyPrefix,
+        keyId: auth.keyId,
+        keyPrefix: auth.keyPrefix,
         endpoint: '/api/v1/freefire/account',
         method: 'GET',
         status: result.status,
@@ -11083,8 +11111,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     }
 
     recordGatewayRequest({
-      keyId: auth.key.id,
-      keyPrefix: auth.key.keyPrefix,
+      keyId: auth.keyId,
+      keyPrefix: auth.keyPrefix,
       endpoint: '/api/v1/freefire/account',
       method: 'GET',
       status: 200,
@@ -11104,18 +11132,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
   app.get('/api/v1/pubg/account', async (req, res) => {
     const started = Date.now();
-    const auth = authenticateGatewayKey(extractGatewayApiKey(req), 'pubg:read');
-    if (!auth.ok) {
-      if (auth.retryAfterSec) {
-        res.setHeader('Retry-After', String(auth.retryAfterSec));
-        res.setHeader('X-RateLimit-Remaining', '0');
-      }
-      res.status(auth.status).json({ ok: false, errorCode: auth.errorCode, error: auth.error });
-      return;
-    }
-    res.setHeader('X-RateLimit-Limit', String(auth.rateLimit.limit));
-    res.setHeader('X-RateLimit-Remaining', String(auth.rateLimit.remaining));
-    res.setHeader('X-RateLimit-Reset', String(Math.ceil(auth.rateLimit.resetAtMs / 1000)));
+    const auth = authorizePublicGatewayRequest(req, res, 'pubg:read');
+    if (!auth.ok) return;
 
     const uid = typeof req.query.uid === 'string' ? req.query.uid.trim() : '';
     const regionRaw =
@@ -11125,8 +11143,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     if (!uid || uid.length < 2 || uid.length > 32) {
       const latencyMs = Date.now() - started;
       recordGatewayRequest({
-        keyId: auth.key.id,
-        keyPrefix: auth.key.keyPrefix,
+        keyId: auth.keyId,
+        keyPrefix: auth.keyPrefix,
         endpoint: '/api/v1/pubg/account',
         method: 'GET',
         status: 400,
@@ -11146,8 +11164,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     const latencyMs = Date.now() - started;
     if (!result.ok) {
       recordGatewayRequest({
-        keyId: auth.key.id,
-        keyPrefix: auth.key.keyPrefix,
+        keyId: auth.keyId,
+        keyPrefix: auth.keyPrefix,
         endpoint: '/api/v1/pubg/account',
         method: 'GET',
         status: result.status,
@@ -11165,8 +11183,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     }
 
     recordGatewayRequest({
-      keyId: auth.key.id,
-      keyPrefix: auth.key.keyPrefix,
+      keyId: auth.keyId,
+      keyPrefix: auth.keyPrefix,
       endpoint: '/api/v1/pubg/account',
       method: 'GET',
       status: 200,
@@ -11456,12 +11474,25 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   // DEVELOPER PORTAL ACCESS GATE (Backend Enforced)
   // ==================================================
   const requireDeveloperGate = (req: Request, res: Response, next: NextFunction): void => {
-    if (!isDeveloperGateEnabled()) {
+    const decision = getDeveloperGateAccessDecision();
+    if (decision === 'open') {
       next();
+      return;
+    }
+    if (decision === 'locked_closed') {
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(403).json({
+        ok: false,
+        errorCode: 'DEV_GATE_DISABLED_LOCKED',
+        gateRequired: true,
+        lockedClosed: true,
+        error: 'Developer Portal is locked closed while the access gate is disabled.',
+      });
       return;
     }
     const token = parseCookieHeader(req.headers.cookie, DEV_GATE_COOKIE);
     if (!verifyDeveloperGateToken(token)) {
+      res.setHeader('Cache-Control', 'no-store');
       res.status(403).json({
         ok: false,
         errorCode: 'DEV_GATE_REQUIRED',
@@ -11475,8 +11506,10 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
   app.get('/api/developer/gate/status', (req, res) => {
     const status = getDeveloperGatePublicStatus();
+    const decision = getDeveloperGateAccessDecision();
     const token = parseCookieHeader(req.headers.cookie, DEV_GATE_COOKIE);
-    const authenticated = !status.enabled || verifyDeveloperGateToken(token);
+    const authenticated =
+      decision === 'open' || (decision === 'gate_required' && verifyDeveloperGateToken(token));
     res.setHeader('Cache-Control', 'no-store');
     res.json({
       ok: true,
@@ -11554,11 +11587,20 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
   const UpdateDevPortalSecuritySchema = z.object({
     enabled: z.boolean().optional(),
+    disabledBehavior: z.enum(['locked', 'open']).optional(),
     usageMode: z.enum(['multi', 'single']).optional(),
     expiresAt: z.string().trim().max(64).nullable().optional(),
     maxAttempts: z.number().int().min(1).max(50).optional(),
     lockoutMinutes: z.number().int().min(1).max(180).optional(),
     sessionTtlMinutes: z.number().int().min(5).max(1440).optional(),
+    apiAccessPolicy: z
+      .object({
+        mode: z.enum(['api_key_required', 'open']).optional(),
+        globalIpRateLimitEnabled: z.boolean().optional(),
+        globalIpRateLimitMax: z.number().int().min(5).max(10000).optional(),
+        globalIpRateLimitWindowSec: z.number().int().min(10).max(3600).optional(),
+      })
+      .optional(),
   });
 
   app.patch('/api/admin/security/developer-portal', requireSuperAdmin, async (req, res) => {
@@ -11579,11 +11621,13 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         targetId: 'global',
         details: {
           enabled: security.enabled,
+          disabledBehavior: security.disabledBehavior,
           usageMode: security.usageMode,
           expiresAt: security.expiresAt,
           maxAttempts: security.maxAttempts,
           lockoutMinutes: security.lockoutMinutes,
           sessionTtlMinutes: security.sessionTtlMinutes,
+          apiAccessPolicy: security.apiAccessPolicy,
         },
         ipAddress: getClientIp(req),
       }).catch(() => {});
@@ -11705,14 +11749,35 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     res.json({ ok: true, security });
   });
 
-  // Live API Tester (Gate-protected — forwards caller's X-API-Key to /api/v1/*)
+  const DeveloperPlaygroundTestSchema = z.object({
+    apiKey: z.string().trim().max(200).optional(),
+    authMethod: z.enum(['x-api-key', 'bearer']).optional(),
+    endpoint: z.enum(['/api/v1/freefire/account', '/api/v1/pubg/account', '/api/v1/health']),
+    uid: z.string().trim().max(32).optional(),
+    region: z.string().trim().max(16).optional(),
+    queryParams: z.record(z.string(), z.string().max(100)).optional(),
+  });
+
+  // Live API Tester (Gate-protected — forwards caller's X-API-Key or Bearer token to /api/v1/*)
   app.post('/api/developer/test', requireDeveloperGate, developerPortalLimiter, async (req, res) => {
-    const parsed = GatewayKeyTestSchema.safeParse(req.body);
+    const parsed = DeveloperPlaygroundTestSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Invalid API test payload.' });
       return;
     }
-    const { apiKey, endpoint, uid, region } = parsed.data;
+    const { endpoint, uid, region, queryParams } = parsed.data;
+    const authMethod = parsed.data.authMethod || 'x-api-key';
+    const apiKey = (parsed.data.apiKey || '').trim();
+    const policy = getPublicApiAccessPolicy();
+    if (!apiKey && policy.mode !== 'open') {
+      res.status(400).json({
+        ok: false,
+        errorCode: 'MISSING_API_KEY',
+        error: 'Provide an API key to test this endpoint.',
+      });
+      return;
+    }
+
     const params = new URLSearchParams();
     if (endpoint === '/api/v1/freefire/account') {
       if (uid) params.set('uid', uid);
@@ -11721,9 +11786,31 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       if (uid) params.set('uid', uid);
       params.set('region', (region || 'GLOBAL').toUpperCase());
     }
+    if (queryParams && typeof queryParams === 'object') {
+      const reserved = new Set(['api_key', 'apikey', 'key', 'token', 'access_token']);
+      let added = 0;
+      for (const [k, v] of Object.entries(queryParams)) {
+        if (added >= 8) break;
+        const cleanKey = k.trim();
+        if (!/^[a-zA-Z0-9_-]{1,32}$/.test(cleanKey)) continue;
+        if (reserved.has(cleanKey.toLowerCase())) continue;
+        if (!params.has(cleanKey) && v.trim()) {
+          params.set(cleanKey, v.trim());
+          added += 1;
+        }
+      }
+    }
     const queryStr = params.toString();
     const targetPath = queryStr ? `${endpoint}?${queryStr}` : endpoint;
     const startedAt = Date.now();
+    const forwardHeaders: Record<string, string> = {};
+    if (apiKey) {
+      if (authMethod === 'bearer') {
+        forwardHeaders.Authorization = `Bearer ${apiKey}`;
+      } else {
+        forwardHeaders['X-API-Key'] = apiKey;
+      }
+    }
 
     const executeLocalGatewayCall = async (): Promise<globalThis.Response> => {
       const localPort = req.socket?.localPort;
@@ -11731,7 +11818,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         try {
           return await fetch(`http://127.0.0.1:${localPort}${targetPath}`, {
             method: 'GET',
-            headers: { 'X-API-Key': apiKey },
+            headers: forwardHeaders,
             signal: AbortSignal.timeout(15_000),
           });
         } catch {
@@ -11749,7 +11836,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         if (!port) throw new Error('Unable to bind loopback test port.');
         return await fetch(`http://127.0.0.1:${port}${targetPath}`, {
           method: 'GET',
-          headers: { 'X-API-Key': apiKey },
+          headers: forwardHeaders,
           signal: AbortSignal.timeout(15_000),
         });
       } finally {
@@ -11772,6 +11859,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         status: upstreamRes.status,
         statusText: upstreamRes.statusText,
         endpoint: targetPath,
+        authMethod,
         latencyMs,
         headers: {
           limit: upstreamRes.headers.get('x-ratelimit-limit'),
@@ -11789,6 +11877,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         status: 502,
         statusText: 'Bad Gateway',
         endpoint: targetPath,
+        authMethod,
         latencyMs,
         headers: { limit: null, remaining: null, reset: null, retryAfter: null },
         data: {
@@ -11802,13 +11891,80 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   });
 
   // Gate-Protected Developer Portal Documentation (no keys or private logs returned)
-  app.get('/api/developer/docs', requireDeveloperGate, (_req, res) => {
+  app.get('/api/developer/docs', requireDeveloperGate, async (_req, res) => {
+    const pubgConfigured = await isPubgApiConfiguredAsync();
+    res.setHeader('Cache-Control', 'no-store');
     res.json({
       documentation: getGatewayDocumentation(),
+      baseUrl: PRODUCTION_API_BASE_URL,
+      storage: getGatewayStorageInfo(),
+      apiAccessMode: getPublicApiAccessPolicy().mode,
+      serviceHealth: {
+        freefire: 'operational',
+        pubg: pubgConfigured ? 'operational' : 'provider_unavailable',
+        pubgNote: pubgConfigured
+          ? undefined
+          : 'PUBG Mobile lookup requires an active provider configured in the admin panel.',
+      },
       limits: {
         maxKeysPerUser: USER_MAX_GATEWAY_KEYS,
         maxRateLimitPerMinute: USER_MAX_RATE_LIMIT_PER_MIN,
         allowedScopes: ALL_GATEWAY_SCOPES,
+      },
+    });
+  });
+
+  app.get('/api/developer/openapi.json', requireDeveloperGate, async (_req, res) => {
+    const pubgConfigured = await isPubgApiConfiguredAsync();
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(getGatewayOpenApiSpec(PRODUCTION_API_BASE_URL, { pubgAvailable: pubgConfigured }));
+  });
+
+  app.get('/api/developer/postman.json', requireDeveloperGate, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(getGatewayPostmanCollection(PRODUCTION_API_BASE_URL));
+  });
+
+  app.get('/api/developer/status', requireDeveloperGate, developerPortalLimiter, async (_req, res) => {
+    const started = Date.now();
+    const pubgConfigured = await isPubgApiConfiguredAsync();
+    const storage = getGatewayStorageInfo();
+    const policy = getPublicApiAccessPolicy();
+    const latencyMs = Date.now() - started;
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      baseUrl: PRODUCTION_API_BASE_URL,
+      checkedAt: new Date().toISOString(),
+      latencyMs,
+      apiAccessPolicy: policy,
+      storage,
+      services: {
+        apiGateway: { status: 'operational', note: 'REST JSON gateway active' },
+        freefireApi: { status: 'operational', note: 'GET /api/v1/freefire/account' },
+        pubgApi: {
+          status: pubgConfigured ? 'operational' : 'provider_unavailable',
+          note: pubgConfigured
+            ? 'GET /api/v1/pubg/account'
+            : 'No active PUBG Mobile provider configured (returns HTTP 503 PROVIDER_UNAVAILABLE).',
+        },
+        authentication: {
+          status: 'operational',
+          note:
+            policy.mode === 'open'
+              ? 'Open access enabled by Super Admin (keys still verified if provided)'
+              : 'API key required via X-API-Key or Authorization: Bearer',
+        },
+        rateLimiting: {
+          status: policy.globalIpRateLimitEnabled ? 'operational' : 'degraded',
+          note: policy.globalIpRateLimitEnabled
+            ? `Per-key limit + Global IP limit (${policy.globalIpRateLimitMax}/${policy.globalIpRateLimitWindowSec}s)`
+            : 'Per-key rate limit active (global IP limit disabled)',
+        },
+        database: {
+          status: storage.persistent ? 'operational' : 'degraded',
+          note: `Backend mode: ${storage.mode}`,
+        },
       },
     });
   });

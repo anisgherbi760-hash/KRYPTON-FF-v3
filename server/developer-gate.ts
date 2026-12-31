@@ -16,6 +16,8 @@ const MAX_ATTEMPT_LOGS = 150;
 const MAX_LOCKOUT_ENTRIES = 500;
 
 export type DeveloperGateUsageMode = 'multi' | 'single';
+export type DeveloperGateDisabledBehavior = 'locked' | 'open';
+export type PublicApiAccessMode = 'api_key_required' | 'open';
 
 export interface DeveloperGateAttemptLog {
   id: string;
@@ -33,8 +35,16 @@ interface DeveloperGateLockoutEntry {
   lastFailedAt: string;
 }
 
+export interface ApiAccessPolicy {
+  mode: PublicApiAccessMode;
+  globalIpRateLimitEnabled: boolean;
+  globalIpRateLimitMax: number;
+  globalIpRateLimitWindowSec: number;
+}
+
 interface StoredDeveloperGateConfig {
   enabled: boolean;
+  disabledBehavior: DeveloperGateDisabledBehavior;
   codeHash: string | null;
   codeSetAt: string | null;
   codeUpdatedBy: string | null;
@@ -47,6 +57,7 @@ interface StoredDeveloperGateConfig {
   lockoutMinutes: number;
   sessionTtlMinutes: number;
   sessionVersion: number;
+  apiAccessPolicy: ApiAccessPolicy;
   attempts: DeveloperGateAttemptLog[];
   lockouts: Record<string, DeveloperGateLockoutEntry>;
   updatedAt: string;
@@ -54,6 +65,8 @@ interface StoredDeveloperGateConfig {
 
 export interface DeveloperGatePublicStatus {
   enabled: boolean;
+  disabledBehavior: DeveloperGateDisabledBehavior;
+  lockedClosed: boolean;
   configured: boolean;
   expired: boolean;
   revoked: boolean;
@@ -67,6 +80,7 @@ export interface DeveloperGatePublicStatus {
 
 export interface DeveloperGateAdminOverview {
   enabled: boolean;
+  disabledBehavior: DeveloperGateDisabledBehavior;
   configured: boolean;
   expired: boolean;
   revoked: boolean;
@@ -82,6 +96,7 @@ export interface DeveloperGateAdminOverview {
   lockoutMinutes: number;
   sessionTtlMinutes: number;
   sessionVersion: number;
+  apiAccessPolicy: ApiAccessPolicy;
   successfulAttempts: number;
   failedAttempts: number;
   activeLockouts: number;
@@ -94,6 +109,7 @@ export interface DeveloperGateVerifyResult {
   status: number;
   errorCode?:
     | 'DEV_GATE_DISABLED'
+    | 'DEV_GATE_DISABLED_LOCKED'
     | 'DEV_GATE_NOT_CONFIGURED'
     | 'DEV_GATE_CODE_REVOKED'
     | 'DEV_GATE_CODE_EXPIRED'
@@ -107,9 +123,19 @@ export interface DeveloperGateVerifyResult {
   ttlSeconds?: number;
 }
 
+function createDefaultApiAccessPolicy(): ApiAccessPolicy {
+  return {
+    mode: 'api_key_required',
+    globalIpRateLimitEnabled: true,
+    globalIpRateLimitMax: 120,
+    globalIpRateLimitWindowSec: 60,
+  };
+}
+
 function createDefaultConfig(): StoredDeveloperGateConfig {
   return {
     enabled: true,
+    disabledBehavior: 'locked',
     codeHash: null,
     codeSetAt: null,
     codeUpdatedBy: null,
@@ -122,6 +148,7 @@ function createDefaultConfig(): StoredDeveloperGateConfig {
     lockoutMinutes: 15,
     sessionTtlMinutes: 120,
     sessionVersion: 1,
+    apiAccessPolicy: createDefaultApiAccessPolicy(),
     attempts: [],
     lockouts: {},
     updatedAt: new Date().toISOString(),
@@ -129,12 +156,34 @@ function createDefaultConfig(): StoredDeveloperGateConfig {
 }
 
 let cachedConfig: StoredDeveloperGateConfig | null = null;
+let testMemoryOnlyMode = false;
 let persistChain: Promise<void> = Promise.resolve();
+const globalIpHits = new Map<string, number[]>();
 
 function normalizePositiveInt(value: unknown, fallback: number, min: number, max: number): number {
   const num = Number(value);
   if (!Number.isFinite(num)) return fallback;
   return Math.max(min, Math.min(max, Math.floor(num)));
+}
+
+function sanitizeApiAccessPolicy(raw: unknown): ApiAccessPolicy {
+  const base = createDefaultApiAccessPolicy();
+  if (!raw || typeof raw !== 'object') return base;
+  const obj = raw as Record<string, unknown>;
+  return {
+    mode: obj.mode === 'open' ? 'open' : 'api_key_required',
+    globalIpRateLimitEnabled:
+      typeof obj.globalIpRateLimitEnabled === 'boolean'
+        ? obj.globalIpRateLimitEnabled
+        : base.globalIpRateLimitEnabled,
+    globalIpRateLimitMax: normalizePositiveInt(obj.globalIpRateLimitMax, base.globalIpRateLimitMax, 1, 10_000),
+    globalIpRateLimitWindowSec: normalizePositiveInt(
+      obj.globalIpRateLimitWindowSec,
+      base.globalIpRateLimitWindowSec,
+      5,
+      86_400
+    ),
+  };
 }
 
 function sanitizeStoredConfig(raw: unknown): StoredDeveloperGateConfig {
@@ -176,6 +225,7 @@ function sanitizeStoredConfig(raw: unknown): StoredDeveloperGateConfig {
   }
   return {
     enabled: typeof obj.enabled === 'boolean' ? obj.enabled : base.enabled,
+    disabledBehavior: obj.disabledBehavior === 'open' ? 'open' : 'locked',
     codeHash: typeof obj.codeHash === 'string' && obj.codeHash.includes(':') ? obj.codeHash : null,
     codeSetAt: typeof obj.codeSetAt === 'string' ? obj.codeSetAt : null,
     codeUpdatedBy: typeof obj.codeUpdatedBy === 'string' ? obj.codeUpdatedBy : null,
@@ -189,6 +239,7 @@ function sanitizeStoredConfig(raw: unknown): StoredDeveloperGateConfig {
     lockoutMinutes: normalizePositiveInt(obj.lockoutMinutes, 15, 1, 180),
     sessionTtlMinutes: normalizePositiveInt(obj.sessionTtlMinutes, 120, 5, 1440),
     sessionVersion: normalizePositiveInt(obj.sessionVersion, 1, 1, 1_000_000),
+    apiAccessPolicy: sanitizeApiAccessPolicy(obj.apiAccessPolicy),
     attempts,
     lockouts,
     updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : base.updatedAt,
@@ -206,7 +257,7 @@ function readLocalFile(): StoredDeveloperGateConfig | null {
 }
 
 function writeLocalFile(cfg: StoredDeveloperGateConfig): void {
-  if (!isWritableLocalFs()) return;
+  if (testMemoryOnlyMode || !isWritableLocalFs()) return;
   try {
     ensureDataDirs();
     const tmpPath = `${DEV_GATE_FILE}.${crypto.randomBytes(4).toString('hex')}.tmp`;
@@ -227,6 +278,9 @@ function getConfig(): StoredDeveloperGateConfig {
 function persistConfig(cfg: StoredDeveloperGateConfig): Promise<void> {
   cfg.updatedAt = new Date().toISOString();
   cachedConfig = cfg;
+  if (testMemoryOnlyMode) {
+    return Promise.resolve();
+  }
   writeLocalFile(cfg);
   if (!isSupabaseConfigured()) {
     return Promise.resolve();
@@ -242,6 +296,7 @@ function persistConfig(cfg: StoredDeveloperGateConfig): Promise<void> {
 }
 
 export async function hydrateDeveloperGateFromSupabase(): Promise<void> {
+  if (testMemoryOnlyMode) return;
   if (!isSupabaseConfigured()) {
     getConfig();
     return;
@@ -260,13 +315,18 @@ export async function hydrateDeveloperGateFromSupabase(): Promise<void> {
   }
 }
 
+/**
+ * STRICTLY in-memory reset for automated tests.
+ * Never writes to data/developer-gate.json or Supabase so live servers cannot be poisoned.
+ */
 export function resetDeveloperGateForTests(overrides?: Partial<StoredDeveloperGateConfig>): void {
-  const next = {
+  testMemoryOnlyMode = true;
+  globalIpHits.clear();
+  cachedConfig = {
     ...createDefaultConfig(),
     ...overrides,
+    apiAccessPolicy: sanitizeApiAccessPolicy(overrides?.apiAccessPolicy),
   };
-  cachedConfig = next;
-  writeLocalFile(next);
 }
 
 function isExpired(cfg: StoredDeveloperGateConfig): boolean {
@@ -335,14 +395,86 @@ function pushAttemptLog(
   }
 }
 
+/**
+ * Returns the effective gate enforcement decision (fail-closed by default).
+ * - 'gate_required': gate is enabled -> valid HttpOnly session cookie required
+ * - 'locked_closed': gate is disabled AND disabledBehavior is 'locked' -> deny everyone until Super Admin re-enables or explicitly opens
+ * - 'open': gate is disabled AND Super Admin explicitly set disabledBehavior = 'open'
+ */
+export function getDeveloperGateAccessDecision(): 'gate_required' | 'locked_closed' | 'open' {
+  const cfg = getConfig();
+  if (cfg.enabled) return 'gate_required';
+  return cfg.disabledBehavior === 'open' ? 'open' : 'locked_closed';
+}
+
 export function isDeveloperGateEnabled(): boolean {
   return getConfig().enabled;
+}
+
+export function getPublicApiAccessPolicy(): ApiAccessPolicy {
+  return { ...getConfig().apiAccessPolicy };
+}
+
+/**
+ * Enforces the Super Admin configured global IP rate limit for /api/v1/* endpoints.
+ */
+export function checkGlobalPublicApiIpRateLimit(ip: string | undefined): {
+  allowed: boolean;
+  limit: number;
+  remaining: number;
+  resetAtMs: number;
+  retryAfterSec?: number;
+} {
+  const policy = getConfig().apiAccessPolicy;
+  const now = Date.now();
+  const windowMs = policy.globalIpRateLimitWindowSec * 1000;
+  if (!policy.globalIpRateLimitEnabled) {
+    return {
+      allowed: true,
+      limit: policy.globalIpRateLimitMax,
+      remaining: policy.globalIpRateLimitMax,
+      resetAtMs: now + windowMs,
+    };
+  }
+  const key = hashIpKey(ip);
+  const cutoff = now - windowMs;
+  const existing = (globalIpHits.get(key) || []).filter((ts) => ts > cutoff);
+  if (existing.length >= policy.globalIpRateLimitMax) {
+    const oldest = existing[0] || now;
+    const resetAtMs = oldest + windowMs;
+    const retryAfterSec = Math.max(1, Math.ceil((resetAtMs - now) / 1000));
+    globalIpHits.set(key, existing);
+    return {
+      allowed: false,
+      limit: policy.globalIpRateLimitMax,
+      remaining: 0,
+      resetAtMs,
+      retryAfterSec,
+    };
+  }
+  existing.push(now);
+  globalIpHits.set(key, existing);
+  if (globalIpHits.size > 2000) {
+    for (const [k, list] of globalIpHits.entries()) {
+      const fresh = list.filter((ts) => ts > cutoff);
+      if (fresh.length === 0) globalIpHits.delete(k);
+      else globalIpHits.set(k, fresh);
+    }
+  }
+  return {
+    allowed: true,
+    limit: policy.globalIpRateLimitMax,
+    remaining: Math.max(0, policy.globalIpRateLimitMax - existing.length),
+    resetAtMs: (existing[0] || now) + windowMs,
+  };
 }
 
 export function getDeveloperGatePublicStatus(): DeveloperGatePublicStatus {
   const cfg = getConfig();
   return {
     enabled: cfg.enabled,
+    disabledBehavior: cfg.disabledBehavior,
+    lockedClosed: !cfg.enabled && cfg.disabledBehavior !== 'open',
     configured: Boolean(cfg.codeHash),
     expired: isExpired(cfg),
     revoked: Boolean(cfg.revokedAt && !cfg.codeHash),
@@ -373,6 +505,7 @@ export function getDeveloperGateAdminOverview(): DeveloperGateAdminOverview {
   }
   return {
     enabled: cfg.enabled,
+    disabledBehavior: cfg.disabledBehavior,
     configured: Boolean(cfg.codeHash),
     expired: isExpired(cfg),
     revoked: Boolean(cfg.revokedAt && !cfg.codeHash),
@@ -388,10 +521,11 @@ export function getDeveloperGateAdminOverview(): DeveloperGateAdminOverview {
     lockoutMinutes: cfg.lockoutMinutes,
     sessionTtlMinutes: cfg.sessionTtlMinutes,
     sessionVersion: cfg.sessionVersion,
+    apiAccessPolicy: { ...cfg.apiAccessPolicy },
     successfulAttempts,
     failedAttempts,
     activeLockouts,
-    attempts: cfg.attempts.slice(0, 80),
+    attempts: cfg.attempts.slice(0, 100),
     updatedAt: cfg.updatedAt,
   };
 }
@@ -399,17 +533,22 @@ export function getDeveloperGateAdminOverview(): DeveloperGateAdminOverview {
 export async function updateDeveloperGateSettings(
   patch: {
     enabled?: boolean;
+    disabledBehavior?: DeveloperGateDisabledBehavior;
     usageMode?: DeveloperGateUsageMode;
     expiresAt?: string | null;
     maxAttempts?: number;
     lockoutMinutes?: number;
     sessionTtlMinutes?: number;
+    apiAccessPolicy?: Partial<ApiAccessPolicy>;
   },
   actor: string
 ): Promise<DeveloperGateAdminOverview> {
   const cfg = getConfig();
   if (typeof patch.enabled === 'boolean') {
     cfg.enabled = patch.enabled;
+  }
+  if (patch.disabledBehavior === 'locked' || patch.disabledBehavior === 'open') {
+    cfg.disabledBehavior = patch.disabledBehavior;
   }
   if (patch.usageMode === 'multi' || patch.usageMode === 'single') {
     cfg.usageMode = patch.usageMode;
@@ -434,6 +573,12 @@ export async function updateDeveloperGateSettings(
       5,
       1440
     );
+  }
+  if (patch.apiAccessPolicy && typeof patch.apiAccessPolicy === 'object') {
+    cfg.apiAccessPolicy = sanitizeApiAccessPolicy({
+      ...cfg.apiAccessPolicy,
+      ...patch.apiAccessPolicy,
+    });
   }
   cfg.codeUpdatedBy = actor || cfg.codeUpdatedBy;
   await persistConfig(cfg);
@@ -553,12 +698,20 @@ export async function verifyDeveloperGateCodeAttempt(
   const email = meta.email || null;
 
   if (!cfg.enabled) {
+    if (cfg.disabledBehavior === 'open') {
+      return {
+        ok: true,
+        status: 200,
+        errorCode: 'DEV_GATE_DISABLED',
+        sessionVersion: cfg.sessionVersion,
+        ttlSeconds: cfg.sessionTtlMinutes * 60,
+      };
+    }
     return {
-      ok: true,
-      status: 200,
-      errorCode: 'DEV_GATE_DISABLED',
-      sessionVersion: cfg.sessionVersion,
-      ttlSeconds: cfg.sessionTtlMinutes * 60,
+      ok: false,
+      status: 403,
+      errorCode: 'DEV_GATE_DISABLED_LOCKED',
+      error: 'Developer Portal is currently locked closed by Super Admin.',
     };
   }
 

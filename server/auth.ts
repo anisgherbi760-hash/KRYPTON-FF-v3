@@ -332,6 +332,9 @@ function getCookieSameSiteDirective(req: Request, cookieName?: string): string {
     return 'SameSite=Lax';
   }
   const explicit = process.env.COOKIE_SAMESITE?.trim().toLowerCase();
+  if (cookieName === 'krypton_dev_gate') {
+    return 'SameSite=None; Secure; Partitioned';
+  }
   if (explicit === 'none' || cookieName === 'krypton_oauth_state' || req.originalUrl?.includes('/oauth/')) {
     return 'SameSite=None; Secure';
   }

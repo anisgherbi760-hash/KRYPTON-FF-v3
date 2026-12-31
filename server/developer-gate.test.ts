@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import http from 'node:http';
+import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 
 process.env.SESSION_SECRET = 'test_session_secret_for_developer_gate_0123456789abcdef';
@@ -168,6 +170,9 @@ describe('Developer Portal Security Gate & Unified Gateway Flow', () => {
     for (const [method, path] of [
       ['GET', '/api/developer/docs'],
       ['GET', '/api/developer/overview'],
+      ['GET', '/api/developer/openapi.json'],
+      ['GET', '/api/developer/postman.json'],
+      ['GET', '/api/developer/status'],
       ['POST', '/api/developer/keys'],
       ['POST', '/api/developer/test'],
     ] as const) {
@@ -421,5 +426,184 @@ describe('Developer Portal Security Gate & Unified Gateway Flow', () => {
     assert.equal(secondUse.status, 403);
     const secondBody = (await secondUse.json()) as { errorCode?: string };
     assert.equal(secondBody.errorCode, 'DEV_GATE_CODE_CONSUMED');
+  });
+
+  it('12. enforces fail-closed disabledBehavior=locked when gate is disabled', async () => {
+    const patchRes = await fetch(`${baseUrl}/api/admin/security/developer-portal`, {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${superAdminToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ enabled: false, disabledBehavior: 'locked' }),
+    });
+    assert.equal(patchRes.status, 200);
+
+    const statusRes = await fetch(`${baseUrl}/api/developer/gate/status`);
+    const statusBody = (await statusRes.json()) as {
+      enabled: boolean;
+      lockedClosed: boolean;
+      authenticated: boolean;
+    };
+    assert.equal(statusBody.enabled, false);
+    assert.equal(statusBody.lockedClosed, true);
+    assert.equal(statusBody.authenticated, false);
+
+    const docsRes = await fetch(`${baseUrl}/api/developer/docs`);
+    assert.equal(docsRes.status, 403);
+    const docsBody = (await docsRes.json()) as { errorCode?: string; lockedClosed?: boolean };
+    assert.equal(docsBody.errorCode, 'DEV_GATE_DISABLED_LOCKED');
+    assert.equal(docsBody.lockedClosed, true);
+
+    // Re-enable gate cleanly for subsequent checks
+    const reEnable = await fetch(`${baseUrl}/api/admin/security/developer-portal`, {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${superAdminToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ enabled: true, disabledBehavior: 'locked' }),
+    });
+    assert.equal(reEnable.status, 200);
+  });
+
+  it('13. serves OpenAPI 3.0.3, Postman v2.1, live /status and supports Bearer auth in playground', async () => {
+    const setRes = await fetch(`${baseUrl}/api/admin/security/developer-portal/code/set`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${superAdminToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ code: 'SpecsCheck#2026', usageMode: 'multi' }),
+    });
+    assert.equal(setRes.status, 200);
+
+    const authRes = await fetch(`${baseUrl}/api/developer/gate/authenticate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: 'SpecsCheck#2026' }),
+    });
+    assert.equal(authRes.status, 200);
+    const gateCookie = cookiePair(extractCookieValue(authRes, DEV_GATE_COOKIE)!);
+
+    const oaRes = await fetch(`${baseUrl}/api/developer/openapi.json`, {
+      headers: { Cookie: gateCookie },
+    });
+    assert.equal(oaRes.status, 200);
+    const oaJson = (await oaRes.json()) as { openapi?: string; paths?: Record<string, unknown> };
+    assert.equal(oaJson.openapi, '3.0.3');
+    assert.ok(oaJson.paths?.['/api/v1/freefire/account']);
+
+    const pmRes = await fetch(`${baseUrl}/api/developer/postman.json`, {
+      headers: { Cookie: gateCookie },
+    });
+    assert.equal(pmRes.status, 200);
+    const pmJson = (await pmRes.json()) as { info?: { schema?: string } };
+    assert.match(pmJson.info?.schema || '', /collection\/v2\.1\.0/);
+
+    const stRes = await fetch(`${baseUrl}/api/developer/status`, {
+      headers: { Cookie: gateCookie },
+    });
+    assert.equal(stRes.status, 200);
+    const stJson = (await stRes.json()) as { ok?: boolean; services?: Record<string, unknown> };
+    assert.equal(stJson.ok, true);
+    assert.ok(stJson.services?.freefireApi);
+    assert.ok(stJson.services?.database);
+
+    const createKeyRes = await fetch(`${baseUrl}/api/developer/keys`, {
+      method: 'POST',
+      headers: {
+        Cookie: gateCookie,
+        Authorization: `Bearer ${regularUserToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        name: 'Bearer Playground Key',
+        scopes: ['stats:read'],
+        rateLimitPerMinute: 30,
+      }),
+    });
+    assert.equal(createKeyRes.status, 201);
+    const { plaintextKey } = (await createKeyRes.json()) as { plaintextKey: string };
+
+    const bearerTestRes = await fetch(`${baseUrl}/api/developer/test`, {
+      method: 'POST',
+      headers: {
+        Cookie: gateCookie,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        apiKey: plaintextKey,
+        authMethod: 'bearer',
+        endpoint: '/api/v1/health',
+      }),
+    });
+    assert.equal(bearerTestRes.status, 200);
+    const bearerBody = (await bearerTestRes.json()) as {
+      ok: boolean;
+      status: number;
+      authMethod: string;
+    };
+    assert.equal(bearerBody.ok, true);
+    assert.equal(bearerBody.status, 200);
+    assert.equal(bearerBody.authMethod, 'bearer');
+  });
+
+  it('14. enforces apiAccessPolicy open vs key validation & global IP rate limit without touching disk file', async () => {
+    // Enable open mode with tight global IP rate limit (max 5 in 60s)
+    const openRes = await fetch(`${baseUrl}/api/admin/security/developer-portal`, {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${superAdminToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        apiAccessPolicy: {
+          mode: 'open',
+          globalIpRateLimitEnabled: true,
+          globalIpRateLimitMax: 20,
+          globalIpRateLimitWindowSec: 60,
+        },
+      }),
+    });
+    assert.equal(openRes.status, 200);
+
+    // Anonymous request succeeds in open mode
+    const anonRes = await fetch(`${baseUrl}/api/v1/health`);
+    assert.equal(anonRes.status, 200);
+
+    // Invalid API key must STILL be rejected even in open mode
+    const badKeyRes = await fetch(`${baseUrl}/api/v1/health`, {
+      headers: { 'X-API-Key': 'kff_live_invalid_should_fail' },
+    });
+    assert.equal(badKeyRes.status, 401);
+
+    // Trigger global IP rate limit (429)
+    let hit429 = false;
+    for (let i = 0; i < 25; i += 1) {
+      const r = await fetch(`${baseUrl}/api/v1/health`);
+      if (r.status === 429) {
+        const body = (await r.json()) as { errorCode?: string };
+        assert.equal(body.errorCode, 'GLOBAL_RATE_LIMIT_EXCEEDED');
+        hit429 = true;
+        break;
+      }
+    }
+    assert.equal(hit429, true, 'Expected global IP rate limit to return HTTP 429');
+
+    // Verify live data/developer-gate.json on disk was NEVER poisoned by tests
+    const diskPath = path.join(process.cwd(), 'data', 'developer-gate.json');
+    if (fs.existsSync(diskPath)) {
+      const diskJson = JSON.parse(fs.readFileSync(diskPath, 'utf8')) as {
+        enabled?: boolean;
+        disabledBehavior?: string;
+      };
+      assert.equal(diskJson.enabled, true, 'Live data/developer-gate.json must remain enabled: true');
+      assert.equal(
+        diskJson.disabledBehavior,
+        'locked',
+        'Live data/developer-gate.json must remain disabledBehavior: locked'
+      );
+    }
   });
 });

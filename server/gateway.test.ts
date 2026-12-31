@@ -383,7 +383,7 @@ test('Developer API Lab HTTP RBAC & Live Gateway Tester integration', async () =
 
 test('Public Developer Portal E2E: guest gating, self-service key lifecycle, live /api/v1/* usage, and strict IDOR isolation', async () => {
   resetGatewayStoreForTests();
-  resetDeveloperGateForTests({ enabled: false });
+  resetDeveloperGateForTests({ enabled: false, disabledBehavior: 'open' });
   const db = getDb();
   const now = new Date().toISOString();
 

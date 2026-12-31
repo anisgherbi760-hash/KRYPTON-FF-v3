@@ -16,6 +16,8 @@ import { DeveloperHackerBackdrop } from './DeveloperHackerBackdrop.tsx';
 export interface DeveloperGateStatusPayload {
   ok: boolean;
   enabled: boolean;
+  disabledBehavior?: 'locked' | 'open';
+  lockedClosed?: boolean;
   configured: boolean;
   expired: boolean;
   revoked: boolean;
@@ -61,6 +63,11 @@ export const DeveloperGateScreen: React.FC<DeveloperGateScreenProps> = ({
 
   const gateBlockedReason = (() => {
     if (!status) return null;
+    if (status.lockedClosed) {
+      return isAr
+        ? 'بوابة المطورين مقفلة مؤقتاً (Fail-Closed). يجب على المشرف الأعلى إعادة تفعيل البوابة أو تغيير سلوك التعطيل إلى مفتوح.'
+        : 'Developer Portal is locked closed (fail-closed). Super Admin must re-enable the gate or explicitly allow open access.';
+    }
     if (!status.configured) {
       return status.revoked
         ? isAr
@@ -120,7 +127,8 @@ export const DeveloperGateScreen: React.FC<DeveloperGateScreenProps> = ({
         data?.errorCode === 'DEV_GATE_CODE_EXPIRED' ||
         data?.errorCode === 'DEV_GATE_CODE_REVOKED' ||
         data?.errorCode === 'DEV_GATE_CODE_CONSUMED' ||
-        data?.errorCode === 'DEV_GATE_NOT_CONFIGURED'
+        data?.errorCode === 'DEV_GATE_NOT_CONFIGURED' ||
+        data?.errorCode === 'DEV_GATE_DISABLED_LOCKED'
       ) {
         onRefreshStatus();
       }

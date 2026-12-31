@@ -2384,6 +2384,15 @@ export interface DeveloperPortalPayload {
     pubg: 'operational' | 'provider_unavailable';
     pubgNote?: string;
   };
+  storage?: {
+    mode: 'supabase_pg' | 'supabase_settings' | 'local_json' | 'memory_only';
+    persistent: boolean;
+    supabaseConfigured: boolean;
+    pgTablesActive: boolean;
+    localFileFallback: boolean;
+    pepperConfigured: boolean;
+    hashingScheme: string;
+  };
   keys: GatewayKeyRow[];
   recentLogs: GatewayRequestLogRow[];
   recentErrors: GatewayRequestLogRow[];

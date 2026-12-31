@@ -2,24 +2,40 @@ import {
   Activity,
   ArrowLeft,
   ArrowRight,
+  BookOpen,
   Check,
   Clock,
   Code2,
   Copy,
+  Database,
+  Download,
   Eye,
   EyeOff,
+  FileJson2,
   KeyRound,
+  LayoutDashboard,
   Lock,
   LogOut,
   Play,
+  Plus,
   RefreshCw,
+  ScrollText,
+  Search,
   ShieldAlert,
   ShieldCheck,
   Terminal,
+  Trash2,
   Zap,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
+import {
+  buildDeveloperRequestUrl,
+  CODEGEN_LANGUAGES,
+  generateDeveloperCodeSnippet,
+  type CodegenAuthMethod,
+  type CodegenLanguageId,
+} from '../lib/developerCodegen.ts';
 import { useI18n, type SupportedLanguage } from '../lib/i18n.ts';
 import type {
   AuthUser,
@@ -44,8 +60,18 @@ interface DevelopersPageProps {
   onBackToHome: () => void;
 }
 
-type CodeSnippetLang = 'curl' | 'javascript' | 'python';
-type LogFilter = 'all' | 'success' | 'errors';
+type DevSectionId =
+  | 'overview'
+  | 'keys'
+  | 'docs'
+  | 'auth'
+  | 'playground'
+  | 'codegen'
+  | 'specs'
+  | 'logs'
+  | 'status';
+
+type LogStatusFilter = 'all' | 'success' | 'errors';
 type PlaygroundEndpoint = '/api/v1/health' | '/api/v1/freefire/account' | '/api/v1/pubg/account';
 
 interface LiveTestOutput {
@@ -53,6 +79,7 @@ interface LiveTestOutput {
   status: number;
   statusText: string;
   endpoint: string;
+  authMethod: CodegenAuthMethod;
   latencyMs: number;
   headers: {
     limit: string | null;
@@ -63,38 +90,56 @@ interface LiveTestOutput {
   body: unknown;
 }
 
-const SCOPE_META: Record<
-  GatewayScope,
-  {
-    label: Record<SupportedLanguage, string>;
-    desc: Record<SupportedLanguage, string>;
-  }
-> = {
-  'freefire:read': {
-    label: { ar: 'فحص Free Fire', en: 'Free Fire Read', fr: 'Lecture Free Fire' },
-    desc: {
-      ar: 'قراءة بيانات حسابات Free Fire عبر UID',
-      en: 'Read Free Fire player profiles via UID',
-      fr: 'Lire les profils Free Fire par UID',
-    },
-  },
-  'pubg:read': {
-    label: { ar: 'فحص PUBG', en: 'PUBG Read', fr: 'Lecture PUBG' },
-    desc: {
-      ar: 'قراءة إحصائيات وحسابات PUBG Mobile',
-      en: 'Read PUBG Mobile player stats and rank',
-      fr: 'Lire les statistiques PUBG Mobile',
-    },
-  },
-  'stats:read': {
-    label: { ar: 'صحة البوابة والإحصاءات', en: 'Stats & Health', fr: 'Santé & Stats' },
-    desc: {
-      ar: 'فحص حالة الخدمة ونقطة /api/v1/health',
-      en: 'Access gateway health check and service status',
-      fr: 'Accès au statut /api/v1/health',
-    },
-  },
-};
+interface DocsResponsePayload {
+  documentation: DeveloperPortalPayload['documentation'];
+  baseUrl?: string;
+  storage?: DeveloperPortalPayload['storage'];
+  apiAccessMode?: 'api_key_required' | 'open';
+  serviceHealth?: {
+    freefire: 'operational' | 'degraded';
+    pubg: 'operational' | 'provider_unavailable';
+    pubgNote?: string;
+  };
+  limits: DeveloperPortalPayload['limits'];
+}
+
+interface ServiceStatusEntry {
+  status: 'operational' | 'degraded' | 'provider_unavailable';
+  note: string;
+}
+
+interface DeveloperStatusPayload {
+  ok: boolean;
+  baseUrl: string;
+  checkedAt: string;
+  latencyMs: number;
+  apiAccessPolicy: {
+    mode: 'api_key_required' | 'open';
+    globalIpRateLimitEnabled: boolean;
+    globalIpRateLimitMax: number;
+    globalIpRateLimitWindowSec: number;
+  };
+  storage: NonNullable<DeveloperPortalPayload['storage']>;
+  services: {
+    apiGateway: ServiceStatusEntry;
+    freefireApi: ServiceStatusEntry;
+    pubgApi: ServiceStatusEntry;
+    authentication: ServiceStatusEntry;
+    rateLimiting: ServiceStatusEntry;
+    database: ServiceStatusEntry;
+  };
+}
+
+interface CustomQueryParam {
+  id: string;
+  key: string;
+  value: string;
+}
+
+const DEFAULT_BASE_URL = 'https://krypton-ff.vercel.app/api/v1';
+
+const FF_REGIONS = ['AUTO', 'MENA', 'EU', 'IND', 'ID', 'BR', 'VN', 'TH', 'SG', 'RU', 'US', 'NA', 'SAC'];
+const PUBG_REGIONS = ['GLOBAL', 'NA', 'EU', 'ASIA', 'KRJP', 'SA', 'ME'];
 
 function formatDateTime(iso: string | null | undefined, lang: SupportedLanguage): string {
   if (!iso) {
@@ -114,6 +159,37 @@ function formatDateTime(iso: string | null | undefined, lang: SupportedLanguage)
   }
 }
 
+function getStorageLabel(mode: string | undefined, isAr: boolean): string {
+  switch (mode) {
+    case 'supabase_pg':
+      return isAr ? 'Supabase PostgreSQL (جداول دائمة)' : 'Supabase PostgreSQL (persistent tables)';
+    case 'supabase_settings':
+      return isAr ? 'Supabase app_settings (تخزين دائم)' : 'Supabase app_settings (persistent JSON)';
+    case 'local_json':
+      return isAr ? 'ملف محلي data/api-gateway.json' : 'Local JSON (data/api-gateway.json)';
+    case 'memory_only':
+      return isAr ? 'الذاكرة المؤقتة فقط (غير دائم)' : 'In-memory only (ephemeral)';
+    default:
+      return isAr ? 'غير محدد' : 'Unknown';
+  }
+}
+
+function downloadJsonFile(filename: string, payload: unknown): void {
+  try {
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  } catch {
+    // Ignore download errors in restricted iframes
+  }
+}
+
 export function DevelopersPage({
   currentUser,
   authToken,
@@ -122,333 +198,78 @@ export function DevelopersPage({
 }: DevelopersPageProps) {
   const { lang, dir } = useI18n();
   const isAr = lang === 'ar';
-  const isFr = lang === 'fr';
 
-  const txt = useMemo(() => {
-    if (isAr) {
-      return {
-        badge: 'بوابة المطورين الرسمية',
-        title: 'KRYPTON Developer API',
-        subtitle:
-          'اربط تطبيقاتك، بوتاتك، ولوحاتك البرمجية بخدمات فحص حسابات Free Fire وPUBG Mobile عبر واجهة REST آمنة ومراقبة الحدود لحظياً.',
-        backHome: 'العودة للرئيسية',
-        baseUrl: 'الرابط الأساسي للـ API',
-        authMethod: 'ترويسة المصادقة',
-        servicesTitle: 'خدمات API المتاحة',
-        servicesSub: 'نقاط نهاية سريعة بصيغة JSON مع failover تلقائي وحدود استخدام دقيقة لكل مفتاح.',
-        ffServiceTitle: 'واجهة فحص حسابات Free Fire',
-        ffServiceDesc: 'استرجاع ملف اللاعب الكامل، المستوى، الإعجابات، الرتب، العشيرة، وحالة الحساب عبر UID والمنطقة.',
-        pubgServiceTitle: 'واجهة فحص حسابات PUBG Mobile',
-        pubgServiceDesc: 'جلب بيانات اللاعب في PUBG Mobile، الرتبة، النقاط، والمعلومات الأساسية حسب المعرف والمنطقة.',
-        healthServiceTitle: 'نقطة فحص الجاهزية والصحة',
-        healthServiceDesc: 'التحقق من توفر بوابة KRYPTON API وزمن الاستجابة وحالة المفتاح وحدود الطلبات.',
-        keysSectionTitle: 'إدارة مفاتيح API الخاصة بك',
-        keysSectionSub: 'أنشئ مفاتيح خاصة بحسابك، حدد الصلاحيات وحد الطلبات في الدقيقة، وقم بإلغاء أو تجديد أي مفتاح فوراً.',
-        guestTitle: 'سجّل الدخول لإنشاء وإدارة مفاتيح API',
-        guestDesc:
-          'يمكنك استعراض توثيق الـ API والأمثلة أدناه كزائر، ولتوليد مفاتيحك الخاصة ومتابعة سجل الطلبات والاستهلاك سجّل الدخول إلى حسابك.',
-        signInBtn: 'تسجيل الدخول',
-        registerBtn: 'إنشاء حساب جديد',
-        createKeyTitle: 'إنشاء مفتاح API جديد',
-        keyNameLabel: 'اسم المفتاح',
-        keyNamePlaceholder: 'مثال: Discord Clan Bot',
-        keyDescLabel: 'وصف الاستخدام (اختياري)',
-        keyDescPlaceholder: 'وصف مختصر للتطبيق أو البوت الذي يستخدم هذا المفتاح',
-        scopesLabel: 'الصلاحيات (Scopes)',
-        rateLimitLabel: 'حد الطلبات / دقيقة',
-        expiryLabel: 'مدة الصلاحية',
-        expiryNever: 'بدون انتهاء',
-        expiry7d: '7 أيام',
-        expiry30d: '30 يوماً',
-        expiry90d: '90 يوماً',
-        expiryCustom: 'تاريخ مخصص',
-        createBtn: 'توليد مفتاح API',
-        creatingBtn: 'جاري التوليد...',
-        oneTimeBannerTitle: 'احفظ مفتاحك السري الآن — يُعرض لمرة واحدة فقط',
-        oneTimeBannerSub: 'لن تتمكن من رؤية المفتاح الكامل مرة أخرى بعد إغلاق هذا التنبيه لأسباب أمنية.',
-        testThisKey: 'تجربة المفتاح الآن',
-        dismiss: 'إخفاء التنبيه',
-        statTotalKeys: 'إجمالي المفاتيح',
-        statActiveKeys: 'المفاتيح النشطة',
-        statRequests: 'إجمالي الطلبات',
-        statSuccessRate: 'نسبة النجاح',
-        statLatency: 'متوسط الاستجابة',
-        noKeysTitle: 'لا توجد مفاتيح API في حسابك بعد',
-        noKeysDesc: 'استخدم النموذج أعلاه لإنشاء أول مفتاح API وتحديد صلاحياته.',
-        createdLabel: 'تاريخ الإنشاء',
-        expiresLabel: 'تاريخ الانتهاء',
-        lastUsedLabel: 'آخر استخدام',
-        quotaLabel: 'الطلبات المتبقية بالدقيقة',
-        totalUsageLabel: 'إجمالي الاستهلاك',
-        enableAction: 'تفعيل',
-        disableAction: 'تعطيل',
-        regenerateAction: 'تجديد المفتاح',
-        revokeAction: 'إلغاء نهائي',
-        deleteAction: 'حذف',
-        confirmRevoke: 'تأكيد الإلغاء النهائي؟ سيتم إيقاف المفتاح فوراً.',
-        confirmRegenerate: 'تأكيد التجديد؟ سيتم إلغاء المفتاح القديم وإصدار مفتاح جديد فوراً.',
-        confirmDelete: 'تأكيد حذف سجل هذا المفتاح؟',
-        confirmYes: 'نعم، نفّذ',
-        cancel: 'إلغاء',
-        statusActive: 'نشط',
-        statusDisabled: 'معطّل',
-        statusRevoked: 'ملغى نهائياً',
-        statusExpired: 'منتهي الصلاحية',
-        logsTitle: 'سجل طلبات API الخاصة بك',
-        logsEmpty: 'لا توجد طلبات مسجلة لمفاتيحك حتى الآن.',
-        filterAll: 'الكل',
-        filterSuccess: 'الناجحة',
-        filterErrors: 'الأخطاء',
-        playgroundTitle: 'مختبر التجربة المباشر (Live API Tester)',
-        playgroundSub: 'نفّذ طلباً حقيقياً نحو نقاط /api/v1/* باستخدام مفتاحك وشاهد الترويسات والنتيجة الفعلية.',
-        apiKeyInputLabel: 'مفتاح X-API-Key',
-        apiKeyInputPlaceholder: 'الصق مفتاح kff_live_... هنا',
-        endpointLabel: 'نقطة النهاية',
-        uidLabel: 'معرّف اللاعب (UID)',
-        regionLabel: 'المنطقة (Region)',
-        runTestBtn: 'إرسال الطلب الحقيقي',
-        runningTestBtn: 'جاري التنفيذ...',
-        docsTitle: 'توثيق API وأمثلة الكود',
-        docsSub: 'أمثلة طلبات واستجابات حقيقية + رموز الأخطاء وترويسات Rate Limit.',
-        responseExamplesTitle: 'أمثلة الاستجابات (JSON)',
-        errorCodesTitle: 'رموز الأخطاء القياسية',
-        rateHeadersTitle: 'ترويسات حدود الاستخدام في كل استجابة',
-        copied: 'تم النسخ',
-        copy: 'نسخ',
-        refresh: 'تحديث',
-      };
-    }
-    if (isFr) {
-      return {
-        badge: 'Portail Développeurs Officiel',
-        title: 'KRYPTON Developer API',
-        subtitle:
-          'Intégrez les vérifications de comptes Free Fire et PUBG Mobile dans vos apps et bots via une API REST sécurisée avec suivi des quotas en temps réel.',
-        backHome: 'Retour à l’accueil',
-        baseUrl: 'URL de base de l’API',
-        authMethod: 'En-tête d’authentification',
-        servicesTitle: 'Services API disponibles',
-        servicesSub: 'Endpoints JSON rapides avec basculement automatique et limitation par clé.',
-        ffServiceTitle: 'Vérification de compte Free Fire',
-        ffServiceDesc: 'Récupérez profil, niveau, likes, rangs BR/CS, guilde et statut via UID.',
-        pubgServiceTitle: 'Vérification de compte PUBG Mobile',
-        pubgServiceDesc: 'Récupérez profil, rang et statistiques PUBG Mobile par ID et région.',
-        healthServiceTitle: 'Santé & Statut de la passerelle',
-        healthServiceDesc: 'Vérifiez la disponibilité du service, la latence et votre quota clé.',
-        keysSectionTitle: 'Vos clés API',
-        keysSectionSub: 'Créez des clés personnelles avec scopes, quota/minute, révocation et rotation.',
-        guestTitle: 'Connectez-vous pour créer et gérer vos clés API',
-        guestDesc:
-          'Consultez la documentation librement. Connectez-vous pour générer vos clés et suivre vos journaux.',
-        signInBtn: 'Se connecter',
-        registerBtn: 'Créer un compte',
-        createKeyTitle: 'Créer une clé API',
-        keyNameLabel: 'Nom de la clé',
-        keyNamePlaceholder: 'Ex: Discord Guild Bot',
-        keyDescLabel: 'Description (optionnel)',
-        keyDescPlaceholder: 'Usage prévu pour cette clé API',
-        scopesLabel: 'Permissions (Scopes)',
-        rateLimitLabel: 'Limite / minute',
-        expiryLabel: 'Expiration',
-        expiryNever: 'Aucune expiration',
-        expiry7d: '7 jours',
-        expiry30d: '30 jours',
-        expiry90d: '90 jours',
-        expiryCustom: 'Date personnalisée',
-        createBtn: 'Générer la clé API',
-        creatingBtn: 'Génération...',
-        oneTimeBannerTitle: 'Copiez votre clé secrète maintenant — affichée une seule fois',
-        oneTimeBannerSub: 'Pour votre sécurité, la clé complète ne sera plus jamais affichée.',
-        testThisKey: 'Tester cette clé',
-        dismiss: 'Fermer',
-        statTotalKeys: 'Total clés',
-        statActiveKeys: 'Clés actives',
-        statRequests: 'Total requêtes',
-        statSuccessRate: 'Taux de succès',
-        statLatency: 'Latence moy.',
-        noKeysTitle: 'Aucune clé API pour le moment',
-        noKeysDesc: 'Utilisez le formulaire ci-dessus pour créer votre première clé.',
-        createdLabel: 'Créée le',
-        expiresLabel: 'Expire le',
-        lastUsedLabel: 'Dernière utilisation',
-        quotaLabel: 'Requêtes restantes / min',
-        totalUsageLabel: 'Utilisation totale',
-        enableAction: 'Activer',
-        disableAction: 'Désactiver',
-        regenerateAction: 'Régénérer',
-        revokeAction: 'Révoquer',
-        deleteAction: 'Supprimer',
-        confirmRevoke: 'Confirmer la révocation permanente ?',
-        confirmRegenerate: 'Confirmer la rotation ? L’ancienne clé sera révoquée.',
-        confirmDelete: 'Supprimer définitivement cette clé ?',
-        confirmYes: 'Confirmer',
-        cancel: 'Annuler',
-        statusActive: 'Active',
-        statusDisabled: 'Désactivée',
-        statusRevoked: 'Révoquée',
-        statusExpired: 'Expirée',
-        logsTitle: 'Historique de vos requêtes API',
-        logsEmpty: 'Aucune requête enregistrée pour vos clés.',
-        filterAll: 'Tout',
-        filterSuccess: 'Succès',
-        filterErrors: 'Erreurs',
-        playgroundTitle: 'Testeur API en direct',
-        playgroundSub: 'Exécutez une vraie requête /api/v1/* avec votre clé.',
-        apiKeyInputLabel: 'Clé X-API-Key',
-        apiKeyInputPlaceholder: 'Collez kff_live_... ici',
-        endpointLabel: 'Endpoint',
-        uidLabel: 'UID Joueur',
-        regionLabel: 'Région',
-        runTestBtn: 'Exécuter la requête',
-        runningTestBtn: 'Exécution...',
-        docsTitle: 'Documentation API & Exemples',
-        docsSub: 'Exemples de requêtes/réponses, codes d’erreur et en-têtes Rate Limit.',
-        responseExamplesTitle: 'Exemples de réponses JSON',
-        errorCodesTitle: 'Codes d’erreur',
-        rateHeadersTitle: 'En-têtes Rate Limit renvoyés',
-        copied: 'Copié',
-        copy: 'Copier',
-        refresh: 'Actualiser',
-      };
-    }
-    return {
-      badge: 'Official Developer Portal',
-      title: 'KRYPTON Developer API',
-      subtitle:
-        'Connect your apps, bots, and dashboards to Free Fire and PUBG Mobile lookup endpoints through a secure, quota-enforced REST API.',
-      backHome: 'Back to Home',
-      baseUrl: 'API Base URL',
-      authMethod: 'Authentication Header',
-      servicesTitle: 'Available API Services',
-      servicesSub: 'Low-latency JSON endpoints with automatic upstream failover and per-key quotas.',
-      ffServiceTitle: 'Free Fire Account Lookup API',
-      ffServiceDesc: 'Fetch player profile, level, likes, BR/CS ranks, guild details, and status by UID.',
-      pubgServiceTitle: 'PUBG Mobile Account Lookup API',
-      pubgServiceDesc: 'Retrieve PUBG Mobile player profile, rank, and career statistics by UID & region.',
-      healthServiceTitle: 'Gateway Health Endpoint',
-      healthServiceDesc: 'Verify gateway availability, API key validity, latency, and remaining quota.',
-      keysSectionTitle: 'Your API Keys',
-      keysSectionSub:
-        'Create personal API keys, scope permissions, manage per-minute limits, and revoke or rotate keys anytime.',
-      guestTitle: 'Sign in to create and manage your API keys',
-      guestDesc:
-        'Browse full API documentation freely as a guest. Sign in or register to issue personal keys and view your live usage logs.',
-      signInBtn: 'Sign In',
-      registerBtn: 'Create Account',
-      createKeyTitle: 'Create New API Key',
-      keyNameLabel: 'Key Name',
-      keyNamePlaceholder: 'e.g. Discord Clan Bot',
-      keyDescLabel: 'Description (optional)',
-      keyDescPlaceholder: 'Short note about where this API key is used',
-      scopesLabel: 'Permissions (Scopes)',
-      rateLimitLabel: 'Rate Limit / Min',
-      expiryLabel: 'Expiration',
-      expiryNever: 'Never expires',
-      expiry7d: '7 days',
-      expiry30d: '30 days',
-      expiry90d: '90 days',
-      expiryCustom: 'Custom date',
-      createBtn: 'Generate API Key',
-      creatingBtn: 'Generating...',
-      oneTimeBannerTitle: 'Save your secret API key now — shown once only',
-      oneTimeBannerSub: 'For security, the full key cannot be retrieved again after you dismiss this alert.',
-      testThisKey: 'Test Key Live',
-      dismiss: 'Dismiss',
-      statTotalKeys: 'Total Keys',
-      statActiveKeys: 'Active Keys',
-      statRequests: 'Total Requests',
-      statSuccessRate: 'Success Rate',
-      statLatency: 'Avg Latency',
-      noKeysTitle: 'No API keys created yet',
-      noKeysDesc: 'Use the form above to generate your first personal API key.',
-      createdLabel: 'Created',
-      expiresLabel: 'Expires',
-      lastUsedLabel: 'Last Used',
-      quotaLabel: 'Remaining / Min',
-      totalUsageLabel: 'Total Usage',
-      enableAction: 'Enable',
-      disableAction: 'Disable',
-      regenerateAction: 'Regenerate',
-      revokeAction: 'Revoke',
-      deleteAction: 'Delete',
-      confirmRevoke: 'Permanently revoke this key? Active integrations will stop immediately.',
-      confirmRegenerate: 'Regenerate key? The old secret will be revoked immediately and replaced.',
-      confirmDelete: 'Permanently remove this key from your list?',
-      confirmYes: 'Confirm',
-      cancel: 'Cancel',
-      statusActive: 'Active',
-      statusDisabled: 'Disabled',
-      statusRevoked: 'Revoked',
-      statusExpired: 'Expired',
-      logsTitle: 'Your API Request Logs',
-      logsEmpty: 'No API requests recorded for your keys yet.',
-      filterAll: 'All',
-      filterSuccess: 'Success',
-      filterErrors: 'Errors',
-      playgroundTitle: 'Live API Playground',
-      playgroundSub: 'Send a real HTTP request to /api/v1/* using your X-API-Key and inspect actual response headers.',
-      apiKeyInputLabel: 'X-API-Key',
-      apiKeyInputPlaceholder: 'Paste kff_live_... key here',
-      endpointLabel: 'Endpoint',
-      uidLabel: 'Player UID',
-      regionLabel: 'Region',
-      runTestBtn: 'Send Live Request',
-      runningTestBtn: 'Sending...',
-      docsTitle: 'API Documentation & Examples',
-      docsSub: 'Real request examples, JSON response schemas, error codes, and rate-limit headers.',
-      responseExamplesTitle: 'Sample JSON Responses',
-      errorCodesTitle: 'Standard Error Codes',
-      rateHeadersTitle: 'Rate-Limit Response Headers',
-      copied: 'Copied',
-      copy: 'Copy',
-      refresh: 'Refresh',
-    };
-  }, [isAr, isFr]);
-
-  // Developer Portal Gate state (backend-enforced HttpOnly cookie)
-  const [gateChecking, setGateChecking] = useState<boolean>(true);
+  // Fail-closed gate state
+  const [gateChecking, setGateChecking] = useState(true);
   const [gateStatus, setGateStatus] = useState<DeveloperGateStatusPayload | null>(null);
-  const [gateUnlocked, setGateUnlocked] = useState<boolean>(false);
+  const [gateUnlocked, setGateUnlocked] = useState(false);
 
-  const [portalData, setPortalData] = useState<DeveloperPortalPayload | null>(null);
-  const [publicDocs, setPublicDocs] = useState<{
-    documentation: DeveloperPortalPayload['documentation'];
-    limits: DeveloperPortalPayload['limits'];
-  } | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [refreshing, setRefreshing] = useState<boolean>(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  // Navigation section
+  const [activeSection, setActiveSection] = useState<DevSectionId>('overview');
 
-  // Copy state
-  const [copiedId, setCopiedId] = useState<string | null>(null);
+  // Real data states
+  const [portal, setPortal] = useState<DeveloperPortalPayload | null>(null);
+  const [docsPayload, setDocsPayload] = useState<DocsResponsePayload | null>(null);
+  const [statusPayload, setStatusPayload] = useState<DeveloperStatusPayload | null>(null);
+  const [statusLoading, setStatusLoading] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [externalRevealedKey, setExternalRevealedKey] = useState<string | null>(null);
 
-  // Docs & logs state
-  const [snippetLang, setSnippetLang] = useState<CodeSnippetLang>('curl');
-  const [logFilter, setLogFilter] = useState<LogFilter>('all');
+  // Specs state
+  const [activeSpecTab, setActiveSpecTab] = useState<'openapi' | 'postman'>('openapi');
+  const [openApiSpec, setOpenApiSpec] = useState<unknown | null>(null);
+  const [postmanSpec, setPostmanSpec] = useState<unknown | null>(null);
+  const [specsLoading, setSpecsLoading] = useState(false);
 
-  // Live API playground state
-  const [testApiKey, setTestApiKey] = useState('');
-  const [showTestKey, setShowTestKey] = useState(false);
-  const [testEndpoint, setTestEndpoint] = useState<PlaygroundEndpoint>('/api/v1/health');
-  const [testUid, setTestUid] = useState('123456789');
-  const [testRegion, setTestRegion] = useState('AUTO');
+  // Shared playground / codegen parameters
+  const [endpoint, setEndpoint] = useState<PlaygroundEndpoint>('/api/v1/freefire/account');
+  const [authMethod, setAuthMethod] = useState<CodegenAuthMethod>('x-api-key');
+  const [uid, setUid] = useState('');
+  const [region, setRegion] = useState('AUTO');
+  const [extraParams, setExtraParams] = useState<CustomQueryParam[]>([]);
+  const [apiKeyInput, setApiKeyInput] = useState('');
+  const [showKeyInput, setShowKeyInput] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testOutput, setTestOutput] = useState<LiveTestOutput | null>(null);
 
-  const originBase = useMemo(() => {
-    if (typeof window === 'undefined') return 'https://krypton-ff.app';
-    return window.location.origin;
-  }, []);
+  // Codegen language state
+  const [codegenLang, setCodegenLang] = useState<CodegenLanguageId>('curl');
 
-  const copyText = useCallback(async (id: string, value: string) => {
+  // Logs filter state
+  const [logSearch, setLogSearch] = useState('');
+  const [logStatusFilter, setLogStatusFilter] = useState<LogStatusFilter>('all');
+  const [logEndpointFilter, setLogEndpointFilter] = useState('all');
+  const [logDateFilter, setLogDateFilter] = useState('');
+
+  // Clipboard feedback
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const handleCopy = useCallback(async (id: string, value: string) => {
     try {
       await navigator.clipboard.writeText(value);
       setCopiedId(id);
-      setTimeout(() => setCopiedId((curr) => (curr === id ? null : curr)), 1800);
+      window.setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1800);
     } catch {
-      // ignore clipboard errors
+      // Ignore clipboard failures
     }
+  }, []);
+
+  const forceLockIfGateError = useCallback((status: number, errorCode?: string): boolean => {
+    if (
+      status === 403 &&
+      (errorCode === 'DEV_GATE_REQUIRED' || errorCode === 'DEV_GATE_DISABLED_LOCKED')
+    ) {
+      setGateUnlocked(false);
+      setPortal(null);
+      setDocsPayload(null);
+      setStatusPayload(null);
+      setOpenApiSpec(null);
+      setPostmanSpec(null);
+      return true;
+    }
+    return false;
   }, []);
 
   const checkGateStatus = useCallback(async () => {
@@ -458,14 +279,17 @@ export function DevelopersPage({
         credentials: 'include',
         cache: 'no-store',
       });
-      const parsed = await readJsonSafe<DeveloperGateStatusPayload>(res);
-      if (res.ok && parsed.data) {
-        setGateStatus(parsed.data);
-        setGateUnlocked(!parsed.data.enabled || Boolean(parsed.data.authenticated));
+      const { data } = await readJsonSafe<DeveloperGateStatusPayload>(res);
+      if (res.ok && data) {
+        setGateStatus(data);
+        // STRICT FAIL-CLOSED: unlock only if backend explicitly confirms authenticated && !lockedClosed
+        setGateUnlocked(data.authenticated === true && !data.lockedClosed);
       } else {
+        setGateStatus(null);
         setGateUnlocked(false);
       }
     } catch {
+      setGateStatus(null);
       setGateUnlocked(false);
     } finally {
       setGateChecking(false);
@@ -476,959 +300,1524 @@ export function DevelopersPage({
     void checkGateStatus();
   }, [checkGateStatus]);
 
-  const handleLockGate = useCallback(async () => {
+  const handleGateLogout = useCallback(async () => {
     try {
       await fetch(apiUrl('/api/developer/gate/logout'), {
         method: 'POST',
         credentials: 'include',
       });
-    } catch {
-      // ignore network error on lock
+    } finally {
+      setGateUnlocked(false);
+      setPortal(null);
+      setDocsPayload(null);
+      setStatusPayload(null);
+      setOpenApiSpec(null);
+      setPostmanSpec(null);
+      setTestOutput(null);
+      setApiKeyInput('');
+      setExternalRevealedKey(null);
+      await checkGateStatus();
     }
-    setPortalData(null);
-    setPublicDocs(null);
-    setGateUnlocked(false);
-    void checkGateStatus();
   }, [checkGateStatus]);
 
-  const handleGateRequiredResponse = useCallback(
-    (status: number, errorCode?: string): boolean => {
-      if (status === 403 && errorCode === 'DEV_GATE_REQUIRED') {
-        setGateUnlocked(false);
-        setPortalData(null);
-        setPublicDocs(null);
-        void checkGateStatus();
-        return true;
+  const loadDocsAndOverview = useCallback(async () => {
+    if (!gateUnlocked) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const docsRes = await fetch(apiUrl('/api/developer/docs'), {
+        credentials: 'include',
+        cache: 'no-store',
+      });
+      const docsRead = await readJsonSafe<DocsResponsePayload & { errorCode?: string; error?: string }>(
+        docsRes
+      );
+      if (forceLockIfGateError(docsRes.status, docsRead.data?.errorCode)) return;
+      if (docsRes.ok && docsRead.data?.documentation) {
+        setDocsPayload(docsRead.data);
       }
-      return false;
-    },
-    [checkGateStatus]
-  );
 
-  const loadPortal = useCallback(
-    async (silent = false) => {
-      if (!gateUnlocked) return;
-      if (silent) setRefreshing(true);
-      else setLoading(true);
-      setErrorMsg(null);
-      try {
-        if (currentUser) {
-          const res = await fetch(apiUrl('/api/developer/overview'), {
-            headers: getAuthHeaders(authToken),
-            credentials: 'include',
-          });
-          const parsed = await readJsonSafe<
-            DeveloperPortalPayload & { error?: string; errorCode?: string }
-          >(res);
-          if (handleGateRequiredResponse(res.status, parsed.data?.errorCode)) {
-            return;
-          }
-          if (!parsed.ok || !parsed.data) {
-            throw new Error(parsed.error || parsed.data?.error || 'Failed to load developer portal.');
-          }
-          setPortalData(parsed.data);
-          setPublicDocs({
-            documentation: parsed.data.documentation,
-            limits: parsed.data.limits,
-          });
-        } else {
-          setPortalData(null);
-          const res = await fetch(apiUrl('/api/developer/docs'), {
-            credentials: 'include',
-          });
-          const parsed = await readJsonSafe<{
-            documentation: DeveloperPortalPayload['documentation'];
-            limits: DeveloperPortalPayload['limits'];
-            error?: string;
-            errorCode?: string;
-          }>(res);
-          if (handleGateRequiredResponse(res.status, parsed.data?.errorCode)) {
-            return;
-          }
-          if (!parsed.ok || !parsed.data) {
-            throw new Error(parsed.error || parsed.data?.error || 'Failed to load API documentation.');
-          }
-          setPublicDocs(parsed.data);
-        }
-      } catch (err) {
-        setErrorMsg(err instanceof Error ? err.message : 'Unable to load developer data.');
-      } finally {
-        setLoading(false);
-        setRefreshing(false);
+      if (!currentUser) {
+        setPortal(null);
+        return;
       }
-    },
-    [authToken, currentUser, gateUnlocked, handleGateRequiredResponse]
-  );
+      const ovRes = await fetch(apiUrl('/api/developer/overview'), {
+        headers: getAuthHeaders(authToken),
+        credentials: 'include',
+        cache: 'no-store',
+      });
+      const ovRead = await readJsonSafe<DeveloperPortalPayload & { errorCode?: string; error?: string }>(
+        ovRes
+      );
+      if (forceLockIfGateError(ovRes.status, ovRead.data?.errorCode)) return;
+      if (!ovRes.ok) {
+        setError(ovRead.data?.error || (isAr ? 'تعذر تحميل بيانات المطور.' : 'Failed to load developer data.'));
+        return;
+      }
+      if (ovRead.data) setPortal(ovRead.data);
+    } catch {
+      setError(isAr ? 'تعذر الاتصال بالخادم.' : 'Network error loading developer portal.');
+    } finally {
+      setLoading(false);
+    }
+  }, [authToken, currentUser, forceLockIfGateError, gateUnlocked, isAr]);
 
   useEffect(() => {
     if (gateUnlocked) {
-      void loadPortal(false);
+      void loadDocsAndOverview();
     }
-  }, [gateUnlocked, loadPortal]);
+  }, [gateUnlocked, loadDocsAndOverview]);
 
-  const activeDocs = portalData?.documentation || publicDocs?.documentation;
-  const activeLimits = portalData?.limits || publicDocs?.limits || {
-    maxKeysPerUser: 10,
-    maxRateLimitPerMinute: 60,
-    allowedScopes: ['freefire:read', 'pubg:read', 'stats:read'] as GatewayScope[],
-  };
-
-  const handleCreateKey = async (
-    payload: CreateApiKeyPayload
-  ): Promise<{ plaintextKey?: string } | null> => {
-    if (!currentUser) {
-      onRequireAuth('login');
-      return null;
+  const loadLiveStatus = useCallback(async () => {
+    if (!gateUnlocked) return;
+    setStatusLoading(true);
+    try {
+      const res = await fetch(apiUrl('/api/developer/status'), {
+        credentials: 'include',
+        cache: 'no-store',
+      });
+      const { data } = await readJsonSafe<DeveloperStatusPayload & { errorCode?: string }>(res);
+      if (forceLockIfGateError(res.status, data?.errorCode)) return;
+      if (res.ok && data?.services) setStatusPayload(data);
+    } finally {
+      setStatusLoading(false);
     }
-    setErrorMsg(null);
-    setSuccessMsg(null);
+  }, [forceLockIfGateError, gateUnlocked]);
+
+  const loadSpecs = useCallback(async () => {
+    if (!gateUnlocked) return;
+    setSpecsLoading(true);
+    try {
+      const [oaRes, pmRes] = await Promise.all([
+        fetch(apiUrl('/api/developer/openapi.json'), { credentials: 'include', cache: 'no-store' }),
+        fetch(apiUrl('/api/developer/postman.json'), { credentials: 'include', cache: 'no-store' }),
+      ]);
+      const [oaRead, pmRead] = await Promise.all([
+        readJsonSafe<Record<string, unknown> & { errorCode?: string }>(oaRes),
+        readJsonSafe<Record<string, unknown> & { errorCode?: string }>(pmRes),
+      ]);
+      if (
+        forceLockIfGateError(oaRes.status, oaRead.data?.errorCode) ||
+        forceLockIfGateError(pmRes.status, pmRead.data?.errorCode)
+      ) {
+        return;
+      }
+      if (oaRes.ok && oaRead.data) setOpenApiSpec(oaRead.data);
+      if (pmRes.ok && pmRead.data) setPostmanSpec(pmRead.data);
+    } finally {
+      setSpecsLoading(false);
+    }
+  }, [forceLockIfGateError, gateUnlocked]);
+
+  useEffect(() => {
+    if (!gateUnlocked) return;
+    if (activeSection === 'status' && !statusPayload) void loadLiveStatus();
+    if (activeSection === 'specs' && (!openApiSpec || !postmanSpec)) void loadSpecs();
+  }, [activeSection, gateUnlocked, loadLiveStatus, loadSpecs, openApiSpec, postmanSpec, statusPayload]);
+
+  // Unified key manager handlers
+  const handleCreateKey = async (payload: CreateApiKeyPayload) => {
+    setError(null);
+    setNotice(null);
     const res = await fetch(apiUrl('/api/developer/keys'), {
       method: 'POST',
-      headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
+      headers: getAuthHeaders(authToken),
       credentials: 'include',
       body: JSON.stringify(payload),
     });
-    const parsed = await readJsonSafe<{
+    const { data } = await readJsonSafe<{
       key?: GatewayKeyRow;
       plaintextKey?: string;
       error?: string;
       errorCode?: string;
     }>(res);
-    if (handleGateRequiredResponse(res.status, parsed.data?.errorCode)) {
-      return null;
+    if (forceLockIfGateError(res.status, data?.errorCode)) return null;
+    if (!res.ok) {
+      throw new Error(data?.error || (isAr ? 'تعذر إنشاء مفتاح API.' : 'Unable to create API key.'));
     }
-    if (!parsed.ok || !parsed.data?.plaintextKey) {
-      throw new Error(parsed.error || parsed.data?.error || 'Failed to create API key.');
-    }
-    await loadPortal(true);
-    return { plaintextKey: parsed.data.plaintextKey };
+    setNotice(
+      isAr
+        ? 'تم إنشاء المفتاح بنجاح. انسخه الآن فلن يُعرض مجدداً.'
+        : 'API key created. Copy it now — it will not be shown again.'
+    );
+    await loadDocsAndOverview();
+    return { plaintextKey: data?.plaintextKey };
   };
 
-  const handleToggleEnabled = async (key: GatewayKeyRow) => {
-    setErrorMsg(null);
-    setSuccessMsg(null);
+  const handleToggleKey = async (key: GatewayKeyRow) => {
+    setError(null);
     const res = await fetch(apiUrl(`/api/developer/keys/${encodeURIComponent(key.id)}`), {
       method: 'PATCH',
-      headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
+      headers: getAuthHeaders(authToken),
       credentials: 'include',
       body: JSON.stringify({ enabled: !key.enabled }),
     });
-    const parsed = await readJsonSafe<{ error?: string; errorCode?: string }>(res);
-    if (handleGateRequiredResponse(res.status, parsed.data?.errorCode)) return;
-    if (!parsed.ok) {
-      throw new Error(parsed.error || parsed.data?.error || 'Failed to update key.');
+    const { data } = await readJsonSafe<{ error?: string; errorCode?: string }>(res);
+    if (forceLockIfGateError(res.status, data?.errorCode)) return;
+    if (!res.ok) {
+      setError(data?.error || (isAr ? 'تعذر تحديث المفتاح.' : 'Failed to update key.'));
+      return;
     }
-    await loadPortal(true);
+    await loadDocsAndOverview();
   };
 
   const handleRevokeKey = async (keyId: string) => {
-    setErrorMsg(null);
-    setSuccessMsg(null);
+    setError(null);
+    const res = await fetch(apiUrl(`/api/developer/keys/${encodeURIComponent(keyId)}/revoke`), {
+      method: 'POST',
+      headers: getAuthHeaders(authToken),
+      credentials: 'include',
+    });
+    const { data } = await readJsonSafe<{ error?: string; errorCode?: string }>(res);
+    if (forceLockIfGateError(res.status, data?.errorCode)) return;
+    if (!res.ok) {
+      setError(data?.error || (isAr ? 'تعذر إلغاء المفتاح.' : 'Failed to revoke key.'));
+      return;
+    }
+    await loadDocsAndOverview();
+  };
+
+  const handleDeleteKey = async (key: GatewayKeyRow) => {
+    setError(null);
+    const res = await fetch(apiUrl(`/api/developer/keys/${encodeURIComponent(key.id)}`), {
+      method: 'DELETE',
+      headers: getAuthHeaders(authToken),
+      credentials: 'include',
+    });
+    const { data } = await readJsonSafe<{ error?: string; errorCode?: string }>(res);
+    if (forceLockIfGateError(res.status, data?.errorCode)) return;
+    if (!res.ok) {
+      setError(data?.error || (isAr ? 'تعذر حذف المفتاح.' : 'Failed to delete key.'));
+      return;
+    }
+    await loadDocsAndOverview();
+  };
+
+  const handleRegenerateKey = async (key: GatewayKeyRow) => {
+    setError(null);
     const res = await fetch(
-      apiUrl(`/api/developer/keys/${encodeURIComponent(keyId)}/revoke`),
+      apiUrl(`/api/developer/keys/${encodeURIComponent(key.id)}/regenerate`),
       {
         method: 'POST',
         headers: getAuthHeaders(authToken),
         credentials: 'include',
       }
     );
-    const parsed = await readJsonSafe<{ error?: string; errorCode?: string }>(res);
-    if (handleGateRequiredResponse(res.status, parsed.data?.errorCode)) return;
-    if (!parsed.ok) {
-      throw new Error(parsed.error || parsed.data?.error || 'Failed to revoke key.');
-    }
-    setSuccessMsg(
-      isAr
-        ? 'تم إلغاء المفتاح نهائياً وإيقاف وصوله فوراً.'
-        : isFr
-        ? 'Clé révoquée définitivement.'
-        : 'API key permanently revoked.'
-    );
-    await loadPortal(true);
-  };
-
-  const handleRegenerateKey = async (
-    key: GatewayKeyRow
-  ): Promise<{ plaintextKey?: string } | null> => {
-    setErrorMsg(null);
-    setSuccessMsg(null);
-    const res = await fetch(
-      apiUrl(`/api/developer/keys/${encodeURIComponent(key.id)}/regenerate`),
-      {
-        method: 'POST',
-        headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
-        credentials: 'include',
-        body: JSON.stringify({}),
-      }
-    );
-    const parsed = await readJsonSafe<{
+    const { data } = await readJsonSafe<{
       plaintextKey?: string;
       error?: string;
       errorCode?: string;
     }>(res);
-    if (handleGateRequiredResponse(res.status, parsed.data?.errorCode)) return null;
-    if (!parsed.ok || !parsed.data?.plaintextKey) {
-      throw new Error(parsed.error || parsed.data?.error || 'Failed to regenerate key.');
+    if (forceLockIfGateError(res.status, data?.errorCode)) return null;
+    if (!res.ok) {
+      setError(data?.error || (isAr ? 'تعذر تجديد المفتاح.' : 'Failed to regenerate key.'));
+      return null;
     }
-    await loadPortal(true);
-    return { plaintextKey: parsed.data.plaintextKey };
+    if (data?.plaintextKey) {
+      setExternalRevealedKey(data.plaintextKey);
+    }
+    await loadDocsAndOverview();
+    return { plaintextKey: data?.plaintextKey };
   };
 
-  const handleDeleteKey = async (key: GatewayKeyRow) => {
-    setErrorMsg(null);
-    setSuccessMsg(null);
-    const res = await fetch(apiUrl(`/api/developer/keys/${encodeURIComponent(key.id)}`), {
-      method: 'DELETE',
-      headers: getAuthHeaders(authToken),
-      credentials: 'include',
-    });
-    const parsed = await readJsonSafe<{ ok?: boolean; error?: string; errorCode?: string }>(res);
-    if (handleGateRequiredResponse(res.status, parsed.data?.errorCode)) return;
-    if (!parsed.ok) {
-      throw new Error(parsed.error || parsed.data?.error || 'Failed to delete key.');
-    }
-    setSuccessMsg(
-      isAr
-        ? 'تم حذف المفتاح من قائمتك.'
-        : isFr
-        ? 'Clé supprimée.'
-        : 'API key deleted.'
-    );
-    await loadPortal(true);
-  };
+  const baseUrl = docsPayload?.baseUrl || portal?.documentation.baseUrl || DEFAULT_BASE_URL;
+  const docs = portal?.documentation || docsPayload?.documentation || null;
+  const storageInfo = portal?.storage || docsPayload?.storage || statusPayload?.storage || null;
+  const serviceHealth = portal?.serviceHealth || docsPayload?.serviceHealth;
+  const apiAccessMode = statusPayload?.apiAccessPolicy.mode || docsPayload?.apiAccessMode || 'api_key_required';
 
-  const handleRunLiveTest = async (e: React.FormEvent) => {
+  const extraParamsMap = useMemo(() => {
+    const out: Record<string, string> = {};
+    for (const row of extraParams) {
+      const k = row.key.trim();
+      const v = row.value.trim();
+      if (k && v) out[k] = v;
+    }
+    return out;
+  }, [extraParams]);
+
+  const requestUrlPreview = useMemo(
+    () =>
+      buildDeveloperRequestUrl({
+        baseUrl,
+        endpoint,
+        authMethod,
+        uid,
+        region,
+        extraParams: extraParamsMap,
+      }),
+    [authMethod, baseUrl, endpoint, extraParamsMap, region, uid]
+  );
+
+  const codegenSnippet = useMemo(
+    () =>
+      generateDeveloperCodeSnippet(codegenLang, {
+        baseUrl,
+        endpoint,
+        authMethod,
+        uid,
+        region,
+        extraParams: extraParamsMap,
+      }),
+    [authMethod, baseUrl, codegenLang, endpoint, extraParamsMap, region, uid]
+  );
+
+  const curlForPlayground = useMemo(
+    () =>
+      generateDeveloperCodeSnippet('curl', {
+        baseUrl,
+        endpoint,
+        authMethod,
+        uid,
+        region,
+        extraParams: extraParamsMap,
+      }),
+    [authMethod, baseUrl, endpoint, extraParamsMap, region, uid]
+  );
+
+  const handleRunPlayground = async (e: React.FormEvent) => {
     e.preventDefault();
-    const keyTrimmed = testApiKey.trim();
-    if (!keyTrimmed) {
-      setErrorMsg(
-        isAr
-          ? 'يرجى إدخال مفتاح X-API-Key لتشغيل الاختبار الحقيقي.'
-          : isFr
-          ? 'Veuillez saisir votre clé X-API-Key.'
-          : 'Please enter an X-API-Key to execute the live request.'
-      );
-      return;
-    }
-
+    if (testing) return;
     setTesting(true);
-    setErrorMsg(null);
-    const started = performance.now();
+    setError(null);
+    setTestOutput(null);
     try {
       const res = await fetch(apiUrl('/api/developer/test'), {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          apiKey: keyTrimmed,
-          endpoint: testEndpoint,
-          uid: testEndpoint === '/api/v1/health' ? undefined : testUid.trim() || undefined,
-          region:
-            testEndpoint === '/api/v1/health'
-              ? undefined
-              : (testRegion || (testEndpoint === '/api/v1/pubg/account' ? 'GLOBAL' : 'AUTO')).toUpperCase(),
+          apiKey: apiKeyInput.trim() || undefined,
+          authMethod,
+          endpoint,
+          uid: uid.trim() || undefined,
+          region: region.trim() || undefined,
+          queryParams: Object.keys(extraParamsMap).length > 0 ? extraParamsMap : undefined,
         }),
       });
-      const parsed = await readJsonSafe<{
+      const { data } = await readJsonSafe<{
         ok?: boolean;
         status?: number;
         statusText?: string;
         endpoint?: string;
+        authMethod?: CodegenAuthMethod;
         latencyMs?: number;
         headers?: LiveTestOutput['headers'];
         data?: unknown;
         error?: string;
         errorCode?: string;
       }>(res);
-      if (handleGateRequiredResponse(res.status, parsed.data?.errorCode)) {
+      if (forceLockIfGateError(res.status, data?.errorCode)) return;
+      if (!res.ok && !data?.headers) {
+        setError(data?.error || (isAr ? 'فشل تنفيذ الطلب التجريبي.' : 'Live test request failed.'));
         return;
       }
-      if (!parsed.data || typeof parsed.data.status !== 'number') {
-        throw new Error(parsed.data?.error || 'Live API test failed.');
-      }
       setTestOutput({
-        ok: Boolean(parsed.data.ok),
-        status: parsed.data.status,
-        statusText: parsed.data.statusText || '',
-        endpoint: parsed.data.endpoint || testEndpoint,
-        latencyMs: parsed.data.latencyMs ?? Math.max(1, Math.round(performance.now() - started)),
-        headers: parsed.data.headers || {
-          limit: null,
-          remaining: null,
-          reset: null,
-          retryAfter: null,
-        },
-        body: parsed.data.data,
+        ok: Boolean(data?.ok),
+        status: data?.status ?? res.status,
+        statusText: data?.statusText ?? res.statusText,
+        endpoint: data?.endpoint ?? endpoint,
+        authMethod: data?.authMethod ?? authMethod,
+        latencyMs: data?.latencyMs ?? 0,
+        headers: data?.headers ?? { limit: null, remaining: null, reset: null, retryAfter: null },
+        body: data?.data ?? data,
       });
-      if (currentUser) {
-        void loadPortal(true);
-      }
-    } catch (err) {
-      setTestOutput({
-        ok: false,
-        status: 0,
-        statusText: 'Network Error',
-        endpoint: testEndpoint,
-        latencyMs: Math.max(1, Math.round(performance.now() - started)),
-        headers: { limit: null, remaining: null, reset: null, retryAfter: null },
-        body: { error: err instanceof Error ? err.message : 'Request failed' },
-      });
+      if (currentUser) void loadDocsAndOverview();
+    } catch {
+      setError(isAr ? 'تعذر الاتصال بخادم الاختبار.' : 'Unable to reach live tester.');
     } finally {
       setTesting(false);
     }
   };
 
   const filteredLogs = useMemo(() => {
-    const logs = portalData?.recentLogs || [];
-    if (logFilter === 'success') return logs.filter((l) => l.success);
-    if (logFilter === 'errors') return logs.filter((l) => !l.success);
-    return logs;
-  }, [logFilter, portalData?.recentLogs]);
+    const logs = portal?.recentLogs || [];
+    const q = logSearch.trim().toLowerCase();
+    return logs.filter((log) => {
+      if (logStatusFilter === 'success' && !log.success) return false;
+      if (logStatusFilter === 'errors' && log.success) return false;
+      if (logEndpointFilter !== 'all' && log.endpoint !== logEndpointFilter) return false;
+      if (logDateFilter && !log.timestamp.startsWith(logDateFilter)) return false;
+      if (!q) return true;
+      return (
+        log.endpoint.toLowerCase().includes(q) ||
+        log.keyPrefix.toLowerCase().includes(q) ||
+        (log.errorCode || '').toLowerCase().includes(q) ||
+        String(log.status).includes(q)
+      );
+    });
+  }, [logDateFilter, logEndpointFilter, logSearch, logStatusFilter, portal?.recentLogs]);
 
-  const codeSnippets = useMemo(() => {
-    const samplePath = '/api/v1/freefire/account?uid=123456789&region=AUTO';
-    const fullUrl = `${originBase}${samplePath}`;
-    return {
-      curl: `curl -s "${fullUrl}" \\\n  -H "X-API-Key: kff_live_YOUR_API_KEY"`,
-      javascript: `const res = await fetch("${fullUrl}", {\n  headers: {\n    "X-API-Key": "kff_live_YOUR_API_KEY"\n  }\n});\nconst payload = await res.json();\nif (!res.ok) throw new Error(payload.error);\nconsole.log(payload.data);`,
-      python: `import requests\n\nresp = requests.get(\n    "${originBase}/api/v1/freefire/account",\n    params={"uid": "123456789", "region": "AUTO"},\n    headers={"X-API-Key": "kff_live_YOUR_API_KEY"},\n    timeout=15,\n)\nprint(resp.status_code, resp.json())`,
-    };
-  }, [originBase]);
+  const navItems: Array<{ id: DevSectionId; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+    { id: 'overview', label: isAr ? 'نظرة عامة' : 'Overview', icon: LayoutDashboard },
+    { id: 'keys', label: isAr ? 'مفاتيح API' : 'API Keys', icon: KeyRound },
+    { id: 'docs', label: isAr ? 'التوثيق' : 'API Docs', icon: BookOpen },
+    { id: 'auth', label: isAr ? 'المصادقة' : 'Authentication', icon: Lock },
+    { id: 'playground', label: isAr ? 'المختبر الحي' : 'Playground', icon: Play },
+    { id: 'codegen', label: isAr ? 'أكواد 14 لغة' : 'Code Gen (14)', icon: Code2 },
+    { id: 'specs', label: 'OpenAPI / Postman', icon: FileJson2 },
+    { id: 'logs', label: isAr ? 'السجلات' : 'Usage & Logs', icon: ScrollText },
+    { id: 'status', label: isAr ? 'حالة الخدمات' : 'API Status', icon: Activity },
+  ];
 
-  // Wait for backend gate status check before rendering anything sensitive
+  // Gate checking splash
   if (gateChecking) {
     return (
-      <div className="relative min-h-[calc(100vh-4rem)] w-full flex items-center justify-center bg-[#030504] text-[#00FF87] font-mono text-xs">
+      <div className="relative min-h-[calc(100vh-4rem)] w-full flex items-center justify-center bg-[#030504] text-[#00FF87]">
         <DeveloperHackerBackdrop />
-        <div className="relative z-10 flex items-center gap-2 rounded-lg border border-[#00FF87]/30 bg-[#050907]/90 px-4 py-3">
-          <span className="h-2 w-2 rounded-full bg-[#00FF87] animate-pulse" />
-          <span>{isAr ? 'جاري التحقق من بوابة المطورين...' : 'CHECKING ACCESS GATE...'}</span>
+        <div className="relative z-10 flex items-center gap-3 rounded-xl border border-[#00FF87]/30 bg-[#050907]/90 px-5 py-4 font-mono text-xs">
+          <RefreshCw className="h-4 w-4 animate-spin" />
+          <span>{isAr ? 'جاري التحقق من بوابة الحماية...' : 'VERIFYING_DEV_GATE...'}</span>
         </div>
       </div>
     );
   }
 
-  // Strictly render Hacker Authentication screen until backend unlocks HttpOnly session
+  // Strictly lock UI when not authenticated or lockedClosed
   if (!gateUnlocked) {
     return (
       <DeveloperGateScreen
         lang={lang}
         status={gateStatus}
         onAuthenticated={() => {
-          setGateUnlocked(true);
           void checkGateStatus();
         }}
         onBackHome={onBackToHome}
-        onRefreshStatus={() => void checkGateStatus()}
+        onRefreshStatus={() => {
+          void checkGateStatus();
+        }}
       />
     );
   }
 
-  return (
-    <div className="relative min-h-[calc(100vh-4rem)] w-full bg-[#030504] text-[#E6FFF2] overflow-x-hidden">
-      <DeveloperHackerBackdrop />
-      <div dir={dir} className="relative z-10 mx-auto max-w-6xl px-3 sm:px-6 py-6 sm:py-10 space-y-6">
-        {/* Top Back Bar & Cyber Hacker Hero Header */}
-        <section className="relative rounded-xl border border-[#00FF87]/35 bg-[#050907]/92 backdrop-blur-md p-5 sm:p-7 shadow-[0_0_50px_rgba(0,255,135,0.06)]">
-          <span className="pointer-events-none absolute -top-px -left-px h-3.5 w-3.5 border-t-2 border-l-2 border-[#00FF87]" />
-          <span className="pointer-events-none absolute -top-px -right-px h-3.5 w-3.5 border-t-2 border-r-2 border-[#FF6B00]" />
-          <span className="pointer-events-none absolute -bottom-px -left-px h-3.5 w-3.5 border-b-2 border-l-2 border-[#FF6B00]" />
-          <span className="pointer-events-none absolute -bottom-px -right-px h-3.5 w-3.5 border-b-2 border-r-2 border-[#00FF87]" />
+  const renderStatusBadge = (status: ServiceStatusEntry['status'] | undefined) => {
+    if (status === 'operational') {
+      return (
+        <span className="inline-flex items-center gap-1 rounded border border-[#00FF87]/40 bg-[#00FF87]/10 px-2 py-0.5 font-mono text-[10px] font-bold text-[#00FF87]">
+          <span className="h-1.5 w-1.5 rounded-full bg-[#00FF87]" />
+          OPERATIONAL
+        </span>
+      );
+    }
+    if (status === 'provider_unavailable') {
+      return (
+        <span className="inline-flex items-center gap-1 rounded border border-[#FFB347]/40 bg-[#FFB347]/10 px-2 py-0.5 font-mono text-[10px] font-bold text-[#FFB347]">
+          <span className="h-1.5 w-1.5 rounded-full bg-[#FFB347]" />
+          503 UNAVAILABLE
+        </span>
+      );
+    }
+    return (
+      <span className="inline-flex items-center gap-1 rounded border border-[#FF4757]/40 bg-[#FF4757]/10 px-2 py-0.5 font-mono text-[10px] font-bold text-[#FF8C96]">
+        <span className="h-1.5 w-1.5 rounded-full bg-[#FF4757]" />
+        DEGRADED
+      </span>
+    );
+  };
 
-          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+  const regionOptions = endpoint === '/api/v1/pubg/account' ? PUBG_REGIONS : FF_REGIONS;
+  const activeSpecObj = activeSpecTab === 'openapi' ? openApiSpec : postmanSpec;
+
+  return (
+    <div
+      dir={dir}
+      className="relative min-h-[calc(100vh-4rem)] w-full bg-[#030504] text-[#E6FFF2] overflow-x-clip"
+    >
+      <DeveloperHackerBackdrop />
+
+      <div className="relative z-10 mx-auto max-w-[1440px] px-3 sm:px-6 py-5 sm:py-7">
+        {/* Top Terminal Bar */}
+        <header className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#00FF87]/25 bg-[#050907]/90 px-4 py-3 backdrop-blur-md">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#00FF87]/40 bg-[#00FF87]/10 text-[#00FF87]">
+              <Terminal className="h-5 w-5" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="font-mono text-base sm:text-lg font-black tracking-tight text-[#00FF87]">
+                  KRYPTON_DEV_CENTER
+                </h1>
+                <span className="rounded border border-[#FF6B00]/45 bg-[#FF6B00]/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#FF8C33]">
+                  v1.0 REST
+                </span>
+                {gateStatus?.enabled && (
+                  <span className="inline-flex items-center gap-1 rounded border border-[#00FF87]/30 bg-[#00FF87]/10 px-1.5 py-0.5 font-mono text-[10px] text-[#00FF87]">
+                    <ShieldCheck className="h-3 w-3" />
+                    GATE LOCKED
+                  </span>
+                )}
+              </div>
+              <div dir="ltr" className="truncate font-mono text-[11px] text-[#6AA885]">
+                {baseUrl}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void loadDocsAndOverview()}
+              disabled={loading}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#00FF87]/25 bg-[#030604] px-3 py-1.5 font-mono text-[11px] text-[#A2DFBD] hover:border-[#00FF87] hover:text-[#00FF87] disabled:opacity-50 cursor-pointer"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+              <span>{isAr ? 'تحديث' : 'SYNC'}</span>
+            </button>
+            {gateStatus?.enabled && (
+              <button
+                type="button"
+                onClick={() => void handleGateLogout()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#FF4757]/40 bg-[#FF4757]/10 px-3 py-1.5 font-mono text-[11px] text-[#FF8C96] hover:bg-[#FF4757]/20 cursor-pointer"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span>{isAr ? 'قفل البوابة' : 'LOCK'}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onBackToHome}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#00FF87]/25 bg-[#030604] px-3 py-1.5 font-mono text-xs text-[#82BDA0] hover:text-[#00FF87] hover:border-[#00FF87]/55 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#030604] px-3 py-1.5 font-mono text-[11px] text-[#CBD5E1] hover:border-[#FF6B00]/60 hover:text-[#FF8C33] cursor-pointer"
             >
               {isAr ? <ArrowRight className="h-3.5 w-3.5" /> : <ArrowLeft className="h-3.5 w-3.5" />}
-              <span>{txt.backHome}</span>
+              <span>{isAr ? 'الرئيسية' : 'HOME'}</span>
             </button>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 rounded-md border border-[#00FF87]/40 bg-[#00FF87]/10 px-2.5 py-1 font-mono text-[11px] font-bold text-[#00FF87]">
-                <Terminal className="h-3.5 w-3.5" />
-                <span>{txt.badge}</span>
-              </span>
-              {gateStatus?.enabled && (
+          </div>
+        </header>
+
+        {/* Alerts */}
+        {error && (
+          <div className="mb-4 flex items-center gap-2 rounded-lg border border-[#FF4757]/45 bg-[#FF4757]/10 px-4 py-2.5 font-mono text-xs text-[#FF9BA3]">
+            <ShieldAlert className="h-4 w-4 shrink-0 text-[#FF4757]" />
+            <span>{error}</span>
+          </div>
+        )}
+        {notice && (
+          <div className="mb-4 flex items-center gap-2 rounded-lg border border-[#00FF87]/40 bg-[#00FF87]/10 px-4 py-2.5 font-mono text-xs text-[#00FF87]">
+            <ShieldCheck className="h-4 w-4 shrink-0" />
+            <span>{notice}</span>
+          </div>
+        )}
+
+        {/* Mobile Horizontal Tabs */}
+        <nav
+          aria-label="Developer Center Navigation"
+          className="mb-4 flex lg:hidden gap-1.5 overflow-x-auto pb-2"
+        >
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeSection === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveSection(item.id)}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-2 font-mono text-[11px] font-semibold transition-colors cursor-pointer ${
+                  active
+                    ? 'border-[#00FF87] bg-[#00FF87]/15 text-[#00FF87]'
+                    : 'border-[#00FF87]/15 bg-[#050907]/85 text-[#82BDA0] hover:border-[#00FF87]/45'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Main Workspace Grid (Sidebar + Active Panel) */}
+        <div className="grid grid-cols-1 lg:grid-cols-[240px_1fr] gap-5 items-start">
+          {/* Desktop Sidebar */}
+          <aside className="hidden lg:block sticky top-20 rounded-xl border border-[#00FF87]/25 bg-[#050907]/92 p-3 backdrop-blur-md space-y-1">
+            <div className="px-2.5 pb-2 font-mono text-[10px] uppercase tracking-[0.2em] text-[#4D7561]">
+              {isAr ? 'أقسام المركز' : 'MODULES'}
+            </div>
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const active = activeSection === item.id;
+              return (
                 <button
+                  key={item.id}
                   type="button"
-                  onClick={() => void handleLockGate()}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-[#FF6B00]/45 bg-[#FF6B00]/10 px-2.5 py-1 font-mono text-[11px] font-bold text-[#FF8C33] hover:bg-[#FF6B00]/20 cursor-pointer transition-colors"
+                  onClick={() => setActiveSection(item.id)}
+                  className={`w-full flex items-center gap-2.5 rounded-lg border px-3 py-2.5 text-left font-mono text-xs transition-all cursor-pointer ${
+                    active
+                      ? 'border-[#00FF87]/60 bg-[#00FF87]/12 text-[#00FF87] shadow-[0_0_20px_rgba(0,255,135,0.08)]'
+                      : 'border-transparent text-[#82BDA0] hover:border-[#00FF87]/20 hover:bg-white/[0.03] hover:text-[#E6FFF2]'
+                  }`}
                 >
-                  <LogOut className="h-3.5 w-3.5" />
-                  <span>{isAr ? 'قفل البوابة' : 'LOCK GATE'}</span>
+                  <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-[#FF8C33]' : ''}`} />
+                  <span className="truncate">{item.label}</span>
                 </button>
-              )}
-            </div>
-          </div>
+              );
+            })}
 
-          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5">
-            <div className="space-y-2 max-w-2xl">
-              <div className="font-mono text-[10px] uppercase tracking-[0.22em] text-[#FF8C33]">
-                KRYPTON://DEVELOPER-TERMINAL
-              </div>
-              <h1 className="dev-hacker-glitch text-2xl sm:text-3xl font-black tracking-tight text-[#00FF87] font-mono">
-                {txt.title}
-                <span className="dev-hacker-caret text-[#FF6B00]">_</span>
-              </h1>
-              <p className="text-xs sm:text-sm leading-relaxed text-[#9BC4AE]">{txt.subtitle}</p>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2 min-w-0 lg:min-w-[300px]">
-            <div className="rounded-xl border border-white/10 bg-[#080B16]/90 px-3.5 py-2.5 flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <div className="text-[10px] font-bold uppercase tracking-wider text-[#94A3B8]">
-                  {txt.baseUrl}
-                </div>
-                <div className="text-xs font-mono-tabular text-[#FF9E44] truncate" dir="ltr">
-                  {originBase}/api/v1
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => void copyText('base-url', `${originBase}/api/v1`)}
-                className="shrink-0 rounded-lg border border-white/10 bg-white/5 p-1.5 text-[#CBD5E1] hover:text-white cursor-pointer"
-                aria-label={txt.copy}
-              >
-                {copiedId === 'base-url' ? (
-                  <Check className="h-3.5 w-3.5 text-emerald-400" />
-                ) : (
-                  <Copy className="h-3.5 w-3.5" />
-                )}
-              </button>
-            </div>
-            <div className="rounded-xl border border-white/10 bg-[#080B16]/90 px-3.5 py-2.5">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-[#94A3B8]">
-                {txt.authMethod}
-              </div>
-              <div className="text-xs font-mono-tabular text-[#00E5FF] truncate" dir="ltr">
-                X-API-Key: kff_live_...
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Error / Success Alerts */}
-      {errorMsg && (
-        <div className="rounded-xl border border-rose-500/40 bg-rose-500/12 px-4 py-3 text-xs sm:text-sm text-rose-200 flex items-center gap-2">
-          <ShieldAlert className="h-4 w-4 shrink-0 text-rose-400" />
-          <span className="flex-1">{errorMsg}</span>
-        </div>
-      )}
-      {successMsg && (
-        <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/12 px-4 py-3 text-xs sm:text-sm text-emerald-200 flex items-center gap-2">
-          <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-400" />
-          <span className="flex-1">{successMsg}</span>
-        </div>
-      )}
-
-      {/* Available API Services */}
-      <section className="space-y-3">
-        <div>
-          <h2 className="text-base sm:text-lg font-extrabold text-[#F8FAFC] flex items-center gap-2">
-            <Zap className="h-4 w-4 text-[#FF8C33]" />
-            <span>{txt.servicesTitle}</span>
-          </h2>
-          <p className="text-xs text-[#94A3B8] mt-0.5">{txt.servicesSub}</p>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-          {[
-            {
-              method: 'GET',
-              path: '/api/v1/freefire/account',
-              scope: 'freefire:read',
-              title: txt.ffServiceTitle,
-              desc: txt.ffServiceDesc,
-              params: 'uid, region (AUTO | IND | BD)',
-            },
-            {
-              method: 'GET',
-              path: '/api/v1/pubg/account',
-              scope: 'pubg:read',
-              title: txt.pubgServiceTitle,
-              desc: txt.pubgServiceDesc,
-              params: 'uid, region (GLOBAL | ME | EU | ...)',
-            },
-            {
-              method: 'GET',
-              path: '/api/v1/health',
-              scope: 'stats:read',
-              title: txt.healthServiceTitle,
-              desc: txt.healthServiceDesc,
-              params: '—',
-            },
-          ].map((svc) => (
-            <div
-              key={svc.path}
-              className="rounded-xl border border-white/10 bg-[#0E1326]/90 p-4 space-y-2.5 hover:border-[#FF8C33]/40 transition-colors"
-            >
-              <div className="flex items-center justify-between gap-2" dir="ltr">
-                <span className="rounded bg-[#FF8C33]/15 border border-[#FF8C33]/40 px-2 py-0.5 text-[10px] font-black text-[#FF9E44]">
-                  {svc.method}
-                </span>
-                <span className="rounded bg-[#00E5FF]/10 border border-[#00E5FF]/30 px-2 py-0.5 text-[10px] font-mono-tabular text-[#00E5FF]">
-                  {svc.scope}
+            <div className="mt-3 pt-3 border-t border-[#00FF87]/15 px-2.5 space-y-2 font-mono text-[10px] text-[#6AA885]">
+              <div className="flex items-center justify-between">
+                <span>POLICY</span>
+                <span className={apiAccessMode === 'open' ? 'text-[#FFB347]' : 'text-[#00FF87]'}>
+                  {apiAccessMode === 'open' ? 'OPEN' : 'KEY_REQ'}
                 </span>
               </div>
-              <div className="text-xs font-mono-tabular text-[#F8FAFC] break-all" dir="ltr">
-                {svc.path}
+              <div className="flex items-center justify-between">
+                <span>STORE</span>
+                <span className="text-[#E6FFF2]">{storageInfo?.mode || '...'}</span>
               </div>
-              <h3 className="text-sm font-bold text-[#F8FAFC]">{svc.title}</h3>
-              <p className="text-xs text-[#94A3B8] leading-relaxed">{svc.desc}</p>
-              <div className="pt-1 border-t border-white/5 text-[11px] font-mono-tabular text-[#64748B]" dir="ltr">
-                Query: {svc.params}
+              <div className="flex items-center justify-between">
+                <span>PUBG</span>
+                <span className={serviceHealth?.pubg === 'operational' ? 'text-[#00FF87]' : 'text-[#FFB347]'}>
+                  {serviceHealth?.pubg === 'operational' ? 'ONLINE' : '503'}
+                </span>
               </div>
             </div>
-          ))}
-        </div>
-      </section>
+          </aside>
 
-      {/* Authenticated Keys Workspace OR Guest Prompt (Unified Legacy System) */}
-      <section className="rounded-xl border border-[#00FF87]/25 bg-[#050907]/90 p-4 sm:p-6 space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-base sm:text-lg font-extrabold text-[#F8FAFC] flex items-center gap-2">
-              <KeyRound className="h-4 w-4 text-[#FF8C33]" />
-              <span>{txt.keysSectionTitle}</span>
-            </h2>
-            <p className="text-xs text-[#94A3B8] mt-0.5">{txt.keysSectionSub}</p>
-          </div>
-          {currentUser && (
-            <button
-              type="button"
-              disabled={refreshing}
-              onClick={() => void loadPortal(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#080B16] px-3 py-1.5 text-xs font-semibold text-[#CBD5E1] hover:border-[#FF8C33]/50 cursor-pointer disabled:opacity-50"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-              <span>{txt.refresh}</span>
-            </button>
-          )}
-        </div>
+          {/* Active Section Panel */}
+          <main className="min-w-0 space-y-5">
+            {/* 1. OVERVIEW */}
+            {activeSection === 'overview' && (
+              <section className="space-y-4">
+                <div className="rounded-xl border border-[#00FF87]/30 bg-[#050907]/90 p-5 sm:p-6">
+                  <div className="font-mono text-[11px] uppercase tracking-[0.2em] text-[#FF8C33]">
+                    {isAr ? 'بوابة KRYPTON API الإنتاجية' : 'KRYPTON PRODUCTION REST GATEWAY'}
+                  </div>
+                  <h2 className="mt-1 font-mono text-xl sm:text-2xl font-black text-[#E6FFF2]">
+                    {isAr ? 'مركز المطورين والـ API' : 'API Developer Center'}
+                  </h2>
+                  <p className="mt-2 max-w-3xl text-sm text-[#91C4A9]">
+                    {isAr
+                      ? 'اربط بوتاتك وتطبيقاتك بخدمات فحص Free Fire وPUBG Mobile عبر بوابة REST JSON محمية بمفاتيح مشفرة وحدود طلبات دقيقة.'
+                      : 'Connect your bots, apps, and dashboards to KRYPTON account lookup APIs with HMAC-hashed keys, strict scopes, and real-time rate limiting.'}
+                  </p>
 
-        {!currentUser ? (
-          <div className="rounded-xl border border-[#FF8C33]/35 bg-[#080B16]/85 p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-            <div className="flex items-start gap-3">
-              <div className="rounded-xl border border-[#FF8C33]/30 bg-[#FF8C33]/12 p-2.5 text-[#FF8C33]">
-                <Lock className="h-5 w-5" />
-              </div>
-              <div>
-                <h3 className="text-sm sm:text-base font-bold text-[#F8FAFC]">{txt.guestTitle}</h3>
-                <p className="text-xs text-[#94A3B8] mt-1 max-w-xl leading-relaxed">
-                  {txt.guestDesc}
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => onRequireAuth('login')}
-                className="rounded-xl bg-gradient-to-r from-[#FF5E1A] to-[#FF8C33] px-4 py-2 text-xs font-extrabold text-[#080B16] hover:brightness-110 cursor-pointer"
-              >
-                {txt.signInBtn}
-              </button>
-              <button
-                type="button"
-                onClick={() => onRequireAuth('register')}
-                className="rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-xs font-bold text-[#F8FAFC] hover:border-[#FF8C33]/50 cursor-pointer"
-              >
-                {txt.registerBtn}
-              </button>
-            </div>
-          </div>
-        ) : loading && !portalData ? (
-          <div className="py-8 text-center text-xs text-[#94A3B8]">Loading...</div>
-        ) : (
-          <>
-            {/* Summary Metrics */}
-            {portalData && (
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
-                {[
-                  {
-                    label: txt.statTotalKeys,
-                    val: `${portalData.summary.totalKeys}/${activeLimits.maxKeysPerUser}`,
-                  },
-                  { label: txt.statActiveKeys, val: String(portalData.summary.activeKeys) },
-                  {
-                    label: txt.statRequests,
-                    val: portalData.summary.totalRequests.toLocaleString(),
-                  },
-                  { label: txt.statSuccessRate, val: `${portalData.summary.successRate}%` },
-                  { label: txt.statLatency, val: `${portalData.summary.avgLatencyMs}ms` },
-                ].map((stat) => (
-                  <div
-                    key={stat.label}
-                    className="rounded-xl border border-white/8 bg-[#080B16]/85 px-3.5 py-2.5"
-                  >
-                    <div className="text-[11px] text-[#94A3B8]">{stat.label}</div>
-                    <div className="text-base sm:text-lg font-black font-mono-tabular text-[#F8FAFC] mt-0.5">
-                      {stat.val}
+                  {/* Base URL Copy Box */}
+                  <div className="mt-4 flex flex-wrap items-center gap-2 rounded-lg border border-[#00FF87]/25 bg-[#030604] p-3">
+                    <span className="font-mono text-[10px] uppercase tracking-wider text-[#6AA885]">
+                      BASE URL
+                    </span>
+                    <code dir="ltr" className="flex-1 min-w-[200px] font-mono text-xs sm:text-sm text-[#00FF87] select-all">
+                      {baseUrl}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopy('base-url', baseUrl)}
+                      className="inline-flex items-center gap-1 rounded-md border border-[#00FF87]/35 bg-[#00FF87]/10 px-2.5 py-1.5 font-mono text-[11px] text-[#00FF87] hover:bg-[#00FF87]/20 cursor-pointer"
+                    >
+                      {copiedId === 'base-url' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                      {copiedId === 'base-url' ? (isAr ? 'تم النسخ' : 'Copied') : isAr ? 'نسخ' : 'Copy'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Real DB Stats Grid */}
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                  <div className="rounded-xl border border-[#00FF87]/25 bg-[#050907]/90 p-4">
+                    <div className="font-mono text-[10px] uppercase text-[#6AA885]">
+                      {isAr ? 'المفاتيح النشطة' : 'Active Keys'}
+                    </div>
+                    <div className="mt-1 font-mono text-2xl font-black text-[#00FF87] tabular-nums">
+                      {portal ? portal.summary.activeKeys : currentUser ? '0' : '—'}
+                    </div>
+                    <div className="mt-1 font-mono text-[10px] text-[#4D7561]">
+                      {portal ? `${portal.summary.totalKeys} total` : isAr ? 'سجّل الدخول لعرض مفاتيحك' : 'Sign in for keys'}
                     </div>
                   </div>
-                ))}
-              </div>
+                  <div className="rounded-xl border border-[#00FF87]/25 bg-[#050907]/90 p-4">
+                    <div className="font-mono text-[10px] uppercase text-[#6AA885]">
+                      {isAr ? 'إجمالي الطلبات' : 'Total Requests'}
+                    </div>
+                    <div className="mt-1 font-mono text-2xl font-black text-[#FF8C33] tabular-nums">
+                      {portal ? portal.summary.totalRequests : '—'}
+                    </div>
+                    <div className="mt-1 font-mono text-[10px] text-[#4D7561]">
+                      {portal ? `${portal.summary.requestsToday} today` : 'Real DB counter'}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-[#00FF87]/25 bg-[#050907]/90 p-4">
+                    <div className="font-mono text-[10px] uppercase text-[#6AA885]">
+                      {isAr ? 'نسبة النجاح' : 'Success Rate'}
+                    </div>
+                    <div className="mt-1 font-mono text-2xl font-black text-[#E6FFF2] tabular-nums">
+                      {portal ? `${portal.summary.successRate}%` : '—'}
+                    </div>
+                    <div className="mt-1 font-mono text-[10px] text-[#4D7561]">
+                      {portal ? `${portal.summary.totalFailures} failed` : 'HTTP 2xx ratio'}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-[#00FF87]/25 bg-[#050907]/90 p-4">
+                    <div className="font-mono text-[10px] uppercase text-[#6AA885]">
+                      {isAr ? 'متوسط الاستجابة' : 'Avg Latency'}
+                    </div>
+                    <div className="mt-1 font-mono text-2xl font-black text-[#00FF87] tabular-nums">
+                      {portal ? `${portal.summary.avgLatencyMs}ms` : '—'}
+                    </div>
+                    <div className="mt-1 font-mono text-[10px] text-[#4D7561]">
+                      {storageInfo ? storageInfo.mode : 'backend'}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Quick Storage & Access Summary */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div className="rounded-xl border border-[#00FF87]/20 bg-[#050907]/90 p-4 space-y-2">
+                    <div className="flex items-center gap-2 font-mono text-xs font-bold text-[#FF8C33]">
+                      <Database className="h-4 w-4" />
+                      <span>{isAr ? 'تخزين البيانات الفعلي' : 'Real Storage Backend'}</span>
+                    </div>
+                    <div className="font-mono text-xs text-[#E6FFF2]">
+                      {getStorageLabel(storageInfo?.mode, isAr)}
+                    </div>
+                    <div className="font-mono text-[11px] text-[#6AA885]">
+                      {storageInfo?.hashingScheme || 'HMAC-SHA256 (hmac_v1) + legacy SHA-256 verification'}
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-[#00FF87]/20 bg-[#050907]/90 p-4 space-y-2">
+                    <div className="flex items-center gap-2 font-mono text-xs font-bold text-[#00FF87]">
+                      <Zap className="h-4 w-4" />
+                      <span>{isAr ? 'انتقال سريع' : 'Quick Actions'}</span>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setActiveSection('keys')}
+                        className="rounded-lg bg-[#FF6B00] px-3 py-1.5 font-mono text-[11px] font-bold text-[#030504] hover:bg-[#FF8C33] cursor-pointer"
+                      >
+                        {isAr ? 'إدارة المفاتيح' : 'Manage API Keys'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveSection('playground')}
+                        className="rounded-lg border border-[#00FF87]/40 bg-[#00FF87]/10 px-3 py-1.5 font-mono text-[11px] font-bold text-[#00FF87] hover:bg-[#00FF87]/20 cursor-pointer"
+                      >
+                        {isAr ? 'تشغيل المختبر' : 'Open Playground'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveSection('codegen')}
+                        className="rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 font-mono text-[11px] text-[#CBD5E1] hover:border-[#00FF87]/40 cursor-pointer"
+                      >
+                        {isAr ? 'توليد كود (14 لغة)' : '14-Lang Code Gen'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </section>
             )}
 
-            {/* Restored Legacy API Key Creation & Management System (Unified Component) */}
-            <DeveloperApiKeysManager
-              keys={portalData?.keys || []}
-              loading={loading}
-              lang={lang}
-              maxRateLimit={activeLimits.maxRateLimitPerMinute}
-              maxKeys={activeLimits.maxKeysPerUser}
-              variant="hacker"
-              onCreate={handleCreateKey}
-              onToggleEnabled={handleToggleEnabled}
-              onRevoke={handleRevokeKey}
-              onRegenerate={handleRegenerateKey}
-              onDelete={handleDeleteKey}
-              onUseInTester={(plainKey) => {
-                setTestApiKey(plainKey);
-                document
-                  .getElementById('dev-live-playground')
-                  ?.scrollIntoView({ behavior: 'smooth' });
-              }}
-            />
-          </>
-        )}
-      </section>
-
-      {/* Live API Playground */}
-      <section
-        id="dev-live-playground"
-        className="rounded-xl border border-[#00FF87]/35 bg-[#050907]/92 backdrop-blur-md p-4 sm:p-6 space-y-4 shadow-[0_0_40px_rgba(0,255,135,0.05)]"
-      >
-        <div>
-          <h2 className="text-base sm:text-lg font-extrabold text-[#F8FAFC] flex items-center gap-2">
-            <Play className="h-4 w-4 text-[#00E5FF]" />
-            <span>{txt.playgroundTitle}</span>
-          </h2>
-          <p className="text-xs text-[#94A3B8] mt-0.5">{txt.playgroundSub}</p>
-        </div>
-
-        <form onSubmit={(e) => void handleRunLiveTest(e)} className="grid grid-cols-1 md:grid-cols-12 gap-3">
-          <div className="md:col-span-4 space-y-1">
-            <label className="block text-xs font-semibold text-[#CBD5E1]">
-              {txt.apiKeyInputLabel}
-            </label>
-            <div className="relative">
-              <input
-                type={showTestKey ? 'text' : 'password'}
-                dir="ltr"
-                value={testApiKey}
-                onChange={(e) => setTestApiKey(e.target.value)}
-                placeholder={txt.apiKeyInputPlaceholder}
-                className="w-full rounded-xl border border-white/12 bg-[#080B16] px-3 py-2 pe-9 text-xs font-mono-tabular text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
-              />
-              <button
-                type="button"
-                onClick={() => setShowTestKey((v) => !v)}
-                className="absolute inset-y-0 end-2 flex items-center text-[#94A3B8] hover:text-white cursor-pointer"
-                aria-label="Toggle API key visibility"
-              >
-                {showTestKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-              </button>
-            </div>
-          </div>
-
-          <div className="md:col-span-3 space-y-1">
-            <label className="block text-xs font-semibold text-[#CBD5E1]">
-              {txt.endpointLabel}
-            </label>
-            <select
-              dir="ltr"
-              value={testEndpoint}
-              onChange={(e) => {
-                const next = e.target.value as PlaygroundEndpoint;
-                setTestEndpoint(next);
-                setTestRegion(next === '/api/v1/pubg/account' ? 'GLOBAL' : 'AUTO');
-              }}
-              className="w-full rounded-xl border border-white/12 bg-[#080B16] px-3 py-2 text-xs font-mono-tabular text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
-            >
-              <option value="/api/v1/health">/api/v1/health</option>
-              <option value="/api/v1/freefire/account">/api/v1/freefire/account</option>
-              <option value="/api/v1/pubg/account">/api/v1/pubg/account</option>
-            </select>
-          </div>
-
-          {testEndpoint !== '/api/v1/health' && (
-            <>
-              <div className="md:col-span-2 space-y-1">
-                <label className="block text-xs font-semibold text-[#CBD5E1]">{txt.uidLabel}</label>
-                <input
-                  type="text"
-                  dir="ltr"
-                  value={testUid}
-                  onChange={(e) => setTestUid(e.target.value)}
-                  className="w-full rounded-xl border border-white/12 bg-[#080B16] px-3 py-2 text-xs font-mono-tabular text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
-                />
-              </div>
-              <div className="md:col-span-1 space-y-1">
-                <label className="block text-xs font-semibold text-[#CBD5E1]">
-                  {txt.regionLabel}
-                </label>
-                <input
-                  type="text"
-                  dir="ltr"
-                  value={testRegion}
-                  onChange={(e) => setTestRegion(e.target.value.toUpperCase())}
-                  className="w-full rounded-xl border border-white/12 bg-[#080B16] px-2.5 py-2 text-xs font-mono-tabular text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
-                />
-              </div>
-            </>
-          )}
-
-          <div
-            className={`${
-              testEndpoint === '/api/v1/health' ? 'md:col-span-5' : 'md:col-span-2'
-            } flex items-end`}
-          >
-            <button
-              type="submit"
-              disabled={testing}
-              className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#00E5FF]/50 bg-[#00E5FF]/15 px-3.5 py-2 text-xs font-bold text-[#00E5FF] hover:bg-[#00E5FF]/25 cursor-pointer disabled:opacity-50"
-            >
-              <Play className="h-3.5 w-3.5" />
-              <span>{testing ? txt.runningTestBtn : txt.runTestBtn}</span>
-            </button>
-          </div>
-        </form>
-
-        {testOutput && (
-          <div className="rounded-xl border border-white/10 bg-[#080B16] p-3.5 space-y-2.5" dir="ltr">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono-tabular">
-              <div className="flex items-center gap-2">
-                <span
-                  className={`rounded px-2 py-0.5 font-bold ${
-                    testOutput.ok
-                      ? 'bg-emerald-500/20 text-emerald-300'
-                      : 'bg-rose-500/20 text-rose-300'
-                  }`}
-                >
-                  HTTP {testOutput.status} {testOutput.statusText}
-                </span>
-                <span className="text-[#94A3B8]">{testOutput.endpoint}</span>
-              </div>
-              <span className="text-[#00E5FF]">{testOutput.latencyMs}ms</span>
-            </div>
-
-            <div className="flex flex-wrap gap-2 text-[11px] font-mono-tabular text-[#94A3B8]">
-              <span>Limit: {testOutput.headers.limit ?? '—'}</span>
-              <span>Remaining: {testOutput.headers.remaining ?? '—'}</span>
-              <span>Reset: {testOutput.headers.reset ?? '—'}</span>
-              {testOutput.headers.retryAfter && (
-                <span className="text-amber-300">Retry-After: {testOutput.headers.retryAfter}s</span>
-              )}
-            </div>
-
-            <pre className="max-h-72 overflow-auto rounded-lg border border-white/8 bg-black/40 p-3 text-[11px] font-mono-tabular text-[#E2E8F0]">
-              {typeof testOutput.body === 'string'
-                ? testOutput.body
-                : JSON.stringify(testOutput.body, null, 2)}
-            </pre>
-          </div>
-        )}
-      </section>
-
-      {/* User's API Request Logs */}
-      {currentUser && (
-        <section className="rounded-2xl border border-white/10 bg-[#0E1326]/90 p-4 sm:p-6 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-base sm:text-lg font-extrabold text-[#F8FAFC] flex items-center gap-2">
-              <Activity className="h-4 w-4 text-[#FF8C33]" />
-              <span>{txt.logsTitle}</span>
-            </h2>
-            <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-[#080B16] p-1">
-              {(
-                [
-                  { id: 'all', label: txt.filterAll },
-                  { id: 'success', label: txt.filterSuccess },
-                  { id: 'errors', label: txt.filterErrors },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setLogFilter(tab.id)}
-                  className={`rounded-lg px-2.5 py-1 text-xs font-semibold cursor-pointer ${
-                    logFilter === tab.id
-                      ? 'bg-[#FF8C33]/20 text-[#FF9E44]'
-                      : 'text-[#94A3B8] hover:text-white'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {!filteredLogs.length ? (
-            <div className="rounded-xl border border-white/8 bg-[#080B16]/60 p-5 text-center text-xs text-[#94A3B8]">
-              {txt.logsEmpty}
-            </div>
-          ) : (
-            <div className="overflow-x-auto rounded-xl border border-white/10 bg-[#080B16]">
-              <table className="w-full text-xs font-mono-tabular" dir="ltr">
-                <thead className="border-b border-white/10 bg-white/5 text-[11px] text-[#94A3B8]">
-                  <tr>
-                    <th className="px-3 py-2 text-left">Key</th>
-                    <th className="px-3 py-2 text-left">Endpoint</th>
-                    <th className="px-3 py-2 text-left">Status</th>
-                    <th className="px-3 py-2 text-left">Latency</th>
-                    <th className="px-3 py-2 text-left">Time</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/5">
-                  {filteredLogs.slice(0, 30).map((log) => (
-                    <tr key={log.id} className="hover:bg-white/[0.03]">
-                      <td className="px-3 py-2 text-[#00E5FF] whitespace-nowrap">
-                        {log.keyPrefix}...
-                      </td>
-                      <td className="px-3 py-2 text-[#E2E8F0]">
-                        {log.method} {log.endpoint}
-                      </td>
-                      <td className="px-3 py-2 whitespace-nowrap">
-                        <span
-                          className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
-                            log.success
-                              ? 'bg-emerald-500/15 text-emerald-300'
-                              : 'bg-rose-500/15 text-rose-300'
-                          }`}
-                        >
-                          {log.status}
-                          {log.errorCode ? ` · ${log.errorCode}` : ''}
-                        </span>
-                      </td>
-                      <td className="px-3 py-2 text-[#CBD5E1] whitespace-nowrap">
-                        {log.latencyMs}ms
-                      </td>
-                      <td className="px-3 py-2 text-[#94A3B8] whitespace-nowrap">
-                        {formatDateTime(log.timestamp, lang)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* API Documentation & Examples */}
-      {activeDocs && (
-        <section className="rounded-2xl border border-white/10 bg-[#0E1326]/90 p-4 sm:p-6 space-y-5">
-          <div>
-            <h2 className="text-base sm:text-lg font-extrabold text-[#F8FAFC] flex items-center gap-2">
-              <Code2 className="h-4 w-4 text-[#FF8C33]" />
-              <span>{txt.docsTitle}</span>
-            </h2>
-            <p className="text-xs text-[#94A3B8] mt-0.5">{txt.docsSub}</p>
-          </div>
-
-          {/* Code Examples */}
-          <div className="rounded-xl border border-white/10 bg-[#080B16] overflow-hidden" dir="ltr">
-            <div className="flex items-center justify-between border-b border-white/10 bg-white/5 px-3 py-2">
-              <div className="flex items-center gap-1">
-                {(['curl', 'javascript', 'python'] as const).map((tab) => (
-                  <button
-                    key={tab}
-                    type="button"
-                    onClick={() => setSnippetLang(tab)}
-                    className={`rounded-lg px-2.5 py-1 text-xs font-semibold cursor-pointer ${
-                      snippetLang === tab
-                        ? 'bg-[#FF8C33]/20 text-[#FF9E44]'
-                        : 'text-[#94A3B8] hover:text-white'
-                    }`}
-                  >
-                    {tab === 'curl' ? 'cURL' : tab === 'javascript' ? 'JavaScript' : 'Python'}
-                  </button>
-                ))}
-              </div>
-              <button
-                type="button"
-                onClick={() => void copyText('snippet', codeSnippets[snippetLang])}
-                className="inline-flex items-center gap-1 rounded-lg border border-white/10 px-2 py-1 text-[11px] text-[#CBD5E1] hover:text-white cursor-pointer"
-              >
-                {copiedId === 'snippet' ? (
-                  <Check className="h-3 w-3 text-emerald-400" />
-                ) : (
-                  <Copy className="h-3 w-3" />
+            {/* 2. API KEYS (Unified Component) */}
+            {activeSection === 'keys' && (
+              <section className="space-y-4">
+                {portal && (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+                    {[
+                      { label: isAr ? 'الإجمالي' : 'Total', val: portal.summary.totalKeys, tone: 'text-[#E6FFF2]' },
+                      { label: isAr ? 'نشط' : 'Active', val: portal.summary.activeKeys, tone: 'text-[#00FF87]' },
+                      { label: isAr ? 'معطل' : 'Disabled', val: portal.summary.disabledKeys, tone: 'text-[#FFB347]' },
+                      { label: isAr ? 'ملغى' : 'Revoked', val: portal.summary.revokedKeys, tone: 'text-[#FF8C96]' },
+                      { label: isAr ? 'منتهي' : 'Expired', val: portal.summary.expiredKeys, tone: 'text-[#94A3B8]' },
+                      { label: isAr ? 'متوسط التأخير' : 'Avg Latency', val: `${portal.summary.avgLatencyMs}ms`, tone: 'text-[#FF8C33]' },
+                    ].map((card) => (
+                      <div key={card.label} className="rounded-lg border border-[#00FF87]/20 bg-[#050907]/90 p-3">
+                        <div className="font-mono text-[10px] text-[#6AA885]">{card.label}</div>
+                        <div className={`mt-1 font-mono text-lg font-bold tabular-nums ${card.tone}`}>{card.val}</div>
+                      </div>
+                    ))}
+                  </div>
                 )}
-                <span>{copiedId === 'snippet' ? txt.copied : txt.copy}</span>
-              </button>
-            </div>
-            <pre className="overflow-x-auto p-3.5 text-xs font-mono-tabular text-[#E2E8F0]">
-              {codeSnippets[snippetLang]}
-            </pre>
-          </div>
 
-          {/* Response JSON Examples */}
-          {activeDocs.responseExamples && activeDocs.responseExamples.length > 0 && (
-            <div className="space-y-2.5">
-              <h3 className="text-sm font-bold text-[#F8FAFC]">{txt.responseExamplesTitle}</h3>
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-3" dir="ltr">
-                {activeDocs.responseExamples.map((ex) => (
-                  <div
-                    key={ex.path}
-                    className="rounded-xl border border-white/10 bg-[#080B16] p-3 space-y-2"
-                  >
-                    <div className="flex items-center justify-between text-[11px] font-mono-tabular">
-                      <span className="text-[#FF9E44] font-bold">{ex.path}</span>
-                      <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-emerald-300">
-                        {ex.status}
-                      </span>
+                {!currentUser ? (
+                  <div className="rounded-xl border border-[#FF6B00]/40 bg-[#050907]/92 p-6 text-center space-y-3">
+                    <KeyRound className="mx-auto h-9 w-9 text-[#FF8C33]" />
+                    <h3 className="font-mono text-base font-bold text-[#E6FFF2]">
+                      {isAr ? 'سجّل الدخول لإدارة مفاتيح API الخاصة بك' : 'Sign In to Manage Your API Keys'}
+                    </h3>
+                    <p className="mx-auto max-w-md text-xs text-[#91C4A9]">
+                      {isAr
+                        ? 'يتم ربط كل مفتاح API بحسابك الشخصي وتطبيق عزل صارم للبيانات (IDOR-Safe) مع حدود استخدام دقيقة.'
+                        : 'Each API key is strictly scoped to your authenticated user account with per-key rate limits and revocation controls.'}
+                    </p>
+                    <div className="flex flex-wrap justify-center gap-2.5 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => onRequireAuth('login')}
+                        className="rounded-lg bg-[#FF6B00] px-4 py-2 font-mono text-xs font-bold text-[#030504] hover:bg-[#FF8C33] cursor-pointer"
+                      >
+                        {isAr ? 'تسجيل الدخول' : 'Sign In'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onRequireAuth('register')}
+                        className="rounded-lg border border-[#00FF87]/40 bg-[#00FF87]/10 px-4 py-2 font-mono text-xs font-bold text-[#00FF87] hover:bg-[#00FF87]/20 cursor-pointer"
+                      >
+                        {isAr ? 'إنشاء حساب' : 'Register'}
+                      </button>
                     </div>
-                    <pre className="max-h-56 overflow-auto text-[11px] font-mono-tabular text-[#CBD5E1]">
-                      {JSON.stringify(ex.body, null, 2)}
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-[#00FF87]/25 bg-[#050907]/92 p-4 sm:p-5">
+                    <DeveloperApiKeysManager
+                      keys={portal?.keys || []}
+                      loading={loading}
+                      lang={lang}
+                      maxRateLimit={portal?.limits.maxRateLimitPerMinute || 60}
+                      maxKeys={portal?.limits.maxKeysPerUser || 10}
+                      variant="hacker"
+                      onCreate={handleCreateKey}
+                      onToggleEnabled={handleToggleKey}
+                      onRevoke={handleRevokeKey}
+                      onDelete={handleDeleteKey}
+                      onRegenerate={handleRegenerateKey}
+                      externalRevealedKey={externalRevealedKey}
+                      onClearExternalRevealedKey={() => setExternalRevealedKey(null)}
+                      onUseInTester={(plainKey) => {
+                        setApiKeyInput(plainKey);
+                        setActiveSection('playground');
+                      }}
+                    />
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* 3. API DOCUMENTATION */}
+            {activeSection === 'docs' && (
+              <section className="space-y-4">
+                <div className="rounded-xl border border-[#00FF87]/25 bg-[#050907]/92 p-5 space-y-3">
+                  <h2 className="font-mono text-lg font-bold text-[#00FF87]">
+                    {isAr ? 'توثيق نقاط النهاية الحقيقية' : 'REST API Documentation'}
+                  </h2>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 font-mono text-xs">
+                    <div className="rounded-lg border border-[#00FF87]/15 bg-[#030604] p-3">
+                      <div className="text-[10px] text-[#6AA885]">PROTOCOL / FORMAT</div>
+                      <div className="mt-1 text-[#E6FFF2]">HTTPS · JSON</div>
+                    </div>
+                    <div className="rounded-lg border border-[#00FF87]/15 bg-[#030604] p-3">
+                      <div className="text-[10px] text-[#6AA885]">AUTH HEADERS</div>
+                      <div className="mt-1 text-[#00FF87]">X-API-Key / Bearer</div>
+                    </div>
+                    <div className="rounded-lg border border-[#00FF87]/15 bg-[#030604] p-3">
+                      <div className="text-[10px] text-[#6AA885]">CACHE / CORS</div>
+                      <div className="mt-1 text-[#E6FFF2]">Provider TTL · JSON</div>
+                    </div>
+                    <div className="rounded-lg border border-[#00FF87]/15 bg-[#030604] p-3">
+                      <div className="text-[10px] text-[#6AA885]">SCOPES</div>
+                      <div className="mt-1 text-[#FF8C33]">freefire · pubg · stats</div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Free Fire Endpoint Card */}
+                <div className="rounded-xl border border-[#00FF87]/30 bg-[#050907]/92 p-5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 font-mono text-xs sm:text-sm">
+                      <span className="rounded bg-[#00FF87]/20 px-2 py-0.5 font-bold text-[#00FF87]">GET</span>
+                      <code dir="ltr" className="text-[#E6FFF2] font-bold">/api/v1/freefire/account</code>
+                    </div>
+                    {renderStatusBadge(serviceHealth?.freefire || 'operational')}
+                  </div>
+                  <p className="text-xs text-[#91C4A9]">
+                    {isAr
+                      ? 'استرجاع بيانات حساب Free Fire (الاسم، المستوى، الإعجابات، الرتب، العشيرة) عبر UID والمنطقة.'
+                      : 'Fetch Free Fire player profile, level, likes, rank, and guild metadata by UID and region.'}
+                  </p>
+                  <div className="font-mono text-[11px] text-[#CBD5E1] space-y-1">
+                    <div>
+                      <span className="text-[#6AA885]">Scope:</span> <span className="text-[#FF8C33]">freefire:read</span>
+                    </div>
+                    <div>
+                      <span className="text-[#6AA885]">Query:</span> <code>uid</code> (required, 6–12 digits), <code>region</code> (optional, default <code>AUTO</code>)
+                    </div>
+                  </div>
+                </div>
+
+                {/* PUBG Mobile Endpoint Card */}
+                <div className="rounded-xl border border-[#FFB347]/35 bg-[#050907]/92 p-5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 font-mono text-xs sm:text-sm">
+                      <span className="rounded bg-[#00FF87]/20 px-2 py-0.5 font-bold text-[#00FF87]">GET</span>
+                      <code dir="ltr" className="text-[#E6FFF2] font-bold">/api/v1/pubg/account</code>
+                    </div>
+                    {renderStatusBadge(serviceHealth?.pubg || 'provider_unavailable')}
+                  </div>
+                  <p className="text-xs text-[#91C4A9]">
+                    {isAr
+                      ? 'استعلام حساب PUBG Mobile عبر معرف اللاعب والمنطقة.'
+                      : 'Lookup PUBG Mobile player account data by UID/ID and region.'}
+                  </p>
+                  {serviceHealth?.pubg !== 'operational' && (
+                    <div className="rounded-lg border border-[#FFB347]/40 bg-[#FFB347]/10 px-3 py-2 font-mono text-[11px] text-[#FFD1A1]">
+                      {serviceHealth?.pubgNote ||
+                        (isAr
+                          ? 'ملاحظة: يرجع هذا المسار HTTP 503 PROVIDER_UNAVAILABLE طالما لم يتم تفعيل مزوّد PUBG في لوحة الإدارة.'
+                          : 'Note: Returns HTTP 503 PROVIDER_UNAVAILABLE until an active PUBG Mobile provider is configured in Admin.')}
+                    </div>
+                  )}
+                  <div className="font-mono text-[11px] text-[#CBD5E1] space-y-1">
+                    <div>
+                      <span className="text-[#6AA885]">Scope:</span> <span className="text-[#FF8C33]">pubg:read</span>
+                    </div>
+                    <div>
+                      <span className="text-[#6AA885]">Query:</span> <code>uid</code> (required, 2–32 chars), <code>region</code> (optional, default <code>GLOBAL</code>)
+                    </div>
+                  </div>
+                </div>
+
+                {/* Health Endpoint Card */}
+                <div className="rounded-xl border border-[#00FF87]/25 bg-[#050907]/92 p-5 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 font-mono text-xs sm:text-sm">
+                      <span className="rounded bg-[#00FF87]/20 px-2 py-0.5 font-bold text-[#00FF87]">GET</span>
+                      <code dir="ltr" className="text-[#E6FFF2] font-bold">/api/v1/health</code>
+                    </div>
+                    {renderStatusBadge('operational')}
+                  </div>
+                  <div className="font-mono text-[11px] text-[#CBD5E1]">
+                    <span className="text-[#6AA885]">Scope:</span> <span className="text-[#FF8C33]">stats:read</span> ·{' '}
+                    {isAr ? 'التحقق من حالة البوابة وحدود المفتاح.' : 'Verify gateway availability and key rate-limit headers.'}
+                  </div>
+                </div>
+
+                {/* Error Codes Table */}
+                {docs?.errorCodes && docs.errorCodes.length > 0 && (
+                  <div className="rounded-xl border border-[#00FF87]/25 bg-[#050907]/92 overflow-hidden">
+                    <div className="border-b border-[#00FF87]/15 px-4 py-3 font-mono text-xs font-bold text-[#E6FFF2]">
+                      {isAr ? 'رموز أخطاء HTTP' : 'HTTP Error Codes'}
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left font-mono text-[11px]">
+                        <thead className="bg-[#030604] text-[#6AA885]">
+                          <tr>
+                            <th className="px-4 py-2.5">HTTP</th>
+                            <th className="px-4 py-2.5">Error Code</th>
+                            <th className="px-4 py-2.5">Description</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#00FF87]/10">
+                          {docs.errorCodes.map((err) => (
+                            <tr key={`${err.status}-${err.code}`}>
+                              <td className="px-4 py-2 text-[#FF8C33] font-bold">{err.status}</td>
+                              <td className="px-4 py-2 text-[#00FF87]">{err.code}</td>
+                              <td className="px-4 py-2 text-[#CBD5E1]">{err.desc}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                {/* Real Response Examples */}
+                {docs?.responseExamples && docs.responseExamples.length > 0 && (
+                  <div className="space-y-3">
+                    {docs.responseExamples.map((ex) => (
+                      <div key={`${ex.path}-${ex.status}`} className="rounded-xl border border-[#00FF87]/20 bg-[#050907]/92 overflow-hidden">
+                        <div className="flex items-center justify-between border-b border-[#00FF87]/15 px-4 py-2.5 font-mono text-[11px]">
+                          <span className="text-[#E6FFF2]">{ex.path}</span>
+                          <span className={ex.status < 300 ? 'text-[#00FF87]' : 'text-[#FFB347]'}>
+                            HTTP {ex.status}
+                          </span>
+                        </div>
+                        <pre dir="ltr" className="overflow-x-auto bg-[#030504] p-4 font-mono text-[11px] text-[#A2DFBD]">
+                          {JSON.stringify(ex.body, null, 2)}
+                        </pre>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* 4. AUTHENTICATION */}
+            {activeSection === 'auth' && (
+              <section className="rounded-xl border border-[#00FF87]/25 bg-[#050907]/92 p-5 space-y-4">
+                <h2 className="font-mono text-lg font-bold text-[#00FF87]">
+                  {isAr ? 'آلية المصادقة للـ API' : 'API Authentication'}
+                </h2>
+                <p className="text-sm text-[#91C4A9]">
+                  {isAr
+                    ? 'يدعم KRYPTON API Gateway طريقتين آمنتين فقط عبر ترويسات HTTP. يتم رفض المفاتيح داخل روابط Query String لمنع تسربها في السجلات والمتصفح.'
+                    : 'KRYPTON API Gateway accepts two secure HTTP header authentication methods. Query-string API keys are intentionally rejected to prevent leakage in browser histories and access logs.'}
+                </p>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div className="rounded-lg border border-[#00FF87]/25 bg-[#030604] p-4 space-y-2">
+                    <div className="font-mono text-xs font-bold text-[#00FF87]">1. X-API-Key Header</div>
+                    <pre dir="ltr" className="rounded bg-[#050907] p-3 font-mono text-[11px] text-[#E6FFF2] overflow-x-auto">
+                      X-API-Key: YOUR_API_KEY
                     </pre>
                   </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Rate Limit Headers & Error Codes */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            <div className="lg:col-span-5 rounded-xl border border-white/10 bg-[#080B16] p-4 space-y-2">
-              <h3 className="text-sm font-bold text-[#F8FAFC]">{txt.rateHeadersTitle}</h3>
-              <ul className="space-y-1.5 text-xs font-mono-tabular text-[#CBD5E1]" dir="ltr">
-                <li>
-                  <span className="text-[#00E5FF]">X-RateLimit-Limit</span> — max requests/min
-                </li>
-                <li>
-                  <span className="text-[#00E5FF]">X-RateLimit-Remaining</span> — remaining in window
-                </li>
-                <li>
-                  <span className="text-[#00E5FF]">X-RateLimit-Reset</span> — Unix reset timestamp
-                </li>
-                <li>
-                  <span className="text-[#FF9E44]">Retry-After</span> — wait seconds on HTTP 429
-                </li>
-              </ul>
-            </div>
-
-            <div className="lg:col-span-7 rounded-xl border border-white/10 bg-[#080B16] p-4 space-y-2">
-              <h3 className="text-sm font-bold text-[#F8FAFC]">{txt.errorCodesTitle}</h3>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2" dir="ltr">
-                {activeDocs.errorCodes.map((err) => (
-                  <div
-                    key={err.code}
-                    className="rounded-lg border border-white/8 bg-white/[0.02] px-2.5 py-1.5 text-[11px]"
-                  >
-                    <div className="flex items-center justify-between font-mono-tabular">
-                      <span className="font-bold text-rose-300">{err.code}</span>
-                      <span className="text-[#94A3B8]">HTTP {err.status}</span>
-                    </div>
-                    <div className="text-[#94A3B8] mt-0.5">{err.desc}</div>
+                  <div className="rounded-lg border border-[#FF6B00]/30 bg-[#030604] p-4 space-y-2">
+                    <div className="font-mono text-xs font-bold text-[#FF8C33]">2. Authorization Bearer Header</div>
+                    <pre dir="ltr" className="rounded bg-[#050907] p-3 font-mono text-[11px] text-[#E6FFF2] overflow-x-auto">
+                      Authorization: Bearer YOUR_API_KEY
+                    </pre>
                   </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        </section>
-      )}
+                </div>
+
+                <div className="rounded-lg border border-[#FFB347]/35 bg-[#FFB347]/10 p-3.5 text-xs text-[#FFD1A1] space-y-1">
+                  <div className="font-mono font-bold">
+                    {isAr ? 'فصل أمني صارم:' : 'Strict Security Separation:'}
+                  </div>
+                  <p>
+                    {isAr
+                      ? 'كود الدخول الخاص بصفحة /developers (Developer Access Code) لا يُقبل أبداً كمفتاح API في مسارات /api/v1/*. والطلبات الخارجية بمفتاح API صالح لا تتطلب كود البوابة.'
+                      : 'The /developers portal access code is NEVER accepted as an API key on /api/v1/*. External API requests with a valid API key NEVER require the portal gate cookie.'}
+                  </p>
+                </div>
+              </section>
+            )}
+
+            {/* 5. LIVE PLAYGROUND */}
+            {activeSection === 'playground' && (
+              <section className="space-y-4">
+                <form
+                  onSubmit={(e) => void handleRunPlayground(e)}
+                  className="rounded-xl border border-[#00FF87]/30 bg-[#050907]/92 p-5 space-y-4"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="font-mono text-lg font-bold text-[#00FF87]">
+                      {isAr ? 'مختبر الطلبات المباشر (Live Playground)' : 'Live API Playground'}
+                    </h2>
+                    <span className="rounded border border-[#00FF87]/30 bg-[#00FF87]/10 px-2 py-0.5 font-mono text-[10px] text-[#00FF87]">
+                      METHOD: GET
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <label className="space-y-1 text-[11px] font-mono text-[#82BDA0]">
+                      <span>ENDPOINT</span>
+                      <select
+                        value={endpoint}
+                        onChange={(e) => {
+                          const next = e.target.value as PlaygroundEndpoint;
+                          setEndpoint(next);
+                          setRegion(next === '/api/v1/pubg/account' ? 'GLOBAL' : 'AUTO');
+                        }}
+                        className="w-full rounded-lg border border-[#00FF87]/30 bg-[#030604] px-3 py-2 text-xs text-[#E6FFF2]"
+                      >
+                        <option value="/api/v1/freefire/account">/api/v1/freefire/account</option>
+                        <option value="/api/v1/pubg/account">/api/v1/pubg/account</option>
+                        <option value="/api/v1/health">/api/v1/health</option>
+                      </select>
+                    </label>
+
+                    <label className="space-y-1 text-[11px] font-mono text-[#82BDA0]">
+                      <span>AUTH METHOD</span>
+                      <select
+                        value={authMethod}
+                        onChange={(e) => setAuthMethod(e.target.value as CodegenAuthMethod)}
+                        className="w-full rounded-lg border border-[#00FF87]/30 bg-[#030604] px-3 py-2 text-xs text-[#E6FFF2]"
+                      >
+                        <option value="x-api-key">X-API-Key</option>
+                        <option value="bearer">Authorization: Bearer</option>
+                      </select>
+                    </label>
+
+                    <label className="space-y-1 text-[11px] font-mono text-[#82BDA0]">
+                      <span>REGION</span>
+                      <select
+                        disabled={endpoint === '/api/v1/health'}
+                        value={region}
+                        onChange={(e) => setRegion(e.target.value)}
+                        className="w-full rounded-lg border border-[#00FF87]/30 bg-[#030604] px-3 py-2 text-xs text-[#E6FFF2] disabled:opacity-45"
+                      >
+                        {regionOptions.map((r) => (
+                          <option key={r} value={r}>
+                            {r}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <label className="space-y-1 text-[11px] font-mono text-[#82BDA0]">
+                      <span>UID</span>
+                      <input
+                        dir="ltr"
+                        disabled={endpoint === '/api/v1/health'}
+                        value={uid}
+                        onChange={(e) => setUid(e.target.value)}
+                        placeholder={endpoint === '/api/v1/pubg/account' ? 'PUBG Player ID' : '123456789'}
+                        className="w-full rounded-lg border border-[#00FF87]/30 bg-[#030604] px-3 py-2 font-mono text-xs text-[#E6FFF2] disabled:opacity-45"
+                      />
+                    </label>
+
+                    <label className="space-y-1 text-[11px] font-mono text-[#82BDA0]">
+                      <span>
+                        API KEY {apiAccessMode === 'open' ? '(optional in open mode)' : '(required)'}
+                      </span>
+                      <div className="relative">
+                        <input
+                          dir="ltr"
+                          type={showKeyInput ? 'text' : 'password'}
+                          value={apiKeyInput}
+                          onChange={(e) => setApiKeyInput(e.target.value)}
+                          placeholder="krp_live_..."
+                          autoComplete="off"
+                          className="w-full rounded-lg border border-[#00FF87]/30 bg-[#030604] py-2 pl-3 pr-9 font-mono text-xs text-[#00FF87]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowKeyInput((v) => !v)}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#6AA885] hover:text-[#00FF87] cursor-pointer"
+                          aria-label="Toggle API key visibility"
+                        >
+                          {showKeyInput ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                        </button>
+                      </div>
+                    </label>
+                  </div>
+
+                  {/* Optional Custom Query Params */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="font-mono text-[11px] text-[#6AA885]">
+                        {isAr ? 'معلمات استعلام إضافية (اختياري)' : 'Custom Query Params (optional)'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExtraParams((prev) => [
+                            ...prev,
+                            { id: `p_${Date.now()}_${prev.length}`, key: '', value: '' },
+                          ])
+                        }
+                        className="inline-flex items-center gap-1 rounded border border-[#00FF87]/25 px-2 py-1 font-mono text-[10px] text-[#00FF87] hover:bg-[#00FF87]/10 cursor-pointer"
+                      >
+                        <Plus className="h-3 w-3" />
+                        Add
+                      </button>
+                    </div>
+                    {extraParams.map((row) => (
+                      <div key={row.id} className="flex items-center gap-2">
+                        <input
+                          dir="ltr"
+                          value={row.key}
+                          onChange={(e) =>
+                            setExtraParams((prev) =>
+                              prev.map((p) => (p.id === row.id ? { ...p, key: e.target.value } : p))
+                            )
+                          }
+                          placeholder="key"
+                          className="flex-1 rounded border border-[#00FF87]/20 bg-[#030604] px-2.5 py-1.5 font-mono text-xs text-[#E6FFF2]"
+                        />
+                        <input
+                          dir="ltr"
+                          value={row.value}
+                          onChange={(e) =>
+                            setExtraParams((prev) =>
+                              prev.map((p) => (p.id === row.id ? { ...p, value: e.target.value } : p))
+                            )
+                          }
+                          placeholder="value"
+                          className="flex-1 rounded border border-[#00FF87]/20 bg-[#030604] px-2.5 py-1.5 font-mono text-xs text-[#E6FFF2]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setExtraParams((prev) => prev.filter((p) => p.id !== row.id))}
+                          className="rounded border border-[#FF4757]/30 p-1.5 text-[#FF8C96] hover:bg-[#FF4757]/10 cursor-pointer"
+                          aria-label="Remove param"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* URL preview + Actions */}
+                  <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[#00FF87]/20 bg-[#030604] p-2.5">
+                    <code dir="ltr" className="flex-1 min-w-[200px] truncate font-mono text-[11px] text-[#A2DFBD]">
+                      {requestUrlPreview}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopy('pg-url', requestUrlPreview)}
+                      className="inline-flex items-center gap-1 rounded border border-white/15 px-2.5 py-1 font-mono text-[10px] text-[#CBD5E1] hover:border-[#00FF87]/50 cursor-pointer"
+                    >
+                      {copiedId === 'pg-url' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                      URL
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopy('pg-curl', curlForPlayground)}
+                      className="inline-flex items-center gap-1 rounded border border-white/15 px-2.5 py-1 font-mono text-[10px] text-[#CBD5E1] hover:border-[#00FF87]/50 cursor-pointer"
+                    >
+                      {copiedId === 'pg-curl' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                      cURL
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={testing}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#FF6B00] px-4 py-1.5 font-mono text-xs font-black text-[#030504] hover:bg-[#FF8C33] disabled:opacity-50 cursor-pointer"
+                    >
+                      {testing ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
+                      {testing ? (isAr ? 'جاري التنفيذ...' : 'SENDING...') : isAr ? 'إرسال الطلب' : 'SEND'}
+                    </button>
+                  </div>
+                </form>
+
+                {/* Response Output */}
+                {testOutput && (
+                  <div className="rounded-xl border border-[#00FF87]/30 bg-[#050907]/92 overflow-hidden">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#00FF87]/15 px-4 py-3 font-mono text-xs">
+                      <div className="flex flex-wrap items-center gap-3">
+                        <span
+                          className={`rounded px-2 py-0.5 font-bold ${
+                            testOutput.ok
+                              ? 'bg-[#00FF87]/15 text-[#00FF87]'
+                              : 'bg-[#FF4757]/15 text-[#FF8C96]'
+                          }`}
+                        >
+                          HTTP {testOutput.status} {testOutput.statusText}
+                        </span>
+                        <span className="text-[#FF8C33] tabular-nums">{testOutput.latencyMs}ms</span>
+                        <span className="text-[#6AA885]">{testOutput.authMethod}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopy('pg-json', JSON.stringify(testOutput.body, null, 2))}
+                        className="inline-flex items-center gap-1 rounded border border-[#00FF87]/35 px-2.5 py-1 text-[10px] text-[#00FF87] hover:bg-[#00FF87]/10 cursor-pointer"
+                      >
+                        {copiedId === 'pg-json' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                        JSON
+                      </button>
+                    </div>
+                    <div dir="ltr" className="grid grid-cols-2 sm:grid-cols-4 gap-2 border-b border-[#00FF87]/10 bg-[#030604] px-4 py-2 font-mono text-[10px] text-[#6AA885]">
+                      <div>X-RateLimit-Limit: <span className="text-[#E6FFF2]">{testOutput.headers.limit ?? '—'}</span></div>
+                      <div>X-RateLimit-Remaining: <span className="text-[#00FF87]">{testOutput.headers.remaining ?? '—'}</span></div>
+                      <div>X-RateLimit-Reset: <span className="text-[#E6FFF2]">{testOutput.headers.reset ?? '—'}</span></div>
+                      <div>Retry-After: <span className="text-[#FFB347]">{testOutput.headers.retryAfter ?? '—'}</span></div>
+                    </div>
+                    <pre dir="ltr" className="max-h-[420px] overflow-auto bg-[#030504] p-4 font-mono text-[11px] text-[#A2DFBD]">
+                      {JSON.stringify(testOutput.body, null, 2)}
+                    </pre>
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* 6. 14-LANGUAGE CODE GENERATOR */}
+            {activeSection === 'codegen' && (
+              <section className="rounded-xl border border-[#00FF87]/25 bg-[#050907]/92 p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-mono text-lg font-bold text-[#00FF87]">
+                      {isAr ? 'مولّد الأكواد التفاعلي (14 لغة)' : '14-Language Code Generator'}
+                    </h2>
+                    <p className="text-xs text-[#91C4A9]">
+                      {isAr
+                        ? 'يتحدث تلقائياً مع Endpoint وطريقة المصادقة وUID والمنطقة — يستخدم عناصر نائبة فقط (YOUR_API_KEY).'
+                        : 'Auto-syncs with your endpoint, auth header, UID, and region. Always uses safe YOUR_API_KEY placeholders.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopy('codegen', codegenSnippet)}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#00FF87] px-3.5 py-2 font-mono text-xs font-bold text-[#030504] hover:bg-[#33FF9F] cursor-pointer"
+                  >
+                    {copiedId === 'codegen' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                    {copiedId === 'codegen' ? (isAr ? 'تم النسخ' : 'Copied') : isAr ? 'نسخ الكود' : 'Copy Code'}
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-2.5">
+                  <select
+                    value={endpoint}
+                    onChange={(e) => {
+                      const next = e.target.value as PlaygroundEndpoint;
+                      setEndpoint(next);
+                      setRegion(next === '/api/v1/pubg/account' ? 'GLOBAL' : 'AUTO');
+                    }}
+                    className="rounded-lg border border-[#00FF87]/25 bg-[#030604] px-3 py-2 font-mono text-xs text-[#E6FFF2]"
+                  >
+                    <option value="/api/v1/freefire/account">Free Fire Account</option>
+                    <option value="/api/v1/pubg/account">PUBG Mobile Account</option>
+                    <option value="/api/v1/health">Gateway Health</option>
+                  </select>
+                  <select
+                    value={authMethod}
+                    onChange={(e) => setAuthMethod(e.target.value as CodegenAuthMethod)}
+                    className="rounded-lg border border-[#00FF87]/25 bg-[#030604] px-3 py-2 font-mono text-xs text-[#E6FFF2]"
+                  >
+                    <option value="x-api-key">X-API-Key</option>
+                    <option value="bearer">Authorization: Bearer</option>
+                  </select>
+                  <input
+                    dir="ltr"
+                    disabled={endpoint === '/api/v1/health'}
+                    value={uid}
+                    onChange={(e) => setUid(e.target.value)}
+                    placeholder="YOUR_UID"
+                    className="rounded-lg border border-[#00FF87]/25 bg-[#030604] px-3 py-2 font-mono text-xs text-[#E6FFF2] disabled:opacity-45"
+                  />
+                  <select
+                    disabled={endpoint === '/api/v1/health'}
+                    value={region}
+                    onChange={(e) => setRegion(e.target.value)}
+                    className="rounded-lg border border-[#00FF87]/25 bg-[#030604] px-3 py-2 font-mono text-xs text-[#E6FFF2] disabled:opacity-45"
+                  >
+                    {regionOptions.map((r) => (
+                      <option key={r} value={r}>
+                        {r}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {CODEGEN_LANGUAGES.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setCodegenLang(item.id)}
+                      className={`rounded-md border px-2.5 py-1.5 font-mono text-[11px] font-semibold transition-colors cursor-pointer ${
+                        codegenLang === item.id
+                          ? 'border-[#FF6B00] bg-[#FF6B00]/20 text-[#FF8C33]'
+                          : 'border-[#00FF87]/15 bg-[#030604] text-[#82BDA0] hover:border-[#00FF87]/45'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+
+                <pre dir="ltr" className="max-h-[460px] overflow-auto rounded-lg border border-[#00FF87]/25 bg-[#030504] p-4 font-mono text-xs leading-relaxed text-[#00FF87]">
+                  {codegenSnippet}
+                </pre>
+              </section>
+            )}
+
+            {/* 7. OPENAPI 3.0.3 & POSTMAN v2.1 */}
+            {activeSection === 'specs' && (
+              <section className="rounded-xl border border-[#00FF87]/25 bg-[#050907]/92 p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setActiveSpecTab('openapi')}
+                      className={`rounded-lg border px-3 py-2 font-mono text-xs font-bold cursor-pointer ${
+                        activeSpecTab === 'openapi'
+                          ? 'border-[#00FF87] bg-[#00FF87]/15 text-[#00FF87]'
+                          : 'border-white/10 text-[#82BDA0]'
+                      }`}
+                    >
+                      OpenAPI 3.0.3
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveSpecTab('postman')}
+                      className={`rounded-lg border px-3 py-2 font-mono text-xs font-bold cursor-pointer ${
+                        activeSpecTab === 'postman'
+                          ? 'border-[#FF6B00] bg-[#FF6B00]/15 text-[#FF8C33]'
+                          : 'border-white/10 text-[#82BDA0]'
+                      }`}
+                    >
+                      Postman v2.1
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={!activeSpecObj}
+                      onClick={() =>
+                        activeSpecObj &&
+                        void handleCopy('spec', JSON.stringify(activeSpecObj, null, 2))
+                      }
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#00FF87]/35 px-3 py-1.5 font-mono text-xs text-[#00FF87] hover:bg-[#00FF87]/10 disabled:opacity-45 cursor-pointer"
+                    >
+                      {copiedId === 'spec' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                      Copy
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!activeSpecObj}
+                      onClick={() =>
+                        activeSpecObj &&
+                        downloadJsonFile(
+                          activeSpecTab === 'openapi'
+                            ? 'krypton-openapi-3.0.3.json'
+                            : 'krypton-postman-v2.1.json',
+                          activeSpecObj
+                        )
+                      }
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#FF6B00] px-3 py-1.5 font-mono text-xs font-bold text-[#030504] hover:bg-[#FF8C33] disabled:opacity-45 cursor-pointer"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      Download
+                    </button>
+                  </div>
+                </div>
+
+                {specsLoading ? (
+                  <div className="flex items-center justify-center py-12 font-mono text-xs text-[#00FF87]">
+                    <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
+                    Loading schema from backend...
+                  </div>
+                ) : (
+                  <pre dir="ltr" className="max-h-[500px] overflow-auto rounded-lg border border-[#00FF87]/20 bg-[#030504] p-4 font-mono text-[11px] text-[#A2DFBD]">
+                    {activeSpecObj ? JSON.stringify(activeSpecObj, null, 2) : '{}'}
+                  </pre>
+                )}
+              </section>
+            )}
+
+            {/* 8. USAGE & LOGS (Last 150) */}
+            {activeSection === 'logs' && (
+              <section className="rounded-xl border border-[#00FF87]/25 bg-[#050907]/92 overflow-hidden">
+                <div className="border-b border-[#00FF87]/15 p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="font-mono text-base font-bold text-[#00FF87]">
+                      {isAr ? 'سجل الطلبات والاستخدام (آخر 150)' : 'Usage & Request Logs (Last 150)'}
+                    </h2>
+                    <span className="font-mono text-[11px] text-[#6AA885]">
+                      {filteredLogs.length} / {portal?.recentLogs.length || 0}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#4D7561]" />
+                      <input
+                        dir="ltr"
+                        value={logSearch}
+                        onChange={(e) => setLogSearch(e.target.value)}
+                        placeholder="Search prefix / error..."
+                        className="w-full rounded-lg border border-[#00FF87]/20 bg-[#030604] py-2 pl-8 pr-3 font-mono text-xs text-[#E6FFF2]"
+                      />
+                    </div>
+                    <select
+                      value={logEndpointFilter}
+                      onChange={(e) => setLogEndpointFilter(e.target.value)}
+                      className="rounded-lg border border-[#00FF87]/20 bg-[#030604] px-3 py-2 font-mono text-xs text-[#E6FFF2]"
+                    >
+                      <option value="all">{isAr ? 'كل المسارات' : 'All Endpoints'}</option>
+                      <option value="/api/v1/freefire/account">/api/v1/freefire/account</option>
+                      <option value="/api/v1/pubg/account">/api/v1/pubg/account</option>
+                      <option value="/api/v1/health">/api/v1/health</option>
+                    </select>
+                    <select
+                      value={logStatusFilter}
+                      onChange={(e) => setLogStatusFilter(e.target.value as LogStatusFilter)}
+                      className="rounded-lg border border-[#00FF87]/20 bg-[#030604] px-3 py-2 font-mono text-xs text-[#E6FFF2]"
+                    >
+                      <option value="all">{isAr ? 'كل الحالات' : 'All Status'}</option>
+                      <option value="success">{isAr ? 'ناجح (2xx)' : 'Success (2xx)'}</option>
+                      <option value="errors">{isAr ? 'أخطاء (4xx/5xx)' : 'Errors (4xx/5xx)'}</option>
+                    </select>
+                    <input
+                      type="date"
+                      dir="ltr"
+                      value={logDateFilter}
+                      onChange={(e) => setLogDateFilter(e.target.value)}
+                      className="rounded-lg border border-[#00FF87]/20 bg-[#030604] px-3 py-2 font-mono text-xs text-[#E6FFF2]"
+                    />
+                  </div>
+                </div>
+
+                {!currentUser ? (
+                  <div className="p-8 text-center font-mono text-xs text-[#82BDA0]">
+                    {isAr
+                      ? 'سجّل الدخول لعرض سجل الطلبات الخاص بمفاتيحك.'
+                      : 'Sign in to inspect request logs for your API keys.'}
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto max-h-[520px]">
+                    <table className="w-full text-left font-mono text-[11px]">
+                      <thead className="sticky top-0 bg-[#030604] text-[#6AA885] border-b border-[#00FF87]/15">
+                        <tr>
+                          <th className="px-4 py-2.5">Time</th>
+                          <th className="px-4 py-2.5">Key Prefix</th>
+                          <th className="px-4 py-2.5">Endpoint</th>
+                          <th className="px-4 py-2.5">Status</th>
+                          <th className="px-4 py-2.5">Latency</th>
+                          <th className="px-4 py-2.5">Error</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#00FF87]/10">
+                        {filteredLogs.length === 0 ? (
+                          <tr>
+                            <td colSpan={6} className="px-4 py-8 text-center text-[#4D7561]">
+                              {isAr ? 'لا توجد سجلات مطابقة.' : 'No matching request logs.'}
+                            </td>
+                          </tr>
+                        ) : (
+                          filteredLogs.map((log) => (
+                            <tr key={log.id} className="hover:bg-white/[0.02]">
+                              <td className="px-4 py-2 text-[#82BDA0] whitespace-nowrap">
+                                {formatDateTime(log.timestamp, lang)}
+                              </td>
+                              <td className="px-4 py-2 text-[#E6FFF2] whitespace-nowrap">{log.keyPrefix}</td>
+                              <td className="px-4 py-2 text-[#CBD5E1] whitespace-nowrap">{log.endpoint}</td>
+                              <td className="px-4 py-2 whitespace-nowrap">
+                                <span className={log.success ? 'text-[#00FF87] font-bold' : 'text-[#FF8C96] font-bold'}>
+                                  {log.status}
+                                </span>
+                              </td>
+                              <td className="px-4 py-2 text-[#FF8C33] whitespace-nowrap tabular-nums">{log.latencyMs}ms</td>
+                              <td className="px-4 py-2 text-[#FFB347] whitespace-nowrap">{log.errorCode || '—'}</td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* 9. LIVE API STATUS */}
+            {activeSection === 'status' && (
+              <section className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#00FF87]/25 bg-[#050907]/92 p-4">
+                  <div>
+                    <h2 className="font-mono text-lg font-bold text-[#00FF87]">
+                      {isAr ? 'الحالة الحية للخدمات' : 'Live API Status'}
+                    </h2>
+                    <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] text-[#6AA885]">
+                      <span className="inline-flex items-center gap-1">
+                        <Clock className="h-3 w-3" />
+                        {statusPayload ? formatDateTime(statusPayload.checkedAt, lang) : '—'}
+                      </span>
+                      {statusPayload && <span>Check latency: {statusPayload.latencyMs}ms</span>}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={statusLoading}
+                    onClick={() => void loadLiveStatus()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#00FF87]/35 bg-[#00FF87]/10 px-3 py-2 font-mono text-xs text-[#00FF87] hover:bg-[#00FF87]/20 disabled:opacity-50 cursor-pointer"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${statusLoading ? 'animate-spin' : ''}`} />
+                    {isAr ? 'فحص الآن' : 'Refresh'}
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {[
+                    { name: 'API Gateway', data: statusPayload?.services.apiGateway },
+                    { name: 'Free Fire API', data: statusPayload?.services.freefireApi },
+                    { name: 'PUBG Mobile API', data: statusPayload?.services.pubgApi },
+                    { name: 'Authentication', data: statusPayload?.services.authentication },
+                    { name: 'Rate Limiting', data: statusPayload?.services.rateLimiting },
+                    { name: 'Database / Storage', data: statusPayload?.services.database },
+                  ].map((svc) => (
+                    <div key={svc.name} className="rounded-xl border border-[#00FF87]/20 bg-[#050907]/92 p-4 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-sm font-bold text-[#E6FFF2]">{svc.name}</span>
+                        {svc.data ? renderStatusBadge(svc.data.status) : <span className="font-mono text-[10px] text-[#4D7561]">...</span>}
+                      </div>
+                      <p className="font-mono text-[11px] text-[#82BDA0]">
+                        {svc.data?.note || (statusLoading ? 'Checking...' : 'Click Refresh to check')}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+          </main>
+        </div>
       </div>
     </div>
   );
