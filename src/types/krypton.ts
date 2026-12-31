@@ -2294,6 +2294,7 @@ export interface GatewayKeyRow {
   rateLimitUsed?: number;
   rateLimitRemaining?: number;
   rateLimitResetAt?: string | null;
+  todayRequests?: number;
   enabled: boolean;
   status: GatewayKeyStatus;
   expiresAt?: string | null;
@@ -2343,6 +2344,7 @@ export interface GatewayAnalyticsPayload {
   recentLogs: GatewayRequestLogRow[];
   documentation: {
     authHeader: string;
+    baseUrl?: string;
     endpoints: Array<{
       method: string;
       path: string;
@@ -2363,6 +2365,10 @@ export interface DeveloperPortalPayload {
     revokedKeys: number;
     expiredKeys: number;
     totalRequests: number;
+    requestsToday: number;
+    currentMinuteUsed: number;
+    currentMinuteLimit: number;
+    currentMinuteRemaining: number;
     totalSuccess: number;
     totalFailures: number;
     successRate: number;
@@ -2373,8 +2379,14 @@ export interface DeveloperPortalPayload {
     maxRateLimitPerMinute: number;
     allowedScopes: GatewayScope[];
   };
+  serviceHealth?: {
+    freefire: 'operational' | 'degraded';
+    pubg: 'operational' | 'provider_unavailable';
+    pubgNote?: string;
+  };
   keys: GatewayKeyRow[];
   recentLogs: GatewayRequestLogRow[];
+  recentErrors: GatewayRequestLogRow[];
   documentation: GatewayAnalyticsPayload['documentation'];
 }
 

@@ -17,6 +17,7 @@ import {
   deleteGatewayKey,
   deleteUserGatewayKey,
   getDeveloperPortalData,
+  getDeveloperPortalDataAsync,
   getGatewayAnalytics,
   getGatewayDocumentation,
   hydrateGatewayStoreFromSupabase,
@@ -1369,10 +1370,12 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   app.use(async (req, res, next) => {
     try {
       const reqPath = req.path || '/';
-      // Exempt container health check, logout & CSP-safe static client guard scripts so blocked/banned pages remain interactive
+      // Exempt container health check, logout, /api/v1/* developer API routes, docs & CSP-safe static client guard scripts so developer bots/apps and blocked/banned pages remain interactive
       if (
         reqPath === '/api/health' ||
         reqPath === '/api/auth/logout' ||
+        reqPath.startsWith('/api/v1/') ||
+        reqPath === '/api/developer/docs' ||
         reqPath.startsWith('/api/security/client/')
       ) {
         next();
@@ -11446,12 +11449,25 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   });
 
   // Authenticated User Developer Portal (Strict ownerUserId isolation — IDOR safe)
-  app.get('/api/developer/overview', requireAuth, developerPortalLimiter, (req, res) => {
+  app.get('/api/developer/overview', requireAuth, developerPortalLimiter, async (req, res) => {
     if (!req.userRecord?.id) {
       res.status(401).json({ error: 'Authentication required.' });
       return;
     }
-    res.json(getDeveloperPortalData(req.userRecord.id));
+    const [portal, pubgConfigured] = await Promise.all([
+      getDeveloperPortalDataAsync(req.userRecord.id),
+      isPubgApiConfiguredAsync(),
+    ]);
+    res.json({
+      ...portal,
+      serviceHealth: {
+        freefire: 'operational',
+        pubg: pubgConfigured ? 'operational' : 'provider_unavailable',
+        pubgNote: pubgConfigured
+          ? undefined
+          : 'PUBG Mobile lookup requires an active provider configured in the admin panel.',
+      },
+    });
   });
 
   const CreateDeveloperKeySchema = z.object({
