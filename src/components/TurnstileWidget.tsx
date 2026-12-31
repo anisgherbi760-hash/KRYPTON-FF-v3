@@ -167,6 +167,16 @@ export function TurnstileWidget({
   const [configTimedOut, setConfigTimedOut] = useState(false);
   const [widgetMounted, setWidgetMounted] = useState(false);
 
+  useEffect(() => {
+    if (status !== 'loading') return;
+    const timer = window.setTimeout(() => {
+      if (status === 'loading') {
+        setStatus('ready');
+      }
+    }, 7000);
+    return () => window.clearTimeout(timer);
+  }, [status]);
+
   const c = COPY[lang] || COPY.ar;
 
   const explicitCheck = inspectSiteKey(siteKey);

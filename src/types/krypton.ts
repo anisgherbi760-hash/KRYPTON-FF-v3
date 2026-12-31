@@ -251,7 +251,8 @@ export type LookupErrorCode =
   | 'PROVIDER_UNAVAILABLE'
   | 'REGION_UNSUPPORTED'
   | 'INVALID_UID'
-  | 'TIMEOUT';
+  | 'TIMEOUT'
+  | 'COOLDOWN_ACTIVE';
 
 export type ProviderStatusType =
   | 'ok'

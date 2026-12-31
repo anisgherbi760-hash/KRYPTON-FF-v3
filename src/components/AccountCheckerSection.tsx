@@ -40,7 +40,7 @@ import {
   type PublicAppConfig,
 } from '../types/krypton.ts';
 import { AccountCheckProgressBar } from './AccountCheckProgressBar.tsx';
-import { AccountComparisonModal } from './AccountComparisonModal.tsx';
+import { AccountComparisonModal, type CompareSlot } from './AccountComparisonModal.tsx';
 import { AccountResultsDashboard } from './AccountResultsDashboard.tsx';
 import { CompareCard } from './CompareCard.tsx';
 import { LikesCard } from './LikesCard.tsx';
@@ -287,9 +287,120 @@ export function AccountCheckerSection({
   const [uid, setUid] = useState(initialUid || '');
   const [region, setRegion] = useState<ApiRegionCode>(activeRegions[0] || 'AUTO');
   const [loading, setLoading] = useState(false);
+  const [cooldownRemaining, setCooldownRemaining] = useState<number>(0);
+
+  useEffect(() => {
+    if (cooldownRemaining <= 0) return;
+    const timer = setInterval(() => {
+      setCooldownRemaining((prev) => (prev > 1 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [cooldownRemaining]);
   const [error, setError] = useState<string | null>(null);
   const [profile, setProfile] = useState<FreeFireAccountProfile | null>(null);
   const [comparisonModalOpen, setComparisonModalOpen] = useState(false);
+  const [compareSlots, setCompareSlots] = useState<CompareSlot[]>([
+    { id: '1', uid: '', region: 'AUTO', loading: false, profile: null, error: null, bannerFailed: false },
+    { id: '2', uid: '', region: 'AUTO', loading: false, profile: null, error: null, bannerFailed: false },
+  ]);
+  const [hasCompared, setHasCompared] = useState(false);
+
+  const handleUpdateSlot = (id: string, patch: Partial<{ uid: string; region: ApiRegionCode; loading: boolean; profile: FreeFireAccountProfile | null; error: string | null; bannerFailed: boolean }>) => {
+    setCompareSlots((prev) =>
+      prev.map((s) => (s.id === id ? { ...s, ...patch } : s))
+    );
+  };
+
+  const handleAddSlot = () => {
+    if (compareSlots.length >= 4) return;
+    setCompareSlots((prev) => [
+      ...prev,
+      { id: String(Date.now()), uid: '', region: activeRegions[0] || 'AUTO', loading: false, profile: null, error: null, bannerFailed: false },
+    ]);
+  };
+
+  const handleRemoveSlot = (id: string) => {
+    if (compareSlots.length <= 2) return;
+    setCompareSlots((prev) => prev.filter((s) => s.id !== id));
+  };
+
+  const handleResetCompare = () => {
+    setCompareSlots([
+      { id: '1', uid: '', region: activeRegions[0] || 'AUTO', loading: false, profile: null, error: null, bannerFailed: false },
+      { id: '2', uid: '', region: activeRegions[0] || 'AUTO', loading: false, profile: null, error: null, bannerFailed: false },
+    ]);
+    setHasCompared(false);
+  };
+
+  const handleRetrySlot = async (slotId: string) => {
+    const slot = compareSlots.find((s) => s.id === slotId);
+    if (!slot || !slot.uid) return;
+    handleUpdateSlot(slotId, { loading: true, error: null });
+    try {
+      const token = getStoredAuthToken();
+      const res = await fetch(apiUrl('/api/freefire/check'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ uid: slot.uid, region: slot.region }),
+      });
+      const data = await res.json();
+      if (data.success && data.profile) {
+        handleUpdateSlot(slotId, { loading: false, profile: data.profile, error: null });
+      } else {
+        handleUpdateSlot(slotId, { loading: false, error: data.error || 'Failed to fetch profile' });
+      }
+    } catch (err: any) {
+      handleUpdateSlot(slotId, { loading: false, error: err?.message || 'Network error' });
+    }
+  };
+
+  const handleCompareSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const validSlots = compareSlots.filter((s) => /^\d{6,12}$/.test(s.uid.trim()));
+    if (validSlots.length < 2) return;
+
+    setCompareSlots((prev) =>
+      prev.map((s) => ({ ...s, loading: true, error: null, profile: null }))
+    );
+
+    const token = getStoredAuthToken();
+    await Promise.all(
+      compareSlots.map(async (slot) => {
+        if (!/^\d{6,12}$/.test(slot.uid.trim())) {
+          handleUpdateSlot(slot.id, { loading: false, error: 'Invalid UID' });
+          return;
+        }
+        try {
+          const res = await fetch(apiUrl('/api/freefire/check'), {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify({ uid: slot.uid.trim(), region: slot.region }),
+          });
+          const data = await res.json();
+          if (data.success && data.profile) {
+            handleUpdateSlot(slot.id, { loading: false, profile: data.profile, error: null });
+          } else {
+            handleUpdateSlot(slot.id, { loading: false, error: data.error || 'Check failed' });
+          }
+        } catch (err: any) {
+          handleUpdateSlot(slot.id, { loading: false, error: err?.message || 'Network error' });
+        }
+      })
+    );
+    setHasCompared(true);
+  };
+
+  const anyCompareLoading = compareSlots.some((s) => s.loading);
+  const uidsList = compareSlots.map((s) => s.uid.trim()).filter(Boolean);
+  const hasDuplicateUids = new Set(uidsList).size !== uidsList.length;
+  const canSubmitCompare = uidsList.length >= 2 && !hasDuplicateUids && !anyCompareLoading;
+
   const [recentChecks, setRecentChecks] = useState<AccountCheckLog[]>(() =>
     readLocalCheckHistory(currentUser?.id)
   );
@@ -650,13 +761,14 @@ export function AccountCheckerSection({
           errorMessage = isAdmin
             ? 'تم رفض الوصول من خادم الفحص (403 Forbidden).'
             : 'تعذّر إتمام الطلب حالياً. يرجى المحاولة لاحقاً.';
-        } else if (result.status === 429) {
+        } else if (result.status === 429 || result.errorCode === 'COOLDOWN_ACTIVE') {
+          setCooldownRemaining(30);
           errorMessage =
-            lang === 'en'
-              ? 'Too many requests right now. Please wait a few seconds.'
+            lang === 'ar'
+              ? 'يرجى الانتظار قبل إجراء فحص جديد'
               : lang === 'fr'
-              ? 'Trop de demandes. Veuillez patienter quelques secondes.'
-              : 'تم إرسال طلبات كثيرة خلال وقت قصير، يرجى الانتظار قليلاً ثم المحاولة.';
+              ? 'Veuillez patienter avant de lancer une nouvelle vérification.'
+              : 'Please wait before performing a new check.';
         } else if (result.status === 0) {
           const reachable = await probeServerReachability({ force: true });
           errorMessage = reachable
@@ -687,6 +799,7 @@ export function AccountCheckerSection({
         });
       } else {
         markServerOnline();
+        setCooldownRemaining(30);
         const fetchedProfile = result.profile;
         setProfile(fetchedProfile);
         onDiagnosticChange?.({
@@ -1270,16 +1383,24 @@ export function AccountCheckerSection({
                 <div className="sm:col-span-3 flex items-end">
                   <button
                     type="submit"
-                    disabled={loading}
+                    disabled={loading || cooldownRemaining > 0}
                     className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#00E5FF] px-4 py-3 text-sm font-bold text-[#080B16] hover:bg-[#38EEFF] active:scale-[0.98] disabled:opacity-60 transition-all min-h-[46px] cursor-pointer whitespace-nowrap shadow-md shadow-[#00E5FF]/15"
                   >
                     {loading ? (
                       <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : cooldownRemaining > 0 ? (
+                      <Clock className="h-4 w-4 animate-pulse" />
                     ) : (
                       <Search className="h-4 w-4" />
                     )}
                     <span>
-                      {loading
+                      {cooldownRemaining > 0
+                        ? lang === 'ar'
+                          ? `يرجى الانتظار (${cooldownRemaining}ث)`
+                          : lang === 'fr'
+                          ? `Patientez (${cooldownRemaining}s)`
+                          : `Please wait (${cooldownRemaining}s)`
+                        : loading
                         ? lang === 'ar'
                           ? 'جاري الفحص...'
                           : lang === 'fr'
@@ -1330,11 +1451,24 @@ export function AccountCheckerSection({
               )}
             </form>
 
-            <AccountComparisonModal
-              isOpen={comparisonModalOpen}
-              onClose={() => setComparisonModalOpen(false)}
-              lang={lang}
-            />
+            {comparisonModalOpen && (
+              <div className="mt-4">
+                <AccountComparisonModal
+                  slots={compareSlots}
+                  onUpdateSlot={handleUpdateSlot}
+                  onAddSlot={handleAddSlot}
+                  onRemoveSlot={handleRemoveSlot}
+                  onCompare={handleCompareSubmit}
+                  onReset={handleResetCompare}
+                  onRetrySlot={handleRetrySlot}
+                  anyLoading={anyCompareLoading}
+                  hasCompared={hasCompared}
+                  hasDuplicateUids={hasDuplicateUids}
+                  canSubmit={canSubmitCompare}
+                  lang={lang}
+                />
+              </div>
+            )}
 
             {/* Real Free Fire Profile Output */}
             {profile ? (

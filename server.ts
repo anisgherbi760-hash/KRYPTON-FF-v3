@@ -2616,8 +2616,55 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     res.json({ ok: true, order: safeOrder });
   });
 
-  app.post('/api/freefire/check-account', checkerIpLimiter, requireAuth, checkerLimiter, async (req, res) => {
-    const isAdminReq = Boolean(req.adminAccess);
+  const freeFireCooldownMap = new Map<string, number>();
+  const FREE_FIRE_COOLDOWN_SECONDS = 30;
+
+  app.post(
+    '/api/freefire/check-account',
+    checkerIpLimiter,
+    (req, res, next) => {
+      const parsed = AccountCheckSchema.safeParse(req.body);
+      if (!parsed.success) {
+        const rawUid = typeof req.body?.uid === 'string' ? req.body.uid.trim() : '';
+        const rawRegion =
+          typeof req.body?.region === 'string' ? req.body.region.trim().toUpperCase() : 'AUTO';
+        const isUidBad = !/^\d{6,12}$/.test(rawUid);
+        const errorCode = isUidBad ? 'INVALID_UID' : 'REGION_UNSUPPORTED';
+        const providerStatus = isUidBad ? 'invalid_uid' : 'region_unsupported';
+        res.status(400).json({
+          errorCode,
+          error: isUidBad
+            ? 'أدخل معرف Free Fire UID صحيح (6 إلى 12 رقماً).'
+            : `المنطقة (${rawRegion}) غير مدعومة حالياً.`,
+        });
+        return;
+      }
+      next();
+    },
+    requireAuth,
+    checkerLimiter,
+    async (req, res) => {
+      const isAdminReq = Boolean(req.adminAccess);
+      const isSuperAdmin = req.adminAccess?.adminRole === 'super_admin';
+      const userId = req.userRecord?.id || req.userRecord?.email;
+
+      if (userId && !isSuperAdmin) {
+        const lastCheck = freeFireCooldownMap.get(userId) || 0;
+        const now = Date.now();
+        const elapsedSec = Math.floor((now - lastCheck) / 1000);
+        if (elapsedSec < FREE_FIRE_COOLDOWN_SECONDS) {
+          const retryAfter = FREE_FIRE_COOLDOWN_SECONDS - elapsedSec;
+          res.setHeader('Retry-After', String(retryAfter));
+          res.status(429).json({
+            error: 'يرجى الانتظار قبل إجراء فحص جديد',
+            errorCode: 'COOLDOWN_ACTIVE',
+            retryAfter,
+          });
+          return;
+        }
+        freeFireCooldownMap.set(userId, now);
+      }
+
     const sys = await getSystemSettings();
     if (sys.maintenanceMode && !isAdminReq) {
       res.status(503).json({
