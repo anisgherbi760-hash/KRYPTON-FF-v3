@@ -122,6 +122,10 @@ const LikesPage = lazyWithRetry(
   () => import('./components/LikesPage.tsx'),
   'LikesPage'
 );
+const DevelopersPage = lazyWithRetry(
+  () => import('./components/DevelopersPage.tsx'),
+  'DevelopersPage'
+);
 const KryptonAiChat = lazyWithRetry(
   () => import('./components/KryptonAiChat.tsx'),
   'KryptonAiChat',
@@ -185,9 +189,22 @@ function checkIsLikesPath(): boolean {
   return p === '/likes' || p.startsWith('/likes/');
 }
 
+function checkIsDevelopersPath(): boolean {
+  if (typeof window === 'undefined') return false;
+  const p = window.location.pathname.toLowerCase();
+  return p === '/developers' || p.startsWith('/developers/');
+}
+
 function shouldBypassWelcomeGate(): boolean {
   if (typeof window === 'undefined') return true;
-  if (checkIsAdminPath() || checkIsPubgPath() || checkIsStudioPath() || checkIsLikesPath()) return true;
+  if (
+    checkIsAdminPath() ||
+    checkIsPubgPath() ||
+    checkIsStudioPath() ||
+    checkIsLikesPath() ||
+    checkIsDevelopersPath()
+  )
+    return true;
   const params = new URLSearchParams(window.location.search);
   if (
     params.has('mode') ||
@@ -237,6 +254,11 @@ const SEO_METADATA_BY_LANG: Record<
       description: 'أنشئ بطاقات KRYPTON DNA الاحترافية لإحصائيات اللاعبين وصمم أسماء مزخرفة فريدة لفري فاير وببجي موبايل.',
       canonicalPath: '/studio',
     },
+    developers: {
+      title: 'KRYPTON FF — بوابة المطورين وواجهة KRYPTON API',
+      description: 'أنشئ مفاتيح API خاصة بك، استعرض التوثيق والأمثلة الحية، راقب حدود الاستخدام، واختبر نقاط فحص Free Fire وPUBG.',
+      canonicalPath: '/developers',
+    },
     complaints: {
       title: 'KRYPTON FF — الشكاوى والدعم الفني',
       description: 'تواصل مع فريق دعم KRYPTON FF واحصل على المساعدة وحل المشكلات التقنية.',
@@ -273,6 +295,11 @@ const SEO_METADATA_BY_LANG: Record<
       title: 'KRYPTON FF — KRYPTON DNA Card Studio & Name Generator',
       description: 'Create professional KRYPTON DNA player stat cards and design unique stylish nicknames for Free Fire and PUBG Mobile.',
       canonicalPath: '/studio',
+    },
+    developers: {
+      title: 'KRYPTON FF — Developer Portal & API Documentation',
+      description: 'Create personal API keys, explore live endpoint documentation, track rate limits and request logs, and integrate Free Fire & PUBG lookup APIs.',
+      canonicalPath: '/developers',
     },
     complaints: {
       title: 'KRYPTON FF — Support & Complaints',
@@ -311,6 +338,11 @@ const SEO_METADATA_BY_LANG: Record<
       description: 'Créez des cartes de statistiques de joueurs KRYPTON DNA professionnelles et concevez des pseudos stylés.',
       canonicalPath: '/studio',
     },
+    developers: {
+      title: 'KRYPTON FF — Portail Développeurs & Documentation API',
+      description: 'Créez vos clés API, consultez la documentation des endpoints, suivez vos quotas et testez les appels en direct.',
+      canonicalPath: '/developers',
+    },
     complaints: {
       title: 'KRYPTON FF — Support & Réclamations',
       description: 'Contactez le support technique KRYPTON FF pour toute assistance.',
@@ -337,7 +369,15 @@ function KryptonApp() {
   const [enteredPlatform, setEnteredPlatform] = useState<boolean>(() => shouldBypassWelcomeGate());
   const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() => checkIsAdminPath());
   const [activeView, setActiveView] = useState<ActiveAppView>(() =>
-    checkIsPubgPath() ? 'pubg' : checkIsStudioPath() ? 'studio' : checkIsLikesPath() ? 'likes' : 'home'
+    checkIsPubgPath()
+      ? 'pubg'
+      : checkIsStudioPath()
+      ? 'studio'
+      : checkIsLikesPath()
+      ? 'likes'
+      : checkIsDevelopersPath()
+      ? 'developers'
+      : 'home'
   );
 
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
@@ -566,6 +606,7 @@ function KryptonApp() {
       const pubgPath = checkIsPubgPath();
       const studioPath = checkIsStudioPath();
       const likesPath = checkIsLikesPath();
+      const developersPath = checkIsDevelopersPath();
       setIsAdminRoute(adminPath);
       if (pubgPath) {
         setEnteredPlatform(true);
@@ -596,9 +637,14 @@ function KryptonApp() {
       } else if (studioPath) {
         setEnteredPlatform(true);
         setActiveView('studio');
+      } else if (developersPath) {
+        setEnteredPlatform(true);
+        setActiveView('developers');
       } else if (!adminPath) {
         setActiveView((prev) =>
-          prev === 'pubg' || prev === 'studio' || prev === 'likes' ? 'home' : prev
+          prev === 'pubg' || prev === 'studio' || prev === 'likes' || prev === 'developers'
+            ? 'home'
+            : prev
         );
       }
     };
@@ -1195,6 +1241,8 @@ function KryptonApp() {
           ? '/pubg'
           : view === 'likes'
           ? '/likes'
+          : view === 'developers'
+          ? '/developers'
           : '/';
       if (window.location.pathname !== targetPath) {
         window.history.pushState(null, '', targetPath);
@@ -1591,6 +1639,17 @@ function KryptonApp() {
           {activeView === 'studio' && (
             <Suspense fallback={<ViewLoadingFallback />}>
               <KryptonStudioPage onBackToHome={() => navigateView('home')} />
+            </Suspense>
+          )}
+
+          {activeView === 'developers' && (
+            <Suspense fallback={<ViewLoadingFallback />}>
+              <DevelopersPage
+                currentUser={currentUser}
+                authToken={authToken}
+                onRequireAuth={(mode, notice) => handleOpenAuth(mode, notice)}
+                onBackToHome={() => navigateView('home')}
+              />
             </Suspense>
           )}
 

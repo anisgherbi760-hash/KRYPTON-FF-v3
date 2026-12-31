@@ -14,7 +14,7 @@ import { LanguageDropdown } from './LanguageDropdown.tsx';
 import { PWAInstallButton } from './PwaInstallButton.tsx';
 import { UserAvatar } from './UserAvatar.tsx';
 
-export type ActiveAppView = 'home' | 'checker' | 'likes' | 'pubg' | 'studio' | 'complaints' | 'account';
+export type ActiveAppView = 'home' | 'checker' | 'likes' | 'pubg' | 'studio' | 'developers' | 'complaints' | 'account';
 
 interface NavbarProps {
   activeView: ActiveAppView;
@@ -54,6 +54,7 @@ export function Navbar({
     ...(showFf ? [{ id: 'checker' as const, label: t.nav.checker }] : []),
     ...(showPubg ? [{ id: 'pubg' as const, label: t.nav.pubg }] : []),
     { id: 'studio', label: t.nav.studio },
+    { id: 'developers', label: t.nav.developers },
     ...(showComplaints ? [{ id: 'complaints' as const, label: t.nav.complaints }] : []),
   ];
 

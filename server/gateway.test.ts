@@ -379,3 +379,331 @@ test('Developer API Lab HTTP RBAC & Live Gateway Tester integration', async () =
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test('Public Developer Portal E2E: guest gating, self-service key lifecycle, live /api/v1/* usage, and strict IDOR isolation', async () => {
+  resetGatewayStoreForTests();
+  const db = getDb();
+  const now = new Date().toISOString();
+
+  const userAId = 'dev-user-a';
+  const userBId = 'dev-user-b';
+  const adminId = 'dev-admin-1';
+
+  db.users = [
+    {
+      id: userAId,
+      username: 'dev_alice',
+      fullName: 'Dev Alice',
+      email: 'alice@krypton-dev.test',
+      phone: '0551110001',
+      role: 'user',
+      status: 'active',
+      passwordHash: 'hash',
+      emailVerified: true,
+      verificationToken: null,
+      verificationExpiresAt: null,
+      resetToken: null,
+      resetExpiresAt: null,
+      authProvider: 'local',
+      tokenVersion: 1,
+      createdAt: now,
+    },
+    {
+      id: userBId,
+      username: 'dev_bob',
+      fullName: 'Dev Bob',
+      email: 'bob@krypton-dev.test',
+      phone: '0551110002',
+      role: 'user',
+      status: 'active',
+      passwordHash: 'hash',
+      emailVerified: true,
+      verificationToken: null,
+      verificationExpiresAt: null,
+      resetToken: null,
+      resetExpiresAt: null,
+      authProvider: 'local',
+      tokenVersion: 1,
+      createdAt: now,
+    },
+    {
+      id: adminId,
+      username: 'dev_admin',
+      fullName: 'Dev Admin',
+      email: 'superadmin@krypton-gw.test',
+      phone: '0551110003',
+      role: 'admin',
+      status: 'active',
+      passwordHash: 'hash',
+      emailVerified: true,
+      verificationToken: null,
+      verificationExpiresAt: null,
+      resetToken: null,
+      resetExpiresAt: null,
+      authProvider: 'local',
+      tokenVersion: 1,
+      createdAt: now,
+    },
+  ];
+  db.adminAllowlist = [];
+  db.adminAuditLogs = [];
+  saveDb();
+
+  const userAToken = signAuthToken(
+    { sub: userAId, role: 'user', email: 'alice@krypton-dev.test', tokenVersion: 1 },
+    3600
+  );
+  const userBToken = signAuthToken(
+    { sub: userBId, role: 'user', email: 'bob@krypton-dev.test', tokenVersion: 1 },
+    3600
+  );
+  const adminToken = signAuthToken(
+    { sub: adminId, role: 'admin', email: 'superadmin@krypton-gw.test', tokenVersion: 1 },
+    3600
+  );
+
+  const app = await createApp({ enableFrontend: false });
+  const server: http.Server = app.listen(0, '127.0.0.1');
+  await new Promise<void>((resolve) => server.once('listening', resolve));
+  const addr = server.address();
+  const baseUrl = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`;
+
+  try {
+    // 1. Admin creates an internal admin key (must stay invisible to all regular users)
+    const adminKeyRes = await fetch(`${baseUrl}/api/admin/gateway/keys`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({
+        name: 'Internal Admin Key',
+        scopes: ['stats:read'],
+        rateLimitPerMinute: 120,
+      }),
+    });
+    assert.equal(adminKeyRes.status, 201);
+    const adminKeyJson = (await adminKeyRes.json()) as { key: { id: string }; plaintextKey: string };
+
+    // 2. Guest can read /api/developer/docs (zero keys/logs), but blocked from /api/developer/overview & key creation
+    const docsRes = await fetch(`${baseUrl}/api/developer/docs`);
+    assert.equal(docsRes.status, 200);
+    const docsJson = (await docsRes.json()) as {
+      documentation: { endpoints: unknown[]; responseExamples: unknown[] };
+      limits: { maxKeysPerUser: number; maxRateLimitPerMinute: number };
+    };
+    assert.ok(docsJson.documentation.endpoints.length >= 3);
+    assert.ok(docsJson.documentation.responseExamples.length >= 3);
+    assert.equal(docsJson.limits.maxKeysPerUser, 10);
+    assert.equal(docsJson.limits.maxRateLimitPerMinute, 60);
+
+    const guestOverviewRes = await fetch(`${baseUrl}/api/developer/overview`);
+    assert.equal(guestOverviewRes.status, 401);
+
+    const guestCreateRes = await fetch(`${baseUrl}/api/developer/keys`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Anon Key',
+        scopes: ['stats:read'],
+      }),
+    });
+    assert.equal(guestCreateRes.status, 401);
+
+    // 3. User A cannot exceed max user rateLimitPerMinute (60)
+    const tooHighLimitRes = await fetch(`${baseUrl}/api/developer/keys`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${userAToken}`,
+      },
+      body: JSON.stringify({
+        name: 'Too Fast Key',
+        scopes: ['stats:read'],
+        rateLimitPerMinute: 150,
+      }),
+    });
+    assert.equal(tooHighLimitRes.status, 400);
+
+    // 4. User A creates a personal API key
+    const createRes = await fetch(`${baseUrl}/api/developer/keys`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${userAToken}`,
+      },
+      body: JSON.stringify({
+        name: 'Alice Discord Bot',
+        description: 'Fetches stats and health checks',
+        scopes: ['freefire:read', 'stats:read'],
+        rateLimitPerMinute: 5,
+      }),
+    });
+    assert.equal(createRes.status, 201);
+    const created = (await createRes.json()) as {
+      key: { id: string; keyPrefix: string; status: string; rateLimitRemaining: number };
+      plaintextKey: string;
+    };
+    assert.ok(created.plaintextKey.startsWith('kff_live_'));
+    assert.equal(created.key.status, 'active');
+
+    // 5. User A calls live /api/v1/health with X-API-Key
+    const healthRes = await fetch(`${baseUrl}/api/v1/health`, {
+      headers: { 'X-API-Key': created.plaintextKey },
+    });
+    assert.equal(healthRes.status, 200);
+    assert.equal(healthRes.headers.get('x-ratelimit-limit'), '5');
+    assert.equal(healthRes.headers.get('x-ratelimit-remaining'), '4');
+
+    // Scope enforcement: User A key lacks pubg:read -> 403 INSUFFICIENT_SCOPE
+    const pubgDenied = await fetch(`${baseUrl}/api/v1/pubg/account?uid=512345`, {
+      headers: { 'X-API-Key': created.plaintextKey },
+    });
+    assert.equal(pubgDenied.status, 403);
+
+    // 6. User A's overview shows 1 key, remaining 4/5, and 1 request log
+    const aliceOverviewRes = await fetch(`${baseUrl}/api/developer/overview`, {
+      headers: { Authorization: `Bearer ${userAToken}` },
+    });
+    assert.equal(aliceOverviewRes.status, 200);
+    const aliceOverview = (await aliceOverviewRes.json()) as {
+      keys: Array<{ id: string; rateLimitRemaining: number; totalRequests: number }>;
+      recentLogs: Array<{ endpoint: string; keyPrefix: string }>;
+    };
+    assert.equal(aliceOverview.keys.length, 1);
+    assert.equal(aliceOverview.keys[0].id, created.key.id);
+    assert.equal(aliceOverview.keys[0].rateLimitRemaining, 4);
+    assert.equal(aliceOverview.keys[0].totalRequests, 1);
+    assert.equal(aliceOverview.recentLogs.length, 1);
+    assert.equal(aliceOverview.recentLogs[0].endpoint, '/api/v1/health');
+
+    // 7. IDOR Isolation: User B sees ZERO keys and ZERO logs, and gets 404 on User A's & Admin's keys
+    const bobOverviewRes = await fetch(`${baseUrl}/api/developer/overview`, {
+      headers: { Authorization: `Bearer ${userBToken}` },
+    });
+    assert.equal(bobOverviewRes.status, 200);
+    const bobOverview = (await bobOverviewRes.json()) as {
+      keys: unknown[];
+      recentLogs: unknown[];
+    };
+    assert.equal(bobOverview.keys.length, 0);
+    assert.equal(bobOverview.recentLogs.length, 0);
+
+    for (const targetKeyId of [created.key.id, adminKeyJson.key.id]) {
+      const idorPatch = await fetch(`${baseUrl}/api/developer/keys/${targetKeyId}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${userBToken}`,
+        },
+        body: JSON.stringify({ enabled: false }),
+      });
+      assert.equal(idorPatch.status, 404);
+
+      const idorRevoke = await fetch(`${baseUrl}/api/developer/keys/${targetKeyId}/revoke`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${userBToken}` },
+      });
+      assert.equal(idorRevoke.status, 404);
+
+      const idorRegen = await fetch(`${baseUrl}/api/developer/keys/${targetKeyId}/regenerate`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${userBToken}`,
+        },
+        body: JSON.stringify({}),
+      });
+      assert.equal(idorRegen.status, 404);
+
+      const idorDel = await fetch(`${baseUrl}/api/developer/keys/${targetKeyId}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${userBToken}` },
+      });
+      assert.equal(idorDel.status, 404);
+    }
+
+    // 8. User A toggles disabled -> /api/v1/health returns 403 API_KEY_DISABLED, then re-enables -> 200
+    const disableRes = await fetch(`${baseUrl}/api/developer/keys/${created.key.id}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${userAToken}`,
+      },
+      body: JSON.stringify({ enabled: false }),
+    });
+    assert.equal(disableRes.status, 200);
+
+    const disabledHealth = await fetch(`${baseUrl}/api/v1/health`, {
+      headers: { 'X-API-Key': created.plaintextKey },
+    });
+    assert.equal(disabledHealth.status, 403);
+
+    const reEnableRes = await fetch(`${baseUrl}/api/developer/keys/${created.key.id}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${userAToken}`,
+      },
+      body: JSON.stringify({ enabled: true }),
+    });
+    assert.equal(reEnableRes.status, 200);
+
+    // 9. User A regenerates key -> old plaintext immediately rejected with API_KEY_REVOKED, new key succeeds
+    const regenRes = await fetch(`${baseUrl}/api/developer/keys/${created.key.id}/regenerate`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${userAToken}`,
+      },
+      body: JSON.stringify({}),
+    });
+    assert.equal(regenRes.status, 200);
+    const regenJson = (await regenRes.json()) as {
+      previousKey: { id: string; status: string };
+      key: { id: string; status: string };
+      plaintextKey: string;
+    };
+    assert.equal(regenJson.previousKey.status, 'revoked');
+    assert.equal(regenJson.key.status, 'active');
+    assert.notEqual(regenJson.plaintextKey, created.plaintextKey);
+
+    const oldKeyHealth = await fetch(`${baseUrl}/api/v1/health`, {
+      headers: { 'X-API-Key': created.plaintextKey },
+    });
+    assert.equal(oldKeyHealth.status, 403);
+    const oldKeyJson = (await oldKeyHealth.json()) as { errorCode: string };
+    assert.equal(oldKeyJson.errorCode, 'API_KEY_REVOKED');
+
+    const newKeyHealth = await fetch(`${baseUrl}/api/v1/health`, {
+      headers: { 'X-API-Key': regenJson.plaintextKey },
+    });
+    assert.equal(newKeyHealth.status, 200);
+
+    // 10. User A revokes regenerated key -> /api/v1/health rejects with API_KEY_REVOKED
+    const revokeRes = await fetch(`${baseUrl}/api/developer/keys/${regenJson.key.id}/revoke`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${userAToken}` },
+    });
+    assert.equal(revokeRes.status, 200);
+
+    const afterRevokeHealth = await fetch(`${baseUrl}/api/v1/health`, {
+      headers: { 'X-API-Key': regenJson.plaintextKey },
+    });
+    assert.equal(afterRevokeHealth.status, 403);
+
+    // 11. User A deletes key cleanly & verify plaintext keys never leaked anywhere
+    const deleteRes = await fetch(`${baseUrl}/api/developer/keys/${regenJson.key.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${userAToken}` },
+    });
+    assert.equal(deleteRes.status, 200);
+
+    const auditSerialized = JSON.stringify(getDb().adminAuditLogs);
+    assert.equal(auditSerialized.includes(created.plaintextKey), false);
+    assert.equal(auditSerialized.includes(regenJson.plaintextKey), false);
+    assert.equal(auditSerialized.includes(adminKeyJson.plaintextKey), false);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});

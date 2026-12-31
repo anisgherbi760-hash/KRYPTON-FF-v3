@@ -2291,6 +2291,9 @@ export interface GatewayKeyRow {
   keyPrefix: string;
   scopes: GatewayScope[];
   rateLimitPerMinute: number;
+  rateLimitUsed?: number;
+  rateLimitRemaining?: number;
+  rateLimitResetAt?: string | null;
   enabled: boolean;
   status: GatewayKeyStatus;
   expiresAt?: string | null;
@@ -2315,6 +2318,12 @@ export interface GatewayRequestLogRow {
   latencyMs: number;
   errorCode?: string;
   timestamp: string;
+}
+
+export interface GatewayDocumentationResponseExample {
+  path: string;
+  status: number;
+  body: Record<string, unknown>;
 }
 
 export interface GatewayAnalyticsPayload {
@@ -2342,7 +2351,31 @@ export interface GatewayAnalyticsPayload {
       example: string;
     }>;
     errorCodes: Array<{ code: string; status: number; desc: string }>;
+    responseExamples?: GatewayDocumentationResponseExample[];
   };
+}
+
+export interface DeveloperPortalPayload {
+  summary: {
+    totalKeys: number;
+    activeKeys: number;
+    disabledKeys: number;
+    revokedKeys: number;
+    expiredKeys: number;
+    totalRequests: number;
+    totalSuccess: number;
+    totalFailures: number;
+    successRate: number;
+    avgLatencyMs: number;
+  };
+  limits: {
+    maxKeysPerUser: number;
+    maxRateLimitPerMinute: number;
+    allowedScopes: GatewayScope[];
+  };
+  keys: GatewayKeyRow[];
+  recentLogs: GatewayRequestLogRow[];
+  documentation: GatewayAnalyticsPayload['documentation'];
 }
 
 export interface GatewayKeyTestResult {

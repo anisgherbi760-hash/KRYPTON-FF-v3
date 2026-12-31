@@ -9,15 +9,25 @@ import { fileURLToPath } from 'url';
 import { z } from 'zod';
 import {
   ALL_GATEWAY_SCOPES,
+  USER_MAX_GATEWAY_KEYS,
+  USER_MAX_RATE_LIMIT_PER_MIN,
   authenticateGatewayKey,
   createGatewayKey,
+  createUserGatewayKey,
   deleteGatewayKey,
+  deleteUserGatewayKey,
+  getDeveloperPortalData,
   getGatewayAnalytics,
+  getGatewayDocumentation,
   hydrateGatewayStoreFromSupabase,
   listGatewayKeys,
+  listGatewayKeysByOwner,
   recordGatewayRequest,
+  regenerateUserGatewayKey,
   revokeGatewayKey,
+  revokeUserGatewayKey,
   updateGatewayKey,
+  updateUserGatewayKey,
   type GatewayScope,
 } from './server/gateway.ts';
 import {
@@ -387,6 +397,7 @@ const imageUserLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 90, 
 const studioBiosLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 30, keyPrefix: 'studio_bios' });
 const complaintSubmitLimiter = createRateLimiter({ windowMs: 15 * 60_000, maxRequests: 6, keyPrefix: 'complaint_submit', keyByUser: true });
 const pushSubscribeLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 20, keyPrefix: 'push_sub', keyByUser: true });
+const developerPortalLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 30, keyPrefix: 'dev_portal', keyByUser: true });
 const apiGeneralLimiter = createRateLimiter({
   windowMs: 60_000,
   maxRequests: 120,
@@ -1138,7 +1149,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         res.setHeader('Access-Control-Allow-Origin', origin);
         res.setHeader('Access-Control-Allow-Credentials', 'true');
         res.setHeader('Vary', 'Origin');
-        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, X-API-Key');
         res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
       }
     }
@@ -11420,6 +11431,235 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         testedAt: new Date().toISOString(),
       });
     }
+  });
+
+  // Public Developer Portal Documentation (no keys or private logs returned)
+  app.get('/api/developer/docs', (_req, res) => {
+    res.json({
+      documentation: getGatewayDocumentation(),
+      limits: {
+        maxKeysPerUser: USER_MAX_GATEWAY_KEYS,
+        maxRateLimitPerMinute: USER_MAX_RATE_LIMIT_PER_MIN,
+        allowedScopes: ALL_GATEWAY_SCOPES,
+      },
+    });
+  });
+
+  // Authenticated User Developer Portal (Strict ownerUserId isolation — IDOR safe)
+  app.get('/api/developer/overview', requireAuth, developerPortalLimiter, (req, res) => {
+    if (!req.userRecord?.id) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    res.json(getDeveloperPortalData(req.userRecord.id));
+  });
+
+  const CreateDeveloperKeySchema = z.object({
+    name: z.string().trim().min(2).max(80),
+    description: z.string().trim().max(200).optional(),
+    scopes: z.array(z.enum(['freefire:read', 'pubg:read', 'stats:read'])).min(1),
+    rateLimitPerMinute: z.number().int().min(1).max(USER_MAX_RATE_LIMIT_PER_MIN).optional(),
+    expiresAt: z.string().trim().max(64).nullable().optional(),
+  });
+
+  app.post('/api/developer/keys', requireAuth, developerPortalLimiter, async (req, res) => {
+    if (!req.userRecord?.id) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const parsed = CreateDeveloperKeySchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid API key configuration.' });
+      return;
+    }
+    let created: ReturnType<typeof createUserGatewayKey>;
+    try {
+      created = createUserGatewayKey(req.userRecord.id, {
+        name: parsed.data.name,
+        description: parsed.data.description,
+        scopes: parsed.data.scopes as GatewayScope[],
+        rateLimitPerMinute: parsed.data.rateLimitPerMinute,
+        expiresAt: parsed.data.expiresAt ?? null,
+        createdBy: req.userRecord.email || req.userRecord.id,
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Unable to create API key.',
+      });
+      return;
+    }
+    await recordAuditLog({
+      actorUserId: req.userRecord.id,
+      actorEmail: req.userRecord.email || 'user',
+      actorRole: req.userRecord.role || 'user',
+      action: 'developer_key_created',
+      targetType: 'api_gateway_key',
+      targetId: created.key.id,
+      details: {
+        name: created.key.name,
+        keyPrefix: created.key.keyPrefix,
+        scopes: created.key.scopes,
+        rateLimitPerMinute: created.key.rateLimitPerMinute,
+        expiresAt: created.key.expiresAt,
+      },
+    }).catch(() => {});
+    res.status(201).json({
+      key: created.key,
+      plaintextKey: created.plaintextKey,
+      note: 'Store this key securely now — it will never be displayed again.',
+    });
+  });
+
+  const UpdateDeveloperKeySchema = z.object({
+    name: z.string().trim().min(2).max(80).optional(),
+    description: z.string().trim().max(200).optional(),
+    enabled: z.boolean().optional(),
+    scopes: z.array(z.enum(['freefire:read', 'pubg:read', 'stats:read'])).min(1).optional(),
+    rateLimitPerMinute: z.number().int().min(1).max(USER_MAX_RATE_LIMIT_PER_MIN).optional(),
+    expiresAt: z.string().trim().max(64).nullable().optional(),
+  });
+
+  app.patch('/api/developer/keys/:id', requireAuth, developerPortalLimiter, async (req, res) => {
+    if (!req.userRecord?.id) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const parsed = UpdateDeveloperKeySchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid API key update payload.' });
+      return;
+    }
+    let updated: ReturnType<typeof updateUserGatewayKey>;
+    try {
+      updated = updateUserGatewayKey(req.params.id, req.userRecord.id, {
+        ...parsed.data,
+        scopes: parsed.data.scopes as GatewayScope[] | undefined,
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Invalid update payload.',
+      });
+      return;
+    }
+    if (!updated) {
+      res.status(404).json({ error: 'API key not found.' });
+      return;
+    }
+    await recordAuditLog({
+      actorUserId: req.userRecord.id,
+      actorEmail: req.userRecord.email || 'user',
+      actorRole: req.userRecord.role || 'user',
+      action: 'developer_key_updated',
+      targetType: 'api_gateway_key',
+      targetId: updated.id,
+      details: {
+        name: updated.name,
+        keyPrefix: updated.keyPrefix,
+        enabled: updated.enabled,
+        rateLimitPerMinute: updated.rateLimitPerMinute,
+        expiresAt: updated.expiresAt,
+      },
+    }).catch(() => {});
+    res.json({ key: updated });
+  });
+
+  app.post('/api/developer/keys/:id/revoke', requireAuth, developerPortalLimiter, async (req, res) => {
+    if (!req.userRecord?.id) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const revoked = revokeUserGatewayKey(req.params.id, req.userRecord.id);
+    if (!revoked) {
+      res.status(404).json({ error: 'API key not found.' });
+      return;
+    }
+    await recordAuditLog({
+      actorUserId: req.userRecord.id,
+      actorEmail: req.userRecord.email || 'user',
+      actorRole: req.userRecord.role || 'user',
+      action: 'developer_key_revoked',
+      targetType: 'api_gateway_key',
+      targetId: revoked.id,
+      details: { name: revoked.name, keyPrefix: revoked.keyPrefix },
+    }).catch(() => {});
+    res.json({ key: revoked });
+  });
+
+  const RegenerateDeveloperKeySchema = z.object({
+    expiresAt: z.string().trim().max(64).nullable().optional(),
+  });
+
+  app.post('/api/developer/keys/:id/regenerate', requireAuth, developerPortalLimiter, async (req, res) => {
+    if (!req.userRecord?.id) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const parsed = RegenerateDeveloperKeySchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid regeneration options.' });
+      return;
+    }
+    let regenerated: ReturnType<typeof regenerateUserGatewayKey>;
+    try {
+      regenerated = regenerateUserGatewayKey(req.params.id, req.userRecord.id, {
+        expiresAt: parsed.data.expiresAt,
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Unable to regenerate API key.',
+      });
+      return;
+    }
+    if (!regenerated) {
+      res.status(404).json({ error: 'API key not found.' });
+      return;
+    }
+    await recordAuditLog({
+      actorUserId: req.userRecord.id,
+      actorEmail: req.userRecord.email || 'user',
+      actorRole: req.userRecord.role || 'user',
+      action: 'developer_key_regenerated',
+      targetType: 'api_gateway_key',
+      targetId: regenerated.key.id,
+      details: {
+        previousKeyId: regenerated.previousKey.id,
+        previousKeyPrefix: regenerated.previousKey.keyPrefix,
+        newKeyPrefix: regenerated.key.keyPrefix,
+      },
+    }).catch(() => {});
+    res.json({
+      previousKey: regenerated.previousKey,
+      key: regenerated.key,
+      plaintextKey: regenerated.plaintextKey,
+      note: 'Previous key has been revoked immediately. Store your new key securely.',
+    });
+  });
+
+  app.delete('/api/developer/keys/:id', requireAuth, developerPortalLimiter, async (req, res) => {
+    if (!req.userRecord?.id) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const ownedTarget = listGatewayKeysByOwner(req.userRecord.id).find((k) => k.id === req.params.id);
+    if (!ownedTarget) {
+      res.status(404).json({ error: 'API key not found.' });
+      return;
+    }
+    const removed = deleteUserGatewayKey(req.params.id, req.userRecord.id);
+    if (!removed) {
+      res.status(404).json({ error: 'API key not found.' });
+      return;
+    }
+    await recordAuditLog({
+      actorUserId: req.userRecord.id,
+      actorEmail: req.userRecord.email || 'user',
+      actorRole: req.userRecord.role || 'user',
+      action: 'developer_key_deleted',
+      targetType: 'api_gateway_key',
+      targetId: req.params.id,
+      details: { name: ownedTarget.name, keyPrefix: ownedTarget.keyPrefix },
+    }).catch(() => {});
+    res.json({ ok: true });
   });
 
   // Admin: Exports

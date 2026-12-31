@@ -14,6 +14,7 @@ export interface Translations {
     checker: string;
     pubg: string;
     studio: string;
+    developers: string;
     gallery: string;
     complaints: string;
     account: string;
@@ -85,6 +86,7 @@ export const DICTIONARY: Record<SupportedLanguage, Translations> = {
       checker: 'فاحص Free Fire',
       pubg: 'فاحص PUBG',
       studio: 'الاستوديو',
+      developers: 'المطورون',
       gallery: 'معرض الصور',
       complaints: 'الشكاوى والدعم',
       account: 'حسابي والإعدادات',
@@ -155,6 +157,7 @@ export const DICTIONARY: Record<SupportedLanguage, Translations> = {
       checker: 'FF Checker',
       pubg: 'PUBG Checker',
       studio: 'Studio',
+      developers: 'Developers',
       gallery: 'Gallery',
       complaints: 'Support & Tickets',
       account: 'My Account',
@@ -225,6 +228,7 @@ export const DICTIONARY: Record<SupportedLanguage, Translations> = {
       checker: 'Vérif. Free Fire',
       pubg: 'Vérif. PUBG',
       studio: 'Studio',
+      developers: 'Développeurs',
       gallery: 'Galerie',
       complaints: 'Support',
       account: 'Mon Compte',
