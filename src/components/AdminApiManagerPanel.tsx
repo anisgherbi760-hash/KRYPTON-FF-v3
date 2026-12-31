@@ -313,7 +313,7 @@ export function AdminApiManagerPanel({
     }>
   >([]);
 
-  // Optional NexFF Supplementary Engine State
+  // Optional Supplementary Engine State (defaults loaded from protected Admin API)
   const [nexffDraft, setNexffDraft] = useState<{
     baseUrl: string;
     endpoint: string;
@@ -322,7 +322,7 @@ export function AdminApiManagerPanel({
     timeoutMs: number;
     cacheTtlSeconds: number;
   }>({
-    baseUrl: 'https://nexff.vercel.app',
+    baseUrl: '',
     endpoint: '/api/freefire/get',
     bannerEndpoint: '/api/banner',
     healthEndpoint: '/api/health',
@@ -333,14 +333,14 @@ export function AdminApiManagerPanel({
   const [nexffTestRegion, setNexffTestRegion] = useState<ApiRegionCode>('ME');
   const [confirmRemoveNexff, setConfirmRemoveNexff] = useState(false);
 
-  // Optional MobileVerso Supplementary Provider State (Priority 2)
+  // Optional Supplementary Provider State (Priority 2 — defaults loaded from protected Admin API)
   const [mvDraft, setMvDraft] = useState<{
     baseUrl: string;
     playerPathTemplate: string;
     timeoutMs: number;
     cacheTtlSeconds: number;
   }>({
-    baseUrl: 'https://mobileverso.com.br',
+    baseUrl: '',
     playerPathTemplate: '/en/freefire/player/{uid}',
     timeoutMs: 6000,
     cacheTtlSeconds: 600,
@@ -495,7 +495,7 @@ export function AdminApiManagerPanel({
       if (parsed.data.manager.supplementaryMobileVerso) {
         const mv = parsed.data.manager.supplementaryMobileVerso;
         setMvDraft({
-          baseUrl: mv.baseUrl || 'https://mobileverso.com.br',
+          baseUrl: mv.baseUrl || '',
           playerPathTemplate: mv.playerPathTemplate || '/en/freefire/player/{uid}',
           timeoutMs: mv.timeoutMs || 6000,
           cacheTtlSeconds: typeof mv.cacheTtlSeconds === 'number' ? mv.cacheTtlSeconds : 600,
@@ -504,7 +504,7 @@ export function AdminApiManagerPanel({
       if (parsed.data.manager.supplementaryNexff) {
         const nx = parsed.data.manager.supplementaryNexff;
         setNexffDraft({
-          baseUrl: nx.baseUrl || 'https://nexff.vercel.app',
+          baseUrl: nx.baseUrl || '',
           endpoint: nx.endpoint || '/api/freefire/get',
           bannerEndpoint: nx.bannerEndpoint || '/api/banner',
           healthEndpoint: nx.healthEndpoint || '/api/health',
@@ -1257,7 +1257,7 @@ export function AdminApiManagerPanel({
         headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
         credentials: 'include',
         body: JSON.stringify({
-          baseUrl: nexffDraft.baseUrl.trim() || 'https://nexff.vercel.app',
+          ...(nexffDraft.baseUrl.trim() ? { baseUrl: nexffDraft.baseUrl.trim() } : {}),
           enabled: true,
         }),
       });
@@ -1438,7 +1438,7 @@ export function AdminApiManagerPanel({
         headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
         credentials: 'include',
         body: JSON.stringify({
-          baseUrl: mvDraft.baseUrl.trim() || 'https://mobileverso.com.br',
+          ...(mvDraft.baseUrl.trim() ? { baseUrl: mvDraft.baseUrl.trim() } : {}),
           enabled: true,
         }),
       });
@@ -2687,48 +2687,7 @@ export function AdminApiManagerPanel({
                 </span>
               </div>
               <div className="flex flex-wrap gap-2">
-                {[
-                  {
-                    label: 'AuraFFX (DevYasinX)',
-                    name: 'AuraFFX (DevYasinX) FF API',
-                    baseUrl: 'https://auraffxserverinfocheckerapi.onrender.com',
-                    endpoint: '/api/player',
-                    httpMethod: 'GET' as ApiHttpMethod,
-                    authType: 'none' as ApiAuthType,
-                    regionParam: '',
-                    regions: ['AUTO', 'IND', 'BD', 'ME', 'BR', 'SG', 'ID', 'TH', 'EU'] as ApiRegionCode[],
-                  },
-                  {
-                    label: 'NFTOKEN',
-                    name: 'NFTOKEN API',
-                    baseUrl: 'https://api2.nftoken.info',
-                    endpoint: '/player-info',
-                    httpMethod: 'GET' as ApiHttpMethod,
-                    authType: 'none' as ApiAuthType,
-                    regionParam: 'region',
-                    regions: ['AUTO', 'IND', 'BD'] as ApiRegionCode[],
-                  },
-                  {
-                    label: 'mobileVerso',
-                    name: 'mobileVerso',
-                    baseUrl: 'https://mobileverso.com.br',
-                    endpoint: '/en/freefire/player/{uid}',
-                    httpMethod: 'GET' as ApiHttpMethod,
-                    authType: 'none' as ApiAuthType,
-                    regionParam: '',
-                    regions: ['AUTO', 'BR', 'ME', 'IND', 'EU', 'SG', 'ID', 'TH'] as ApiRegionCode[],
-                  },
-                  {
-                    label: 'Supplementary (NexFF)',
-                    name: 'Supplementary Provider',
-                    baseUrl: 'https://nexff.vercel.app',
-                    endpoint: '/api/freefire/get',
-                    httpMethod: 'GET' as ApiHttpMethod,
-                    authType: 'none' as ApiAuthType,
-                    regionParam: 'region',
-                    regions: ['AUTO', 'ME', 'IND', 'BD', 'BR', 'SG', 'ID', 'TH', 'EU'] as ApiRegionCode[],
-                  },
-                ].map((preset) => (
+                {(manager?.quickPresets || []).map((preset) => (
                   <button
                     key={preset.label}
                     type="button"
@@ -2741,7 +2700,7 @@ export function AdminApiManagerPanel({
                         httpMethod: preset.httpMethod,
                         authType: preset.authType,
                         regionParam: preset.regionParam,
-                        supportedRegions: preset.regions,
+                        supportedRegions: preset.supportedRegions,
                         timeoutMs: 8000,
                       })
                     }

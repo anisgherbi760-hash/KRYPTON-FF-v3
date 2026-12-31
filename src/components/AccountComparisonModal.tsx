@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { apiUrl, readJsonSafe } from '../lib/api.ts';
+import { apiUrl, getAuthHeaders, getStoredAuthToken, readJsonSafe } from '../lib/api.ts';
 import type { ApiRegionCode, FreeFireAccountProfile } from '../types/krypton.ts';
 
 interface AccountComparisonModalProps {
@@ -343,7 +343,11 @@ export function AccountComparisonModal({ isOpen, onClose, lang }: AccountCompari
     try {
       const res = await fetch(apiUrl('/api/freefire/check-account'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...getAuthHeaders(getStoredAuthToken()),
+        },
+        credentials: 'include',
         body: JSON.stringify({ uid: cleanUid, region: slot.region }),
         signal,
       });
@@ -352,6 +356,20 @@ export function AccountComparisonModal({ isOpen, onClose, lang }: AccountCompari
         error?: string;
         errorCode?: string;
       }>(res);
+
+      if (res.status === 401) {
+        updateSlot(slot.id, {
+          loading: false,
+          profile: null,
+          error:
+            lang === 'ar'
+              ? 'يجب تسجيل الدخول أولاً لاستخدام خدمة فحص ومقارنة الحسابات.'
+              : lang === 'fr'
+              ? 'Veuillez vous connecter pour comparer des comptes.'
+              : 'Please sign in first to check and compare accounts.',
+        });
+        return;
+      }
 
       if (!res.ok || !parsed.data?.profile) {
         const msg = parsed.data?.error || txt.fetchFailed;

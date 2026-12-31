@@ -210,10 +210,19 @@ test('1. Turnstile disabled: /api/config/public exposes false and endpoints skip
   assert.equal(precheckJson.ok, true);
   assert.ok(precheckJson.precheckToken);
 
-  // Validation still enforced even when Turnstile disabled (invalid UID returns 400)
-  const invalidUidRes = await fetch(`${baseUrl}/api/freefire/check-account`, {
+  // Unauthenticated check-account is strictly blocked with 401
+  const guestCheckRes = await fetch(`${baseUrl}/api/freefire/check-account`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ uid: '123456789', region: 'ME' }),
+  });
+  assert.equal(guestCheckRes.status, 401);
+
+  // Validation still enforced even when Turnstile disabled (invalid UID returns 400)
+  const userToken = makeToken(regularUserId, 'user');
+  const invalidUidRes = await fetch(`${baseUrl}/api/freefire/check-account`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${userToken}` },
     body: JSON.stringify({ uid: '12', region: 'AUTO' }),
   });
   assert.equal(invalidUidRes.status, 400);
@@ -221,7 +230,7 @@ test('1. Turnstile disabled: /api/config/public exposes false and endpoints skip
   // Valid UID passes Turnstile middleware without token (will fail lookup cleanly only if upstream is unconfigured, not 403/503 verification error)
   const checkRes = await fetch(`${baseUrl}/api/freefire/check-account`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${userToken}` },
     body: JSON.stringify({ uid: '123456789', region: 'ME' }),
   });
   assert.notEqual(checkRes.status, 403);
@@ -270,18 +279,26 @@ test('2. Turnstile enabled: enforced on register/login (403/503), bypassed on FF
   assert.equal(missingKeyLoginPrecheck.status, 503);
 
   // Account checkers MUST NOT fail CAPTCHA even when Turnstile keys are missing
+  const userToken = makeToken(regularUserId, 'user');
   const ffNoCaptchaCheck = await fetch(`${baseUrl}/api/freefire/check-account`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${userToken}` },
     body: JSON.stringify({ uid: '123456789', region: 'ME' }),
   });
   assert.notEqual(ffNoCaptchaCheck.status, 403);
   const ffBody = (await ffNoCaptchaCheck.json()) as { verificationConfigError?: boolean };
   assert.notEqual(ffBody.verificationConfigError, true);
 
-  const pubgNoCaptchaCheck = await fetch(`${baseUrl}/api/pubg/check-account`, {
+  const guestPubgCheck = await fetch(`${baseUrl}/api/pubg/check-account`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ uid: '5123456789', region: 'AUTO' }),
+  });
+  assert.equal(guestPubgCheck.status, 401);
+
+  const pubgNoCaptchaCheck = await fetch(`${baseUrl}/api/pubg/check-account`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${userToken}` },
     body: JSON.stringify({ uid: '5123456789', region: 'AUTO' }),
   });
   assert.notEqual(pubgNoCaptchaCheck.status, 403);
@@ -319,6 +336,7 @@ test('2. Turnstile enabled: enforced on register/login (403/503), bypassed on FF
     headers: {
       'Content-Type': 'application/json',
       'x-krypton-progress': '1',
+      Authorization: `Bearer ${userToken}`,
     },
     body: JSON.stringify({ uid: '123456789', region: 'ME' }),
   });
@@ -343,6 +361,7 @@ test('2. Turnstile enabled: enforced on register/login (403/503), bypassed on FF
     headers: {
       'Content-Type': 'application/json',
       'x-krypton-progress': '1',
+      Authorization: `Bearer ${userToken}`,
     },
     body: JSON.stringify({ uid: '5123456789', region: 'AUTO' }),
   });

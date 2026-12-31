@@ -44,25 +44,25 @@ function getStageLabels(game: 'freefire' | 'pubg' | 'likes', lang: 'ar' | 'en' |
 
   if (lang === 'fr') {
     return {
-      connecting: 'Connexion au serveur',
-      fetching: 'Vérification du compte',
-      processing: 'Traitement des données',
-      completed: 'Vérification terminée avec succès',
+      connecting: 'Connexion aux services du jeu...',
+      fetching: 'Recherche des informations du compte...',
+      processing: 'Vérification des données du joueur...',
+      completed: 'Récupération des détails du compte...',
     };
   }
   if (lang === 'en') {
     return {
-      connecting: 'Connecting to server',
-      fetching: 'Verifying account info',
-      processing: 'Processing data',
-      completed: 'Check completed successfully',
+      connecting: 'Connecting to game services...',
+      fetching: 'Searching for account information...',
+      processing: 'Verifying player data...',
+      completed: 'Retrieving account details...',
     };
   }
   return {
-    connecting: 'جاري الاتصال بالخادم',
-    fetching: 'جاري التحقق من معلومات الحساب',
-    processing: 'جاري معالجة البيانات',
-    completed: 'اكتمل الفحص بنجاح',
+    connecting: 'جاري الاتصال بخدمات اللعبة...',
+    fetching: 'جاري البحث عن معلومات الحساب...',
+    processing: 'جاري التحقق من بيانات اللاعب...',
+    completed: 'جاري استرجاع تفاصيل الحساب...',
   };
 }
 

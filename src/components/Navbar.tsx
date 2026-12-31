@@ -13,7 +13,7 @@ import { LanguageDropdown } from './LanguageDropdown.tsx';
 import { PWAInstallButton } from './PwaInstallButton.tsx';
 import { UserAvatar } from './UserAvatar.tsx';
 
-export type ActiveAppView = 'home' | 'checker' | 'pubg' | 'studio' | 'complaints' | 'account';
+export type ActiveAppView = 'home' | 'checker' | 'likes' | 'pubg' | 'studio' | 'complaints' | 'account';
 
 interface NavbarProps {
   activeView: ActiveAppView;

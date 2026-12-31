@@ -152,6 +152,7 @@ function persistResendCooldown(email: string, seconds = RESEND_COOLDOWN_SECONDS)
 interface AuthModalProps {
   open: boolean;
   initialTab: PublicAuthTab;
+  initialNotice?: string | null;
   deepLink?: AuthDeepLinkPayload | null;
   onDeepLinkConsumed?: () => void;
   publicConfig: PublicAppConfig | null;
@@ -560,6 +561,7 @@ function PasswordRequirements({
 export function AuthModal({
   open,
   initialTab,
+  initialNotice,
   deepLink,
   onDeepLinkConsumed,
   publicConfig,
@@ -707,12 +709,12 @@ export function AuthModal({
     if (open && !wasOpenRef.current) {
       setTab(currentUser && initialTab === 'login' ? 'account' : initialTab);
       setError(null);
-      setNotice(null);
+      setNotice(initialNotice || null);
       setCaptcha({});
       setCaptchaRefresh((n) => n + 1);
     }
     wasOpenRef.current = open;
-  }, [open, initialTab, currentUser]);
+  }, [open, initialTab, initialNotice, currentUser]);
 
   useEffect(() => {
     setCaptcha({});

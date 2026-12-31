@@ -309,10 +309,21 @@ test('5. Rejects SQLi-like inputs, XSS URLs, path traversal, and SSRF URLs', asy
   const user1Token = makeUserToken(regularUserId, 'user');
   const adminToken = makeUserToken(adminUserId, 'admin');
 
+  // Unauthenticated check-account is blocked with 401
+  const guestCheck = await fetch(`${baseUrl}/api/freefire/check-account`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ uid: '123456789', region: 'AUTO' }),
+  });
+  assert.equal(guestCheck.status, 401);
+
   // SQLi-like UID rejected by Zod regex
   const sqliRes = await fetch(`${baseUrl}/api/freefire/check-account`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      Authorization: `Bearer ${user1Token}`,
+      'Content-Type': 'application/json',
+    },
     body: JSON.stringify({ uid: "123456' OR 1=1--", region: 'AUTO' }),
   });
   assert.equal(sqliRes.status, 400);
@@ -625,9 +636,13 @@ test('10. Maintenance mode normalizes string values safely, keeps public access 
   const enableJson = (await enableRes.json()) as { system: { maintenanceMode: boolean } };
   assert.equal(enableJson.system.maintenanceMode, true);
 
+  const regularUserToken = makeUserToken(regularUserId, 'user');
   const blockedCheckRes = await fetch(`${baseUrl}/api/freefire/check-account`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      Authorization: `Bearer ${regularUserToken}`,
+      'Content-Type': 'application/json',
+    },
     body: JSON.stringify({ uid: '123456789' }),
   });
   assert.equal(blockedCheckRes.status, 503);
@@ -898,9 +913,13 @@ test('13. Admin feature management enforces RBAC, disables Free Fire with custom
   assert.equal(cfgDuring.featureFlags.pubg_ui.enabled, true);
 
   // Non-admin Free Fire checker & likes return 503 with custom alert payload
+  const ffCheckUserToken = makeUserToken(regularUserId, 'user');
   const ffCheckBlocked = await fetch(`${baseUrl}/api/freefire/check-account`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      Authorization: `Bearer ${ffCheckUserToken}`,
+      'Content-Type': 'application/json',
+    },
     body: JSON.stringify({ uid: '123456789', region: 'AUTO' }),
   });
   assert.equal(ffCheckBlocked.status, 503);
@@ -915,9 +934,19 @@ test('13. Admin feature management enforces RBAC, disables Free Fire with custom
   assert.equal(ffCheckBlockedJson.alertTitle, customTitle);
   assert.equal(ffCheckBlockedJson.alertMessage, customMsg);
 
-  const ffLikesBlocked = await fetch(`${baseUrl}/api/freefire/likes`, {
+  const guestLegacyLikes = await fetch(`${baseUrl}/api/freefire/likes`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ uid: '123456789', count: 25, region: 'AUTO' }),
+  });
+  assert.equal(guestLegacyLikes.status, 401);
+
+  const ffLikesBlocked = await fetch(`${baseUrl}/api/freefire/likes`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${ffCheckUserToken}`,
+      'Content-Type': 'application/json',
+    },
     body: JSON.stringify({ uid: '123456789', count: 25, region: 'AUTO' }),
   });
   assert.equal(ffLikesBlocked.status, 503);
@@ -928,10 +957,20 @@ test('13. Admin feature management enforces RBAC, disables Free Fire with custom
   assert.equal(ffLikesBlockedJson.featureDisabled, true);
   assert.equal(ffLikesBlockedJson.alertTitle, customTitle);
 
-  // PUBG endpoint is NOT blocked by Free Fire flag (invalid UID returns 400 validation, not 503)
-  const pubgRes = await fetch(`${baseUrl}/api/pubg/check-account`, {
+  // PUBG endpoint enforces auth (401 guest) and is NOT blocked by Free Fire flag
+  const guestPubg = await fetch(`${baseUrl}/api/pubg/check-account`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ uid: '5123456789' }),
+  });
+  assert.equal(guestPubg.status, 401);
+
+  const pubgRes = await fetch(`${baseUrl}/api/pubg/check-account`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${ffCheckUserToken}`,
+      'Content-Type': 'application/json',
+    },
     body: JSON.stringify({ uid: 'abc' }),
   });
   assert.equal(pubgRes.status, 400);
@@ -993,7 +1032,10 @@ test('13. Admin feature management enforces RBAC, disables Free Fire with custom
 
   const ffAfterRes = await fetch(`${baseUrl}/api/freefire/check-account`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      Authorization: `Bearer ${ffCheckUserToken}`,
+      'Content-Type': 'application/json',
+    },
     body: JSON.stringify({ uid: 'abc' }),
   });
   assert.equal(ffAfterRes.status, 400);

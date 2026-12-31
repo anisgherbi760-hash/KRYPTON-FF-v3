@@ -16,6 +16,7 @@ import {
   Users,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { getAuthHeaders, getStoredAuthToken } from '../lib/api.ts';
 import { streamAccountCheck, type CheckProgressState } from '../lib/checkStream.ts';
 import {
   getNetworkOfflineMessage,
@@ -39,6 +40,7 @@ interface PubgAccountCheckerPageProps {
   currentUser?: AuthUser | null;
   dnaEnabled?: boolean;
   onOpenDnaCard?: (profile: PubgAccountProfile) => void;
+  onRequireAuth?: (mode: 'login' | 'register', notice?: string) => void;
   onFeatureDisabled?: (info: { title?: string; message?: string; featureLabel?: string }) => void;
   onBackToHome: () => void;
 }
@@ -61,6 +63,7 @@ export function PubgAccountCheckerPage({
   currentUser,
   dnaEnabled = true,
   onOpenDnaCard,
+  onRequireAuth,
   onFeatureDisabled,
   onBackToHome,
 }: PubgAccountCheckerPageProps) {
@@ -117,6 +120,19 @@ export function PubgAccountCheckerPage({
       }
     }
 
+    if (!currentUser) {
+      const authMsg =
+        lang === 'ar'
+          ? 'يجب تسجيل الدخول أولاً لاستخدام خدمة فحص حسابات PUBG.'
+          : lang === 'fr'
+          ? 'Veuillez vous connecter pour utiliser le vérificateur de comptes PUBG.'
+          : 'Please sign in first to use the PUBG account checker.';
+      setProgress({ stage: 'idle', percent: 0 });
+      setError(authMsg);
+      onRequireAuth?.('login', authMsg);
+      return;
+    }
+
     const cleanUid = targetUid.trim();
     if (!/^\d{5,15}$/.test(cleanUid)) {
       setProgress({ stage: 'idle', percent: 0 });
@@ -143,6 +159,7 @@ export function PubgAccountCheckerPage({
     try {
       const result = await streamAccountCheck<PubgAccountProfile>({
         endpoint: '/api/pubg/check-account',
+        headers: getAuthHeaders(getStoredAuthToken()),
         body: {
           uid: cleanUid,
           region: targetRegion,
@@ -155,6 +172,17 @@ export function PubgAccountCheckerPage({
       if (result.aborted) return;
 
       if (!result.ok || !result.profile) {
+        if (result.status === 401) {
+          const authMsg =
+            lang === 'ar'
+              ? 'يجب تسجيل الدخول أولاً لاستخدام خدمة فحص حسابات PUBG.'
+              : lang === 'fr'
+              ? 'Veuillez vous connecter pour utiliser le vérificateur de comptes PUBG.'
+              : 'Please sign in first to use the PUBG account checker.';
+          setError(authMsg);
+          onRequireAuth?.('login', authMsg);
+          return;
+        }
         if (result.featureDisabled) {
           onFeatureDisabled?.({
             title: result.alertTitle || 'غير متوفر حالياً',

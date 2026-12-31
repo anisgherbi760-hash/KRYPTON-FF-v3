@@ -38,10 +38,8 @@ interface AccountResultsDashboardProps {
 }
 
 function sourceLabel(src?: string): string {
-  if (src === 'mobileverso') return 'MobileVerso';
-  if (src === 'nexff') return 'NexFF';
-  if (src === 'fallback') return 'Fallback';
-  return 'AuraFFX';
+  if (!src) return 'Primary';
+  return src;
 }
 
 function formatExactDateTime(
@@ -215,10 +213,12 @@ export function AccountResultsDashboard({
     profile.lastLoginTimezone
   );
 
-  const sourcesLine = [
-    profile.providerName || 'AuraFFX',
-    ...(profile.supplementarySourcesUsed || []).map((s) => sourceLabel(s)),
-  ].join(' · ');
+  const sourcesLine = isAdmin
+    ? [
+        profile.providerName || 'Primary',
+        ...(profile.supplementarySourcesUsed || []).map((s) => sourceLabel(s)),
+      ].join(' · ')
+    : '';
 
   const skinsItems = profile.equippedItems || [];
   const emotesItems = profile.emotes || [];

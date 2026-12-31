@@ -6,7 +6,9 @@ import type {
   FreeFireLikesCount,
   FreeFireLikesLog,
   FreeFireLikesOrderResult,
+  FreeFireLikesProviderEntry,
   FreeFireLikesProviderPublicConfig,
+  FreeFireLikesProvidersOverview,
   FreeFireLikesRequestParamsConfig,
   FreeFireLikesResponseMapping,
   FreeFireLikesTestResult,
@@ -15,6 +17,7 @@ import {
   decryptSecret,
   encryptSecret,
   extractApiKeyLast4,
+  getProviderEncryptionStatus,
 } from './crypto.ts';
 import {
   extractJsonByPath,
@@ -364,6 +367,18 @@ async function persistLikesConfig(
 }
 
 export async function resolveActiveLikesProviderConfig(): Promise<StoredLikesProviderConfig> {
+  const registry = await loadLikesProvidersRegistry();
+  if (registry.length > 0) {
+    const active = registry.find(
+      (p) => p.enabled && p.baseUrl && validateCustomProviderBaseUrl(p.baseUrl).valid
+    );
+    if (active) return active;
+    // Registry has providers but none are enabled: do NOT bypass with disabled provider or env
+    return {
+      ...registry[0],
+      enabled: false,
+    };
+  }
   const stored = await loadStoredLikesConfig();
   if (stored.baseUrl && stored.enabled) {
     return stored;
@@ -1221,6 +1236,514 @@ export async function testLikesProviderConnection(params: {
       latencyMs,
       message: err instanceof Error ? err.message : 'تعذّر الاتصال بالمزوّد.',
       testedAt,
+    };
+  }
+}
+
+// ==================================================
+// INDEPENDENT MULTI-PROVIDER LIKES REGISTRY
+// Strictly isolated from Free Fire Account Checker providers
+// ==================================================
+
+const LIKES_PROVIDERS_SETTING_KEY = 'freefire_likes_providers_v1';
+
+interface StoredLikesProviderEntry extends StoredLikesProviderConfig {
+  id: string;
+  lastResponseSummary?: string | null;
+  createdAt: string;
+}
+
+const memoryLikesProvidersFallback: { items: StoredLikesProviderEntry[] } = {
+  items: [],
+};
+
+function normalizeStoredLikesProviderEntry(
+  raw: Partial<StoredLikesProviderEntry>
+): StoredLikesProviderEntry {
+  const base = normalizeStoredLikesProviderConfig(raw);
+  const now = new Date().toISOString();
+  return {
+    ...base,
+    id:
+      typeof raw.id === 'string' && raw.id.trim()
+        ? raw.id.trim().slice(0, 64)
+        : `likes-${crypto.randomUUID().slice(0, 8)}`,
+    lastResponseSummary:
+      typeof raw.lastResponseSummary === 'string'
+        ? raw.lastResponseSummary.slice(0, 320)
+        : null,
+    createdAt: typeof raw.createdAt === 'string' && raw.createdAt ? raw.createdAt : now,
+  };
+}
+
+function toPublicLikesProviderEntry(
+  entry: StoredLikesProviderEntry
+): FreeFireLikesProviderEntry {
+  return {
+    ...toPublicLikesProviderConfig(entry),
+    id: entry.id,
+    lastResponseSummary: entry.lastResponseSummary ?? null,
+    createdAt: entry.createdAt,
+  };
+}
+
+function sanitizeLikesProviderEntryForPersistence(
+  entry: StoredLikesProviderEntry
+): StoredLikesProviderEntry {
+  return {
+    ...entry,
+    apiKey: null,
+    hasApiKey: Boolean(entry.encryptedApiKey),
+  };
+}
+
+async function loadLikesProvidersRegistry(): Promise<StoredLikesProviderEntry[]> {
+  if (isSupabaseConfigured()) {
+    const raw = await getAppSettingFromSupabase<StoredLikesProviderEntry[] | null>(
+      LIKES_PROVIDERS_SETTING_KEY,
+      null
+    ).catch(() => null);
+    if (Array.isArray(raw)) {
+      return raw.map((item) => normalizeStoredLikesProviderEntry(item));
+    }
+    return [];
+  }
+  const db = getDb() as unknown as Record<string, unknown>;
+  const raw = db.likesProvidersRegistry;
+  if (Array.isArray(raw)) {
+    return raw.map((item) =>
+      normalizeStoredLikesProviderEntry(item as Partial<StoredLikesProviderEntry>)
+    );
+  }
+  return memoryLikesProvidersFallback.items.map((item) =>
+    normalizeStoredLikesProviderEntry(item)
+  );
+}
+
+async function persistLikesProvidersRegistry(
+  items: StoredLikesProviderEntry[]
+): Promise<{ ok: boolean; error?: string }> {
+  const sanitized = items.map(sanitizeLikesProviderEntryForPersistence);
+  if (isSupabaseConfigured()) {
+    const saved = await persistAppSettingToSupabase(
+      LIKES_PROVIDERS_SETTING_KEY,
+      sanitized
+    );
+    if (!saved.ok) {
+      return {
+        ok: false,
+        error: saved.error || 'تعذّر حفظ سجل مزوّدي الإعجابات في قاعدة البيانات.',
+      };
+    }
+  } else {
+    const db = getDb() as unknown as Record<string, unknown>;
+    db.likesProvidersRegistry = sanitized;
+    memoryLikesProvidersFallback.items = sanitized;
+    saveDb();
+  }
+  clearSystemStatusCache();
+  return { ok: true };
+}
+
+function applyLikesProviderMutation(
+  existing: StoredLikesProviderEntry,
+  input: LikesProviderMutationInput
+): { ok: true; next: StoredLikesProviderEntry } | { ok: false; error: string } {
+  const next: StoredLikesProviderEntry = {
+    ...existing,
+    headers: { ...existing.headers },
+    requestParams: {
+      ...existing.requestParams,
+      extraParams: { ...(existing.requestParams?.extraParams || {}) },
+    },
+    responseMapping: { ...existing.responseMapping },
+    supportedRegions: [...existing.supportedRegions],
+  };
+
+  if (typeof input.name === 'string' && input.name.trim()) {
+    next.name = input.name.trim().slice(0, 80);
+  }
+  if (typeof input.baseUrl === 'string') {
+    const trimmed = input.baseUrl.trim().replace(/\/+$/, '');
+    if (trimmed) {
+      const check = validateExternalHttpsUrlSyntax(trimmed);
+      if (!check.valid) {
+        return { ok: false, error: check.error };
+      }
+      next.baseUrl = check.normalizedBase;
+    } else {
+      next.baseUrl = '';
+    }
+  }
+  if (typeof input.endpoint === 'string' && input.endpoint.trim()) {
+    const ep = validateCustomProviderEndpoint(input.endpoint.trim());
+    if (!ep.valid) {
+      return { ok: false, error: ep.error };
+    }
+    next.endpoint = ep.normalizedEndpoint;
+  }
+  if (input.httpMethod === 'GET' || input.httpMethod === 'POST') {
+    next.httpMethod = input.httpMethod;
+  }
+  if (
+    input.authType === 'none' ||
+    input.authType === 'bearer' ||
+    input.authType === 'header' ||
+    input.authType === 'query'
+  ) {
+    next.authType = input.authType;
+  }
+  if (typeof input.authParamName === 'string') {
+    next.authParamName = input.authParamName.trim().slice(0, 64);
+  }
+  if (input.headers && typeof input.headers === 'object') {
+    next.headers = sanitizeProviderHeadersForStore(input.headers);
+  }
+  if (input.requestParams && typeof input.requestParams === 'object') {
+    next.requestParams = {
+      uidParam: (input.requestParams.uidParam || next.requestParams.uidParam || 'uid').trim().slice(0, 48),
+      countParam: (input.requestParams.countParam || next.requestParams.countParam || 'count').trim().slice(0, 48),
+      regionParam:
+        typeof input.requestParams.regionParam === 'string'
+          ? input.requestParams.regionParam.trim().slice(0, 48)
+          : next.requestParams.regionParam,
+      extraParams: input.requestParams.extraParams
+        ? sanitizeStringRecordForStore(input.requestParams.extraParams)
+        : next.requestParams.extraParams,
+    };
+  }
+  if (input.responseMapping && typeof input.responseMapping === 'object') {
+    next.responseMapping = {
+      ...next.responseMapping,
+      ...input.responseMapping,
+    };
+  }
+  if (Array.isArray(input.supportedRegions) && input.supportedRegions.length > 0) {
+    const valid = input.supportedRegions.filter((r): r is ApiRegionCode =>
+      ALL_PROVIDER_REGIONS.includes(r)
+    );
+    if (valid.length > 0) next.supportedRegions = valid;
+  }
+  if (typeof input.timeoutMs === 'number' && Number.isFinite(input.timeoutMs)) {
+    next.timeoutMs = Math.min(Math.max(Math.round(input.timeoutMs), 2000), 30000);
+  }
+  if (input.clearApiKey) {
+    next.encryptedApiKey = null;
+    next.apiKey = null;
+    next.hasApiKey = false;
+    next.apiKeyLast4 = null;
+    next.apiKeyUpdatedAt = new Date().toISOString();
+  } else if (typeof input.apiKey === 'string' && input.apiKey.trim()) {
+    const keyClean = input.apiKey.trim();
+    next.encryptedApiKey = encryptSecret(keyClean);
+    next.apiKey = null;
+    next.hasApiKey = true;
+    next.apiKeyLast4 = extractApiKeyLast4(keyClean);
+    next.apiKeyUpdatedAt = new Date().toISOString();
+    next.source = 'encrypted_db';
+  }
+  if (typeof input.enabled === 'boolean') {
+    if (input.enabled && !next.baseUrl) {
+      return {
+        ok: false,
+        error: 'أدخل رابط API صالح (HTTPS) قبل تفعيل مزوّد الإعجابات.',
+      };
+    }
+    next.enabled = input.enabled;
+  }
+  next.source = next.baseUrl ? 'encrypted_db' : 'none';
+  next.updatedAt = new Date().toISOString();
+  return { ok: true, next };
+}
+
+export async function listLikesProvidersOverview(
+  logsLimit = 60
+): Promise<FreeFireLikesProvidersOverview> {
+  const [items, logs] = await Promise.all([
+    loadLikesProvidersRegistry(),
+    listRecentLikesLogs(logsLimit),
+  ]);
+  const enc = getProviderEncryptionStatus();
+  return {
+    providers: items.map(toPublicLikesProviderEntry),
+    logs,
+    encryptionConfigured: enc.encryptionConfigured,
+    encryptionSource: enc.encryptionSource,
+  };
+}
+
+export async function createLikesProvider(
+  input: LikesProviderMutationInput
+): Promise<
+  { ok: true; provider: FreeFireLikesProviderEntry } | { ok: false; error: string }
+> {
+  return withAppSettingLock(LIKES_PROVIDERS_SETTING_KEY, async () => {
+    const items = await loadLikesProvidersRegistry();
+    if (items.length >= 20) {
+      return { ok: false, error: 'تم بلوغ الحد الأقصى لمزوّدي الإعجابات (20 مزوّداً).' };
+    }
+    const base = normalizeStoredLikesProviderEntry({
+      ...createDefaultLikesProviderConfig(),
+      id: `likes-${crypto.randomUUID().slice(0, 8)}`,
+      name: input.name?.trim() || `Likes Provider #${items.length + 1}`,
+      createdAt: new Date().toISOString(),
+    });
+    const applied = applyLikesProviderMutation(base, input);
+    if (!applied.ok) return applied;
+    items.unshift(applied.next);
+    const saved = await persistLikesProvidersRegistry(items);
+    if (!saved.ok) return { ok: false, error: saved.error || 'تعذّر حفظ المزوّد.' };
+    return { ok: true, provider: toPublicLikesProviderEntry(applied.next) };
+  });
+}
+
+export async function updateLikesProviderById(
+  id: string,
+  input: LikesProviderMutationInput
+): Promise<
+  { ok: true; provider: FreeFireLikesProviderEntry } | { ok: false; error: string; status?: number }
+> {
+  return withAppSettingLock(LIKES_PROVIDERS_SETTING_KEY, async () => {
+    const items = await loadLikesProvidersRegistry();
+    const idx = items.findIndex((p) => p.id === id);
+    if (idx < 0) {
+      return { ok: false, error: 'لم يتم العثور على مزوّد الإعجابات المطلوب.', status: 404 };
+    }
+    const applied = applyLikesProviderMutation(items[idx], input);
+    if (!applied.ok) return { ok: false, error: applied.error, status: 400 };
+    items[idx] = applied.next;
+    const saved = await persistLikesProvidersRegistry(items);
+    if (!saved.ok) return { ok: false, error: saved.error || 'تعذّر تحديث المزوّد.', status: 500 };
+    return { ok: true, provider: toPublicLikesProviderEntry(applied.next) };
+  });
+}
+
+export async function setLikesProviderEnabled(
+  id: string,
+  enabled: boolean
+): Promise<
+  { ok: true; provider: FreeFireLikesProviderEntry } | { ok: false; error: string; status?: number }
+> {
+  return updateLikesProviderById(id, { enabled });
+}
+
+export async function deleteLikesProviderById(
+  id: string
+): Promise<{ ok: true } | { ok: false; error: string; status?: number }> {
+  return withAppSettingLock(LIKES_PROVIDERS_SETTING_KEY, async () => {
+    const items = await loadLikesProvidersRegistry();
+    const next = items.filter((p) => p.id !== id);
+    if (next.length === items.length) {
+      return { ok: false, error: 'لم يتم العثور على مزوّد الإعجابات المطلوب.', status: 404 };
+    }
+    const saved = await persistLikesProvidersRegistry(next);
+    if (!saved.ok) return { ok: false, error: saved.error || 'تعذّر حذف المزوّد.', status: 500 };
+    return { ok: true };
+  });
+}
+
+export async function testLikesProviderById(
+  id: string,
+  params: { uid?: string; count?: FreeFireLikesCount; region?: string; fetchImpl?: FetchLike } = {}
+): Promise<{ test: FreeFireLikesTestResult; provider: FreeFireLikesProviderEntry | null }> {
+  const testedAt = new Date().toISOString();
+  const items = await loadLikesProvidersRegistry();
+  const idx = items.findIndex((p) => p.id === id);
+  if (idx < 0) {
+    return {
+      provider: null,
+      test: {
+        ok: false,
+        status: 'error',
+        httpStatus: 404,
+        contentType: 'none',
+        latencyMs: 0,
+        message: 'لم يتم العثور على مزوّد الإعجابات المطلوب.',
+        testedAt,
+      },
+    };
+  }
+  const provider = items[idx];
+  if (!provider.baseUrl) {
+    return {
+      provider: toPublicLikesProviderEntry(provider),
+      test: {
+        ok: false,
+        status: 'error',
+        httpStatus: 400,
+        contentType: 'none',
+        latencyMs: 0,
+        message: 'لم يتم ضبط رابط API لهذا المزوّد بعد.',
+        testedAt,
+      },
+    };
+  }
+  const urlCheck = params.fetchImpl
+    ? validateExternalHttpsUrlSyntax(provider.baseUrl)
+    : await assertSafeExternalHttpsUrl(provider.baseUrl);
+  if (!urlCheck.valid) {
+    return {
+      provider: toPublicLikesProviderEntry(provider),
+      test: {
+        ok: false,
+        status: 'error',
+        httpStatus: 400,
+        contentType: 'none',
+        latencyMs: 0,
+        message: urlCheck.error,
+        testedAt,
+      },
+    };
+  }
+
+  const resolvedKey = provider.encryptedApiKey ? decryptSecret(provider.encryptedApiKey) : provider.apiKey;
+  const spec = buildLikesRequest(
+    { ...provider, apiKey: resolvedKey },
+    {
+      uid: params.uid && /^\d{6,12}$/.test(params.uid) ? params.uid : '338277714',
+      count: params.count === 25 || params.count === 50 || params.count === 100 ? params.count : 25,
+      region: String(params.region || provider.supportedRegions[0] || 'AUTO').toUpperCase(),
+    }
+  );
+  const startedAt = Date.now();
+  const doFetch = params.fetchImpl ?? globalThis.fetch;
+
+  const persistEntryStats = async (patch: Partial<StoredLikesProviderEntry>) => {
+    await withAppSettingLock(LIKES_PROVIDERS_SETTING_KEY, async () => {
+      const latest = await loadLikesProvidersRegistry();
+      const targetIdx = latest.findIndex((p) => p.id === id);
+      if (targetIdx < 0) return;
+      latest[targetIdx] = { ...latest[targetIdx], ...patch, updatedAt: testedAt };
+      await persistLikesProvidersRegistry(latest);
+    });
+  };
+
+  try {
+    const response = await doFetch(spec.url, {
+      method: spec.method,
+      headers: spec.headers,
+      body: spec.method === 'POST' ? spec.body : undefined,
+      redirect: 'manual',
+      signal: AbortSignal.timeout(Math.min(Math.max(provider.timeoutMs || 12000, 1000), 30000)),
+    });
+    const latencyMs = Math.max(1, Date.now() - startedAt);
+    const contentType = response.headers.get('content-type') || 'unknown';
+    const rawText = await response.text();
+
+    if (isLikelyHtmlPayload(rawText, contentType)) {
+      const msg = 'أرجع الرابط صفحة HTML بدلاً من استجابة JSON.';
+      await persistEntryStats({
+        lastStatus: 'error',
+        lastError: msg,
+        lastResponseSummary: `HTTP ${response.status} (${contentType})`,
+        lastHttpStatus: response.status,
+        lastLatencyMs: latencyMs,
+        lastTestedAt: testedAt,
+        requestsTotal: (provider.requestsTotal ?? 0) + 1,
+        failedCount: (provider.failedCount ?? 0) + 1,
+      });
+      const updated = (await loadLikesProvidersRegistry()).find((p) => p.id === id) || null;
+      return {
+        provider: updated ? toPublicLikesProviderEntry(updated) : null,
+        test: { ok: false, status: 'error', httpStatus: response.status, contentType, latencyMs, message: msg, testedAt },
+      };
+    }
+
+    let json: unknown = null;
+    try {
+      json = rawText ? JSON.parse(rawText) : null;
+    } catch {
+      const msg = 'استجابة المزوّد ليست JSON صالحاً.';
+      await persistEntryStats({
+        lastStatus: 'error',
+        lastError: msg,
+        lastResponseSummary: rawText.slice(0, 180),
+        lastHttpStatus: response.status,
+        lastLatencyMs: latencyMs,
+        lastTestedAt: testedAt,
+        requestsTotal: (provider.requestsTotal ?? 0) + 1,
+        failedCount: (provider.failedCount ?? 0) + 1,
+      });
+      const updated = (await loadLikesProvidersRegistry()).find((p) => p.id === id) || null;
+      return {
+        provider: updated ? toPublicLikesProviderEntry(updated) : null,
+        test: { ok: false, status: 'error', httpStatus: response.status, contentType, latencyMs, message: msg, testedAt },
+      };
+    }
+
+    // Strict check: HTTP 200 alone is NOT proof of confirmed likes delivery!
+    const root =
+      provider.responseMapping?.rootDataPath && json && typeof json === 'object'
+        ? extractJsonByPath(json, provider.responseMapping.rootDataPath) ?? json
+        : json;
+    const successField = extractJsonByPath(root, provider.responseMapping?.successPath || 'success');
+    const likesAddedField = extractJsonByPath(root, provider.responseMapping?.likesAddedPath || 'likesAdded');
+    const likesBeforeField = extractJsonByPath(root, provider.responseMapping?.likesBeforePath || 'likesBefore');
+    const likesAfterField = extractJsonByPath(root, provider.responseMapping?.likesAfterPath || 'likesAfter');
+    const statusField = String(extractJsonByPath(root, provider.responseMapping?.statusPath || 'status') || '').toLowerCase();
+
+    const explicitlyConfirmed =
+      successField === true ||
+      statusField === 'success' ||
+      statusField === 'ok' ||
+      (typeof likesAddedField === 'number' && likesAddedField > 0) ||
+      (typeof likesAfterField === 'number' &&
+        typeof likesBeforeField === 'number' &&
+        likesAfterField > likesBeforeField);
+
+    const explicitlyFailed =
+      successField === false || statusField === 'error' || statusField === 'failed';
+
+    const ok = response.ok && !explicitlyFailed && explicitlyConfirmed;
+    const summary = JSON.stringify(json).slice(0, 220);
+    const msg = ok
+      ? `استجابة مؤكدة من المزوّد (${provider.name}) — HTTP ${response.status}`
+      : response.ok
+      ? `تم الاتصال (HTTP ${response.status}) لكن الاستجابة لا تؤكد نجاح زيادة الإعجابات.`
+      : `فشل الطلب برمز HTTP ${response.status}.`;
+
+    await persistEntryStats({
+      lastStatus: ok ? 'ok' : 'error',
+      lastError: ok ? null : msg,
+      lastResponseSummary: summary,
+      lastHttpStatus: response.status,
+      lastLatencyMs: latencyMs,
+      lastTestedAt: testedAt,
+      requestsTotal: (provider.requestsTotal ?? 0) + 1,
+      successCount: (provider.successCount ?? 0) + (ok ? 1 : 0),
+      failedCount: (provider.failedCount ?? 0) + (ok ? 0 : 1),
+    });
+
+    const updated = (await loadLikesProvidersRegistry()).find((p) => p.id === id) || null;
+    return {
+      provider: updated ? toPublicLikesProviderEntry(updated) : null,
+      test: {
+        ok,
+        status: ok ? 'ok' : 'error',
+        httpStatus: response.status,
+        contentType,
+        latencyMs,
+        message: msg,
+        sample: json && typeof json === 'object' ? (json as Record<string, unknown>) : undefined,
+        testedAt,
+      },
+    };
+  } catch (err) {
+    const latencyMs = Math.max(1, Date.now() - startedAt);
+    const msg = err instanceof Error ? err.message : 'تعذّر الاتصال بالمزوّد.';
+    await persistEntryStats({
+      lastStatus: 'error',
+      lastError: msg,
+      lastHttpStatus: 0,
+      lastLatencyMs: latencyMs,
+      lastTestedAt: testedAt,
+      requestsTotal: (provider.requestsTotal ?? 0) + 1,
+      failedCount: (provider.failedCount ?? 0) + 1,
+    });
+    const updated = (await loadLikesProvidersRegistry()).find((p) => p.id === id) || null;
+    return {
+      provider: updated ? toPublicLikesProviderEntry(updated) : null,
+      test: { ok: false, status: 'error', httpStatus: 0, contentType: 'none', latencyMs, message: msg, testedAt },
     };
   }
 }

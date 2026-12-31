@@ -43,6 +43,7 @@ import { AccountCheckProgressBar } from './AccountCheckProgressBar.tsx';
 import { AccountComparisonModal } from './AccountComparisonModal.tsx';
 import { AccountResultsDashboard } from './AccountResultsDashboard.tsx';
 import { CompareCard } from './CompareCard.tsx';
+import { LikesCard } from './LikesCard.tsx';
 
 interface AccountCheckerSectionProps {
   initialUid?: string;
@@ -51,6 +52,8 @@ interface AccountCheckerSectionProps {
   currentUser?: AuthUser | null;
   dnaEnabled?: boolean;
   onOpenDnaCard?: (profile: FreeFireAccountProfile) => void;
+  onRequireAuth?: (mode: 'login' | 'register', notice?: string) => void;
+  onOpenLikesPage?: () => void;
   onFeatureDisabled?: (info: { title?: string; message?: string; featureLabel?: string }) => void;
   onDiagnosticChange?: (ctx: Partial<AiClientContext>) => void;
 }
@@ -244,6 +247,8 @@ export function AccountCheckerSection({
   currentUser,
   dnaEnabled = true,
   onOpenDnaCard,
+  onRequireAuth,
+  onOpenLikesPage,
   onFeatureDisabled,
   onDiagnosticChange,
 }: AccountCheckerSectionProps) {
@@ -268,9 +273,15 @@ export function AccountCheckerSection({
   }, [publicConfig?.likesSupportedCounts]);
 
   const isAdmin = currentUser?.role === 'admin';
-  const activeProviderLabel = isAdmin
-    ? (publicConfig?.activeProviderName || 'AuraFFX (DevYasinX) FF API')
+  const activeProviderLabel = isAdmin && publicConfig?.activeProviderName
+    ? publicConfig.activeProviderName
     : null;
+  const authRequiredMessage =
+    lang === 'en'
+      ? 'You must sign in first to use the account checker service.'
+      : lang === 'fr'
+      ? 'Vous devez vous connecter pour utiliser le service de vérification de compte.'
+      : 'يجب تسجيل الدخول أولاً لاستخدام خدمة فحص الحسابات.';
   const sectionDisabled = publicConfig?.freeFireEnabled === false;
 
   const [uid, setUid] = useState(initialUid || '');
@@ -538,6 +549,12 @@ export function AccountCheckerSection({
       }
     }
     const cleanUid = targetUid.trim();
+    if (!currentUser) {
+      setProgress({ stage: 'idle', percent: 0 });
+      setError(authRequiredMessage);
+      onRequireAuth?.('login', authRequiredMessage);
+      return;
+    }
     if (!/^\d{6,12}$/.test(cleanUid)) {
       setProgress({ stage: 'idle', percent: 0 });
       setError(
@@ -565,6 +582,7 @@ export function AccountCheckerSection({
     try {
       const result = await streamAccountCheck<FreeFireAccountProfile>({
         endpoint: '/api/freefire/check-account',
+        headers: getAuthHeaders(getStoredAuthToken()),
         body: {
           uid: cleanUid,
           region: targetRegion,
@@ -576,6 +594,11 @@ export function AccountCheckerSection({
       if (result.aborted) return;
 
       if (!result.ok || !result.profile) {
+        if (result.status === 401) {
+          setError(authRequiredMessage);
+          onRequireAuth?.('login', authRequiredMessage);
+          return;
+        }
         if (result.featureDisabled) {
           onFeatureDisabled?.({
             title: result.alertTitle || 'غير متوفر حالياً',
@@ -828,6 +851,17 @@ export function AccountCheckerSection({
       if (outcome.aborted) return;
 
       if (!outcome.ok || !outcome.result) {
+        if (outcome.status === 401) {
+          const authMsg =
+            lang === 'ar'
+              ? 'يجب تسجيل الدخول أولاً لاستخدام خدمة زيادة الإعجابات.'
+              : lang === 'fr'
+              ? 'Veuillez vous connecter pour utiliser le service de Likes.'
+              : 'Please sign in first to use the Likes service.';
+          setLikesError(authMsg);
+          onRequireAuth?.('login', authMsg);
+          return;
+        }
         if (outcome.featureDisabled) {
           onFeatureDisabled?.({
             title: outcome.alertTitle || 'غير متوفر حالياً',
@@ -1262,8 +1296,19 @@ export function AccountCheckerSection({
               </div>
 
               {!profile && (
-                <div className="pt-2">
+                <div className="pt-2 grid grid-cols-2 gap-3 items-stretch">
                   <CompareCard onClick={() => setComparisonModalOpen(true)} lang={lang} />
+                  <LikesCard
+                    onClick={() => {
+                      if (onOpenLikesPage) {
+                        onOpenLikesPage();
+                      } else if (typeof window !== 'undefined') {
+                        window.history.pushState(null, '', '/likes');
+                        window.dispatchEvent(new PopStateEvent('popstate'));
+                      }
+                    }}
+                    lang={lang}
+                  />
                 </div>
               )}
 
@@ -1272,7 +1317,7 @@ export function AccountCheckerSection({
                 stage={progress.stage}
                 percent={progress.percent}
                 lang={lang}
-                providerLabel={activeProviderLabel}
+                providerLabel={isAdmin ? activeProviderLabel : null}
               />
 
               {error && (

@@ -172,11 +172,17 @@ import {
 } from './server/pushNotifications.ts';
 import {
   ALLOWED_LIKES_COUNTS,
+  createLikesProvider,
+  deleteLikesProviderById,
   getLikesProviderPublicConfig,
   isLikesServiceConfiguredAsync,
+  listLikesProvidersOverview,
   listRecentLikesLogs,
+  setLikesProviderEnabled,
   submitFreeFireLikesOrder,
+  testLikesProviderById,
   testLikesProviderConnection,
+  updateLikesProviderById,
   updateLikesProviderConfig,
 } from './server/freefire-likes.ts';
 import {
@@ -369,9 +375,14 @@ const economyLimiter = createRateLimiter({
 });
 const aiLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 25, keyPrefix: 'ai', keyByUser: true });
 const aiIntegrationsLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 20, keyPrefix: 'ai_integrations', keyByUser: true });
+const checkerIpLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 40, keyPrefix: 'checker_ip' });
 const checkerLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 30, keyPrefix: 'checker', keyByUser: true });
+const likesIpLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 25, keyPrefix: 'ff_likes_ip' });
 const likesLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 15, keyPrefix: 'ff_likes', keyByUser: true });
+const pubgCheckerIpLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 40, keyPrefix: 'pubg_checker_ip' });
 const pubgCheckerLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 30, keyPrefix: 'pubg_checker', keyByUser: true });
+const imageIpLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 120, keyPrefix: 'ff_image_ip' });
+const imageUserLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 90, keyPrefix: 'ff_image', keyByUser: true });
 const studioBiosLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 30, keyPrefix: 'studio_bios' });
 const complaintSubmitLimiter = createRateLimiter({ windowMs: 15 * 60_000, maxRequests: 6, keyPrefix: 'complaint_submit', keyByUser: true });
 const pushSubscribeLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 20, keyPrefix: 'push_sub', keyByUser: true });
@@ -2020,10 +2031,17 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     if (!profile || isAdmin) return profile;
     const cloned = { ...profile } as Record<string, unknown>;
     delete cloned.providerName;
+    delete cloned.providerId;
     delete cloned.providerSource;
+    delete cloned.source;
+    delete cloned.primarySource;
+    delete cloned.sources;
+    delete cloned.usedFallback;
     delete cloned.supplementarySourcesUsed;
+    delete cloned.supplementaryEnriched;
     delete cloned.fieldSources;
     delete cloned.providerDiagnostics;
+    delete cloned.rawProviderResponse;
     for (const key of ['equippedItems', 'emotes', 'arrivalAnimations']) {
       if (Array.isArray(cloned[key])) {
         cloned[key] = (cloned[key] as Array<Record<string, unknown>>).map((item) => {
@@ -2041,19 +2059,9 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     diag: LookupProviderDiagnostics | undefined,
     isAdmin: boolean
   ): LookupProviderDiagnostics | undefined {
-    if (!diag || isAdmin) return diag;
-    return {
-      requestedUid: diag.requestedUid,
-      requestedRegion: diag.requestedRegion,
-      providerStatus: diag.providerStatus,
-      activeProviderId: 'krypton',
-      activeProviderName: 'KRYPTON',
-      errorCode: diag.errorCode,
-      totalAttempts: diag.totalAttempts,
-      totalLatencyMs: diag.totalLatencyMs,
-      usedFallback: diag.usedFallback,
-      attempts: [],
-    };
+    if (!diag) return undefined;
+    if (!isAdmin) return undefined;
+    return diag;
   }
 
   function sanitizeErrorMessageForClient(
@@ -2061,11 +2069,17 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     isAdmin: boolean
   ): string | undefined {
     if (!msg || isAdmin) return msg;
-    return msg
-      .replace(/\b(AuraFFX|MobileVerso|NexFF|NFTOKEN|GameSkinbo|Jinix6|ansh-ff-api|free-ff-api)\b/gi, 'KRYPTON')
-      .replace(/\s*\([^)]*(?:AuraFFX|MobileVerso|NexFF|NFTOKEN|GameSkinbo|→|،)[^)]*\)/gi, '')
+    const cleaned = msg
+      .replace(/https?:\/\/[^\s)]+/gi, '[service]')
+      .replace(
+        /\b(AuraFFX|DevYasinX|MobileVerso|NexFF|NFTOKEN|Supplementary(?:\s+Provider)?|generic-provider|GameSkinbo|Jinix6|ansh-ff-api|free-ff-api)\b/gi,
+        'KRYPTON'
+      )
+      .replace(/\s*\([^)]*(?:AuraFFX|DevYasinX|MobileVerso|NexFF|NFTOKEN|Supplementary|GameSkinbo|→|،)[^)]*\)/gi, '')
       .replace(/(بجميع مزوّدي الفحص|جميع مزوّدي الفحص|من المزوّدات المتاحة|مزوّد الإعجابات)\s*\([^)]*\)/g, '$1')
-      .replace(/مزوّدات [^()]*\(TIMEOUT\)/g, 'الخادم (TIMEOUT)');
+      .replace(/مزوّدات [^()]*\(TIMEOUT\)/g, 'الخادم (TIMEOUT)')
+      .trim();
+    return cleaned || 'تعذر الحصول على بيانات الحساب حالياً، يرجى المحاولة لاحقاً.';
   }
 
   app.get('/api/content/public', async (_req, res) => {
@@ -2242,7 +2256,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   // FREE FIRE LIKES SERVICE & ASSET/CHECKER ENDPOINTS
   // --------------------------------------------------
 
-  app.post('/api/freefire/likes', likesLimiter, optionalAuth, async (req, res) => {
+  app.post('/api/freefire/likes', likesIpLimiter, requireAuth, likesLimiter, async (req, res) => {
     const isAdminReq = Boolean(req.adminAccess);
     const sys = await getSystemSettings();
     if (sys.maintenanceMode && !isAdminReq) {
@@ -2373,14 +2387,13 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     res.json({ ok: true, result: sanitizedResult });
   });
 
-  app.get('/api/info', checkerLimiter, optionalAuth, async (req, res) => {
+  app.get('/api/info', checkerIpLimiter, requireAuth, checkerLimiter, async (req, res) => {
     const isAdminReq = Boolean(req.adminAccess);
     const sys = await getSystemSettings();
     if (sys.maintenanceMode && !isAdminReq) {
       res.status(503).json({
         ok: false,
         errorCode: 'PROVIDER_UNAVAILABLE',
-        providerStatus: 'unavailable',
         error: sys.maintenanceMessage || 'المنصة في وضع الصيانة المجدولة حالياً.',
         maintenanceMode: true,
       });
@@ -2391,7 +2404,6 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       res.status(gate.status).json({
         ok: false,
         errorCode: 'PROVIDER_UNAVAILABLE',
-        providerStatus: 'disabled',
         error: gate.error,
         featureDisabled: true,
         featureId: gate.featureId,
@@ -2404,7 +2416,6 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       res.status(503).json({
         ok: false,
         errorCode: 'PROVIDER_UNAVAILABLE',
-        providerStatus: 'disabled',
         error: 'قسم فحص حسابات Free Fire متوقف مؤقتاً من قبل الإدارة.',
         featureDisabled: true,
         featureId: 'freefire_checker',
@@ -2424,18 +2435,22 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       res.status(400).json({
         ok: false,
         errorCode: 'INVALID_UID',
-        providerStatus: 'invalid_uid',
         error: 'أدخل معرف Free Fire UID صحيح (6 إلى 12 رقماً).',
-        providerDiagnostics: {
-          requestedUid: rawUid,
-          requestedRegion: rawRegion,
-          providerStatus: 'invalid_uid',
-          usedFallback: false,
-          errorCode: 'INVALID_UID',
-          totalAttempts: 0,
-          totalLatencyMs: 0,
-          attempts: [],
-        },
+        ...(isAdminReq
+          ? {
+              providerStatus: 'invalid_uid',
+              providerDiagnostics: {
+                requestedUid: rawUid,
+                requestedRegion: rawRegion,
+                providerStatus: 'invalid_uid',
+                usedFallback: false,
+                errorCode: 'INVALID_UID',
+                totalAttempts: 0,
+                totalLatencyMs: 0,
+                attempts: [],
+              },
+            }
+          : {}),
       });
       return;
     }
@@ -2445,18 +2460,22 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       res.status(400).json({
         ok: false,
         errorCode: 'REGION_UNSUPPORTED',
-        providerStatus: 'region_unsupported',
         error: `المنطقة (${rawRegion}) غير مدعومة. المناطق المدعومة: ${ApiRegionEnum.options.join(', ')}.`,
-        providerDiagnostics: {
-          requestedUid: rawUid,
-          requestedRegion: rawRegion,
-          providerStatus: 'region_unsupported',
-          usedFallback: false,
-          errorCode: 'REGION_UNSUPPORTED',
-          totalAttempts: 0,
-          totalLatencyMs: 0,
-          attempts: [],
-        },
+        ...(isAdminReq
+          ? {
+              providerStatus: 'region_unsupported',
+              providerDiagnostics: {
+                requestedUid: rawUid,
+                requestedRegion: rawRegion,
+                providerStatus: 'region_unsupported',
+                usedFallback: false,
+                errorCode: 'REGION_UNSUPPORTED',
+                totalAttempts: 0,
+                totalLatencyMs: 0,
+                attempts: [],
+              },
+            }
+          : {}),
       });
       return;
     }
@@ -2474,15 +2493,26 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         detail: `Free Fire /api/info failed for UID ${rawUid} [${result.errorCode}]`,
         skipExternalGeo: true,
       });
+      const isUserSafeError =
+        result.errorCode === 'INVALID_UID' ||
+        result.errorCode === 'REGION_UNSUPPORTED' ||
+        result.errorCode === 'ACCOUNT_NOT_FOUND';
       res.status(result.status).json({
         ok: false,
         errorCode: result.errorCode,
-        providerStatus: result.providerStatus,
-        error: sanitizeErrorMessageForClient(result.error, isAdmin),
-        httpStatus: result.httpStatus ?? result.status,
-        contentType: result.contentType,
-        diagnosticDetail: isAdmin ? result.diagnosticDetail : undefined,
-        providerDiagnostics: sanitizeDiagnosticsForClient(result.providerDiagnostics, isAdmin),
+        error:
+          isAdmin || isUserSafeError
+            ? sanitizeErrorMessageForClient(result.error, isAdmin)
+            : 'تعذر الحصول على بيانات الحساب حالياً، يرجى المحاولة لاحقاً.',
+        ...(isAdmin
+          ? {
+              providerStatus: result.providerStatus,
+              httpStatus: result.httpStatus ?? result.status,
+              contentType: result.contentType,
+              diagnosticDetail: result.diagnosticDetail,
+              providerDiagnostics: sanitizeDiagnosticsForClient(result.providerDiagnostics, true),
+            }
+          : {}),
       });
       return;
     }
@@ -2500,21 +2530,99 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       ok: true,
       cached: Boolean(result.cached),
       cachedAt: result.cachedAt,
-      providerStatus: result.providerStatus,
-      usedFallback: Boolean(result.usedFallback),
       profile: sanitizeProfileForClient(result.profile, isAdmin),
-      providerDiagnostics: sanitizeDiagnosticsForClient(result.providerDiagnostics, isAdmin),
+      ...(isAdmin
+        ? {
+            providerStatus: result.providerStatus,
+            usedFallback: Boolean(result.usedFallback),
+            providerDiagnostics: sanitizeDiagnosticsForClient(result.providerDiagnostics, true),
+          }
+        : {}),
     });
   });
 
-  app.post('/api/freefire/check-account', checkerLimiter, optionalAuth, async (req, res) => {
+  // Independent public Free Fire Likes service endpoints
+  app.get('/api/likes/status', async (_req, res) => {
+    const [likesConfig, sys, flags] = await Promise.all([
+      isLikesServiceConfiguredAsync(),
+      getSystemSettings(),
+      getFeatureFlags(),
+    ]);
+    const featureEnabled =
+      sys.freeFireEnabled &&
+      (flags.freefire_ui?.enabled ?? true) &&
+      (flags.freefire_likes?.enabled ?? true);
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.json({
+      enabled: featureEnabled,
+      configured: likesConfig.configured,
+      supportedRegions: likesConfig.supportedRegions,
+      supportedCounts: [...ALLOWED_LIKES_COUNTS],
+    });
+  });
+
+  app.post('/api/likes/send', likesIpLimiter, requireAuth, likesLimiter, async (req, res) => {
+    const isAdminReq = Boolean(req.adminAccess);
+    const sys = await getSystemSettings();
+    if (sys.maintenanceMode && !isAdminReq) {
+      res.status(503).json({
+        ok: false,
+        error: sys.maintenanceMessage || 'المنصة في وضع الصيانة المجدولة حالياً.',
+        maintenanceMode: true,
+      });
+      return;
+    }
+    const gate = await checkFeatureGate(['freefire_ui', 'freefire_likes'], isAdminReq);
+    if (!gate.allowed) {
+      res.status(gate.status).json({
+        ok: false,
+        error: gate.error,
+        featureDisabled: true,
+        featureId: gate.featureId,
+        alertTitle: gate.alertTitle,
+        alertMessage: gate.alertMessage,
+      });
+      return;
+    }
+    const parsed = FreeFireLikesOrderSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        ok: false,
+        error: 'تحقق من معرّف اللاعب (UID من 6 إلى 12 رقماً) واختر 25 أو 50 أو 100 إعجاباً فقط.',
+      });
+      return;
+    }
+    const outcome = await submitFreeFireLikesOrder({
+      uid: parsed.data.uid,
+      count: parsed.data.count,
+      region: parsed.data.region,
+      userId: req.userRecord?.id ?? null,
+      idempotencyKey: parsed.data.idempotencyKey,
+    });
+    if (!outcome.ok) {
+      if (outcome.retryAfterSec) {
+        res.setHeader('Retry-After', String(outcome.retryAfterSec));
+      }
+      res.status(outcome.status).json({
+        ok: false,
+        error: sanitizeErrorMessageForClient(outcome.error, isAdminReq),
+        retryAfterSec: outcome.retryAfterSec,
+      });
+      return;
+    }
+    const safeOrder = isAdminReq
+      ? outcome.result
+      : { ...outcome.result, providerName: 'KRYPTON' };
+    res.json({ ok: true, order: safeOrder });
+  });
+
+  app.post('/api/freefire/check-account', checkerIpLimiter, requireAuth, checkerLimiter, async (req, res) => {
     const isAdminReq = Boolean(req.adminAccess);
     const sys = await getSystemSettings();
     if (sys.maintenanceMode && !isAdminReq) {
       res.status(503).json({
         error: sys.maintenanceMessage || 'المنصة في وضع الصيانة المجدولة حالياً.',
         errorCode: 'PROVIDER_UNAVAILABLE',
-        providerStatus: 'unavailable',
         maintenanceMode: true,
       });
       return;
@@ -2524,7 +2632,6 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       res.status(gate.status).json({
         error: gate.error,
         errorCode: 'PROVIDER_UNAVAILABLE',
-        providerStatus: 'disabled',
         featureDisabled: true,
         featureId: gate.featureId,
         alertTitle: gate.alertTitle,
@@ -2536,7 +2643,6 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       res.status(503).json({
         error: 'قسم فحص حسابات Free Fire متوقف مؤقتاً من قبل الإدارة.',
         errorCode: 'PROVIDER_UNAVAILABLE',
-        providerStatus: 'disabled',
         featureDisabled: true,
         featureId: 'freefire_checker',
         alertTitle: 'غير متوفر حالياً',
@@ -2555,20 +2661,24 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       const providerStatus = isUidBad ? 'invalid_uid' : 'region_unsupported';
       res.status(400).json({
         errorCode,
-        providerStatus,
         error: isUidBad
           ? 'أدخل معرف Free Fire UID صحيح (6 إلى 12 رقماً).'
           : `المنطقة (${rawRegion}) غير مدعومة حالياً.`,
-        providerDiagnostics: {
-          requestedUid: rawUid,
-          requestedRegion: rawRegion,
-          providerStatus,
-          usedFallback: false,
-          errorCode,
-          totalAttempts: 0,
-          totalLatencyMs: 0,
-          attempts: [],
-        },
+        ...(isAdminReq
+          ? {
+              providerStatus,
+              providerDiagnostics: {
+                requestedUid: rawUid,
+                requestedRegion: rawRegion,
+                providerStatus,
+                usedFallback: false,
+                errorCode,
+                totalAttempts: 0,
+                totalLatencyMs: 0,
+                attempts: [],
+              },
+            }
+          : {}),
       });
       return;
     }
@@ -2637,7 +2747,14 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     const isAdmin = Boolean(req.adminAccess);
 
     if (!result.ok) {
-      const sanitizedError = sanitizeErrorMessageForClient(result.error, isAdmin);
+      const genericFailMessage = 'تعذر الحصول على بيانات الحساب حالياً، يرجى المحاولة لاحقاً.';
+      const sanitizedError = isAdmin
+        ? result.error
+        : result.errorCode === 'INVALID_UID' ||
+          result.errorCode === 'REGION_UNSUPPORTED' ||
+          result.errorCode === 'ACCOUNT_NOT_FOUND'
+        ? sanitizeErrorMessageForClient(result.error, false)
+        : genericFailMessage;
       const sanitizedDiagnostics = sanitizeDiagnosticsForClient(result.providerDiagnostics, isAdmin);
       if (wantsProgressStream) {
         emitEvent({
@@ -2645,10 +2762,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
           status: result.status,
           error: sanitizedError,
           errorCode: result.errorCode,
-          providerStatus: result.providerStatus,
-          providerDiagnostics: sanitizedDiagnostics,
-          httpStatus: result.httpStatus ?? result.status,
-          contentType: result.contentType,
+          ...(isAdmin ? { providerStatus: result.providerStatus, providerDiagnostics: sanitizedDiagnostics, httpStatus: result.httpStatus ?? result.status, contentType: result.contentType } : {}),
         });
         res.end();
         return;
@@ -2656,10 +2770,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       res.status(result.status).json({
         error: sanitizedError,
         errorCode: result.errorCode,
-        providerStatus: result.providerStatus,
-        providerDiagnostics: sanitizedDiagnostics,
-        httpStatus: result.httpStatus ?? result.status,
-        contentType: result.contentType,
+        ...(isAdmin ? { providerStatus: result.providerStatus, providerDiagnostics: sanitizedDiagnostics, httpStatus: result.httpStatus ?? result.status, contentType: result.contentType } : {}),
       });
       return;
     }
@@ -2675,8 +2786,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         cached: Boolean(result.cached),
         cachedAt: result.cachedAt,
         profile: sanitizedProfile,
-        providerStatus: result.providerStatus,
-        providerDiagnostics: sanitizedDiagnostics,
+        ...(isAdmin ? { providerStatus: result.providerStatus, providerDiagnostics: sanitizedDiagnostics } : {}),
       });
       res.end();
       return;
@@ -2686,9 +2796,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       profile: sanitizedProfile,
       cached: Boolean(result.cached),
       cachedAt: result.cachedAt,
-      providerStatus: result.providerStatus,
-      usedFallback: Boolean(result.usedFallback),
-      providerDiagnostics: sanitizedDiagnostics,
+      ...(isAdmin ? { providerStatus: result.providerStatus, usedFallback: Boolean(result.usedFallback), providerDiagnostics: sanitizedDiagnostics } : {}),
     });
   });
 
@@ -2716,7 +2824,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     res.json({ logs });
   });
 
-  app.get('/api/freefire/image', async (req, res) => {
+  app.get('/api/freefire/image', imageIpLimiter, requireAuth, imageUserLimiter, async (req, res) => {
     const kindParam = typeof req.query.kind === 'string' ? req.query.kind : undefined;
     const kind = kindParam === 'avatar' || kindParam === 'banner' ? kindParam : undefined;
     const uid =
@@ -2750,7 +2858,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   // PUBG MOBILE ACCOUNT CHECKER (STRICTLY ISOLATED FROM FREE FIRE)
   // --------------------------------------------------
 
-  app.post('/api/pubg/check-account', pubgCheckerLimiter, optionalAuth, async (req, res) => {
+  app.post('/api/pubg/check-account', pubgCheckerIpLimiter, requireAuth, pubgCheckerLimiter, async (req, res) => {
     const isAdminReq = Boolean(req.adminAccess);
     const sys = await getSystemSettings();
     if (sys.maintenanceMode && !isAdminReq) {
@@ -2862,16 +2970,24 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
           type: 'error',
           status: result.status,
           error: sanitizedError,
-          httpStatus: result.httpStatus ?? result.status,
-          contentType: result.contentType,
+          ...(isAdmin
+            ? {
+                httpStatus: result.httpStatus ?? result.status,
+                contentType: result.contentType,
+              }
+            : {}),
         });
         res.end();
         return;
       }
       res.status(result.status).json({
         error: sanitizedError,
-        httpStatus: result.httpStatus ?? result.status,
-        contentType: result.contentType,
+        ...(isAdmin
+          ? {
+              httpStatus: result.httpStatus ?? result.status,
+              contentType: result.contentType,
+            }
+          : {}),
       });
       return;
     }
@@ -7546,7 +7662,53 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   // Admin: Advanced API Manager (Super Admin Only for provider configuration, keys & switching)
   app.get('/api/admin/api-manager', requireSuperAdmin, async (_req, res) => {
     const manager = await getApiManagerOverview();
-    res.json({ manager });
+    res.json({
+      manager: {
+        ...manager,
+        quickPresets: [
+          {
+            label: 'AuraFFX (DevYasinX)',
+            name: 'AuraFFX (DevYasinX) FF API',
+            baseUrl: 'https://auraffxserverinfocheckerapi.onrender.com',
+            endpoint: '/api/player',
+            httpMethod: 'GET',
+            authType: 'none',
+            regionParam: '',
+            supportedRegions: ['AUTO', 'IND', 'BD', 'ME', 'BR', 'SG', 'ID', 'TH', 'EU'],
+          },
+          {
+            label: 'NFTOKEN',
+            name: 'NFTOKEN API',
+            baseUrl: 'https://api2.nftoken.info',
+            endpoint: '/player-info',
+            httpMethod: 'GET',
+            authType: 'none',
+            regionParam: 'region',
+            supportedRegions: ['AUTO', 'IND', 'BD'],
+          },
+          {
+            label: 'mobileVerso',
+            name: 'mobileVerso',
+            baseUrl: 'https://mobileverso.com.br',
+            endpoint: '/en/freefire/player/{uid}',
+            httpMethod: 'GET',
+            authType: 'none',
+            regionParam: '',
+            supportedRegions: ['AUTO', 'BR', 'ME', 'IND', 'EU', 'SG', 'ID', 'TH'],
+          },
+          {
+            label: 'Supplementary (NexFF)',
+            name: 'Supplementary Provider',
+            baseUrl: 'https://nexff.vercel.app',
+            endpoint: '/api/freefire/get',
+            httpMethod: 'GET',
+            authType: 'none',
+            regionParam: 'region',
+            supportedRegions: ['AUTO', 'ME', 'IND', 'BD', 'BR', 'SG', 'ID', 'TH', 'EU'],
+          },
+        ],
+      },
+    });
   });
 
   app.post('/api/admin/api-manager/providers', requireSuperAdmin, async (req, res) => {
@@ -8661,6 +8823,104 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   app.get('/api/admin/likes-logs', requireSuperAdmin, async (_req, res) => {
     const logs = await listRecentLikesLogs(100);
     res.json({ logs });
+  });
+
+  // Admin: Independent Multi-Provider Likes Registry (Super Admin Only, Isolated from Checker Providers)
+  app.get('/api/admin/likes-providers', requireSuperAdmin, async (_req, res) => {
+    const overview = await listLikesProvidersOverview(80);
+    res.json({ manager: overview });
+  });
+
+  app.post('/api/admin/likes-providers', requireSuperAdmin, async (req, res) => {
+    const parsed = LikesProviderMutationSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: 'بيانات مزوّد الإعجابات غير صالحة. تحقق من الرابط والحقول المطلوبة.',
+        details: parsed.error.issues.slice(0, 4).map((i) => `${i.path.join('.')}: ${i.message}`),
+      });
+      return;
+    }
+    const created = await createLikesProvider(parsed.data);
+    if (!created.ok) {
+      res.status(400).json({ error: created.error });
+      return;
+    }
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'super_admin',
+      actorRole: 'super_admin',
+      action: 'LIKES_PROVIDER_CREATED',
+      targetType: 'likes_provider',
+      targetId: created.provider.id,
+      details: { name: created.provider.name, enabled: created.provider.enabled },
+      ipAddress: getClientIp(req),
+    });
+    res.status(201).json({ ok: true, provider: created.provider });
+  });
+
+  app.put('/api/admin/likes-providers/:id', requireSuperAdmin, async (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const parsed = LikesProviderMutationSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: 'بيانات تحديث مزوّد الإعجابات غير صالحة.',
+        details: parsed.error.issues.slice(0, 4).map((i) => `${i.path.join('.')}: ${i.message}`),
+      });
+      return;
+    }
+    const updated = await updateLikesProviderById(id, parsed.data);
+    if (!updated.ok) {
+      res.status(updated.status ?? 400).json({ error: updated.error });
+      return;
+    }
+    res.json({ ok: true, provider: updated.provider });
+  });
+
+  app.patch('/api/admin/likes-providers/:id/toggle', requireSuperAdmin, async (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const enabled = Boolean(req.body?.enabled);
+    const updated = await setLikesProviderEnabled(id, enabled);
+    if (!updated.ok) {
+      res.status(updated.status ?? 400).json({ error: updated.error });
+      return;
+    }
+    res.json({ ok: true, provider: updated.provider });
+  });
+
+  app.delete('/api/admin/likes-providers/:id', requireSuperAdmin, async (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const deleted = await deleteLikesProviderById(id);
+    if (!deleted.ok) {
+      res.status(deleted.status ?? 400).json({ error: deleted.error });
+      return;
+    }
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'super_admin',
+      actorRole: 'super_admin',
+      action: 'LIKES_PROVIDER_DELETED',
+      targetType: 'likes_provider',
+      targetId: id,
+      details: { id },
+      ipAddress: getClientIp(req),
+    });
+    res.json({ ok: true });
+  });
+
+  app.post('/api/admin/likes-providers/:id/test', requireSuperAdmin, async (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const uid =
+      typeof req.body?.uid === 'string' && /^\d{6,12}$/.test(req.body.uid.trim())
+        ? req.body.uid.trim()
+        : undefined;
+    const count =
+      req.body?.count === 25 || req.body?.count === 50 || req.body?.count === 100
+        ? req.body.count
+        : 25;
+    const region =
+      typeof req.body?.region === 'string' ? req.body.region.trim().toUpperCase() : 'AUTO';
+    const result = await testLikesProviderById(id, { uid, count, region });
+    res.json(result);
   });
 
   // Admin: PUBG API Providers Management (Super Admin Only, Strictly Isolated from Free Fire)
@@ -10689,7 +10949,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         ok: false,
         errorCode: result.errorCode,
         error: sanitizeErrorMessageForClient(result.error, false),
-        meta: { latencyMs, game: 'freefire', usedFallback: false },
+        meta: { latencyMs, game: 'freefire' },
       });
       return;
     }
@@ -10709,7 +10969,6 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       data: sanitizeProfileForClient(result.profile, false),
       meta: {
         latencyMs,
-        usedFallback: Boolean(result.usedFallback),
         timestamp: new Date().toISOString(),
       },
     });

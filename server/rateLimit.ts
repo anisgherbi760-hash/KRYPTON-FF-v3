@@ -9,14 +9,23 @@ interface Bucket {
 
 const buckets = new Map<string, Bucket>();
 
+const MAX_BUCKETS = 5000;
+const EVICT_BATCH_SIZE = 500;
+
 function pruneExpiredBuckets(now: number): void {
-  if (buckets.size > 5000) {
-    buckets.clear();
-    return;
-  }
   for (const [key, bucket] of buckets.entries()) {
     if (bucket.resetAt <= now) {
       buckets.delete(key);
+    }
+  }
+  if (buckets.size > MAX_BUCKETS) {
+    // Evict only the oldest windows instead of wiping all active counters at once
+    const overflow = Math.max(EVICT_BATCH_SIZE, buckets.size - MAX_BUCKETS);
+    let removed = 0;
+    for (const key of buckets.keys()) {
+      buckets.delete(key);
+      removed += 1;
+      if (removed >= overflow) break;
     }
   }
 }

@@ -5,7 +5,7 @@ export type ServerRegion = 'ME' | 'EU' | 'BR' | 'IND' | 'SG' | 'ID' | 'TH';
 export type CheckerRegion = 'AUTO' | 'IND' | 'BD';
 
 export const NFTOKEN_SUPPORTED_REGIONS: { code: CheckerRegion; label: string }[] = [
-  { code: 'AUTO', label: 'AUTO — All Active NFTOKEN Regions (Auto-Detect)' },
+  { code: 'AUTO', label: 'AUTO — Auto-Detect Region' },
   { code: 'IND', label: 'IND — India' },
   { code: 'BD', label: 'BD — Bangladesh' },
 ];
@@ -665,6 +665,16 @@ export interface ApiManagerOverview {
   engineMetrics?: LookupEngineMetrics;
   encryptionConfigured: boolean;
   encryptionSource: 'provider_env' | 'session_fallback' | 'ephemeral';
+  quickPresets?: Array<{
+    label: string;
+    name: string;
+    baseUrl: string;
+    endpoint: string;
+    httpMethod: ApiHttpMethod;
+    authType: ApiAuthType;
+    regionParam: string;
+    supportedRegions: ApiRegionCode[];
+  }>;
 }
 
 export type AdminRole = 'super_admin' | 'admin' | 'moderator';
@@ -2174,6 +2184,19 @@ export interface FreeFireLikesTestResult {
   message: string;
   sample?: Record<string, unknown>;
   testedAt: string;
+}
+
+export interface FreeFireLikesProviderEntry extends FreeFireLikesProviderPublicConfig {
+  id: string;
+  lastResponseSummary?: string | null;
+  createdAt?: string;
+}
+
+export interface FreeFireLikesProvidersOverview {
+  providers: FreeFireLikesProviderEntry[];
+  logs: FreeFireLikesLog[];
+  encryptionConfigured: boolean;
+  encryptionSource: 'provider_env' | 'session_fallback' | 'ephemeral';
 }
 
 // ==================================================

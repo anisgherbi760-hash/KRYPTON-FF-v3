@@ -117,6 +117,10 @@ const AccountCheckerSection = lazyWithRetry(
   () => import('./components/AccountCheckerSection.tsx'),
   'AccountCheckerSection'
 );
+const LikesPage = lazyWithRetry(
+  () => import('./components/LikesPage.tsx'),
+  'LikesPage'
+);
 const KryptonAiChat = lazyWithRetry(
   () => import('./components/KryptonAiChat.tsx'),
   'KryptonAiChat',
@@ -174,9 +178,15 @@ function checkIsStudioPath(): boolean {
   return p.startsWith('/studio') || p.startsWith('/names');
 }
 
+function checkIsLikesPath(): boolean {
+  if (typeof window === 'undefined') return false;
+  const p = window.location.pathname.toLowerCase();
+  return p === '/likes' || p.startsWith('/likes/');
+}
+
 function shouldBypassWelcomeGate(): boolean {
   if (typeof window === 'undefined') return true;
-  if (checkIsAdminPath() || checkIsPubgPath() || checkIsStudioPath()) return true;
+  if (checkIsAdminPath() || checkIsPubgPath() || checkIsStudioPath() || checkIsLikesPath()) return true;
   const params = new URLSearchParams(window.location.search);
   if (
     params.has('mode') ||
@@ -211,6 +221,11 @@ const SEO_METADATA_BY_LANG: Record<
       description: 'منصة KRYPTON FF الاحترافية لفحص حسابات Free Fire وPUBG Mobile عبر UID، معرفة المستوى، الإعجابات، وتفاصيل الحساب بدقة عالية.',
       canonicalPath: '/',
     },
+    likes: {
+      title: 'KRYPTON FF — خدمة زيادة إعجابات Free Fire',
+      description: 'صفحة مستقلة لتنفيذ طلبات زيادة إعجابات Free Fire عبر مزوّد مفعّل من الإدارة.',
+      canonicalPath: '/likes',
+    },
     pubg: {
       title: 'KRYPTON FF — فحص حسابات ببجي موبايل PUBG ID والإحصائيات',
       description: 'أداة فحص حسابات ببجي موبايل المتقدمة عبر Player ID. استعرض الإحصائيات، الرتب، والموسم الحالي فورياً.',
@@ -243,6 +258,11 @@ const SEO_METADATA_BY_LANG: Record<
       description: 'Professional KRYPTON FF platform to check Free Fire account stats, player levels, likes, and region details via UID securely.',
       canonicalPath: '/',
     },
+    likes: {
+      title: 'KRYPTON FF — Free Fire Likes Service',
+      description: 'Standalone Free Fire Likes service connected directly to the active administrator-configured backend.',
+      canonicalPath: '/likes',
+    },
     pubg: {
       title: 'KRYPTON FF — PUBG Mobile Account ID Checker & Stats',
       description: 'Advanced PUBG Mobile account checker via Player ID. Instantly review player stats, tier rank, and career records.',
@@ -274,6 +294,11 @@ const SEO_METADATA_BY_LANG: Record<
       title: 'KRYPTON FF – Free Fire & PUBG Account Checker',
       description: 'Plateforme professionnelle KRYPTON FF pour vérifier les statistiques des comptes Free Fire, niveau et likes par UID.',
       canonicalPath: '/',
+    },
+    likes: {
+      title: 'KRYPTON FF — Service de Likes Free Fire',
+      description: 'Service indépendant de Likes Free Fire connecté au fournisseur actif configuré par l’administrateur.',
+      canonicalPath: '/likes',
     },
     pubg: {
       title: 'KRYPTON FF — Vérificateur de Compte PUBG Mobile ID & Statistiques',
@@ -311,7 +336,7 @@ function KryptonApp() {
   const [enteredPlatform, setEnteredPlatform] = useState<boolean>(() => shouldBypassWelcomeGate());
   const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() => checkIsAdminPath());
   const [activeView, setActiveView] = useState<ActiveAppView>(() =>
-    checkIsPubgPath() ? 'pubg' : checkIsStudioPath() ? 'studio' : 'home'
+    checkIsPubgPath() ? 'pubg' : checkIsStudioPath() ? 'studio' : checkIsLikesPath() ? 'likes' : 'home'
   );
 
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
@@ -320,6 +345,7 @@ function KryptonApp() {
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalTab, setAuthModalTab] = useState<PublicAuthTab>('login');
+  const [authModalNotice, setAuthModalNotice] = useState<string | null>(null);
   const [authDeepLink, setAuthDeepLink] = useState<AuthDeepLinkPayload | null>(null);
 
   const [publicConfig, setPublicConfig] = useState<PublicAppConfig | null>(() => {
@@ -538,6 +564,7 @@ function KryptonApp() {
       const adminPath = checkIsAdminPath();
       const pubgPath = checkIsPubgPath();
       const studioPath = checkIsStudioPath();
+      const likesPath = checkIsLikesPath();
       setIsAdminRoute(adminPath);
       if (pubgPath) {
         setEnteredPlatform(true);
@@ -562,11 +589,16 @@ function KryptonApp() {
           return;
         }
         setActiveView('pubg');
+      } else if (likesPath) {
+        setEnteredPlatform(true);
+        setActiveView('likes');
       } else if (studioPath) {
         setEnteredPlatform(true);
         setActiveView('studio');
       } else if (!adminPath) {
-        setActiveView((prev) => (prev === 'pubg' || prev === 'studio' ? 'home' : prev));
+        setActiveView((prev) =>
+          prev === 'pubg' || prev === 'studio' || prev === 'likes' ? 'home' : prev
+        );
       }
     };
     window.addEventListener('popstate', onPopState);
@@ -1135,7 +1167,14 @@ function KryptonApp() {
     setEnteredPlatform(true);
     setActiveView(view);
     try {
-      const targetPath = view === 'studio' ? '/names' : view === 'pubg' ? '/pubg' : '/';
+      const targetPath =
+        view === 'studio'
+          ? '/names'
+          : view === 'pubg'
+          ? '/pubg'
+          : view === 'likes'
+          ? '/likes'
+          : '/';
       if (window.location.pathname !== targetPath) {
         window.history.pushState(null, '', targetPath);
       }
@@ -1150,7 +1189,8 @@ function KryptonApp() {
     }
   };
 
-  const handleOpenAuth = (tab: PublicAuthTab) => {
+  const handleOpenAuth = (tab: PublicAuthTab, notice?: string) => {
+    setAuthModalNotice(notice || null);
     setAuthModalTab(tab);
     setAuthModalOpen(true);
   };
@@ -1470,6 +1510,8 @@ function KryptonApp() {
                     currentUser={currentUser}
                     dnaEnabled={dnaEnabled}
                     onOpenDnaCard={(p) => openDnaCardModal('freefire', p)}
+                    onRequireAuth={(mode, notice) => handleOpenAuth(mode, notice)}
+                    onOpenLikesPage={() => navigateView('likes')}
                     onFeatureDisabled={openFeatureDisabledModal}
                     onDiagnosticChange={handleDiagnosticChange}
                   />
@@ -1497,6 +1539,7 @@ function KryptonApp() {
                     currentUser={currentUser}
                     dnaEnabled={dnaEnabled}
                     onOpenDnaCard={(p) => openDnaCardModal('pubg', p)}
+                    onRequireAuth={(mode, notice) => handleOpenAuth(mode, notice)}
                     onFeatureDisabled={openFeatureDisabledModal}
                     onBackToHome={() => navigateView('home')}
                   />
@@ -1516,6 +1559,17 @@ function KryptonApp() {
           {activeView === 'studio' && (
             <Suspense fallback={<ViewLoadingFallback />}>
               <KryptonStudioPage onBackToHome={() => navigateView('home')} />
+            </Suspense>
+          )}
+
+          {activeView === 'likes' && (
+            <Suspense fallback={<ViewLoadingFallback />}>
+              <LikesPage
+                publicConfig={publicConfig}
+                currentUser={currentUser}
+                onRequireAuth={(mode, notice) => handleOpenAuth(mode, notice)}
+                onBackToHome={() => navigateView('home')}
+              />
             </Suspense>
           )}
 
@@ -1629,13 +1683,17 @@ function KryptonApp() {
           <AuthModal
             open={authModalOpen}
             initialTab={authModalTab}
+            initialNotice={authModalNotice}
             deepLink={authDeepLink}
             onDeepLinkConsumed={() => setAuthDeepLink(null)}
             publicConfig={publicConfig}
             verificationSettings={publicContent?.verification}
             currentUser={currentUser}
             authToken={authToken}
-            onClose={() => setAuthModalOpen(false)}
+            onClose={() => {
+              setAuthModalOpen(false);
+              setAuthModalNotice(null);
+            }}
             onAuthSuccess={(user, token) => {
               setCurrentUser(user);
               if (user.preferredLanguage) {

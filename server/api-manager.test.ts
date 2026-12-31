@@ -764,8 +764,16 @@ test('7. Retry handling, TIMEOUT classification, INVALID_UID, and Render 404 non
     assert.equal(renderDownRes.status, 503);
   }
 
-  // 7e. HTTP API routes /api/info and /api/freefire/check-account distinguish INVALID_UID & REGION_UNSUPPORTED
-  const invalidHttp = await fetch(`${appBaseUrl}/api/info?uid=abc&region=ME`);
+  // 7e. HTTP API route /api/info enforces auth (401 guest) and hides providerDiagnostics from regular users
+  const guestInfo = await fetch(`${appBaseUrl}/api/info?uid=1633864660&region=ME`);
+  assert.equal(guestInfo.status, 401);
+
+  const superToken = tokenFor(superAdminId, 'admin', 'superadmin@krypton-ff.test');
+  const userToken = tokenFor(regularUserId, 'user', 'player1@krypton-ff.test');
+
+  const invalidHttp = await fetch(`${appBaseUrl}/api/info?uid=abc&region=ME`, {
+    headers: { Authorization: `Bearer ${superToken}` },
+  });
   assert.equal(invalidHttp.status, 400);
   const invalidHttpJson = (await invalidHttp.json()) as {
     ok: boolean;
@@ -778,16 +786,26 @@ test('7. Retry handling, TIMEOUT classification, INVALID_UID, and Render 404 non
   assert.equal(invalidHttpJson.providerStatus, 'invalid_uid');
   assert.equal(invalidHttpJson.providerDiagnostics.requestedRegion, 'ME');
 
-  const badRegionHttp = await fetch(`${appBaseUrl}/api/info?uid=1633864660&region=MARS`);
+  const invalidUserHttp = await fetch(`${appBaseUrl}/api/info?uid=abc&region=ME`, {
+    headers: { Authorization: `Bearer ${userToken}` },
+  });
+  assert.equal(invalidUserHttp.status, 400);
+  const invalidUserJson = (await invalidUserHttp.json()) as Record<string, unknown>;
+  assert.equal(invalidUserJson.providerDiagnostics, undefined);
+  assert.equal(invalidUserJson.providerStatus, undefined);
+
+  const badRegionHttp = await fetch(`${appBaseUrl}/api/info?uid=1633864660&region=MARS`, {
+    headers: { Authorization: `Bearer ${userToken}` },
+  });
   assert.equal(badRegionHttp.status, 400);
   const badRegionJson = (await badRegionHttp.json()) as {
     ok: boolean;
     errorCode: string;
-    providerStatus: string;
+    providerStatus?: string;
   };
   assert.equal(badRegionJson.ok, false);
   assert.equal(badRegionJson.errorCode, 'REGION_UNSUPPORTED');
-  assert.equal(badRegionJson.providerStatus, 'region_unsupported');
+  assert.equal(badRegionJson.providerStatus, undefined);
 });
 
 test('8. AuraFFX busy-400 falls back to GameSkinbo 3-step checker, cleans "None" placeholders, and upgrades legacy registries to AuraFFX Primary', async () => {

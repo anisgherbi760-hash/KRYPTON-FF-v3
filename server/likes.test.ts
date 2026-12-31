@@ -340,13 +340,13 @@ test('Public config and HTTP endpoints enforce Free Fire Likes contract & Super 
   assert.equal(pubJson.dnaEnabled, true);
   assert.deepEqual(pubJson.likesSupportedCounts, [25, 50, 100]);
 
-  // Invalid count over HTTP returns 400
-  const badRes = await fetch(`${appBaseUrl}/api/freefire/likes`, {
+  // Unauthenticated /api/freefire/likes strictly returns 401
+  const guestLegacyLikes = await fetch(`${appBaseUrl}/api/freefire/likes`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ uid: '338277714', count: 75 }),
+    body: JSON.stringify({ uid: '338277714', count: 25 }),
   });
-  assert.equal(badRes.status, 400);
+  assert.equal(guestLegacyLikes.status, 401);
 
   // Regular user cannot read or mutate admin likes provider
   const userToken = signAuthToken({
@@ -355,6 +355,17 @@ test('Public config and HTTP endpoints enforce Free Fire Likes contract & Super 
     email: 'player1@krypton-ff.test',
     tokenVersion: 1,
   });
+
+  // Invalid count over HTTP returns 400 for authenticated user
+  const badRes = await fetch(`${appBaseUrl}/api/freefire/likes`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      Authorization: `Bearer ${userToken}`,
+    },
+    body: JSON.stringify({ uid: '338277714', count: 75 }),
+  });
+  assert.equal(badRes.status, 400);
   const forbiddenRes = await fetch(`${appBaseUrl}/api/admin/likes-provider`, {
     headers: { Authorization: `Bearer ${userToken}` },
   });
@@ -378,4 +389,93 @@ test('Public config and HTTP endpoints enforce Free Fire Likes contract & Super 
   assert.equal(adminJson.provider.hasApiKey, true);
   assert.equal(adminJson.provider.encryptedApiKey, undefined);
   assert.ok(Array.isArray(adminJson.logs));
+});
+
+test('Independent /api/likes/* and /api/admin/likes-providers enforce auth, RBAC, and provider redaction', async () => {
+  // Public status never leaks provider names, URLs, or keys
+  const statusRes = await fetch(`${appBaseUrl}/api/likes/status`);
+  assert.equal(statusRes.status, 200);
+  const statusJson = (await statusRes.json()) as Record<string, unknown>;
+  assert.equal(statusJson.providerName, undefined);
+  assert.equal(statusJson.baseUrl, undefined);
+  assert.equal(statusJson.apiKey, undefined);
+  assert.deepEqual(statusJson.supportedCounts, [25, 50, 100]);
+
+  // /api/likes/send strictly enforces login (HTTP 401)
+  const guestSendRes = await fetch(`${appBaseUrl}/api/likes/send`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ uid: '338277714', count: 25, region: 'ME' }),
+  });
+  assert.equal(guestSendRes.status, 401);
+
+  // /api/admin/likes-providers enforces 401 unauth & 403 non-admin
+  const unauthAdminRes = await fetch(`${appBaseUrl}/api/admin/likes-providers`);
+  assert.equal(unauthAdminRes.status, 401);
+
+  const userToken = signAuthToken({
+    sub: regularUserId,
+    role: 'user',
+    email: 'player1@krypton-ff.test',
+    tokenVersion: 1,
+  });
+  const forbiddenAdminRes = await fetch(`${appBaseUrl}/api/admin/likes-providers`, {
+    headers: { Authorization: `Bearer ${userToken}` },
+  });
+  assert.equal(forbiddenAdminRes.status, 403);
+
+  // Super Admin CRUD lifecycle works cleanly without exposing plaintext keys
+  const adminToken = signAuthToken({
+    sub: superAdminId,
+    role: 'admin',
+    email: 'superadmin@krypton-ff.test',
+    tokenVersion: 1,
+  });
+  const createRes = await fetch(`${appBaseUrl}/api/admin/likes-providers`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${adminToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      name: 'Isolated Likes Provider',
+      baseUrl: 'https://likes-isolated.example.com',
+      endpoint: '/v1/send',
+      httpMethod: 'POST',
+      authType: 'bearer',
+      apiKey: 'sk_isolated_99887766',
+      enabled: false,
+    }),
+  });
+  assert.equal(createRes.status, 201);
+  const createdJson = (await createRes.json()) as {
+    ok: boolean;
+    provider: { id: string; hasApiKey: boolean; apiKeyLast4?: string; enabled: boolean };
+  };
+  assert.equal(createdJson.ok, true);
+  assert.equal(createdJson.provider.hasApiKey, true);
+  assert.equal(createdJson.provider.apiKeyLast4, '7766');
+  assert.equal((createdJson.provider as unknown as Record<string, unknown>).apiKey, undefined);
+
+  const toggleRes = await fetch(
+    `${appBaseUrl}/api/admin/likes-providers/${createdJson.provider.id}/toggle`,
+    {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ enabled: true }),
+    }
+  );
+  assert.equal(toggleRes.status, 200);
+
+  const deleteRes = await fetch(
+    `${appBaseUrl}/api/admin/likes-providers/${createdJson.provider.id}`,
+    {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    }
+  );
+  assert.equal(deleteRes.status, 200);
 });
