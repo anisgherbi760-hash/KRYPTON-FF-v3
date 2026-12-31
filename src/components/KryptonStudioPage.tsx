@@ -48,6 +48,10 @@ export function KryptonStudioPage({ onBackToHome }: KryptonStudioPageProps) {
     id: number;
     code: string;
   } | null>(null);
+  const [incomingManualName, setIncomingManualName] = useState<{
+    id: number;
+    text: string;
+  } | null>(null);
   const externalBios = useExternalBios();
 
   const isDark = studioTheme === 'dark';
@@ -67,6 +71,12 @@ export function KryptonStudioPage({ onBackToHome }: KryptonStudioPageProps) {
   const handleSendToColorEditor = (code: string) => {
     setIncomingBioCode({ id: Date.now(), code });
     setActiveTab('color-bio');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleSendToManualEditor = (text: string) => {
+    setIncomingManualName({ id: Date.now(), text });
+    setActiveTab('manual');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -293,10 +303,18 @@ export function KryptonStudioPage({ onBackToHome }: KryptonStudioPageProps) {
 
         {/* Active Tool Viewport */}
         {activeTab === 'names' && (
-          <NameGeneratorTool lang={lang} theme={studioTheme} />
+          <NameGeneratorTool
+            lang={lang}
+            theme={studioTheme}
+            onSendToManualEditor={handleSendToManualEditor}
+          />
         )}
         {activeTab === 'manual' && (
-          <ManualDecorationsTool lang={lang} theme={studioTheme} />
+          <ManualDecorationsTool
+            lang={lang}
+            theme={studioTheme}
+            incomingText={incomingManualName}
+          />
         )}
         {activeTab === 'color-bio' && (
           <ColorBioGeneratorTool

@@ -43,12 +43,24 @@ const SLOT_BADGE_BORDERS = [
   'border-emerald-400/40 bg-emerald-400/10 text-emerald-300',
 ];
 
+function hasValidMetric(val: unknown): boolean {
+  if (val === null || val === undefined) return false;
+  if (typeof val === 'number') return Number.isFinite(val);
+  if (typeof val === 'boolean') return true;
+  if (typeof val === 'string') {
+    const trimmed = val.trim().toLowerCase();
+    if (!trimmed) return false;
+    return !['n/a', 'none', 'null', 'undefined', 'غير متاح', '—', '-'].includes(trimmed);
+  }
+  return true;
+}
+
 interface ComparisonRowDef {
   key: string;
   label: { ar: string; en: string; fr: string };
   numericCompare: 'higher_is_better' | 'none';
   getNumeric?: (p: FreeFireAccountProfile) => number | null;
-  format: (p: FreeFireAccountProfile | null) => string;
+  format: (p: FreeFireAccountProfile | null) => string | null;
 }
 
 const COMPARISON_ROWS: ComparisonRowDef[] = [
@@ -57,24 +69,31 @@ const COMPARISON_ROWS: ComparisonRowDef[] = [
     label: { ar: 'المستوى (Level)', en: 'Level', fr: 'Niveau' },
     numericCompare: 'higher_is_better',
     getNumeric: (p) => (typeof p.level === 'number' && Number.isFinite(p.level) ? p.level : null),
-    format: (p) => (p?.level != null ? String(p.level) : 'N/A'),
+    format: (p) =>
+      p && typeof p.level === 'number' && Number.isFinite(p.level) ? String(p.level) : null,
   },
   {
     key: 'likes',
     label: { ar: 'الإعجابات (Likes)', en: 'Likes', fr: 'Likes' },
     numericCompare: 'higher_is_better',
     getNumeric: (p) => (typeof p.likes === 'number' && Number.isFinite(p.likes) ? p.likes : null),
-    format: (p) => (p?.likes != null ? p.likes.toLocaleString() : 'N/A'),
+    format: (p) =>
+      p && typeof p.likes === 'number' && Number.isFinite(p.likes) ? p.likes.toLocaleString() : null,
   },
   {
     key: 'brRank',
     label: { ar: 'BR Rank', en: 'BR Rank', fr: 'Rang BR' },
     numericCompare: 'none',
     format: (p) => {
-      if (!p) return 'N/A';
-      const base = p.brRank || '';
-      if (!base && p.brPoints == null) return 'N/A';
-      return `${base || 'N/A'}${p.brPoints != null ? ` (${p.brPoints.toLocaleString()} pts)` : ''}`;
+      if (!p) return null;
+      const base = hasValidMetric(p.brRank) ? String(p.brRank).trim() : '';
+      const pts =
+        typeof p.brPoints === 'number' && Number.isFinite(p.brPoints)
+          ? `${p.brPoints.toLocaleString()} pts`
+          : '';
+      if (!base && !pts) return null;
+      if (base && pts) return `${base} (${pts})`;
+      return base || pts;
     },
   },
   {
@@ -82,17 +101,23 @@ const COMPARISON_ROWS: ComparisonRowDef[] = [
     label: { ar: 'نقاط BR', en: 'BR Points', fr: 'Points BR' },
     numericCompare: 'higher_is_better',
     getNumeric: (p) => (typeof p.brPoints === 'number' && Number.isFinite(p.brPoints) ? p.brPoints : null),
-    format: (p) => (p?.brPoints != null ? p.brPoints.toLocaleString() : 'N/A'),
+    format: (p) =>
+      p && typeof p.brPoints === 'number' && Number.isFinite(p.brPoints)
+        ? p.brPoints.toLocaleString()
+        : null,
   },
   {
     key: 'csRank',
     label: { ar: 'CS Rank', en: 'CS Rank', fr: 'Rang CS' },
     numericCompare: 'none',
     format: (p) => {
-      if (!p) return 'N/A';
-      const base = p.csRank || '';
-      if (!base && p.csStars == null) return 'N/A';
-      return `${base || 'N/A'}${p.csStars != null ? ` (${p.csStars} ★)` : ''}`;
+      if (!p) return null;
+      const base = hasValidMetric(p.csRank) ? String(p.csRank).trim() : '';
+      const stars =
+        typeof p.csStars === 'number' && Number.isFinite(p.csStars) ? `${p.csStars} ★` : '';
+      if (!base && !stars) return null;
+      if (base && stars) return `${base} (${stars})`;
+      return base || stars;
     },
   },
   {
@@ -100,31 +125,37 @@ const COMPARISON_ROWS: ComparisonRowDef[] = [
     label: { ar: 'نجوم CS', en: 'CS Stars', fr: 'Étoiles CS' },
     numericCompare: 'higher_is_better',
     getNumeric: (p) => (typeof p.csStars === 'number' && Number.isFinite(p.csStars) ? p.csStars : null),
-    format: (p) => (p?.csStars != null ? p.csStars.toLocaleString() : 'N/A'),
+    format: (p) =>
+      p && typeof p.csStars === 'number' && Number.isFinite(p.csStars)
+        ? p.csStars.toLocaleString()
+        : null,
   },
   {
     key: 'exp',
     label: { ar: 'الخبرة (Experience)', en: 'Experience (EXP)', fr: 'Expérience (EXP)' },
     numericCompare: 'higher_is_better',
     getNumeric: (p) => (typeof p.exp === 'number' && Number.isFinite(p.exp) ? p.exp : null),
-    format: (p) => (p?.exp != null ? p.exp.toLocaleString() : 'N/A'),
+    format: (p) =>
+      p && typeof p.exp === 'number' && Number.isFinite(p.exp) ? p.exp.toLocaleString() : null,
   },
   {
     key: 'region',
     label: { ar: 'المنطقة (Region)', en: 'Region', fr: 'Région' },
     numericCompare: 'none',
     format: (p) => {
-      if (!p) return 'N/A';
+      if (!p) return null;
       const code = p.accountRegion || p.region;
-      if (!code) return 'N/A';
-      return p.regionName ? `${p.regionFlag ? `${p.regionFlag} ` : ''}${p.regionName} (${code})` : String(code);
+      if (!hasValidMetric(code)) return null;
+      return hasValidMetric(p.regionName)
+        ? `${p.regionFlag ? `${p.regionFlag} ` : ''}${p.regionName} (${code})`
+        : String(code);
     },
   },
   {
     key: 'guildName',
     label: { ar: 'اسم النقابة (Guild Name)', en: 'Guild Name', fr: 'Nom de guilde' },
     numericCompare: 'none',
-    format: (p) => p?.guildName || 'N/A',
+    format: (p) => (p && hasValidMetric(p.guildName) ? String(p.guildName) : null),
   },
   {
     key: 'guildLevel',
@@ -132,7 +163,10 @@ const COMPARISON_ROWS: ComparisonRowDef[] = [
     numericCompare: 'higher_is_better',
     getNumeric: (p) =>
       typeof p.guildLevel === 'number' && Number.isFinite(p.guildLevel) ? p.guildLevel : null,
-    format: (p) => (p?.guildLevel != null ? String(p.guildLevel) : 'N/A'),
+    format: (p) =>
+      p && typeof p.guildLevel === 'number' && Number.isFinite(p.guildLevel)
+        ? String(p.guildLevel)
+        : null,
   },
   {
     key: 'booyahPassBadges',
@@ -142,7 +176,10 @@ const COMPARISON_ROWS: ComparisonRowDef[] = [
       typeof p.booyahPassBadges === 'number' && Number.isFinite(p.booyahPassBadges)
         ? p.booyahPassBadges
         : null,
-    format: (p) => (p?.booyahPassBadges != null ? p.booyahPassBadges.toLocaleString() : 'N/A'),
+    format: (p) =>
+      p && typeof p.booyahPassBadges === 'number' && Number.isFinite(p.booyahPassBadges)
+        ? p.booyahPassBadges.toLocaleString()
+        : null,
   },
   {
     key: 'creditScore',
@@ -150,7 +187,10 @@ const COMPARISON_ROWS: ComparisonRowDef[] = [
     numericCompare: 'higher_is_better',
     getNumeric: (p) =>
       typeof p.creditScore === 'number' && Number.isFinite(p.creditScore) ? p.creditScore : null,
-    format: (p) => (p?.creditScore != null ? String(p.creditScore) : 'N/A'),
+    format: (p) =>
+      p && typeof p.creditScore === 'number' && Number.isFinite(p.creditScore)
+        ? String(p.creditScore)
+        : null,
   },
 ];
 
@@ -173,7 +213,7 @@ export function AccountComparisonModal({
 
   const txt = {
     title: isAr ? 'مقارنة حسابات Free Fire' : isFr ? 'Comparaison de Comptes Free Fire' : 'Free Fire Account Comparison',
-    subtitle: isAr ? 'مقارنة مباشرة للإحصائيات الحقيقية من مزودي API المعتمدين' : isFr ? 'Comparaison directe des statistiques réelles' : 'Side-by-side comparison of real account statistics',
+    subtitle: isAr ? 'مقارنة مباشرة لإحصائيات الحسابات الحقيقية' : isFr ? 'Comparaison directe des statistiques réelles' : 'Side-by-side comparison of real account statistics',
     playerLabel: (i: number) => (isAr ? `اللاعب ${i + 1}` : isFr ? `Joueur ${i + 1}` : `Player ${i + 1}`),
     uidPlaceholder: isAr ? 'أدخل UID (6 إلى 12 رقماً)' : isFr ? 'UID (6–12 chiffres)' : 'Enter 6–12 digit UID',
     addPlayer: isAr ? 'إضافة لاعب' : isFr ? 'Ajouter un joueur' : 'Add Player',
@@ -390,7 +430,12 @@ export function AccountComparisonModal({
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/5 font-mono-tabular">
-                {COMPARISON_ROWS.map((row) => {
+                {COMPARISON_ROWS.filter((row) => {
+                  const hasAnyLoaded = slots.some((s) => s.loading || s.profile);
+                  if (!hasAnyLoaded) return true;
+                  if (slots.some((s) => s.loading)) return true;
+                  return slots.some((s) => s.profile && row.format(s.profile) !== null);
+                }).map((row) => {
                   let maxValue: number | null = null;
                   let hasDistinctValues = false;
                   if (row.numericCompare === 'higher_is_better' && row.getNumeric) {
@@ -413,7 +458,7 @@ export function AccountComparisonModal({
                           ? '...'
                           : slot.profile
                           ? row.format(slot.profile)
-                          : 'N/A';
+                          : null;
                         const rawNum =
                           hasDistinctValues && slot.profile && row.getNumeric
                             ? row.getNumeric(slot.profile)
@@ -422,8 +467,8 @@ export function AccountComparisonModal({
 
                         return (
                           <td key={slot.id} className="py-2.5 px-3.5">
-                            {display === 'N/A' ? (
-                              <span className="text-[#94A3B8]/70">N/A</span>
+                            {display === null ? (
+                              <span className="text-[#94A3B8]/50">—</span>
                             ) : isHigher ? (
                               <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#00FF87]/12 border border-[#00FF87]/35 px-2 py-0.5 font-bold text-[#00FF87]">
                                 <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />

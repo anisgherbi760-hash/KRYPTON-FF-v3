@@ -80,6 +80,7 @@ export interface NexffSupplementaryData {
   petExp?: number;
   petSkinId?: string;
   primeLevel?: number;
+  primeBannerUrl?: string;
   extraFields?: Record<string, string | number | boolean>;
   itemsById: Record<string, FreeFireEquippedItem>;
   equippedItems: FreeFireEquippedItem[];
@@ -787,6 +788,7 @@ export async function fetchNexffSupplementaryData(
   let petName: string | undefined;
   let petLevel: number | undefined;
   let primeLevel: number | undefined;
+  let primeBannerUrl: string | undefined;
 
   const rawInner =
     dataObj.raw && typeof dataObj.raw === 'object'
@@ -818,6 +820,30 @@ export async function fetchNexffSupplementaryData(
       skipLiveProbe: skipProbe,
     });
     if (checked) bannerUrl = checked;
+  }
+  const rawPrimeBannerUrl = asNonEmptyStr(
+    dataObj.primeBannerUrl ??
+      dataObj.prime_banner_url ??
+      dataObj.prime_banner ??
+      dataObj.primeBanner ??
+      rawInner?.prime_banner ??
+      rawInner?.prime_banner_url
+  );
+  if (rawPrimeBannerUrl && isSafeDisplayImageUrl(rawPrimeBannerUrl)) {
+    const checkedPrime = await verifyLiveImageUrl(rawPrimeBannerUrl, {
+      fetchImpl: options.imageProbeImpl,
+      skipLiveProbe: skipProbe,
+    });
+    if (checkedPrime) primeBannerUrl = checkedPrime;
+  }
+  const rawPrimeBannerId = asNonEmptyStr(
+    rawInner?.prime_banner_id ?? dataObj.primeBannerId ?? dataObj.prime_banner_id
+  );
+  if (!primeBannerUrl && rawPrimeBannerId) {
+    primeBannerUrl = await resolveVerifiedItemIconUrl(rawPrimeBannerId, 'banner', {
+      fetchImpl: options.imageProbeImpl,
+      skipLiveProbe: skipProbe,
+    });
   }
 
   // Resolve verified avatar/banner URLs from IDs when present
@@ -1061,7 +1087,7 @@ export async function fetchNexffSupplementaryData(
     'createdAt', 'lastLoginAt', 'releaseVersion', 'seasonId', 'veteranLabel', 'isDeleted',
     'ranks', 'appearance', 'guild', 'pet', 'social', 'honor', 'diamondsSpent', 'passes',
     'items', 'raw', 'basicInfo', 'clanBasicInfo', 'socialInfo', 'bannerUrl', 'avatarUrl',
-    'characterName', 'signature', 'primeLevel',
+    'characterName', 'signature', 'primeLevel', 'primeBannerUrl', 'prime_banner', 'prime_banner_url', 'primeBanner',
   ]);
   const extraFields: Record<string, string | number | boolean> = {};
   for (const srcObj of [playerObj, dataObj]) {
@@ -1128,6 +1154,7 @@ export async function fetchNexffSupplementaryData(
     petExp,
     petSkinId,
     primeLevel,
+    primeBannerUrl,
     extraFields: Object.keys(extraFields).length > 0 ? extraFields : undefined,
     itemsById,
     equippedItems,
@@ -1303,6 +1330,10 @@ export function mergeNexffIntoProfile(
   if (primary.primeLevel == null && nexff.primeLevel != null) {
     fieldSources.primeLevel = 'nexff';
   }
+  const primeBannerUrl = primary.primeBannerUrl || nexff.primeBannerUrl;
+  if (!primary.primeBannerUrl && nexff.primeBannerUrl) {
+    fieldSources.primeBannerUrl = 'nexff';
+  }
 
   // Merge & deduplicate equippedItems by id
   const itemMap = new Map<string, FreeFireEquippedItem>();
@@ -1465,6 +1496,7 @@ export function mergeNexffIntoProfile(
     petExp,
     petSkinId,
     primeLevel,
+    primeBannerUrl,
     extraFields: mergedExtraFields,
     equippedItems: mergedItems.length > 0 ? mergedItems : primary.equippedItems,
     badges: mergedBadges.length > 0 ? mergedBadges : primary.badges,

@@ -2,6 +2,7 @@ import 'dotenv/config';
 import crypto from 'crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import fs from 'fs';
+import http from 'http';
 import net from 'net';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -1973,11 +1974,13 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       getSystemSettings(),
       getFeatureFlags(),
     ]);
-    const ffUiEnabled = sys.freeFireEnabled && (featureFlags.freefire_ui?.enabled ?? true);
-    const pubgUiEnabled = sys.pubgEnabled && (featureFlags.pubg_ui?.enabled ?? true);
-    const dnaEnabled = sys.dnaEnabled && (featureFlags.dna_card?.enabled ?? true);
-    const aiEnabled = sys.aiEnabled && (featureFlags.ai_assistant?.enabled ?? true);
-    const complaintsEnabled = sys.complaintsEnabled && (featureFlags.complaints?.enabled ?? true);
+    const isFlagActive = (flag?: { enabled: boolean; status?: string }) =>
+      flag ? flag.enabled !== false && (!flag.status || flag.status === 'active') : true;
+    const ffUiEnabled = sys.freeFireEnabled && isFlagActive(featureFlags.freefire_ui);
+    const pubgUiEnabled = sys.pubgEnabled && isFlagActive(featureFlags.pubg_ui);
+    const dnaEnabled = sys.dnaEnabled && isFlagActive(featureFlags.dna_card);
+    const aiEnabled = sys.aiEnabled && isFlagActive(featureFlags.ai_assistant);
+    const complaintsEnabled = sys.complaintsEnabled && isFlagActive(featureFlags.complaints);
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     res.json({
       platformMode: 'dual_checker',
@@ -2116,11 +2119,26 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       verification,
       system: {
         ...system,
-        freeFireEnabled: system.freeFireEnabled && (featureFlags.freefire_ui?.enabled ?? true),
-        pubgEnabled: system.pubgEnabled && (featureFlags.pubg_ui?.enabled ?? true),
-        dnaEnabled: system.dnaEnabled && (featureFlags.dna_card?.enabled ?? true),
-        aiEnabled: system.aiEnabled && (featureFlags.ai_assistant?.enabled ?? true),
-        complaintsEnabled: system.complaintsEnabled && (featureFlags.complaints?.enabled ?? true),
+        freeFireEnabled:
+          system.freeFireEnabled &&
+          (featureFlags.freefire_ui?.enabled ?? true) &&
+          (!featureFlags.freefire_ui?.status || featureFlags.freefire_ui.status === 'active'),
+        pubgEnabled:
+          system.pubgEnabled &&
+          (featureFlags.pubg_ui?.enabled ?? true) &&
+          (!featureFlags.pubg_ui?.status || featureFlags.pubg_ui.status === 'active'),
+        dnaEnabled:
+          system.dnaEnabled &&
+          (featureFlags.dna_card?.enabled ?? true) &&
+          (!featureFlags.dna_card?.status || featureFlags.dna_card.status === 'active'),
+        aiEnabled:
+          system.aiEnabled &&
+          (featureFlags.ai_assistant?.enabled ?? true) &&
+          (!featureFlags.ai_assistant?.status || featureFlags.ai_assistant.status === 'active'),
+        complaintsEnabled:
+          system.complaintsEnabled &&
+          (featureFlags.complaints?.enabled ?? true) &&
+          (!featureFlags.complaints?.status || featureFlags.complaints.status === 'active'),
         maintenanceMode: isMaintenanceActive,
         maintenanceMessage: isMaintenanceActive ? system.maintenanceMessage : '',
         musicEnabled: false,
@@ -2551,7 +2569,9 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     const featureEnabled =
       sys.freeFireEnabled &&
       (flags.freefire_ui?.enabled ?? true) &&
-      (flags.freefire_likes?.enabled ?? true);
+      (!flags.freefire_ui?.status || flags.freefire_ui.status === 'active') &&
+      (flags.freefire_likes?.enabled ?? true) &&
+      (!flags.freefire_likes?.status || flags.freefire_likes.status === 'active');
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     res.json({
       enabled: featureEnabled,
@@ -2648,6 +2668,39 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       const isSuperAdmin = req.adminAccess?.adminRole === 'super_admin';
       const userId = req.userRecord?.id || req.userRecord?.email;
 
+      const sys = await getSystemSettings();
+      if (sys.maintenanceMode && !isAdminReq) {
+        res.status(503).json({
+          error: sys.maintenanceMessage || 'المنصة في وضع الصيانة المجدولة حالياً.',
+          errorCode: 'PROVIDER_UNAVAILABLE',
+          maintenanceMode: true,
+        });
+        return;
+      }
+      const gate = await checkFeatureGate(['freefire_ui', 'freefire_checker'], isAdminReq);
+      if (!gate.allowed) {
+        res.status(gate.status).json({
+          error: gate.error,
+          errorCode: 'PROVIDER_UNAVAILABLE',
+          featureDisabled: true,
+          featureId: gate.featureId,
+          alertTitle: gate.alertTitle,
+          alertMessage: gate.alertMessage,
+        });
+        return;
+      }
+      if (!sys.freeFireEnabled && !isAdminReq) {
+        res.status(503).json({
+          error: 'قسم فحص حسابات Free Fire متوقف مؤقتاً من قبل الإدارة.',
+          errorCode: 'PROVIDER_UNAVAILABLE',
+          featureDisabled: true,
+          featureId: 'freefire_checker',
+          alertTitle: 'غير متوفر حالياً',
+          alertMessage: 'هذه الخدمة غير متوفرة حالياً، يرجى المحاولة لاحقاً.',
+        });
+        return;
+      }
+
       if (userId && !isSuperAdmin) {
         const lastCheck = freeFireCooldownMap.get(userId) || 0;
         const now = Date.now();
@@ -2664,39 +2717,6 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         }
         freeFireCooldownMap.set(userId, now);
       }
-
-    const sys = await getSystemSettings();
-    if (sys.maintenanceMode && !isAdminReq) {
-      res.status(503).json({
-        error: sys.maintenanceMessage || 'المنصة في وضع الصيانة المجدولة حالياً.',
-        errorCode: 'PROVIDER_UNAVAILABLE',
-        maintenanceMode: true,
-      });
-      return;
-    }
-    const gate = await checkFeatureGate(['freefire_ui', 'freefire_checker'], isAdminReq);
-    if (!gate.allowed) {
-      res.status(gate.status).json({
-        error: gate.error,
-        errorCode: 'PROVIDER_UNAVAILABLE',
-        featureDisabled: true,
-        featureId: gate.featureId,
-        alertTitle: gate.alertTitle,
-        alertMessage: gate.alertMessage,
-      });
-      return;
-    }
-    if (!sys.freeFireEnabled && !isAdminReq) {
-      res.status(503).json({
-        error: 'قسم فحص حسابات Free Fire متوقف مؤقتاً من قبل الإدارة.',
-        errorCode: 'PROVIDER_UNAVAILABLE',
-        featureDisabled: true,
-        featureId: 'freefire_checker',
-        alertTitle: 'غير متوفر حالياً',
-        alertMessage: 'هذه الخدمة غير متوفرة حالياً، يرجى المحاولة لاحقاً.',
-      });
-      return;
-    }
 
     const parsed = AccountCheckSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -3196,16 +3216,26 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       return;
     }
 
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Content-Disposition', 'inline');
-    res.setHeader('Content-Type', contentType);
-    res.setHeader('Cache-Control', 'public, max-age=86400');
+    const sendImageBuffer = (buf: Buffer) => {
+      const etag = `"${crypto.createHash('sha1').update(buf).digest('hex').slice(0, 16)}"`;
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Disposition', 'inline');
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('ETag', etag);
+      res.setHeader('Cache-Control', 'public, max-age=3600, must-revalidate');
+      if (req.headers['if-none-match'] === etag) {
+        res.status(304).end();
+        return;
+      }
+      res.send(buf);
+    };
 
     try {
       const avatarsDir = path.resolve(getAvatarsDir());
       const targetPath = path.resolve(avatarsDir, fileName);
       if (targetPath.startsWith(avatarsDir + path.sep) && fs.existsSync(targetPath)) {
-        res.sendFile(targetPath);
+        const buf = fs.readFileSync(targetPath);
+        sendImageBuffer(buf);
         return;
       }
     } catch {
@@ -3215,7 +3245,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     if (isSupabaseConfigured()) {
       const downloaded = await downloadAvatarFromSupabaseStorage(fileName);
       if (downloaded) {
-        res.send(downloaded.buffer);
+        sendImageBuffer(downloaded.buffer);
         return;
       }
     }
@@ -10193,6 +10223,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   // --------------------------------------------------
 
   const FeatureFlagPatchSchema = z.object({
+    status: z.enum(['active', 'disabled', 'testing']).optional(),
     enabled: z.boolean().optional(),
     label: z.string().trim().min(1).max(80).optional(),
     description: z.string().trim().min(1).max(320).optional(),
@@ -10202,15 +10233,17 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   });
 
   const syncSystemBooleansFromFeatures = async (
-    flags: Record<string, { enabled: boolean }>
+    flags: Record<string, { enabled: boolean; status?: string }>
   ) => {
     const sys = await getSystemSettings();
+    const isActive = (entry?: { enabled: boolean; status?: string }) =>
+      Boolean(entry && entry.enabled !== false && (!entry.status || entry.status === 'active'));
     const patch: Partial<typeof sys> = {};
-    if (flags.freefire_ui) patch.freeFireEnabled = flags.freefire_ui.enabled;
-    if (flags.pubg_ui) patch.pubgEnabled = flags.pubg_ui.enabled;
-    if (flags.dna_card) patch.dnaEnabled = flags.dna_card.enabled;
-    if (flags.ai_assistant) patch.aiEnabled = flags.ai_assistant.enabled;
-    if (flags.complaints) patch.complaintsEnabled = flags.complaints.enabled;
+    if (flags.freefire_ui) patch.freeFireEnabled = isActive(flags.freefire_ui);
+    if (flags.pubg_ui) patch.pubgEnabled = isActive(flags.pubg_ui);
+    if (flags.dna_card) patch.dnaEnabled = isActive(flags.dna_card);
+    if (flags.ai_assistant) patch.aiEnabled = isActive(flags.ai_assistant);
+    if (flags.complaints) patch.complaintsEnabled = isActive(flags.complaints);
     if (Object.keys(patch).length > 0) {
       await saveSystemSettings({ ...sys, ...patch });
     }
@@ -10219,8 +10252,16 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
   app.get('/api/admin/features', requirePermission('features'), async (_req, res) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
-    const flags = await getFeatureFlags();
-    res.json({ featureFlags: flags });
+    const [flags, allLogs] = await Promise.all([
+      getFeatureFlags(),
+      isSupabaseConfigured()
+        ? listAuditLogsFromSupabase(100)
+        : Promise.resolve(getDb().adminAuditLogs),
+    ]);
+    const featureAuditLogs = allLogs
+      .filter((entry) => entry.targetType === 'feature_flag')
+      .slice(0, 30);
+    res.json({ featureFlags: flags, auditLogs: featureAuditLogs });
   });
 
   app.put('/api/admin/features/:id', requirePermission('features'), async (req, res) => {
@@ -10240,7 +10281,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     }
 
     try {
-      const { flags, updated } = await updateSingleFeatureFlag(
+      const { flags, updated, previousStatus } = await updateSingleFeatureFlag(
         featureId,
         parsed.data,
         req.userRecord?.email ?? 'admin'
@@ -10254,6 +10295,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         targetType: 'feature_flag',
         targetId: featureId,
         details: {
+          previousStatus,
+          newStatus: updated.status || (updated.enabled ? 'active' : 'disabled'),
           enabled: updated.enabled,
           alertTitle: updated.alertTitle,
           category: updated.category,
@@ -10287,8 +10330,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         details: {
           count: Object.keys(saved).length,
           disabled: Object.values(saved)
-            .filter((f) => !f.enabled)
-            .map((f) => f.id),
+            .filter((f) => !f.enabled || (f.status && f.status !== 'active'))
+            .map((f) => ({ id: f.id, status: f.status || 'disabled' })),
         },
         ipAddress: getClientIp(req),
       });
@@ -10898,12 +10941,16 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     const started = Date.now();
     const auth = authenticateGatewayKey(extractGatewayApiKey(req), 'stats:read');
     if (!auth.ok) {
-      if (auth.retryAfterSec) res.setHeader('Retry-After', String(auth.retryAfterSec));
+      if (auth.retryAfterSec) {
+        res.setHeader('Retry-After', String(auth.retryAfterSec));
+        res.setHeader('X-RateLimit-Remaining', '0');
+      }
       res.status(auth.status).json({ ok: false, errorCode: auth.errorCode, error: auth.error });
       return;
     }
     res.setHeader('X-RateLimit-Limit', String(auth.rateLimit.limit));
     res.setHeader('X-RateLimit-Remaining', String(auth.rateLimit.remaining));
+    res.setHeader('X-RateLimit-Reset', String(Math.ceil(auth.rateLimit.resetAtMs / 1000)));
     const latencyMs = Date.now() - started;
     recordGatewayRequest({
       keyId: auth.key.id,
@@ -10927,12 +10974,16 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     const started = Date.now();
     const auth = authenticateGatewayKey(extractGatewayApiKey(req), 'freefire:read');
     if (!auth.ok) {
-      if (auth.retryAfterSec) res.setHeader('Retry-After', String(auth.retryAfterSec));
+      if (auth.retryAfterSec) {
+        res.setHeader('Retry-After', String(auth.retryAfterSec));
+        res.setHeader('X-RateLimit-Remaining', '0');
+      }
       res.status(auth.status).json({ ok: false, errorCode: auth.errorCode, error: auth.error });
       return;
     }
     res.setHeader('X-RateLimit-Limit', String(auth.rateLimit.limit));
     res.setHeader('X-RateLimit-Remaining', String(auth.rateLimit.remaining));
+    res.setHeader('X-RateLimit-Reset', String(Math.ceil(auth.rateLimit.resetAtMs / 1000)));
 
     const uid = typeof req.query.uid === 'string' ? req.query.uid.trim() : '';
     const regionRaw = typeof req.query.region === 'string' ? req.query.region.trim().toUpperCase() : 'AUTO';
@@ -11025,15 +11076,22 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     const started = Date.now();
     const auth = authenticateGatewayKey(extractGatewayApiKey(req), 'pubg:read');
     if (!auth.ok) {
-      if (auth.retryAfterSec) res.setHeader('Retry-After', String(auth.retryAfterSec));
+      if (auth.retryAfterSec) {
+        res.setHeader('Retry-After', String(auth.retryAfterSec));
+        res.setHeader('X-RateLimit-Remaining', '0');
+      }
       res.status(auth.status).json({ ok: false, errorCode: auth.errorCode, error: auth.error });
       return;
     }
     res.setHeader('X-RateLimit-Limit', String(auth.rateLimit.limit));
     res.setHeader('X-RateLimit-Remaining', String(auth.rateLimit.remaining));
+    res.setHeader('X-RateLimit-Reset', String(Math.ceil(auth.rateLimit.resetAtMs / 1000)));
 
     const uid = typeof req.query.uid === 'string' ? req.query.uid.trim() : '';
-    const regionRaw = typeof req.query.region === 'string' ? req.query.region.trim().toUpperCase() : 'GLOBAL';
+    const regionRaw =
+      typeof req.query.region === 'string' && req.query.region.trim()
+        ? req.query.region.trim().toUpperCase()
+        : 'GLOBAL';
     if (!uid || uid.length < 2 || uid.length > 32) {
       const latencyMs = Date.now() - started;
       recordGatewayRequest({
@@ -11096,37 +11154,49 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     });
   });
 
-  // Super Admin API Gateway Management
-  app.get('/api/admin/gateway', requireSuperAdmin, (_req, res) => {
+  // Developer API Lab Management (RBAC: developer_api_lab permission)
+  app.get('/api/admin/gateway', requirePermission('developer_api_lab'), (_req, res) => {
     res.json(getGatewayAnalytics());
   });
 
-  app.get('/api/admin/gateway/keys', requireSuperAdmin, (_req, res) => {
+  app.get('/api/admin/gateway/keys', requirePermission('developer_api_lab'), (_req, res) => {
     res.json({ keys: listGatewayKeys() });
   });
 
   const CreateGatewayKeySchema = z.object({
     name: z.string().trim().min(2).max(80),
+    description: z.string().trim().max(200).optional(),
     scopes: z.array(z.enum(['freefire:read', 'pubg:read', 'stats:read'])).min(1),
     rateLimitPerMinute: z.number().int().min(1).max(600).optional(),
+    expiresAt: z.string().trim().max(64).nullable().optional(),
   });
 
-  app.post('/api/admin/gateway/keys', requireSuperAdmin, async (req, res) => {
+  app.post('/api/admin/gateway/keys', requirePermission('developer_api_lab'), async (req, res) => {
     const parsed = CreateGatewayKeySchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Invalid API key configuration.' });
       return;
     }
-    const created = createGatewayKey({
-      name: parsed.data.name,
-      scopes: parsed.data.scopes as GatewayScope[],
-      rateLimitPerMinute: parsed.data.rateLimitPerMinute,
-      createdBy: req.userRecord?.email ?? req.userRecord?.id ?? null,
-    });
+    let created: ReturnType<typeof createGatewayKey>;
+    try {
+      created = createGatewayKey({
+        name: parsed.data.name,
+        description: parsed.data.description,
+        scopes: parsed.data.scopes as GatewayScope[],
+        rateLimitPerMinute: parsed.data.rateLimitPerMinute,
+        expiresAt: parsed.data.expiresAt ?? null,
+        createdBy: req.userRecord?.email ?? req.userRecord?.id ?? null,
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Invalid API key configuration.',
+      });
+      return;
+    }
     await recordAuditLog({
       actorUserId: req.userRecord?.id ?? null,
-      actorEmail: req.userRecord?.email || 'super_admin',
-      actorRole: req.adminAccess?.adminRole || 'super_admin',
+      actorEmail: req.userRecord?.email || 'admin',
+      actorRole: req.adminAccess?.adminRole || 'admin',
       action: 'gateway_key_created',
       targetType: 'api_gateway_key',
       targetId: created.key.id,
@@ -11135,6 +11205,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         keyPrefix: created.key.keyPrefix,
         scopes: created.key.scopes,
         rateLimitPerMinute: created.key.rateLimitPerMinute,
+        expiresAt: created.key.expiresAt,
       },
     }).catch(() => {});
     res.status(201).json({
@@ -11146,29 +11217,39 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
   const UpdateGatewayKeySchema = z.object({
     name: z.string().trim().min(2).max(80).optional(),
+    description: z.string().trim().max(200).optional(),
     enabled: z.boolean().optional(),
     scopes: z.array(z.enum(['freefire:read', 'pubg:read', 'stats:read'])).min(1).optional(),
     rateLimitPerMinute: z.number().int().min(1).max(600).optional(),
+    expiresAt: z.string().trim().max(64).nullable().optional(),
   });
 
-  app.patch('/api/admin/gateway/keys/:id', requireSuperAdmin, async (req, res) => {
+  app.patch('/api/admin/gateway/keys/:id', requirePermission('developer_api_lab'), async (req, res) => {
     const parsed = UpdateGatewayKeySchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Invalid update payload.' });
       return;
     }
-    const updated = updateGatewayKey(req.params.id, {
-      ...parsed.data,
-      scopes: parsed.data.scopes as GatewayScope[] | undefined,
-    });
+    let updated: ReturnType<typeof updateGatewayKey>;
+    try {
+      updated = updateGatewayKey(req.params.id, {
+        ...parsed.data,
+        scopes: parsed.data.scopes as GatewayScope[] | undefined,
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Invalid update payload.',
+      });
+      return;
+    }
     if (!updated) {
       res.status(404).json({ error: 'API key not found or already revoked.' });
       return;
     }
     await recordAuditLog({
       actorUserId: req.userRecord?.id ?? null,
-      actorEmail: req.userRecord?.email || 'super_admin',
-      actorRole: req.adminAccess?.adminRole || 'super_admin',
+      actorEmail: req.userRecord?.email || 'admin',
+      actorRole: req.adminAccess?.adminRole || 'admin',
       action: 'gateway_key_updated',
       targetType: 'api_gateway_key',
       targetId: updated.id,
@@ -11177,12 +11258,13 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         keyPrefix: updated.keyPrefix,
         enabled: updated.enabled,
         rateLimitPerMinute: updated.rateLimitPerMinute,
+        expiresAt: updated.expiresAt,
       },
     }).catch(() => {});
     res.json({ key: updated, availableScopes: ALL_GATEWAY_SCOPES });
   });
 
-  app.post('/api/admin/gateway/keys/:id/revoke', requireSuperAdmin, async (req, res) => {
+  app.post('/api/admin/gateway/keys/:id/revoke', requirePermission('developer_api_lab'), async (req, res) => {
     const revoked = revokeGatewayKey(req.params.id);
     if (!revoked) {
       res.status(404).json({ error: 'API key not found.' });
@@ -11190,8 +11272,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     }
     await recordAuditLog({
       actorUserId: req.userRecord?.id ?? null,
-      actorEmail: req.userRecord?.email || 'super_admin',
-      actorRole: req.adminAccess?.adminRole || 'super_admin',
+      actorEmail: req.userRecord?.email || 'admin',
+      actorRole: req.adminAccess?.adminRole || 'admin',
       action: 'gateway_key_revoked',
       targetType: 'api_gateway_key',
       targetId: revoked.id,
@@ -11200,13 +11282,144 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     res.json({ key: revoked });
   });
 
-  app.delete('/api/admin/gateway/keys/:id', requireSuperAdmin, async (req, res) => {
+  app.delete('/api/admin/gateway/keys/:id', requirePermission('developer_api_lab'), async (req, res) => {
+    const target = listGatewayKeys().find((k) => k.id === req.params.id);
     const removed = deleteGatewayKey(req.params.id);
     if (!removed) {
       res.status(404).json({ error: 'API key not found.' });
       return;
     }
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email || 'admin',
+      actorRole: req.adminAccess?.adminRole || 'admin',
+      action: 'gateway_key_deleted',
+      targetType: 'api_gateway_key',
+      targetId: req.params.id,
+      details: { name: target?.name || null, keyPrefix: target?.keyPrefix || null },
+    }).catch(() => {});
     res.json({ ok: true });
+  });
+
+  const GatewayKeyTestSchema = z.object({
+    apiKey: z.string().trim().min(4).max(200),
+    endpoint: z.enum(['/api/v1/freefire/account', '/api/v1/pubg/account', '/api/v1/health']),
+    uid: z.string().trim().max(32).optional(),
+    region: z.string().trim().max(16).optional(),
+  });
+
+  app.post('/api/admin/gateway/test', requirePermission('developer_api_lab'), async (req, res) => {
+    const parsed = GatewayKeyTestSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid API test payload.' });
+      return;
+    }
+
+    const { apiKey, endpoint, uid, region } = parsed.data;
+    const params = new URLSearchParams();
+    if (endpoint === '/api/v1/freefire/account') {
+      if (uid) params.set('uid', uid);
+      params.set('region', (region || 'AUTO').toUpperCase());
+    } else if (endpoint === '/api/v1/pubg/account') {
+      if (uid) params.set('uid', uid);
+      params.set('region', (region || 'GLOBAL').toUpperCase());
+    }
+    const queryStr = params.toString();
+    const targetPath = queryStr ? `${endpoint}?${queryStr}` : endpoint;
+    const maskedPrefix = apiKey.slice(0, 14);
+    const startedAt = Date.now();
+
+    const executeLocalGatewayCall = async (): Promise<globalThis.Response> => {
+      const localPort = req.socket?.localPort;
+      if (localPort && localPort > 0 && !process.env.VERCEL) {
+        try {
+          return await fetch(`http://127.0.0.1:${localPort}${targetPath}`, {
+            method: 'GET',
+            headers: { 'X-API-Key': apiKey },
+            signal: AbortSignal.timeout(15_000),
+          });
+        } catch {
+          // Fall through to isolated loopback listener bound to this Express app
+        }
+      }
+      const tempServer = http.createServer(app);
+      await new Promise<void>((resolve, reject) => {
+        tempServer.once('error', reject);
+        tempServer.listen(0, '127.0.0.1', () => resolve());
+      });
+      try {
+        const addr = tempServer.address();
+        const port = typeof addr === 'object' && addr ? addr.port : 0;
+        if (!port) throw new Error('Unable to bind loopback test port.');
+        return await fetch(`http://127.0.0.1:${port}${targetPath}`, {
+          method: 'GET',
+          headers: { 'X-API-Key': apiKey },
+          signal: AbortSignal.timeout(15_000),
+        });
+      } finally {
+        await new Promise<void>((resolve) => tempServer.close(() => resolve()));
+      }
+    };
+
+    try {
+      const upstreamRes = await executeLocalGatewayCall();
+      const latencyMs = Date.now() - startedAt;
+      const rawText = await upstreamRes.text();
+      let parsedBody: unknown = rawText;
+      try {
+        parsedBody = JSON.parse(rawText);
+      } catch {
+        // Keep raw text when response is not JSON
+      }
+
+      await recordAuditLog({
+        actorUserId: req.userRecord?.id ?? null,
+        actorEmail: req.userRecord?.email || 'admin',
+        actorRole: req.adminAccess?.adminRole || 'admin',
+        action: 'gateway_key_tested',
+        targetType: 'api_gateway_key',
+        targetId: maskedPrefix,
+        details: {
+          keyPrefix: maskedPrefix,
+          endpoint,
+          status: upstreamRes.status,
+          ok: upstreamRes.ok,
+          latencyMs,
+        },
+      }).catch(() => {});
+
+      res.json({
+        ok: upstreamRes.ok,
+        status: upstreamRes.status,
+        statusText: upstreamRes.statusText,
+        endpoint: targetPath,
+        latencyMs,
+        headers: {
+          limit: upstreamRes.headers.get('x-ratelimit-limit'),
+          remaining: upstreamRes.headers.get('x-ratelimit-remaining'),
+          reset: upstreamRes.headers.get('x-ratelimit-reset'),
+          retryAfter: upstreamRes.headers.get('retry-after'),
+        },
+        data: parsedBody,
+        testedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      const latencyMs = Date.now() - startedAt;
+      res.status(502).json({
+        ok: false,
+        status: 502,
+        statusText: 'Bad Gateway',
+        endpoint: targetPath,
+        latencyMs,
+        headers: { limit: null, remaining: null, reset: null, retryAfter: null },
+        data: {
+          ok: false,
+          errorCode: 'GATEWAY_TEST_FAILED',
+          error: err instanceof Error ? err.message : 'Failed to execute gateway test request.',
+        },
+        testedAt: new Date().toISOString(),
+      });
+    }
   });
 
   // Admin: Exports

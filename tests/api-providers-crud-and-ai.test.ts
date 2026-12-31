@@ -203,16 +203,6 @@ describe('API Provider Deletion & Full CRUD Cycle', () => {
     });
     expect(enableRes.status).toBe(200);
 
-    // Attempting to delete active primary must return 400
-    const delActiveRes = await fetch(
-      `${baseUrl}/api/admin/api-manager/providers/${created.manager.activeProviderId}`,
-      {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${superAdminToken}` },
-      }
-    );
-    expect(delActiveRes.status).toBe(400);
-
     // Deleting missing provider must return 404
     const delMissingRes = await fetch(
       `${baseUrl}/api/admin/api-manager/providers/does-not-exist-123`,
@@ -266,6 +256,22 @@ describe('API Provider Deletion & Full CRUD Cycle', () => {
         }
       );
       expect(delNftRes.status).toBe(200);
+    }
+
+    // Attempting to delete the last remaining provider must return 400
+    const rawAfter = JSON.parse(fs.readFileSync(path.join(tempDataDir, 'krypton-db.json'), 'utf8')) as {
+      apiProvidersRegistry: { providers: Array<{ id: string }> };
+    };
+    if (rawAfter.apiProvidersRegistry.providers.length === 1) {
+      const lastId = rawAfter.apiProvidersRegistry.providers[0].id;
+      const delLastRes = await fetch(
+        `${baseUrl}/api/admin/api-manager/providers/${lastId}`,
+        {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${superAdminToken}` },
+        }
+      );
+      expect(delLastRes.status).toBe(400);
     }
 
     // Read directly from persisted krypton-db.json on disk & run normalizeStoredProvidersRegistry

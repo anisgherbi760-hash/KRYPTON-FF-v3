@@ -4,11 +4,13 @@ export type ServerRegion = 'ME' | 'EU' | 'BR' | 'IND' | 'SG' | 'ID' | 'TH';
 
 export type CheckerRegion = 'AUTO' | 'IND' | 'BD';
 
-export const NFTOKEN_SUPPORTED_REGIONS: { code: CheckerRegion; label: string }[] = [
+export const FREEFIRE_SUPPORTED_REGIONS: { code: CheckerRegion; label: string }[] = [
   { code: 'AUTO', label: 'AUTO — Auto-Detect Region' },
   { code: 'IND', label: 'IND — India' },
   { code: 'BD', label: 'BD — Bangladesh' },
 ];
+
+export const NFTOKEN_SUPPORTED_REGIONS = FREEFIRE_SUPPORTED_REGIONS;
 
 export type ComplaintCategory =
   | 'account_checker'
@@ -171,6 +173,7 @@ export interface FreeFireAccountProfile {
   booyahPassBadges?: number;
   hasBooyahPass?: boolean;
   primeLevel?: number;
+  primeBannerUrl?: string;
   titleId?: string;
   titleName?: string;
   creditScore?: number;
@@ -703,6 +706,7 @@ export type AdminPermission =
   | 'logs'
   | 'security'
   | 'features'
+  | 'developer_api_lab'
   | 'settings';
 
 export type AnalyticsTimeframe = 'daily' | 'weekly' | 'monthly' | 'yearly';
@@ -1678,11 +1682,14 @@ export type FeatureFlagId =
 
 export type FeatureFlagCategory = 'interface' | 'checker' | 'service' | 'community';
 
+export type FeatureFlagStatus = 'active' | 'disabled' | 'testing';
+
 export interface FeatureFlagConfig {
   id: string;
   label: string;
   description: string;
   category: FeatureFlagCategory;
+  status?: FeatureFlagStatus;
   enabled: boolean;
   alertTitle: string;
   alertMessage: string;
@@ -2268,5 +2275,91 @@ export interface PublicPushConfig {
   fcmServerConfigured: boolean;
   projectId: string | null;
 }
+
+// ==================================================
+// KRYPTON DEVELOPER API LAB / GATEWAY TYPES
+// ==================================================
+
+export type GatewayScope = 'freefire:read' | 'pubg:read' | 'stats:read';
+
+export type GatewayKeyStatus = 'active' | 'disabled' | 'revoked' | 'expired';
+
+export interface GatewayKeyRow {
+  id: string;
+  name: string;
+  description?: string;
+  keyPrefix: string;
+  scopes: GatewayScope[];
+  rateLimitPerMinute: number;
+  enabled: boolean;
+  status: GatewayKeyStatus;
+  expiresAt?: string | null;
+  revokedAt?: string | null;
+  createdAt: string;
+  createdBy?: string | null;
+  lastUsedAt: string | null;
+  totalRequests: number;
+  successCount: number;
+  failureCount: number;
+  avgLatencyMs: number;
+}
+
+export interface GatewayRequestLogRow {
+  id: string;
+  keyId?: string;
+  keyPrefix: string;
+  endpoint: string;
+  method: string;
+  status: number;
+  success: boolean;
+  latencyMs: number;
+  errorCode?: string;
+  timestamp: string;
+}
+
+export interface GatewayAnalyticsPayload {
+  summary: {
+    totalKeys: number;
+    activeKeys: number;
+    disabledKeys: number;
+    revokedKeys: number;
+    expiredKeys?: number;
+    totalRequests: number;
+    totalSuccess: number;
+    totalFailures: number;
+    successRate: number;
+    avgLatencyMs: number;
+  };
+  keys: GatewayKeyRow[];
+  recentLogs: GatewayRequestLogRow[];
+  documentation: {
+    authHeader: string;
+    endpoints: Array<{
+      method: string;
+      path: string;
+      scope: string;
+      params: string;
+      example: string;
+    }>;
+    errorCodes: Array<{ code: string; status: number; desc: string }>;
+  };
+}
+
+export interface GatewayKeyTestResult {
+  ok: boolean;
+  status: number;
+  statusText: string;
+  endpoint: string;
+  latencyMs: number;
+  headers: {
+    limit: string | null;
+    remaining: string | null;
+    reset: string | null;
+    retryAfter: string | null;
+  };
+  data: unknown;
+  testedAt: string;
+}
+
 
 

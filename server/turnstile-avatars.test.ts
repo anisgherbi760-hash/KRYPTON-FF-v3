@@ -331,12 +331,13 @@ test('2. Turnstile enabled: enforced on register/login (403/503), bypassed on FF
   assert.equal(noTokenRegister.status, 403);
 
   // NDJSON real-progress streaming verification on Free Fire & PUBG checkers (never reaches 100% on error)
+  // (adminToken is used here so the 30s per-user cooldown verified elsewhere does not block the immediate second check)
   const ffStreamRes = await fetch(`${baseUrl}/api/freefire/check-account`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       'x-krypton-progress': '1',
-      Authorization: `Bearer ${userToken}`,
+      Authorization: `Bearer ${adminToken}`,
     },
     body: JSON.stringify({ uid: '123456789', region: 'ME' }),
   });
@@ -466,10 +467,16 @@ test('3. Avatar lifecycle: auth required, invalid payload rejected, upload persi
   assert.equal(meJson.user.avatarUrl, up2Json.avatarUrl);
   assert.equal(meJson.user.previousAvatarUrl, up1Json.avatarUrl);
 
-  // Served cleanly with nosniff
+  // Served cleanly with nosniff + ETag conditional caching (304 Not Modified)
   const serveRes = await fetch(`${baseUrl}${up2Json.avatarUrl}`);
   assert.equal(serveRes.status, 200);
   assert.equal(serveRes.headers.get('x-content-type-options'), 'nosniff');
+  const etag = serveRes.headers.get('etag');
+  assert.ok(etag, 'Expected ETag header on avatar asset');
+  const cachedRes = await fetch(`${baseUrl}${up2Json.avatarUrl}`, {
+    headers: { 'If-None-Match': etag! },
+  });
+  assert.equal(cachedRes.status, 304);
 
   // Revert restores avatar1
   const revertRes = await fetch(`${baseUrl}/api/user/avatar/revert`, {

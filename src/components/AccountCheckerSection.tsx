@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiUrl, getAuthHeaders, getStoredAuthToken, readJsonSafe } from '../lib/api.ts';
+import { isFeatureVisibleToUser } from '../lib/featureFlags.ts';
 import {
   streamAccountCheck,
   streamFreeFireLikesOrder,
@@ -28,7 +29,7 @@ import {
 } from '../lib/connectivity.ts';
 import { useI18n } from '../lib/i18n.ts';
 import {
-  NFTOKEN_SUPPORTED_REGIONS,
+  FREEFIRE_SUPPORTED_REGIONS,
   type AccountCheckLog,
   type AiClientContext,
   type ApiRegionCode,
@@ -257,7 +258,7 @@ export function AccountCheckerSection({
     if (publicConfig?.activeCheckerRegions && publicConfig.activeCheckerRegions.length > 0) {
       return publicConfig.activeCheckerRegions;
     }
-    return NFTOKEN_SUPPORTED_REGIONS.map((r) => r.code);
+    return FREEFIRE_SUPPORTED_REGIONS.map((r) => r.code);
   }, [publicConfig?.activeCheckerRegions]);
   const likesSupportedRegions = useMemo<ApiRegionCode[]>(() => {
     if (publicConfig?.likesSupportedRegions && publicConfig.likesSupportedRegions.length > 0) {
@@ -865,9 +866,17 @@ export function AccountCheckerSection({
     }
   }, [initialUid]);
 
+  const showLikesFeature =
+    isFeatureVisibleToUser(publicConfig, 'freefire_ui', isAdmin) &&
+    isFeatureVisibleToUser(publicConfig, 'freefire_likes', isAdmin);
+
   const likesDisabledByFlag =
     publicConfig?.featureFlags?.freefire_ui?.enabled === false ||
+    (publicConfig?.featureFlags?.freefire_ui?.status &&
+      publicConfig.featureFlags.freefire_ui.status !== 'active') ||
     publicConfig?.featureFlags?.freefire_likes?.enabled === false ||
+    (publicConfig?.featureFlags?.freefire_likes?.status &&
+      publicConfig.featureFlags.freefire_likes.status !== 'active') ||
     sectionDisabled;
 
   useEffect(() => {
@@ -1417,19 +1426,21 @@ export function AccountCheckerSection({
               </div>
 
               {!profile && (
-                <div className="pt-2 grid grid-cols-2 gap-3 items-stretch">
+                <div className={`pt-2 grid gap-3 items-stretch ${showLikesFeature ? 'grid-cols-2' : 'grid-cols-1'}`}>
                   <CompareCard onClick={() => setComparisonModalOpen(true)} lang={lang} />
-                  <LikesCard
-                    onClick={() => {
-                      if (onOpenLikesPage) {
-                        onOpenLikesPage();
-                      } else if (typeof window !== 'undefined') {
-                        window.history.pushState(null, '', '/likes');
-                        window.dispatchEvent(new PopStateEvent('popstate'));
-                      }
-                    }}
-                    lang={lang}
-                  />
+                  {showLikesFeature && (
+                    <LikesCard
+                      onClick={() => {
+                        if (onOpenLikesPage) {
+                          onOpenLikesPage();
+                        } else if (typeof window !== 'undefined') {
+                          window.history.pushState(null, '', '/likes');
+                          window.dispatchEvent(new PopStateEvent('popstate'));
+                        }
+                      }}
+                      lang={lang}
+                    />
+                  )}
                 </div>
               )}
 
@@ -1482,7 +1493,11 @@ export function AccountCheckerSection({
                     setDefaultBannerFallbackFailed(true);
                   }
                 }}
-                dnaEnabled={Boolean(dnaEnabled)}
+                dnaEnabled={
+                  Boolean(dnaEnabled) &&
+                  isFeatureVisibleToUser(publicConfig, 'dna_card', isAdmin)
+                }
+                likesEnabled={showLikesFeature}
                 onOpenDnaCard={onOpenDnaCard}
                 likesDrawerOpen={likesDrawerOpen}
                 onToggleLikesDrawer={handleToggleLikesDrawer}

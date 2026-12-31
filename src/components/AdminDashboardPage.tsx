@@ -36,6 +36,7 @@ import {
   ShieldCheck,
   Sliders,
   Sparkles,
+  Terminal,
   Users,
   X,
 } from 'lucide-react';
@@ -149,7 +150,7 @@ function AdminPanelSkeleton() {
 }
 
 export type AdminSectionId = AdminPermission;
-export type AdminNavId = AdminSectionId | 'error_logs';
+export type AdminNavId = AdminSectionId | 'error_logs' | 'disabled_features';
 
 interface AdminDashboardPageProps {
   currentUser: AuthUser;
@@ -213,8 +214,8 @@ const ADMIN_CATEGORIES: AdminCategory[] = [
   {
     id: 'db_system',
     label: { ar: 'قاعدة البيانات والنظام', en: 'Database & System', fr: 'Base & Système' },
-    description: { ar: 'تشخيص النظام والميزات وبطاقات DNA دون أزرار حذف.', en: 'Feature flags, DNA records, and safe diagnostics.', fr: 'Fonctionnalités, DNA et diagnostics.' },
-    sections: ['features', 'dna'],
+    description: { ar: 'تشخيص النظام والميزات المعطّلة وبطاقات DNA دون أزرار حذف.', en: 'Feature flags, disabled features inspection, DNA records, and diagnostics.', fr: 'Fonctionnalités, inspection et diagnostics.' },
+    sections: ['features', 'disabled_features', 'dna'],
   },
   {
     id: 'website',
@@ -227,6 +228,12 @@ const ADMIN_CATEGORIES: AdminCategory[] = [
     label: { ar: 'السجلات والمراقبة', en: 'Logs & Monitoring', fr: 'Journaux & Suivi' },
     description: { ar: 'سجل الرقابة غير القابل للتعديل وسجل الأخطاء التقنية.', en: 'Immutable audit trail and technical error logs.', fr: 'Audit immuable et journaux erreurs.' },
     sections: ['logs', 'error_logs'],
+  },
+  {
+    id: 'developer_api_lab',
+    label: { ar: 'مختبر API المطورين', en: 'Developer API Lab', fr: 'Labo API Développeurs' },
+    description: { ar: 'إدارة مفاتيح API Gateway، اختبار الطلبات الحية، ومولّد الأكواد بـ 10 لغات.', en: 'Manage API keys, run live endpoint tests, generate code in 10 languages, and inspect error logs.', fr: 'Clés API, tests en direct, générateur 10 langages et journaux.' },
+    sections: ['developer_api_lab'],
   },
   {
     id: 'support',
@@ -251,6 +258,7 @@ const SIDEBAR_ITEMS: {
   { id: 'users', label: { ar: 'المستخدمون', en: 'Users', fr: 'Utilisateurs' }, icon: Users },
   { id: 'admins', label: { ar: 'المشرفون', en: 'Administrators', fr: 'Administrateurs' }, icon: ShieldCheck },
   { id: 'uid_checker', label: { ar: 'فحص UID Free Fire', en: 'Free Fire UID Checker', fr: 'Vérif. UID FF' }, icon: Search },
+  { id: 'developer_api_lab', label: { ar: 'مختبر API المطورين', en: 'Developer API Lab', fr: 'Labo API Dev' }, icon: Terminal },
   { id: 'complaints', label: { ar: 'الشكاوى والدعم', en: 'Complaints & Support', fr: 'Support & Plaintes' }, icon: MessageSquare },
   { id: 'dna', label: { ar: 'بطاقات DNA', en: 'DNA Cards', fr: 'Cartes DNA' }, icon: Dna },
   { id: 'ai', label: { ar: 'الذكاء الاصطناعي', en: 'AI Management', fr: 'Gestion IA' }, icon: Bot },
@@ -270,6 +278,7 @@ const SIDEBAR_ITEMS: {
   { id: 'error_logs', label: { ar: 'سجل الأخطاء التقنية', en: 'Error Logs', fr: 'Journaux erreurs' }, icon: AlertTriangle },
   { id: 'security', label: { ar: 'مركز الأمان والحماية', en: 'Security Center', fr: 'Sécurité' }, icon: Lock },
   { id: 'features', label: { ar: 'إدارة الخدمات والميزات', en: 'Services & Features', fr: 'Services & Fonctionnalités' }, icon: Sliders },
+  { id: 'disabled_features', label: { ar: 'الميزات المعطّلة', en: 'Disabled Features', fr: 'Fonctions désactivées' }, icon: Eye },
   { id: 'settings', label: { ar: 'إعدادات النظام والصيانة', en: 'System Settings', fr: 'Paramètres' }, icon: Settings },
 ];
 
@@ -301,6 +310,9 @@ export function AdminDashboardPage({
     }
     if (item.id === 'error_logs') {
       return hasPerm('logs');
+    }
+    if (item.id === 'disabled_features') {
+      return hasPerm('features');
     }
     return hasPerm(item.id);
   });
@@ -2717,6 +2729,11 @@ export function AdminDashboardPage({
             </div>
           )}
 
+          {/* 4B. DEVELOPER API LAB (BEFORE COMPLAINTS) */}
+          {activeSection === 'developer_api_lab' && hasPerm('developer_api_lab') && (
+            <AdminApiGatewayPanel authToken={authToken} lang={lang} />
+          )}
+
           {/* 5. COMPLAINTS & SUPPORT */}
           {activeSection === 'complaints' && (
             <div className="space-y-4">
@@ -3547,7 +3564,6 @@ export function AdminDashboardPage({
                 onNotice={showNotice}
                 onError={setError}
               />
-              <AdminApiGatewayPanel authToken={authToken} lang={lang} />
             </div>
           )}
 
@@ -5301,11 +5317,13 @@ export function AdminDashboardPage({
             <div className="space-y-6">
               <AdminFeatureManagerPanel
                 authToken={authToken}
+                mode="all"
                 onChanged={() => {
                   void onCatalogUpdated();
                 }}
                 onNotice={showNotice}
                 onError={(msg) => setError(msg)}
+                onNavigateSection={(sec) => setActiveSection(sec)}
               />
               <AdminStudioBiosPanel
                 authToken={authToken}
@@ -5313,6 +5331,20 @@ export function AdminDashboardPage({
                 onError={(msg) => setError(msg)}
               />
             </div>
+          )}
+
+          {/* 16.6. DISABLED & TESTING FEATURES (ADMIN ONLY) */}
+          {activeSection === 'disabled_features' && (
+            <AdminFeatureManagerPanel
+              authToken={authToken}
+              mode="disabled_only"
+              onChanged={() => {
+                void onCatalogUpdated();
+              }}
+              onNotice={showNotice}
+              onError={(msg) => setError(msg)}
+              onNavigateSection={(sec) => setActiveSection(sec)}
+            />
           )}
 
           {/* 17. CENTRAL ADMIN SETTINGS */}

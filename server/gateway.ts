@@ -15,11 +15,13 @@ export const ALL_GATEWAY_SCOPES: GatewayScope[] = ['freefire:read', 'pubg:read',
 export interface StoredGatewayKey {
   id: string;
   name: string;
+  description?: string;
   keyPrefix: string;
   keyHash: string;
   scopes: GatewayScope[];
   rateLimitPerMinute: number;
   enabled: boolean;
+  expiresAt?: string | null;
   revokedAt: string | null;
   createdAt: string;
   createdBy: string | null;
@@ -33,11 +35,13 @@ export interface StoredGatewayKey {
 export interface PublicGatewayKey {
   id: string;
   name: string;
+  description: string;
   keyPrefix: string;
   scopes: GatewayScope[];
   rateLimitPerMinute: number;
   enabled: boolean;
-  status: 'active' | 'disabled' | 'revoked';
+  status: 'active' | 'disabled' | 'revoked' | 'expired';
+  expiresAt: string | null;
   revokedAt: string | null;
   createdAt: string;
   createdBy: string | null;
@@ -144,15 +148,35 @@ function safeHashEqual(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
+function normalizeOptionalExpiresAt(raw: string | null | undefined): string | null {
+  if (raw === undefined || raw === null) return null;
+  const trimmed = String(raw).trim();
+  if (!trimmed) return null;
+  const parsedMs = Date.parse(trimmed);
+  if (!Number.isFinite(parsedMs)) {
+    throw new Error('Invalid expiresAt date.');
+  }
+  return new Date(parsedMs).toISOString();
+}
+
+export function isGatewayKeyExpired(expiresAt?: string | null, nowMs: number = Date.now()): boolean {
+  if (!expiresAt) return false;
+  const expMs = Date.parse(expiresAt);
+  return Number.isFinite(expMs) && expMs <= nowMs;
+}
+
 export function toPublicGatewayKey(k: StoredGatewayKey): PublicGatewayKey {
+  const expired = !k.revokedAt && isGatewayKeyExpired(k.expiresAt);
   return {
     id: k.id,
     name: k.name,
+    description: typeof k.description === 'string' ? k.description : '',
     keyPrefix: k.keyPrefix,
     scopes: [...k.scopes],
     rateLimitPerMinute: k.rateLimitPerMinute,
     enabled: k.enabled,
-    status: k.revokedAt ? 'revoked' : k.enabled ? 'active' : 'disabled',
+    status: k.revokedAt ? 'revoked' : expired ? 'expired' : k.enabled ? 'active' : 'disabled',
+    expiresAt: k.expiresAt ?? null,
     revokedAt: k.revokedAt,
     createdAt: k.createdAt,
     createdBy: k.createdBy,
@@ -174,12 +198,16 @@ export function listGatewayKeys(): PublicGatewayKey[] {
 
 export function createGatewayKey(input: {
   name: string;
+  description?: string;
   scopes: GatewayScope[];
   rateLimitPerMinute?: number;
+  expiresAt?: string | null;
   createdBy?: string | null;
 }): { key: PublicGatewayKey; plaintextKey: string } {
   const cleanName = input.name.trim().slice(0, 80);
   if (!cleanName) throw new Error('API key name is required.');
+  const cleanDescription =
+    typeof input.description === 'string' ? input.description.trim().slice(0, 200) : '';
   const validScopes = Array.from(
     new Set(input.scopes.filter((s): s is GatewayScope => ALL_GATEWAY_SCOPES.includes(s)))
   );
@@ -189,6 +217,7 @@ export function createGatewayKey(input: {
     1,
     Math.min(600, Math.round(Number(input.rateLimitPerMinute) || 60))
   );
+  const normalizedExpiresAt = normalizeOptionalExpiresAt(input.expiresAt);
 
   const secretPart = crypto.randomBytes(24).toString('base64url');
   const plaintextKey = `kff_live_${secretPart}`;
@@ -198,11 +227,13 @@ export function createGatewayKey(input: {
   const record: StoredGatewayKey = {
     id: crypto.randomUUID(),
     name: cleanName,
+    description: cleanDescription,
     keyPrefix,
     keyHash,
     scopes: validScopes,
     rateLimitPerMinute: rateLimit,
     enabled: true,
+    expiresAt: normalizedExpiresAt,
     revokedAt: null,
     createdAt: new Date().toISOString(),
     createdBy: input.createdBy ?? null,
@@ -221,7 +252,14 @@ export function createGatewayKey(input: {
 
 export function updateGatewayKey(
   id: string,
-  patch: { name?: string; enabled?: boolean; scopes?: GatewayScope[]; rateLimitPerMinute?: number }
+  patch: {
+    name?: string;
+    description?: string;
+    enabled?: boolean;
+    scopes?: GatewayScope[];
+    rateLimitPerMinute?: number;
+    expiresAt?: string | null;
+  }
 ): PublicGatewayKey | null {
   const store = loadStore();
   const key = store.keys.find((k) => k.id === id);
@@ -230,8 +268,14 @@ export function updateGatewayKey(
   if (typeof patch.name === 'string' && patch.name.trim()) {
     key.name = patch.name.trim().slice(0, 80);
   }
+  if (typeof patch.description === 'string') {
+    key.description = patch.description.trim().slice(0, 200);
+  }
   if (typeof patch.enabled === 'boolean') {
     key.enabled = patch.enabled;
+  }
+  if (patch.expiresAt !== undefined) {
+    key.expiresAt = normalizeOptionalExpiresAt(patch.expiresAt);
   }
   if (Array.isArray(patch.scopes)) {
     const validScopes = Array.from(
@@ -282,6 +326,7 @@ export type GatewayAuthResult =
         | 'API_KEY_INVALID'
         | 'API_KEY_DISABLED'
         | 'API_KEY_REVOKED'
+        | 'API_KEY_EXPIRED'
         | 'INSUFFICIENT_SCOPE'
         | 'RATE_LIMIT_EXCEEDED';
       error: string;
@@ -330,6 +375,15 @@ export function authenticateGatewayKey(
       status: 403,
       errorCode: 'API_KEY_DISABLED',
       error: 'This API key is currently disabled.',
+    };
+  }
+
+  if (isGatewayKeyExpired(match.expiresAt, nowMs)) {
+    return {
+      ok: false,
+      status: 403,
+      errorCode: 'API_KEY_EXPIRED',
+      error: 'This API key has expired.',
     };
   }
 
@@ -426,6 +480,7 @@ export function getGatewayAnalytics() {
       activeKeys: keys.filter((k) => k.status === 'active').length,
       disabledKeys: keys.filter((k) => k.status === 'disabled').length,
       revokedKeys: keys.filter((k) => k.status === 'revoked').length,
+      expiredKeys: keys.filter((k) => k.status === 'expired').length,
       totalRequests,
       totalSuccess,
       totalFailures,
@@ -441,15 +496,15 @@ export function getGatewayAnalytics() {
           method: 'GET',
           path: '/api/v1/freefire/account',
           scope: 'freefire:read',
-          params: 'uid (required, 6-12 digits), region (optional, default AUTO)',
+          params: 'uid (required, 6-12 digits), region (optional, default AUTO: AUTO | IND | BD)',
           example: 'curl -H "X-API-Key: YOUR_KEY" "https://YOUR_DOMAIN/api/v1/freefire/account?uid=123456789&region=AUTO"',
         },
         {
           method: 'GET',
           path: '/api/v1/pubg/account',
           scope: 'pubg:read',
-          params: 'uid (required), platform (optional, default steam)',
-          example: 'curl -H "X-API-Key: YOUR_KEY" "https://YOUR_DOMAIN/api/v1/pubg/account?uid=PLAYER_NAME"',
+          params: 'uid (required, 2-32 chars), region (optional, default GLOBAL: AUTO | GLOBAL | ME | EU | ASIA | NA | KRJP | SA | TW | VN)',
+          example: 'curl -H "X-API-Key: YOUR_KEY" "https://YOUR_DOMAIN/api/v1/pubg/account?uid=5123456789&region=GLOBAL"',
         },
         {
           method: 'GET',
@@ -463,9 +518,10 @@ export function getGatewayAnalytics() {
         { code: 'API_KEY_MISSING', status: 401, desc: 'No API key provided.' },
         { code: 'API_KEY_INVALID', status: 401, desc: 'Key not recognized.' },
         { code: 'API_KEY_DISABLED', status: 403, desc: 'Key is disabled by admin.' },
+        { code: 'API_KEY_EXPIRED', status: 403, desc: 'Key has passed its expiration timestamp.' },
         { code: 'API_KEY_REVOKED', status: 403, desc: 'Key is permanently revoked.' },
         { code: 'INSUFFICIENT_SCOPE', status: 403, desc: 'Key lacks required scope.' },
-        { code: 'RATE_LIMIT_EXCEEDED', status: 429, desc: 'Per-minute quota exceeded.' },
+        { code: 'RATE_LIMIT_EXCEEDED', status: 429, desc: 'Per-minute quota exceeded (check Retry-After header).' },
         { code: 'INVALID_UID', status: 400, desc: 'UID format is invalid.' },
         { code: 'PROVIDER_UNAVAILABLE', status: 502, desc: 'Upstream providers failed after auto-failover.' },
       ],

@@ -6,8 +6,9 @@ import {
   Smartphone,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { isFeatureVisibleToUser } from '../lib/featureFlags.ts';
 import { useI18n } from '../lib/i18n.ts';
-import type { CmsFaqItem } from '../types/krypton.ts';
+import type { CmsFaqItem, PublicAppConfig } from '../types/krypton.ts';
 import { BrandLogo } from './BrandLogo.tsx';
 import type { ActiveAppView } from './Navbar.tsx';
 
@@ -15,6 +16,8 @@ interface FeaturesAndFaqSectionProps {
   onSelectView: (view: ActiveAppView) => void;
   showMainFeatures?: boolean;
   faqs?: CmsFaqItem[];
+  publicConfig?: PublicAppConfig | null;
+  isAdmin?: boolean;
 }
 
 type FaqLang = 'en' | 'ar' | 'fr';
@@ -108,7 +111,13 @@ export function FeaturesAndFaqSection({
   onSelectView,
   showMainFeatures = true,
   faqs,
+  publicConfig,
+  isAdmin = false,
 }: FeaturesAndFaqSectionProps) {
+  const showFf = isFeatureVisibleToUser(publicConfig, 'freefire_ui', isAdmin);
+  const showPubg = isFeatureVisibleToUser(publicConfig, 'pubg_ui', isAdmin);
+  const showDna = isFeatureVisibleToUser(publicConfig, 'dna_card', isAdmin);
+  const showComplaints = isFeatureVisibleToUser(publicConfig, 'complaints', isAdmin);
   const { lang, dir } = useI18n();
   const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
   const [faqLang, setFaqLang] = useState<FaqLang>(lang);
@@ -167,17 +176,19 @@ export function FeaturesAndFaqSection({
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-                  <div className="space-y-1.5">
-                    <div className="text-sm font-semibold text-[#F8FAFC]">
-                      <span className="font-mono-tabular text-[#00E5FF] me-1.5">01.</span>
-                      {lang === 'ar' ? 'فحص Free Fire وPUBG' : 'FF & PUBG UID Checkers'}
+                  {(showFf || showPubg) && (
+                    <div className="space-y-1.5">
+                      <div className="text-sm font-semibold text-[#F8FAFC]">
+                        <span className="font-mono-tabular text-[#00E5FF] me-1.5">01.</span>
+                        {lang === 'ar' ? 'فحص الحسابات' : 'Account UID Checkers'}
+                      </div>
+                      <p className="text-xs leading-relaxed text-[#94A3B8]">
+                        {lang === 'ar'
+                          ? 'فحص حقيقي للمستوى والرتب والنقابة والأزياء عبر معرف اللاعب العام بدون كلمة مرور.'
+                          : 'Live lookup of level, ranks, guild, and outfits via public Player UID.'}
+                      </p>
                     </div>
-                    <p className="text-xs leading-relaxed text-[#94A3B8]">
-                      {lang === 'ar'
-                        ? 'فحص حقيقي للمستوى والرتب والنقابة والأزياء عبر معرف اللاعب العام بدون كلمة مرور.'
-                        : 'Live lookup of level, ranks, guild, and outfits via public Player UID.'}
-                    </p>
-                  </div>
+                  )}
                   <div className="space-y-1.5">
                     <div className="text-sm font-semibold text-[#F8FAFC]">
                       <span className="font-mono-tabular text-[#FF3D9A] me-1.5">02.</span>
@@ -189,28 +200,32 @@ export function FeaturesAndFaqSection({
                         : 'Unicode name generator, colorful Free Fire bio editor, and ready-to-use bio library.'}
                     </p>
                   </div>
-                  <div className="space-y-1.5">
-                    <div className="text-sm font-semibold text-[#F8FAFC]">
-                      <span className="font-mono-tabular text-[#C084FC] me-1.5">03.</span>
-                      {lang === 'ar' ? 'بطاقات KRYPTON DNA' : 'KRYPTON DNA Cards'}
+                  {showDna && (
+                    <div className="space-y-1.5">
+                      <div className="text-sm font-semibold text-[#F8FAFC]">
+                        <span className="font-mono-tabular text-[#C084FC] me-1.5">03.</span>
+                        {lang === 'ar' ? 'بطاقات KRYPTON DNA' : 'KRYPTON DNA Cards'}
+                      </div>
+                      <p className="text-xs leading-relaxed text-[#94A3B8]">
+                        {lang === 'ar'
+                          ? 'صمّم بطاقة هوية رقمية أسطورية عالية الدقة مجاناً بالكامل من أي فحص موثّق.'
+                          : 'Generate HD legendary player DNA cards free from any verified lookup.'}
+                      </p>
                     </div>
-                    <p className="text-xs leading-relaxed text-[#94A3B8]">
-                      {lang === 'ar'
-                        ? 'صمّم بطاقة هوية رقمية أسطورية عالية الدقة مجاناً بالكامل من أي فحص موثّق.'
-                        : 'Generate HD legendary player DNA cards free from any verified lookup.'}
-                    </p>
-                  </div>
-                  <div className="space-y-1.5">
-                    <div className="text-sm font-semibold text-[#F8FAFC]">
-                      <span className="font-mono-tabular text-[#00FF87] me-1.5">04.</span>
-                      {lang === 'ar' ? 'دعم فني وتذاكر CMP' : 'Support Tickets'}
+                  )}
+                  {showComplaints && (
+                    <div className="space-y-1.5">
+                      <div className="text-sm font-semibold text-[#F8FAFC]">
+                        <span className="font-mono-tabular text-[#00FF87] me-1.5">04.</span>
+                        {lang === 'ar' ? 'دعم فني وتذاكر CMP' : 'Support Tickets'}
+                      </div>
+                      <p className="text-xs leading-relaxed text-[#94A3B8]">
+                        {lang === 'ar'
+                          ? 'نظام تذاكر وشكاوى متكامل مع متابعة فورية وإشعارات عند رد فريق الإدارة.'
+                          : 'Tracked support tickets with admin replies and live status notifications.'}
+                      </p>
                     </div>
-                    <p className="text-xs leading-relaxed text-[#94A3B8]">
-                      {lang === 'ar'
-                        ? 'نظام تذاكر وشكاوى متكامل مع متابعة فورية وإشعارات عند رد فريق الإدارة.'
-                        : 'Tracked support tickets with admin replies and live status notifications.'}
-                    </p>
-                  </div>
+                  )}
                 </div>
               </div>
 
@@ -303,21 +318,23 @@ export function FeaturesAndFaqSection({
                   })}
                 </div>
 
-                <div className="pt-2 flex flex-wrap items-center justify-between gap-3 border-t border-white/10">
-                  <span className="inline-flex items-center gap-2 text-xs text-[#94A3B8]">
-                    <ShieldCheck className="h-4 w-4 text-[#00E5FF]" />
-                    <span>{faqCopy.supportPrompt}</span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => onSelectView('complaints')}
-                    className="krypton-btn-neon w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-bold cursor-pointer"
-                  >
-                    <MessageSquare className="h-3.5 w-3.5" />
-                    <span>{faqCopy.ctaLabel}</span>
-                    <ArrowRight className={`h-3.5 w-3.5 ${dir === 'rtl' ? 'rotate-180' : ''}`} />
-                  </button>
-                </div>
+                {showComplaints && (
+                  <div className="pt-2 flex flex-wrap items-center justify-between gap-3 border-t border-white/10">
+                    <span className="inline-flex items-center gap-2 text-xs text-[#94A3B8]">
+                      <ShieldCheck className="h-4 w-4 text-[#00E5FF]" />
+                      <span>{faqCopy.supportPrompt}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onSelectView('complaints')}
+                      className="krypton-btn-neon w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-bold cursor-pointer"
+                    >
+                      <MessageSquare className="h-3.5 w-3.5" />
+                      <span>{faqCopy.ctaLabel}</span>
+                      <ArrowRight className={`h-3.5 w-3.5 ${dir === 'rtl' ? 'rotate-180' : ''}`} />
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -348,20 +365,24 @@ export function FeaturesAndFaqSection({
               >
                 {lang === 'ar' ? 'الرئيسية' : 'Home'}
               </button>
-              <button
-                type="button"
-                onClick={() => onSelectView('checker')}
-                className="py-1.5 hover:text-[#00E5FF] cursor-pointer"
-              >
-                {lang === 'ar' ? 'فاحص Free Fire' : 'FF Checker'}
-              </button>
-              <button
-                type="button"
-                onClick={() => onSelectView('pubg')}
-                className="py-1.5 hover:text-[#00E5FF] cursor-pointer"
-              >
-                {lang === 'ar' ? 'فاحص PUBG' : 'PUBG'}
-              </button>
+              {showFf && (
+                <button
+                  type="button"
+                  onClick={() => onSelectView('checker')}
+                  className="py-1.5 hover:text-[#00E5FF] cursor-pointer"
+                >
+                  {lang === 'ar' ? 'فاحص Free Fire' : 'FF Checker'}
+                </button>
+              )}
+              {showPubg && (
+                <button
+                  type="button"
+                  onClick={() => onSelectView('pubg')}
+                  className="py-1.5 hover:text-[#00E5FF] cursor-pointer"
+                >
+                  {lang === 'ar' ? 'فاحص PUBG' : 'PUBG'}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => onSelectView('studio')}
@@ -369,13 +390,15 @@ export function FeaturesAndFaqSection({
               >
                 {lang === 'ar' ? 'استوديو الأسماء والبايو' : 'Studio'}
               </button>
-              <button
-                type="button"
-                onClick={() => onSelectView('complaints')}
-                className="py-1.5 hover:text-[#00E5FF] cursor-pointer"
-              >
-                {lang === 'ar' ? 'الشكاوى والدعم' : 'Support'}
-              </button>
+              {showComplaints && (
+                <button
+                  type="button"
+                  onClick={() => onSelectView('complaints')}
+                  className="py-1.5 hover:text-[#00E5FF] cursor-pointer"
+                >
+                  {lang === 'ar' ? 'الشكاوى والدعم' : 'Support'}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => onSelectView('account')}

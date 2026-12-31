@@ -7,7 +7,8 @@ export type SymbolGroupId =
   | 'hearts'
   | 'wings'
   | 'dividers'
-  | 'power';
+  | 'power'
+  | 'clan_badges';
 
 export type InsertPosition = 'start' | 'middle' | 'end' | 'wrap';
 
@@ -16,6 +17,7 @@ export interface SymbolGroupDef {
   labelAr: string;
   labelEn: string;
   labelFr: string;
+  keywords: string[];
   symbols: string[];
 }
 
@@ -44,6 +46,7 @@ export const SYMBOL_GROUPS: SymbolGroupDef[] = [
     labelAr: 'نجوم وبريق',
     labelEn: 'Stars',
     labelFr: 'Étoiles',
+    keywords: ['star', 'stars', 'spark', 'sparkle', 'نجمة', 'نجوم', 'بريق', 'لمعة'],
     symbols: [
       '★', '☆', '✦', '✧', '✨', '✩', '✪', '✫', '✬', '✭', '✮', '✯',
       '✰', '✵', '✶', '✷', '✸', '✹', '✺', '✻', '✼', '❄', '❅', '❆',
@@ -54,8 +57,9 @@ export const SYMBOL_GROUPS: SymbolGroupDef[] = [
     labelAr: 'تيجان وملوك',
     labelEn: 'Crowns',
     labelFr: 'Couronnes',
+    keywords: ['crown', 'king', 'royal', 'monarch', 'تاج', 'تيجان', 'ملك', 'ملكي'],
     symbols: [
-      '♛', '♕', '♔', '♚', '⚜', '☤', '⛨', '𖤓', '𖤍', '♚', '♛', '♜', '♝', '♞',
+      '♛', '♕', '♔', '♚', '⚜', '☤', '⛨', '𖤓', '𖤍', '♜', '♝', '♞', '🜲', '♛✦',
     ],
   },
   {
@@ -63,10 +67,11 @@ export const SYMBOL_GROUPS: SymbolGroupDef[] = [
     labelAr: 'رموز يابانية وألعاب',
     labelEn: 'Gaming & JP',
     labelFr: 'Gaming & JP',
+    keywords: ['game', 'gaming', 'ff', 'free fire', 'jp', 'japan', 'ninja', 'ياباني', 'العاب', 'فري فاير', 'نينجا'],
     symbols: [
       '么', '彡', '乂', 'ツ', 'シ', 'ヅ', 'ッ', '々', '〆', '乛', '个', '乡',
       '亗', '卍', '乙', '丹', '乃', '己', '尺', '匕', '口', '卄', 'ㄥ', '山',
-      'え', 'の', 'む', 'ね', 'ろ', 'メ', 'モ', 'ミ', 'ヲ', '〤',
+      'え', 'の', 'む', 'ね', 'ろ', 'メ', 'モ', 'ミ', 'ヲ', '〤', '父', 'ム',
     ],
   },
   {
@@ -74,6 +79,7 @@ export const SYMBOL_GROUPS: SymbolGroupDef[] = [
     labelAr: 'أقواس وإطارات',
     labelEn: 'Brackets',
     labelFr: 'Cadres',
+    keywords: ['bracket', 'frame', 'brackets', 'border', 'قوس', 'أقواس', 'اطار', 'إطارات'],
     symbols: [
       '『', '』', '【', '】', '〘', '〙', '《', '》', '「', '」', '〚', '〛',
       '꧁', '꧂', '╭', '╮', '╰', '╯', '⟦', '⟧', '❪', '❫', '﴾', '﴿',
@@ -85,6 +91,7 @@ export const SYMBOL_GROUPS: SymbolGroupDef[] = [
     labelAr: 'قلوب ومعينات',
     labelEn: 'Hearts & Gems',
     labelFr: 'Cœurs',
+    keywords: ['heart', 'hearts', 'love', 'gem', 'diamond', 'قلب', 'قلوب', 'حب', 'ماس', 'جوهرة'],
     symbols: [
       '♡', '♥', '❤', '❣', '❦', '❧', '❖', '◆', '◇', '◈', '◉', '◎',
       '●', '○', '◊', '⟡', '⬡', '⬢', '♦', '♢', '♠', '♤', '♣', '♧',
@@ -95,6 +102,7 @@ export const SYMBOL_GROUPS: SymbolGroupDef[] = [
     labelAr: 'زخارف وأجنحة',
     labelEn: 'Wings & Ornaments',
     labelFr: 'Ailes & Ornements',
+    keywords: ['wing', 'wings', 'ornament', 'arab', 'feather', 'جناح', 'أجنحة', 'زخرفة', 'زخارف'],
     symbols: [
       '࿐', '࿔', '꧁', '꧂', '༺', '༻', '☬', '༒', '۝', '۩', '۞', '⸎',
       'ᨊ', '᯾', 'ꔛ', 'ꕺ', 'ꕻ', '𐄁', '𓃵', '𓃠', '𓅓', '𓆉', '꧁༒', '༒꧂',
@@ -105,9 +113,10 @@ export const SYMBOL_GROUPS: SymbolGroupDef[] = [
     labelAr: 'فواصل وخطوط',
     labelEn: 'Dividers',
     labelFr: 'Séparateurs',
+    keywords: ['divider', 'line', 'separator', 'space', 'dot', 'فاصل', 'فواصل', 'خط', 'نقطة'],
     symbols: [
-      '•', '·', '‧', '∘', '━', '─', '═', '▬', '┼', '╋', '彡', '≋',
-      '≂', '≃', '≈', '〰', '⋮', '⋯', '⁘', '⁙', '▪', '▫', '▬', '▰',
+      '•', '·', '‧', '∘', '・', '━', '─', '═', '▬', '┼', '╋', '彡', '≋',
+      '≂', '≃', '≈', '〰', '⋮', '⋯', '⁘', '⁙', '▪', '▫', '▰', 'ㅤ',
     ],
   },
   {
@@ -115,9 +124,21 @@ export const SYMBOL_GROUPS: SymbolGroupDef[] = [
     labelAr: 'قوة وأسهم',
     labelEn: 'Power & Arrows',
     labelFr: 'Flèches & Force',
+    keywords: ['power', 'sword', 'arrow', 'lightning', 'skull', 'سيف', 'قوة', 'سهم', 'صاعقة', 'جمجمة'],
     symbols: [
       '⚔', '⌖', '☠', '☣', '☢', '⚡', '☄', '➔', '➜', '➤', '➣', '➢',
-      '⟶', '⟵', '⇄', '⟾', '⟽', '»', '«', '›', '‹', '↑', '↓', '⌖',
+      '⟶', '⟵', '⇄', '⟾', '⟽', '»', '«', '›', '‹', '↑', '↓', '†',
+    ],
+  },
+  {
+    id: 'clan_badges',
+    labelAr: 'شارات الكلانات',
+    labelEn: 'Clan Badges',
+    labelFr: 'Badges Clan',
+    keywords: ['clan', 'tag', 'mvp', 'pro', 'vip', 'badge', 'guild', 'كلان', 'كتيبة', 'شارة', 'محترف'],
+    symbols: [
+      'ᴾᴿᴼ', 'ᴹⱽᴾ', 'ⱽᴵᴾ', 'ᶠᶠ', 'ᵀᴼᴾ', 'ᴳᵒᵈ', 'ᴷⁱⁿᵍ', 'ᴮᵒˢˢ', 'ˣᴰ', 'ᴮᴿ',
+      '『PRO』', '【FF】', '『VIP』', '亗', '々', '丹',
     ],
   },
 ];
@@ -141,6 +162,8 @@ export const BRACKET_PAIRS: SymbolPairPreset[] = [
   { id: 'tibet-star', left: '꧁༒', right: '༒꧂', labelAr: '꧁༒ ༒꧂', labelEn: '꧁༒ ༒꧂' },
   { id: 'heart-spark', left: '♡✧', right: '✧♡', labelAr: '♡✧ ✧♡', labelEn: '♡✧ ✧♡' },
   { id: 'diamond', left: '❖◆', right: '◆❖', labelAr: '❖◆ ◆❖', labelEn: '❖◆ ◆❖' },
+  { id: 'esports-aim', left: '▸ ', right: ' ◂', labelAr: '▸ ◂', labelEn: '▸ ◂' },
+  { id: 'dark-fangs', left: '◥ ', right: ' ◤', labelAr: '◥ ◤', labelEn: '◥ ◤' },
 ];
 
 export const EDITABLE_TEMPLATES: ManualDecorationTemplate[] = [
@@ -223,6 +246,26 @@ export const EDITABLE_TEMPLATES: ManualDecorationTemplate[] = [
     suffix: ' ✨',
     sampleAr: 'محترف',
     sampleEn: 'PRO',
+  },
+  {
+    id: 'esports-mvp',
+    labelAr: 'بطولات MVP',
+    labelEn: 'Esports MVP',
+    prefix: '▸ ',
+    middle: '・',
+    suffix: ' ᴹⱽᴾ ◂',
+    sampleAr: 'القائد',
+    sampleEn: 'STRIKER',
+  },
+  {
+    id: 'samurai-edge',
+    labelAr: 'ساموراي حاد',
+    labelEn: 'Samurai Edge',
+    prefix: 'メ ',
+    middle: ' × ',
+    suffix: ' メ',
+    sampleAr: 'الشبح',
+    sampleEn: 'RONIN',
   },
 ];
 

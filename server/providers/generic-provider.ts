@@ -856,6 +856,17 @@ function mapJsonToProfile(
       ? false
       : undefined;
   const primeLevel = asNumberOrUndefined(rootRecord.prime_level);
+  const rawPrimeBanner = asCleanOptionalField(
+    rootRecord.prime_banner ??
+      rootRecord.prime_banner_url ??
+      rootRecord.primeBannerUrl ??
+      rootRecord.primeBanner ??
+      rawDataParsed?.PrimeBanner ??
+      rawDataParsed?.prime_banner ??
+      rawDataParsed?.prime_banner_url ??
+      findAllFieldValue('prime_banner') ??
+      findAllFieldValue('prime_banner_url')
+  );
   const titleId = asCleanOptionalField(rootRecord.title);
   const diamondCost = asNumberOrUndefined(rootRecord.diamond_cost);
   const guildCapacity = asNumberOrUndefined(rootRecord.guild_capacity);
@@ -1006,6 +1017,10 @@ function mapJsonToProfile(
     mappedOrRawBanner && isSafeDisplayImageUrl(mappedOrRawBanner)
       ? mappedOrRawBanner
       : undefined;
+  const safePrimeBannerUrl =
+    rawPrimeBanner && isSafeDisplayImageUrl(rawPrimeBanner)
+      ? rawPrimeBanner
+      : undefined;
 
   const validatedFields: string[] = ['nickname'];
   if (levelNum !== undefined) validatedFields.push('level');
@@ -1057,7 +1072,8 @@ function mapJsonToProfile(
     'guild_level', 'guild_members', 'guild_capacity', 'guild_owner_id', 'guild_leader_uid',
     'guild_leader_name', 'guild_leader_level', 'signature', 'gender', 'avatar_id',
     'character_id', 'character_name', 'created_at', 'last_login', 'credit_score',
-    'prime_level', 'diamond_cost', 'diamonds_spent', 'diamondsSpent', 'bp_badges',
+    'prime_level', 'prime_banner', 'prime_banner_url', 'primeBannerUrl', 'primeBanner',
+    'diamond_cost', 'diamonds_spent', 'diamondsSpent', 'bp_badges',
     'has_elite_pass', 'booyah_pass', 'fire_pass', 'release_version', 'season_id',
     'account_type', 'accountType', 'veteran_label', 'veteranLabel', 'is_deleted', 'isDeleted',
     'banner_image', 'raw_data', 'all_fields', 'status', 'success', 'error', 'message',
@@ -1086,7 +1102,7 @@ function mapJsonToProfile(
     seasonId: seasonId !== undefined ? Math.trunc(seasonId) : undefined,
     releaseVersion,
     nickname,
-    level: levelNum !== undefined && levelNum > 0 ? Math.trunc(levelNum) : null,
+    level: levelNum !== undefined && levelNum >= 0 ? Math.trunc(levelNum) : null,
     exp: expNum !== undefined && expNum >= 0 ? Math.trunc(expNum) : undefined,
     likes: likesNum !== undefined && likesNum >= 0 ? Math.trunc(likesNum) : null,
     brRank,
@@ -1106,6 +1122,7 @@ function mapJsonToProfile(
     booyahPassBadges: booyahPassBadges !== undefined ? Math.trunc(booyahPassBadges) : undefined,
     hasBooyahPass,
     primeLevel: primeLevel !== undefined ? Math.trunc(primeLevel) : undefined,
+    primeBannerUrl: safePrimeBannerUrl,
     titleId,
     diamondCost: diamondCost !== undefined ? Math.trunc(diamondCost) : undefined,
     diamondsSpent: diamondsSpent !== undefined ? Math.trunc(diamondsSpent) : undefined,

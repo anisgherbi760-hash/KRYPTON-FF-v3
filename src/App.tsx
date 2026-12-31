@@ -27,6 +27,7 @@ import {
   setStoredAuthToken,
 } from './lib/api.ts';
 import { markServerOnline, useServerConnectivity } from './lib/connectivity.ts';
+import { isFeatureActive, isFeatureVisibleToUser } from './lib/featureFlags.ts';
 import { I18nProvider, useI18n, type SupportedLanguage } from './lib/i18n.ts';
 import {
   subscribeForegroundPushMessages,
@@ -1082,15 +1083,7 @@ function KryptonApp() {
   );
 
   const isFeatureDisabled = useCallback(
-    (featureId: string): boolean => {
-      const flag = publicConfig?.featureFlags?.[featureId];
-      if (flag && flag.enabled === false) return true;
-      if (featureId === 'freefire_ui' && publicConfig?.freeFireEnabled === false) return true;
-      if (featureId === 'pubg_ui' && publicConfig?.pubgEnabled === false) return true;
-      if (featureId === 'dna_card' && publicConfig?.dnaEnabled === false) return true;
-      if (featureId === 'complaints' && publicConfig?.complaintsEnabled === false) return true;
-      return false;
-    },
+    (featureId: string): boolean => !isFeatureActive(publicConfig, featureId),
     [publicConfig]
   );
 
@@ -1108,10 +1101,13 @@ function KryptonApp() {
 
   const checkFeatureOrAlert = useCallback(
     (featureId: string): boolean => {
-      if (!isFeatureDisabled(featureId)) return true;
+      if (currentUser?.role === 'admin' || !isFeatureDisabled(featureId)) return true;
       const fallbackLabels: Record<string, string> = {
         freefire_ui: 'واجهة Free Fire',
+        freefire_checker: 'فحص حسابات Free Fire',
+        freefire_likes: 'خدمة زيادة الإعجابات',
         pubg_ui: 'واجهة PUBG',
+        pubg_checker: 'فحص حسابات PUBG',
         dna_card: 'بطاقة DNA',
         complaints: 'قسم الشكاوى والدعم',
       };
@@ -1120,21 +1116,35 @@ function KryptonApp() {
       );
       return false;
     },
-    [isFeatureDisabled, getDisabledModalInfo, openFeatureDisabledModal]
+    [currentUser?.role, isFeatureDisabled, getDisabledModalInfo, openFeatureDisabledModal]
   );
 
   useEffect(() => {
-    if (!publicConfig || isAdminRoute) return;
-    if (activeView === 'checker' && isFeatureDisabled('freefire_ui')) {
-      openFeatureDisabledModal(getDisabledModalInfo('freefire_ui', 'واجهة Free Fire'));
+    if (!publicConfig || isAdminRoute || currentUser?.role === 'admin') return;
+    if (
+      activeView === 'checker' &&
+      (isFeatureDisabled('freefire_ui') || isFeatureDisabled('freefire_checker'))
+    ) {
       setActiveView('home');
       try {
         window.history.replaceState(null, '', '/');
       } catch {
         // ignore
       }
-    } else if (activeView === 'pubg' && isFeatureDisabled('pubg_ui')) {
-      openFeatureDisabledModal(getDisabledModalInfo('pubg_ui', 'واجهة PUBG'));
+    } else if (
+      activeView === 'likes' &&
+      (isFeatureDisabled('freefire_ui') || isFeatureDisabled('freefire_likes'))
+    ) {
+      setActiveView('home');
+      try {
+        window.history.replaceState(null, '', '/');
+      } catch {
+        // ignore
+      }
+    } else if (
+      activeView === 'pubg' &&
+      (isFeatureDisabled('pubg_ui') || isFeatureDisabled('pubg_checker'))
+    ) {
       setActiveView('home');
       try {
         window.history.replaceState(null, '', '/');
@@ -1142,7 +1152,6 @@ function KryptonApp() {
         // ignore
       }
     } else if (activeView === 'complaints' && isFeatureDisabled('complaints')) {
-      openFeatureDisabledModal(getDisabledModalInfo('complaints', 'قسم الشكاوى والدعم'));
       setActiveView('home');
       try {
         window.history.replaceState(null, '', '/');
@@ -1152,16 +1161,28 @@ function KryptonApp() {
     }
   }, [
     activeView,
-    getDisabledModalInfo,
+    currentUser?.role,
     isAdminRoute,
     isFeatureDisabled,
-    openFeatureDisabledModal,
     publicConfig,
   ]);
 
   const navigateView = (view: ActiveAppView) => {
-    if (view === 'checker' && !checkFeatureOrAlert('freefire_ui')) return;
-    if (view === 'pubg' && !checkFeatureOrAlert('pubg_ui')) return;
+    if (
+      view === 'checker' &&
+      (!checkFeatureOrAlert('freefire_ui') || !checkFeatureOrAlert('freefire_checker'))
+    )
+      return;
+    if (
+      view === 'likes' &&
+      (!checkFeatureOrAlert('freefire_ui') || !checkFeatureOrAlert('freefire_likes'))
+    )
+      return;
+    if (
+      view === 'pubg' &&
+      (!checkFeatureOrAlert('pubg_ui') || !checkFeatureOrAlert('pubg_checker'))
+    )
+      return;
     if (view === 'complaints' && !checkFeatureOrAlert('complaints')) return;
 
     setEnteredPlatform(true);
@@ -1312,7 +1333,8 @@ function KryptonApp() {
     }
   }
 
-  const dnaEnabled = publicConfig?.dnaEnabled !== false;
+  const isAdmin = currentUser?.role === 'admin';
+  const dnaEnabled = isFeatureVisibleToUser(publicConfig, 'dna_card', isAdmin);
 
   return (
     <div className="relative min-h-dvh w-full overflow-x-clip bg-[#080B16] text-[#F8FAFC]">
@@ -1428,6 +1450,7 @@ function KryptonApp() {
               <HeroSection
                 content={publicContent?.websiteContent}
                 publicConfig={publicConfig}
+                isAdmin={isAdmin}
                 prioritizeHeroImage={enteredPlatform}
                 onGoToChecker={() => navigateView('checker')}
                 onGoToPubg={() => navigateView('pubg')}
@@ -1439,6 +1462,7 @@ function KryptonApp() {
                   <Suspense fallback={<div className="min-h-[340px]" aria-hidden="true" />}>
                     <GameSelectionSection
                       publicConfig={publicConfig}
+                      isAdmin={isAdmin}
                       onSelectFreeFire={() => navigateView('checker')}
                       onSelectPubg={() => navigateView('pubg')}
                     />
@@ -1487,6 +1511,8 @@ function KryptonApp() {
                     <FeaturesAndFaqSection
                       showMainFeatures={true}
                       faqs={publicContent?.faqs}
+                      publicConfig={publicConfig}
+                      isAdmin={isAdmin}
                       onSelectView={navigateView}
                     />
                   </Suspense>
@@ -1500,7 +1526,8 @@ function KryptonApp() {
           {activeView === 'checker' && (
             !publicConfig && !configAttempted ? (
               <ViewLoadingFallback />
-            ) : isFeatureDisabled('freefire_ui') ? null : (
+            ) : !isAdmin &&
+              (isFeatureDisabled('freefire_ui') || isFeatureDisabled('freefire_checker')) ? null : (
               <>
                 <Suspense fallback={<ViewLoadingFallback />}>
                   <AccountCheckerSection
@@ -1521,6 +1548,8 @@ function KryptonApp() {
                   <FeaturesAndFaqSection
                     showMainFeatures={false}
                     faqs={publicContent?.faqs}
+                    publicConfig={publicConfig}
+                    isAdmin={isAdmin}
                     onSelectView={navigateView}
                   />
                 </Suspense>
@@ -1531,7 +1560,8 @@ function KryptonApp() {
           {activeView === 'pubg' && (
             !publicConfig && !configAttempted ? (
               <ViewLoadingFallback />
-            ) : isFeatureDisabled('pubg_ui') ? null : (
+            ) : !isAdmin &&
+              (isFeatureDisabled('pubg_ui') || isFeatureDisabled('pubg_checker')) ? null : (
               <>
                 <Suspense fallback={<ViewLoadingFallback />}>
                   <PubgAccountCheckerPage
@@ -1549,6 +1579,8 @@ function KryptonApp() {
                   <FeaturesAndFaqSection
                     showMainFeatures={false}
                     faqs={publicContent?.faqs}
+                    publicConfig={publicConfig}
+                    isAdmin={isAdmin}
                     onSelectView={navigateView}
                   />
                 </Suspense>
@@ -1563,20 +1595,25 @@ function KryptonApp() {
           )}
 
           {activeView === 'likes' && (
-            <Suspense fallback={<ViewLoadingFallback />}>
-              <LikesPage
-                publicConfig={publicConfig}
-                currentUser={currentUser}
-                onRequireAuth={(mode, notice) => handleOpenAuth(mode, notice)}
-                onBackToHome={() => navigateView('home')}
-              />
-            </Suspense>
+            !publicConfig && !configAttempted ? (
+              <ViewLoadingFallback />
+            ) : !isAdmin &&
+              (isFeatureDisabled('freefire_ui') || isFeatureDisabled('freefire_likes')) ? null : (
+              <Suspense fallback={<ViewLoadingFallback />}>
+                <LikesPage
+                  publicConfig={publicConfig}
+                  currentUser={currentUser}
+                  onRequireAuth={(mode, notice) => handleOpenAuth(mode, notice)}
+                  onBackToHome={() => navigateView('home')}
+                />
+              </Suspense>
+            )
           )}
 
           {activeView === 'complaints' && (
             !publicConfig && !configAttempted ? (
               <ViewLoadingFallback />
-            ) : isFeatureDisabled('complaints') ? null : (
+            ) : !isAdmin && isFeatureDisabled('complaints') ? null : (
               <>
                 <Suspense fallback={<ViewLoadingFallback />}>
                   <ComplaintsSection
@@ -1591,6 +1628,8 @@ function KryptonApp() {
                   <FeaturesAndFaqSection
                     showMainFeatures={false}
                     faqs={publicContent?.faqs}
+                    publicConfig={publicConfig}
+                    isAdmin={isAdmin}
                     onSelectView={navigateView}
                   />
                 </Suspense>
@@ -1635,7 +1674,8 @@ function KryptonApp() {
         </Suspense>
       )}
 
-      {(aiChatReady || openOfflineAiSignal > 0) && publicConfig?.aiEnabled !== false && (
+      {(aiChatReady || openOfflineAiSignal > 0) &&
+        isFeatureVisibleToUser(publicConfig, 'ai_assistant', isAdmin) && (
         <Suspense fallback={null}>
           <KryptonAiChat
             authToken={authToken}

@@ -386,6 +386,20 @@ export function normalizeProviderResponse(
   if (typeof obj.primeLevel === 'number' && Number.isFinite(obj.primeLevel)) {
     out.primeLevel = obj.primeLevel;
   }
+  const primeBannerUrl = pickString(obj, [
+    'primeBannerUrl',
+    'prime_banner_url',
+    'prime_banner',
+    'primeBanner',
+    'player.primeBannerUrl',
+    'data.player.primeBannerUrl',
+  ]);
+  if (
+    primeBannerUrl &&
+    (/^https?:\/\//i.test(primeBannerUrl) || primeBannerUrl.startsWith('/api/freefire/image?'))
+  ) {
+    out.primeBannerUrl = primeBannerUrl;
+  }
   if (typeof obj.booyahPassBadges === 'number' && Number.isFinite(obj.booyahPassBadges)) {
     out.booyahPassBadges = obj.booyahPassBadges;
   }

@@ -4,7 +4,10 @@ import {
   CheckCircle2,
   Copy,
   RefreshCw,
+  Search,
+  ShieldCheck,
   Type,
+  Wand2,
   X,
 } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
@@ -21,6 +24,7 @@ import {
 interface NameGeneratorToolProps {
   lang: StudioLang;
   theme: 'dark' | 'light';
+  onSendToManualEditor?: (decoratedName: string) => void;
 }
 
 const CATEGORIES: NameStyleCategory[] = [
@@ -38,7 +42,11 @@ const QUICK_SAMPLES: Record<'ar' | 'en', string[]> = {
   en: ['KRYPTON', 'SHADOW', 'VIPER'],
 };
 
-export function NameGeneratorTool({ lang, theme }: NameGeneratorToolProps) {
+export function NameGeneratorTool({
+  lang,
+  theme,
+  onSendToManualEditor,
+}: NameGeneratorToolProps) {
   const isAr = lang === 'ar';
   const isFr = lang === 'fr';
   const isDark = theme === 'dark';
@@ -48,6 +56,8 @@ export function NameGeneratorTool({ lang, theme }: NameGeneratorToolProps) {
   const [category, setCategory] = useState<NameStyleCategory>('all');
   const [scriptMode, setScriptMode] = useState<NameScriptMode>('auto');
   const [includeFrames, setIncludeFrames] = useState(true);
+  const [safeOnly, setSafeOnly] = useState(false);
+  const [styleSearch, setStyleSearch] = useState('');
   const [seed, setSeed] = useState(1);
 
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -56,7 +66,7 @@ export function NameGeneratorTool({ lang, theme }: NameGeneratorToolProps) {
     message: string;
   } | null>(null);
 
-  const results: GeneratedNameResult[] = useMemo(
+  const generatedResults: GeneratedNameResult[] = useMemo(
     () =>
       generateDecoratedNames({
         rawName,
@@ -64,12 +74,24 @@ export function NameGeneratorTool({ lang, theme }: NameGeneratorToolProps) {
         category,
         scriptMode,
         includeFrames,
-        safeOnly: false,
+        safeOnly,
         seed,
-        limit: 24,
+        limit: 30,
       }),
-    [rawName, clanTag, category, scriptMode, includeFrames, seed]
+    [rawName, clanTag, category, scriptMode, includeFrames, safeOnly, seed]
   );
+
+  const results = useMemo(() => {
+    const q = styleSearch.trim().toLowerCase();
+    if (!q) return generatedResults;
+    return generatedResults.filter(
+      (item) =>
+        item.value.toLowerCase().includes(q) ||
+        item.styleLabel.toLowerCase().includes(q) ||
+        item.fontLabel.toLowerCase().includes(q) ||
+        NAME_CATEGORY_META[item.category][lang].toLowerCase().includes(q)
+    );
+  }, [generatedResults, styleSearch, lang]);
 
   const handleCopy = useCallback(
     async (item: GeneratedNameResult) => {
@@ -141,10 +163,10 @@ export function NameGeneratorTool({ lang, theme }: NameGeneratorToolProps) {
             </h2>
             <p className={`text-xs sm:text-sm ${mutedCls}`}>
               {isAr
-                ? 'أدخل اسمك بالعربية أو الإنجليزية لتوليد زخارف Unicode متنوعة وآمنة للتشكيل العربي.'
+                ? 'أدخل اسمك بالعربية أو الإنجليزية لتوليد زخارف Unicode متنوعة وآمنة للتشكيل العربي ومتوافقة مع أجهزة اللعبة.'
                 : isFr
                 ? 'Saisissez votre pseudo en arabe ou en anglais pour générer des styles Unicode uniques.'
-                : 'Enter an Arabic or English name to generate unique, non-repetitive Unicode styles.'}
+                : 'Enter an Arabic or English name to generate unique Unicode styles with live device compatibility indicators.'}
             </p>
           </div>
 
@@ -165,9 +187,9 @@ export function NameGeneratorTool({ lang, theme }: NameGeneratorToolProps) {
           </button>
         </div>
 
-        {/* Name & Clan Tag Inputs */}
+        {/* Name, Clan Tag, Script & Search */}
         <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
-          <div className="md:col-span-7 space-y-1.5">
+          <div className="md:col-span-5 space-y-1.5">
             <label
               htmlFor="studio-name-input"
               className={`block text-xs font-semibold ${mutedCls}`}
@@ -254,6 +276,26 @@ export function NameGeneratorTool({ lang, theme }: NameGeneratorToolProps) {
               <option value="ar">{isAr ? 'عربي' : isFr ? 'Arabe' : 'Arabic'}</option>
             </select>
           </div>
+
+          <div className="md:col-span-2 space-y-1.5">
+            <label
+              htmlFor="studio-style-search"
+              className={`block text-xs font-semibold ${mutedCls}`}
+            >
+              {isAr ? 'بحث في الزخارف' : isFr ? 'Filtrer styles' : 'Search Styles'}
+            </label>
+            <div className="relative">
+              <Search className={`h-3.5 w-3.5 absolute top-1/2 -translate-y-1/2 start-3 ${mutedCls}`} />
+              <input
+                id="studio-style-search"
+                type="text"
+                value={styleSearch}
+                onChange={(e) => setStyleSearch(e.target.value)}
+                placeholder={isAr ? 'تاج، قوطي...' : 'Crown, Bold...'}
+                className={`w-full rounded-xl border ps-8 pe-3 py-3 text-xs font-medium focus:outline-none transition-colors ${inputCls}`}
+              />
+            </div>
+          </div>
         </div>
 
         {/* Category Tabs & Toggles */}
@@ -300,6 +342,18 @@ export function NameGeneratorTool({ lang, theme }: NameGeneratorToolProps) {
                 {isAr ? 'إضافة رموز وإطارات' : isFr ? 'Ajouter symboles' : 'Add symbols & frames'}
               </span>
             </label>
+            <label className="inline-flex items-center gap-2 cursor-pointer select-none min-h-[36px]">
+              <input
+                type="checkbox"
+                checked={safeOnly}
+                onChange={(e) => setSafeOnly(e.target.checked)}
+                className="h-4 w-4 accent-[#00FF87]"
+              />
+              <span className="inline-flex items-center gap-1">
+                <ShieldCheck className="h-3.5 w-3.5 text-[#00FF87]" />
+                {isAr ? 'توافق عالٍ مع جميع الأجهزة' : isFr ? 'Compatibilité élevée' : 'Device-safe only'}
+              </span>
+            </label>
           </div>
         </div>
       </div>
@@ -344,10 +398,10 @@ export function NameGeneratorTool({ lang, theme }: NameGeneratorToolProps) {
           ) : (
             <span>
               {isAr
-                ? 'اكتب اسماً بالأعلى لبدء التوليد.'
+                ? 'لا توجد نتائج مطابقة حالياً.'
                 : isFr
-                ? 'Saisissez un pseudo ci-dessus pour commencer.'
-                : 'Enter a name above to generate styles.'}
+                ? 'Aucun résultat correspondant.'
+                : 'No matching results right now.'}
             </span>
           )}
           {rawName.trim() && (
@@ -357,10 +411,10 @@ export function NameGeneratorTool({ lang, theme }: NameGeneratorToolProps) {
               </span>
               <span>
                 {isAr
-                  ? 'تحقق من ظهور الرموز داخل اللعبة قبل تأكيد تغيير الاسم.'
+                  ? 'اضغط على نسخ للاحتفاظ بالاسم أو تخصيص لتعديله يدوياً.'
                   : isFr
-                  ? 'Vérifiez l’affichage des symboles en jeu avant de valider.'
-                  : 'Preview glyphs in-game before spending a rename card.'}
+                  ? 'Copiez directement ou personnalisez dans l’éditeur manuel.'
+                  : 'Copy directly or send any style to the Manual Composer to tweak symbols.'}
               </span>
             </>
           )}
@@ -372,6 +426,18 @@ export function NameGeneratorTool({ lang, theme }: NameGeneratorToolProps) {
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
           {results.map((item) => {
             const isCopied = copiedId === item.id;
+            const compatColor =
+              item.compatibility.level === 'high'
+                ? isDark
+                  ? 'text-[#00FF87]'
+                  : 'text-emerald-700'
+                : item.compatibility.level === 'medium'
+                ? isDark
+                  ? 'text-amber-300'
+                  : 'text-amber-700'
+                : isDark
+                ? 'text-rose-300'
+                : 'text-rose-700';
 
             return (
               <article
@@ -393,8 +459,11 @@ export function NameGeneratorTool({ lang, theme }: NameGeneratorToolProps) {
                     <span>{item.fontLabel}</span>
                     <span aria-hidden="true">·</span>
                     <span className="tabular-nums">
-                      {item.charCount}{' '}
-                      {isAr ? 'حرف' : isFr ? 'car.' : 'chars'}
+                      {item.charCount} {isAr ? 'حرف' : isFr ? 'car.' : 'chars'}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span className={`font-semibold ${compatColor}`} title={item.compatibility.note[lang]}>
+                      {item.compatibility.label[lang]}
                     </span>
                   </div>
                 </div>
@@ -403,29 +472,48 @@ export function NameGeneratorTool({ lang, theme }: NameGeneratorToolProps) {
                   <span className={`text-[11px] truncate ${mutedCls}`}>
                     {NAME_CATEGORY_META[item.category][lang]}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => void handleCopy(item)}
-                    className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 min-h-[38px] text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                      isCopied
-                        ? 'bg-emerald-500 text-black'
-                        : isDark
-                        ? 'bg-[#131A35] text-[#F8FAFC] border border-white/10 hover:border-[#00E5FF] hover:text-[#00E5FF]'
-                        : 'bg-slate-900 text-white hover:bg-sky-700'
-                    }`}
-                  >
-                    {isCopied ? (
-                      <>
-                        <Check className="h-3.5 w-3.5 shrink-0" />
-                        <span>{isAr ? 'تم النسخ' : isFr ? 'Copié' : 'Copied'}</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-3.5 w-3.5 shrink-0" />
-                        <span>{isAr ? 'نسخ' : isFr ? 'Copier' : 'Copy'}</span>
-                      </>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {onSendToManualEditor && (
+                      <button
+                        type="button"
+                        onClick={() => onSendToManualEditor(item.value)}
+                        title={isAr ? 'تعديل ودمج الرموز يدوياً' : 'Customize in Manual Editor'}
+                        className={`inline-flex items-center justify-center gap-1 rounded-lg px-2.5 py-2 min-h-[38px] text-xs font-bold cursor-pointer transition-colors ${
+                          isDark
+                            ? 'bg-[#080B16] text-[#CBD5E1] border border-white/10 hover:border-[#9333EA] hover:text-white'
+                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                        }`}
+                      >
+                        <Wand2 className="h-3.5 w-3.5 shrink-0" />
+                        <span className="hidden sm:inline">
+                          {isAr ? 'تخصيص' : isFr ? 'Éditer' : 'Edit'}
+                        </span>
+                      </button>
                     )}
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopy(item)}
+                      className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 min-h-[38px] text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                        isCopied
+                          ? 'bg-emerald-500 text-black'
+                          : isDark
+                          ? 'bg-[#131A35] text-[#F8FAFC] border border-white/10 hover:border-[#00E5FF] hover:text-[#00E5FF]'
+                          : 'bg-slate-900 text-white hover:bg-sky-700'
+                      }`}
+                    >
+                      {isCopied ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 shrink-0" />
+                          <span>{isAr ? 'تم النسخ' : isFr ? 'Copié' : 'Copied'}</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5 shrink-0" />
+                          <span>{isAr ? 'نسخ' : isFr ? 'Copier' : 'Copy'}</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
                 </div>
               </article>
             );
@@ -449,10 +537,10 @@ export function NameGeneratorTool({ lang, theme }: NameGeneratorToolProps) {
           </p>
           <p className="text-xs">
             {isAr
-              ? 'أدخل اسماً في الخانة أعلاه أو ألغِ تفعيل فلتر التوافق الصارم.'
+              ? 'أدخل اسماً في الخانة أعلاه أو خفّف كلمة البحث أو فلتر التوافق.'
               : isFr
               ? 'Saisissez un nom ci-dessus ou désactivez le filtre strict.'
-              : 'Type a name above or turn off the strict compatibility filter.'}
+              : 'Type a name above, clear search, or turn off the strict compatibility filter.'}
           </p>
         </div>
       )}

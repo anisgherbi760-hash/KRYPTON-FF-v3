@@ -1,5 +1,5 @@
 import { User as UserIcon } from 'lucide-react';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { apiUrl } from '../lib/api.ts';
 
 interface UserAvatarProps {
@@ -10,6 +10,7 @@ interface UserAvatarProps {
   className?: string;
   fallbackSrc?: string;
   showLoadingSpinner?: boolean;
+  priority?: boolean;
 }
 
 const SIZE_CLASSES: Record<NonNullable<UserAvatarProps['size']>, string> = {
@@ -46,6 +47,12 @@ export function resolveAvatarSrc(src?: string | null): string | null {
   return trimmed;
 }
 
+function appendRetryParam(url: string, retryCount: number): string {
+  if (retryCount <= 0) return url;
+  const sep = url.includes('?') ? '&' : '?';
+  return `${url}${sep}_avatar_retry=${retryCount}`;
+}
+
 export const UserAvatar: React.FC<UserAvatarProps> = ({
   src,
   name,
@@ -54,24 +61,42 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
   className = '',
   fallbackSrc,
   showLoadingSpinner = true,
+  priority = false,
 }) => {
   const normalizedSrc = resolveAvatarSrc(src);
   const normalizedFallback = resolveAvatarSrc(fallbackSrc);
   const pxSize = SIZE_PIXELS[size];
 
-  const [activeSrc, setActiveSrc] = useState<string | null>(normalizedSrc);
+  const [baseSrc, setBaseSrc] = useState<string | null>(normalizedSrc);
+  const [retryCount, setRetryCount] = useState<number>(0);
   const [loading, setLoading] = useState<boolean>(Boolean(normalizedSrc));
   const [failed, setFailed] = useState<boolean>(false);
+  const imgRef = useRef<HTMLImageElement | null>(null);
 
   useEffect(() => {
-    setActiveSrc(normalizedSrc);
+    setBaseSrc(normalizedSrc);
+    setRetryCount(0);
     setFailed(false);
     setLoading(Boolean(normalizedSrc));
   }, [normalizedSrc]);
 
+  const effectiveSrc = baseSrc ? appendRetryParam(baseSrc, retryCount) : null;
+
+  useEffect(() => {
+    const img = imgRef.current;
+    if (img && img.complete && img.naturalWidth > 0) {
+      setLoading(false);
+    }
+  }, [effectiveSrc]);
+
   const displayName = (name || '').trim();
   const lowerName = displayName.toLowerCase();
-  const isGeneric = !displayName || lowerName === 'guest' || lowerName === 'gamer' || lowerName === 'player' || lowerName === 'user';
+  const isGeneric =
+    !displayName ||
+    lowerName === 'guest' ||
+    lowerName === 'gamer' ||
+    lowerName === 'player' ||
+    lowerName === 'user';
   const initial = isGeneric ? '' : displayName.charAt(0).toUpperCase();
   const radiusClass =
     shape === 'circle'
@@ -81,8 +106,15 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
       : 'rounded-xl';
 
   const handleError = () => {
-    if (normalizedFallback && activeSrc !== normalizedFallback) {
-      setActiveSrc(normalizedFallback);
+    if (baseSrc && retryCount < 1) {
+      setRetryCount((prev) => prev + 1);
+      setLoading(true);
+      setFailed(false);
+      return;
+    }
+    if (normalizedFallback && baseSrc !== normalizedFallback) {
+      setBaseSrc(normalizedFallback);
+      setRetryCount(0);
       setLoading(true);
       setFailed(false);
       return;
@@ -95,7 +127,7 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
     <div
       className={`relative overflow-hidden shrink-0 border border-[#00E5FF]/35 bg-[#0E1326] flex items-center justify-center select-none ${SIZE_CLASSES[size]} ${radiusClass} ${className}`}
     >
-      {activeSrc && !failed ? (
+      {effectiveSrc && !failed ? (
         <>
           {loading && showLoadingSpinner && (
             <div
@@ -104,11 +136,12 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
             />
           )}
           <img
-            src={activeSrc}
+            ref={imgRef}
+            src={effectiveSrc}
             alt={displayName || 'Player'}
             width={pxSize}
             height={pxSize}
-            loading="lazy"
+            loading={priority ? 'eager' : 'lazy'}
             decoding="async"
             referrerPolicy="no-referrer"
             onLoad={() => setLoading(false)}

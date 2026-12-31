@@ -152,7 +152,7 @@ function tokenFor(userId: string, role: 'user' | 'admin', email: string) {
   return signAuthToken({ sub: userId, role, email, tokenVersion: 1 }, 3600);
 }
 
-test('1. Public config starts unconfigured for PUBG and POST /api/pubg/check-account returns 503 with zero mock data', async () => {
+test('1. Public config starts unconfigured for PUBG, guests get 401, and authenticated POST /api/pubg/check-account returns 503 with zero mock data', async () => {
   const cfgRes = await fetch(`${appBaseUrl}/api/config/public`);
   assert.equal(cfgRes.status, 200);
   const cfg = (await cfgRes.json()) as {
@@ -164,9 +164,20 @@ test('1. Public config starts unconfigured for PUBG and POST /api/pubg/check-acc
   assert.equal(cfg.pubgActiveProviderName, null);
   assert.equal(cfg.freeFireApiConfigured, true);
 
-  const checkRes = await fetch(`${appBaseUrl}/api/pubg/check-account`, {
+  const guestRes = await fetch(`${appBaseUrl}/api/pubg/check-account`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ uid: '5123456789', region: 'GLOBAL' }),
+  });
+  assert.equal(guestRes.status, 401);
+
+  const userTok = tokenFor(regularUserId, 'user', 'player1@krypton-ff.test');
+  const checkRes = await fetch(`${appBaseUrl}/api/pubg/check-account`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${userTok}`,
+    },
     body: JSON.stringify({ uid: '5123456789', region: 'GLOBAL' }),
   });
   assert.equal(checkRes.status, 503);
@@ -176,10 +187,14 @@ test('1. Public config starts unconfigured for PUBG and POST /api/pubg/check-acc
 });
 
 test('2. Invalid PUBG Player IDs are rejected with HTTP 400', async () => {
+  const userTok = tokenFor(regularUserId, 'user', 'player1@krypton-ff.test');
   for (const badUid of ['abc123', '1234', '1234567890123456']) {
     const res = await fetch(`${appBaseUrl}/api/pubg/check-account`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${userTok}`,
+      },
       body: JSON.stringify({ uid: badUid, region: 'AUTO' }),
     });
     assert.equal(res.status, 400);

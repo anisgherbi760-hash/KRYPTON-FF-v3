@@ -2326,6 +2326,7 @@ const PROVIDER_ADAPTERS: FreeFireProviderAdapter[] = [
         petExp: d.petExp,
         petSkinId: d.petSkinId,
         primeLevel: d.primeLevel,
+        primeBannerUrl: d.primeBannerUrl,
         brRank: d.brRank,
         brMaxRank: d.brMaxRank,
         brPoints: d.brPoints,
@@ -2983,6 +2984,7 @@ async function applySmartSupplementaryEnrichment(
     !enriched.bannerUrl ||
     !enriched.characterName ||
     enriched.primeLevel === undefined ||
+    !enriched.primeBannerUrl ||
     !(enriched.equippedItems && enriched.equippedItems.length > 0) ||
     !enriched.badges ||
     enriched.badges.length === 0 ||

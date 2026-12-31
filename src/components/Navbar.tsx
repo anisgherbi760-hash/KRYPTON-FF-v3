@@ -6,6 +6,7 @@ import {
   X,
 } from 'lucide-react';
 import { useState } from 'react';
+import { isFeatureVisibleToUser } from '../lib/featureFlags.ts';
 import { useI18n } from '../lib/i18n.ts';
 import type { AuthUser, PublicAppConfig } from '../types/krypton.ts';
 import { BrandLogo } from './BrandLogo.tsx';
@@ -29,6 +30,7 @@ export function Navbar({
   activeView,
   currentUser,
   unreadNotifications,
+  publicConfig,
   onOpenAuth,
   onSelectView,
   onOpenAdminDashboard,
@@ -43,13 +45,16 @@ export function Navbar({
 
   const isAdmin = currentUser?.role === 'admin';
   const displayName = currentUser?.fullName || currentUser?.username || 'Player';
+  const showFf = isFeatureVisibleToUser(publicConfig, 'freefire_ui', isAdmin);
+  const showPubg = isFeatureVisibleToUser(publicConfig, 'pubg_ui', isAdmin);
+  const showComplaints = isFeatureVisibleToUser(publicConfig, 'complaints', isAdmin);
 
   const navItems: { id: ActiveAppView; label: string }[] = [
     { id: 'home', label: t.nav.home },
-    { id: 'checker', label: t.nav.checker },
-    { id: 'pubg', label: t.nav.pubg },
+    ...(showFf ? [{ id: 'checker' as const, label: t.nav.checker }] : []),
+    ...(showPubg ? [{ id: 'pubg' as const, label: t.nav.pubg }] : []),
     { id: 'studio', label: t.nav.studio },
-    { id: 'complaints', label: t.nav.complaints },
+    ...(showComplaints ? [{ id: 'complaints' as const, label: t.nav.complaints }] : []),
   ];
 
   return (
@@ -115,7 +120,7 @@ export function Navbar({
             </button>
           )}
 
-          {currentUser && unreadNotifications > 0 && (
+          {currentUser && showComplaints && unreadNotifications > 0 && (
             <button
               type="button"
               onClick={() => handleViewClick('complaints')}
@@ -146,6 +151,7 @@ export function Navbar({
                 name={displayName}
                 size="xs"
                 shape="circle"
+                priority
                 className="border-[#00E5FF]/60"
               />
               <span className="hidden min-[380px]:inline max-w-[96px] sm:max-w-[140px] truncate">
@@ -192,6 +198,7 @@ export function Navbar({
                 name={displayName}
                 size="sm"
                 shape="circle"
+                priority
                 className="border-[#00E5FF]"
               />
               <div className="flex-1 min-w-0">

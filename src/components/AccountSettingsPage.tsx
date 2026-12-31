@@ -274,6 +274,9 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
   const [resettingProfile, setResettingProfile] = useState(false);
   const [copiedId, setCopiedId] = useState<'uid' | 'userid' | null>(null);
   const [bannerError, setBannerError] = useState(false);
+  const [bannerRetryCount, setBannerRetryCount] = useState(0);
+  const [bannerLoading, setBannerLoading] = useState(true);
+  const bannerImgRef = useRef<HTMLImageElement | null>(null);
 
   // Free DNA cards
   const currentUserId = currentUser?.id ?? null;
@@ -299,6 +302,8 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
     if (currentUser.privacy) setPrivacy(currentUser.privacy);
     if (Array.isArray(currentUser.favorites)) setFavorites(currentUser.favorites);
     setBannerError(false);
+    setBannerRetryCount(0);
+    setBannerLoading(true);
   }, [
     currentUser?.id,
     currentUser?.username,
@@ -687,6 +692,22 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
     }
   };
 
+  const baseBannerUrl =
+    bannerError || !currentUser?.bannerUrl
+      ? profileSettings?.defaultBannerUrl || FALLBACK_BANNER
+      : resolveAvatarSrc(currentUser.bannerUrl) || FALLBACK_BANNER;
+  const resolvedBanner =
+    bannerRetryCount > 0 && !bannerError
+      ? `${baseBannerUrl}${baseBannerUrl.includes('?') ? '&' : '?'}_banner_retry=${bannerRetryCount}`
+      : baseBannerUrl;
+
+  useEffect(() => {
+    const img = bannerImgRef.current;
+    if (img && img.complete && img.naturalWidth > 0) {
+      setBannerLoading(false);
+    }
+  }, [resolvedBanner]);
+
   // Unauthenticated view
   if (!currentUser) {
     return (
@@ -725,11 +746,6 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
       </div>
     );
   }
-
-  const resolvedBanner =
-    bannerError || !currentUser.bannerUrl
-      ? profileSettings?.defaultBannerUrl || FALLBACK_BANNER
-      : resolveAvatarSrc(currentUser.bannerUrl) || FALLBACK_BANNER;
 
   const stats = currentUser.activityStats;
   const joinedFormatted = currentUser.createdAt
@@ -803,14 +819,34 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
       >
         {/* Banner */}
         <div className="relative h-44 sm:h-56 w-full overflow-hidden bg-[#080B16]">
+          {bannerLoading && (
+            <div
+              aria-hidden="true"
+              className="absolute inset-0 z-0 bg-white/5 animate-pulse"
+            />
+          )}
           <img
+            ref={bannerImgRef}
             src={resolvedBanner}
             alt="Profile banner"
             loading="eager"
             decoding="async"
             referrerPolicy="no-referrer"
-            onError={() => setBannerError(true)}
-            className="h-full w-full object-cover object-center transition-transform duration-700 hover:scale-[1.02]"
+            onLoad={() => setBannerLoading(false)}
+            onError={() => {
+              if (!bannerError && bannerRetryCount < 1) {
+                setBannerRetryCount((prev) => prev + 1);
+                setBannerLoading(true);
+              } else if (!bannerError) {
+                setBannerError(true);
+                setBannerLoading(false);
+              } else {
+                setBannerLoading(false);
+              }
+            }}
+            className={`h-full w-full object-cover object-center transition-all duration-700 hover:scale-[1.02] ${
+              bannerLoading ? 'opacity-0' : 'opacity-100'
+            }`}
           />
           <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#080B16] via-[#080B16]/40 to-transparent" />
 
@@ -854,6 +890,7 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
                     name={currentUser.username}
                     size="xl"
                     shape="rounded"
+                    priority
                     className="!h-24 !w-24 sm:!h-28 sm:!w-28 !border-4 !border-[#080B16] !rounded-[20px]"
                   />
                 </div>

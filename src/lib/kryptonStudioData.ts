@@ -530,6 +530,12 @@ export const NAME_FRAMES: NameFramePattern[] = [
   { id: 'esp-6', category: 'esports', prefix: '| ', suffix: ' |', label: { ar: 'حواف مسرحية', en: 'Stage Pipes', fr: 'Barres scène' }, scripts: ['en', 'ar'], glyphTier: 'safe' },
   { id: 'esp-7', category: 'esports', prefix: '◇ ', suffix: ' ◇', label: { ar: 'معين تنافسي', en: 'Comp Diamond', fr: 'Losange comp' }, scripts: ['en', 'ar'], glyphTier: 'safe' },
   { id: 'esp-8', category: 'esports', prefix: '', suffix: ' ᴹⱽᴾ', label: { ar: 'وسم MVP', en: 'MVP Badge', fr: 'Tag MVP' }, scripts: ['en', 'ar'], glyphTier: 'stylized' },
+  { id: 'lux-9', category: 'luxury', prefix: '⚜ ', suffix: ' ⚜', label: { ar: 'شعار نبالة ملكي', en: 'Fleur Crest', fr: 'Blason royal' }, scripts: ['en', 'ar'], glyphTier: 'safe' },
+  { id: 'hor-9', category: 'horror', prefix: '⚔ ', suffix: ' ⚔', label: { ar: 'سيوف متقاطعة', en: 'Dual Blades', fr: 'Lames doubles' }, scripts: ['en', 'ar'], glyphTier: 'safe' },
+  { id: 'leg-9', category: 'legendary', prefix: '❖ ', suffix: ' ❖', label: { ar: 'جوهرة الأسطورة', en: 'Legend Gem', fr: 'Gemme légende' }, scripts: ['en', 'ar'], glyphTier: 'safe' },
+  { id: 'pro-9', category: 'pro', prefix: '• ', suffix: ' ツ', label: { ar: 'توقيع كلاسيكي', en: 'Pro Smile', fr: 'Signature pro' }, scripts: ['en', 'ar'], glyphTier: 'safe' },
+  { id: 'cln-8', category: 'clan', prefix: '『FF』', suffix: '', label: { ar: 'بادئة كلان FF', en: 'FF Clan Prefix', fr: 'Préfixe clan FF' }, scripts: ['en', 'ar'], glyphTier: 'safe' },
+  { id: 'esp-9', category: 'esports', prefix: '', suffix: ' ᴾᴿᴼ', label: { ar: 'شارة محترف PRO', en: 'PRO Tag', fr: 'Badge PRO' }, scripts: ['en', 'ar'], glyphTier: 'stylized' },
 ];
 
 export const NAME_CATEGORY_META: Record<

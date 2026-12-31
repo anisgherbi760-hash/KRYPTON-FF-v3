@@ -16,6 +16,7 @@ import type {
   FeatureFlagCategory,
   FeatureFlagConfig,
   FeatureFlagsMap,
+  FeatureFlagStatus,
   GalleryMediaItem,
   HumanVerificationSettings,
   MusicTrackId,
@@ -805,6 +806,25 @@ function sanitizeFeatureText(value: unknown, fallback: string, maxLen: number): 
   return trimmed.length > 0 ? trimmed : fallback;
 }
 
+const VALID_FEATURE_STATUSES: FeatureFlagStatus[] = ['active', 'disabled', 'testing'];
+
+function resolveNormalizedStatusAndEnabled(
+  rawStatus: unknown,
+  rawEnabled: unknown,
+  fallbackStatus: FeatureFlagStatus,
+  fallbackEnabled: boolean
+): { status: FeatureFlagStatus; enabled: boolean } {
+  if (typeof rawStatus === 'string' && VALID_FEATURE_STATUSES.includes(rawStatus as FeatureFlagStatus)) {
+    const status = rawStatus as FeatureFlagStatus;
+    return { status, enabled: status === 'active' };
+  }
+  const enabled = parseBooleanSetting(rawEnabled, fallbackEnabled);
+  return {
+    status: enabled ? 'active' : fallbackStatus === 'testing' ? 'testing' : 'disabled',
+    enabled,
+  };
+}
+
 export function normalizeFeatureFlags(raw?: unknown): FeatureFlagsMap {
   const source = raw && typeof raw === 'object' && !Array.isArray(raw)
     ? (raw as Record<string, unknown>)
@@ -817,12 +837,20 @@ export function normalizeFeatureFlags(raw?: unknown): FeatureFlagsMap {
         ? (source[key] as Record<string, unknown>)
         : {};
     const cat = String(incoming.category || def.category) as FeatureFlagCategory;
+    const defStatus: FeatureFlagStatus = def.status || (def.enabled ? 'active' : 'disabled');
+    const resolved = resolveNormalizedStatusAndEnabled(
+      incoming.status,
+      incoming.enabled,
+      defStatus,
+      def.enabled
+    );
     result[key] = {
       id: key,
       label: sanitizeFeatureText(incoming.label, def.label, 80),
       description: sanitizeFeatureText(incoming.description, def.description, 320),
       category: VALID_FEATURE_CATEGORIES.includes(cat) ? cat : def.category,
-      enabled: parseBooleanSetting(incoming.enabled, def.enabled),
+      status: resolved.status,
+      enabled: resolved.enabled,
       alertTitle: sanitizeFeatureText(incoming.alertTitle, def.alertTitle || DEFAULT_ALERT_TITLE, 120),
       alertMessage: sanitizeFeatureText(
         incoming.alertMessage,
@@ -843,12 +871,19 @@ export function normalizeFeatureFlags(raw?: unknown): FeatureFlagsMap {
     if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
     const incoming = value as Record<string, unknown>;
     const cat = String(incoming.category || 'service') as FeatureFlagCategory;
+    const resolved = resolveNormalizedStatusAndEnabled(
+      incoming.status,
+      incoming.enabled,
+      'active',
+      true
+    );
     result[key] = {
       id: key,
       label: sanitizeFeatureText(incoming.label, key, 80),
       description: sanitizeFeatureText(incoming.description, 'ميزة مخصصة في المنصة.', 320),
       category: VALID_FEATURE_CATEGORIES.includes(cat) ? cat : 'service',
-      enabled: parseBooleanSetting(incoming.enabled, true),
+      status: resolved.status,
+      enabled: resolved.enabled,
       alertTitle: sanitizeFeatureText(incoming.alertTitle, DEFAULT_ALERT_TITLE, 120),
       alertMessage: sanitizeFeatureText(incoming.alertMessage, DEFAULT_ALERT_MESSAGE, 400),
       updatedAt:
@@ -901,14 +936,15 @@ export async function saveFeatureFlags(
 
 export async function updateSingleFeatureFlag(
   id: string,
-  patch: Partial<Pick<FeatureFlagConfig, 'enabled' | 'label' | 'description' | 'category' | 'alertTitle' | 'alertMessage'>>,
+  patch: Partial<Pick<FeatureFlagConfig, 'status' | 'enabled' | 'label' | 'description' | 'category' | 'alertTitle' | 'alertMessage'>>,
   actorEmail?: string | null
-): Promise<{ flags: FeatureFlagsMap; updated: FeatureFlagConfig }> {
+): Promise<{ flags: FeatureFlagsMap; updated: FeatureFlagConfig; previousStatus: FeatureFlagStatus }> {
   const safeId = id.trim().toLowerCase();
   if (!/^[a-z0-9_-]{2,48}$/.test(safeId)) {
     throw new Error('معرّف الميزة غير صالح (استخدم أحرف إنجليزية صغيرة أو أرقام أو _ فقط).');
   }
-  return withAppSettingLock('feature_flags', async () => {
+  let capturedPrevStatus: FeatureFlagStatus = 'active';
+  const result = await withAppSettingLock('feature_flags', async () => {
     const buildUpdatedMap = (currentRaw: FeatureFlagsMap): { nextMap: FeatureFlagsMap; nextEntry: FeatureFlagConfig } => {
       const current = normalizeFeatureFlags(currentRaw);
       const existing = current[safeId];
@@ -919,12 +955,24 @@ export async function updateSingleFeatureFlag(
         category: VALID_FEATURE_CATEGORIES.includes(patch.category as FeatureFlagCategory)
           ? (patch.category as FeatureFlagCategory)
           : 'service',
+        status: 'active',
         enabled: true,
         alertTitle: DEFAULT_ALERT_TITLE,
         alertMessage: DEFAULT_ALERT_MESSAGE,
         updatedAt: new Date().toISOString(),
         updatedBy: actorEmail ?? null,
       };
+      capturedPrevStatus = base.status || (base.enabled ? 'active' : 'disabled');
+
+      let nextStatus: FeatureFlagStatus = capturedPrevStatus;
+      let nextEnabled = base.enabled;
+      if (patch.status && VALID_FEATURE_STATUSES.includes(patch.status)) {
+        nextStatus = patch.status;
+        nextEnabled = patch.status === 'active';
+      } else if (patch.enabled !== undefined) {
+        nextEnabled = parseBooleanSetting(patch.enabled, base.enabled);
+        nextStatus = nextEnabled ? 'active' : 'disabled';
+      }
 
       const nextEntry: FeatureFlagConfig = {
         ...base,
@@ -937,7 +985,8 @@ export async function updateSingleFeatureFlag(
           patch.category !== undefined && VALID_FEATURE_CATEGORIES.includes(patch.category)
             ? patch.category
             : base.category,
-        enabled: patch.enabled !== undefined ? parseBooleanSetting(patch.enabled, base.enabled) : base.enabled,
+        status: nextStatus,
+        enabled: nextEnabled,
         alertTitle:
           patch.alertTitle !== undefined
             ? sanitizeFeatureText(patch.alertTitle, DEFAULT_ALERT_TITLE, 120)
@@ -969,14 +1018,15 @@ export async function updateSingleFeatureFlag(
       }
       const norm = normalizeFeatureFlags(res.value);
       getDb().featureFlags = norm;
-      return { flags: norm, updated: norm[safeId] };
+      return { flags: norm, updated: norm[safeId], previousStatus: capturedPrevStatus };
     }
 
     const current = normalizeFeatureFlags(getDb().featureFlags);
     const { nextMap } = buildUpdatedMap(current);
     const saved = await saveFeatureFlags(nextMap, actorEmail);
-    return { flags: saved, updated: saved[safeId] };
+    return { flags: saved, updated: saved[safeId], previousStatus: capturedPrevStatus };
   });
+  return result;
 }
 
 export async function checkFeatureGate(
@@ -997,7 +1047,8 @@ export async function checkFeatureGate(
   const flags = await getFeatureFlags();
   for (const id of featureIds) {
     const cfg = flags[id];
-    if (cfg && cfg.enabled === false) {
+    const isBlocked = Boolean(cfg && (cfg.enabled === false || (cfg.status && cfg.status !== 'active')));
+    if (isBlocked && cfg) {
       const title = cfg.alertTitle || DEFAULT_ALERT_TITLE;
       const msg = cfg.alertMessage || DEFAULT_ALERT_MESSAGE;
       return {

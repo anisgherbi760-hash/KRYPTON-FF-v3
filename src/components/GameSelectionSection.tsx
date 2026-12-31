@@ -1,16 +1,19 @@
 import { ArrowLeft, ArrowRight, ShieldCheck } from 'lucide-react';
 import { useState } from 'react';
+import { isFeatureVisibleToUser } from '../lib/featureFlags.ts';
 import { useI18n } from '../lib/i18n.ts';
 import type { PublicAppConfig } from '../types/krypton.ts';
 
 interface GameSelectionSectionProps {
   publicConfig?: PublicAppConfig | null;
+  isAdmin?: boolean;
   onSelectFreeFire: () => void;
   onSelectPubg: () => void;
 }
 
 export function GameSelectionSection({
   publicConfig,
+  isAdmin = false,
   onSelectFreeFire,
   onSelectPubg,
 }: GameSelectionSectionProps) {
@@ -31,6 +34,10 @@ export function GameSelectionSection({
       : lang === 'fr'
       ? 'Choisissez votre jeu — Services dédiés'
       : 'SELECT YOUR GAME — INDEPENDENT TOOLS';
+
+  const showFfCard = isFeatureVisibleToUser(publicConfig, 'freefire_ui', isAdmin);
+  const showPubgCard = isFeatureVisibleToUser(publicConfig, 'pubg_ui', isAdmin);
+  if (!showFfCard && !showPubgCard) return null;
 
   const ffDisabled = publicConfig?.freeFireEnabled === false;
   const pubgDisabled = publicConfig?.pubgEnabled === false;
@@ -65,6 +72,7 @@ export function GameSelectionSection({
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
           {/* Card 1: FREE FIRE */}
+          {showFfCard && (
           <article className="group relative overflow-hidden rounded-2xl border border-[#00E5FF]/30 bg-[#0E1326] flex flex-col justify-between min-h-[290px] sm:min-h-[320px] transition-all hover:border-[#00E5FF]/80 hover:shadow-[0_18px_48px_-16px_rgba(0,229,255,0.35)]">
             {!ffBgError && (
               <img
@@ -171,8 +179,10 @@ export function GameSelectionSection({
               </div>
             </div>
           </article>
+          )}
 
           {/* Card 2: PUBG MOBILE */}
+          {showPubgCard && (
           <article className="group relative overflow-hidden rounded-2xl border border-[#9333EA]/35 bg-[#0E1326] flex flex-col justify-between min-h-[290px] sm:min-h-[320px] transition-all hover:border-[#FF3D9A]/70 hover:shadow-[0_18px_48px_-16px_rgba(147,51,234,0.40)]">
             {!pubgBgError && (
               <img
@@ -263,6 +273,7 @@ export function GameSelectionSection({
               </div>
             </div>
           </article>
+          )}
         </div>
       </div>
     </section>

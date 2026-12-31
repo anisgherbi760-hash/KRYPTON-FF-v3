@@ -7,6 +7,7 @@ import {
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
+import { isFeatureVisibleToUser } from '../lib/featureFlags.ts';
 import { useI18n } from '../lib/i18n.ts';
 import type { PublicAppConfig, WebsiteContentConfig } from '../types/krypton.ts';
 import { BrandLogo } from './BrandLogo.tsx';
@@ -17,6 +18,7 @@ interface HeroSectionProps {
   onGoToStudio: () => void;
   content?: WebsiteContentConfig | null;
   publicConfig?: PublicAppConfig | null;
+  isAdmin?: boolean;
   prioritizeHeroImage?: boolean;
 }
 
@@ -25,9 +27,14 @@ export function HeroSection({
   onGoToPubg,
   onGoToStudio,
   content,
+  publicConfig,
+  isAdmin = false,
   prioritizeHeroImage = true,
 }: HeroSectionProps) {
   const { t, lang } = useI18n();
+  const showFf = isFeatureVisibleToUser(publicConfig, 'freefire_ui', isAdmin);
+  const showPubg = isFeatureVisibleToUser(publicConfig, 'pubg_ui', isAdmin);
+  const showDna = isFeatureVisibleToUser(publicConfig, 'dna_card', isAdmin);
 
   const eyebrow = content?.heroEyebrow?.trim() || t.hero.eyebrow;
   const customPrefix = content?.heroTitlePrefix?.trim();
@@ -103,25 +110,29 @@ export function HeroSection({
                 {subtitle}
               </p>
 
-              {/* Repositioned 3-Tool Action Dock */}
+              {/* Repositioned Action Dock (only active/visible features) */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={onGoToChecker}
-                  className="krypton-btn-neon sm:col-span-1 inline-flex items-center justify-center gap-2 rounded-xl px-5 py-3.5 text-sm font-extrabold tracking-wide whitespace-nowrap min-h-[50px] cursor-pointer"
-                >
-                  <Search className="h-4 w-4 shrink-0" />
-                  <span>{lang === 'en' ? 'Free Fire Check' : t.hero.startCheckBtn}</span>
-                </button>
+                {showFf && (
+                  <button
+                    type="button"
+                    onClick={onGoToChecker}
+                    className="krypton-btn-neon sm:col-span-1 inline-flex items-center justify-center gap-2 rounded-xl px-5 py-3.5 text-sm font-extrabold tracking-wide whitespace-nowrap min-h-[50px] cursor-pointer"
+                  >
+                    <Search className="h-4 w-4 shrink-0" />
+                    <span>{lang === 'en' ? 'Free Fire Check' : t.hero.startCheckBtn}</span>
+                  </button>
+                )}
 
-                <button
-                  type="button"
-                  onClick={onGoToPubg}
-                  className="krypton-btn-secondary inline-flex items-center justify-center gap-2 rounded-xl px-4 py-3.5 text-sm font-semibold whitespace-nowrap min-h-[50px] cursor-pointer"
-                >
-                  <Crosshair className="h-4 w-4 shrink-0 text-[#00E5FF]" />
-                  <span>{t.hero.pubgBtn}</span>
-                </button>
+                {showPubg && (
+                  <button
+                    type="button"
+                    onClick={onGoToPubg}
+                    className="krypton-btn-secondary inline-flex items-center justify-center gap-2 rounded-xl px-4 py-3.5 text-sm font-semibold whitespace-nowrap min-h-[50px] cursor-pointer"
+                  >
+                    <Crosshair className="h-4 w-4 shrink-0 text-[#00E5FF]" />
+                    <span>{t.hero.pubgBtn}</span>
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -186,22 +197,26 @@ export function HeroSection({
               </div>
 
               <div className="grid grid-cols-3 gap-2">
-                <button
-                  type="button"
-                  onClick={onGoToChecker}
-                  className="rounded-xl border border-[#00E5FF]/35 bg-[#080B16]/85 backdrop-blur-md px-2.5 py-2.5 text-center hover:border-[#00E5FF] transition-colors cursor-pointer"
-                >
-                  <div className="text-xs font-extrabold text-[#00E5FF]">Free Fire</div>
-                  <div className="text-[10px] text-[#CBD5E1]">UID &amp; Gear</div>
-                </button>
-                <button
-                  type="button"
-                  onClick={onGoToPubg}
-                  className="rounded-xl border border-[#9333EA]/40 bg-[#080B16]/85 backdrop-blur-md px-2.5 py-2.5 text-center hover:border-[#C084FC] transition-colors cursor-pointer"
-                >
-                  <div className="text-xs font-extrabold text-[#C084FC]">PUBG</div>
-                  <div className="text-[10px] text-[#CBD5E1]">Player ID</div>
-                </button>
+                {showFf && (
+                  <button
+                    type="button"
+                    onClick={onGoToChecker}
+                    className="rounded-xl border border-[#00E5FF]/35 bg-[#080B16]/85 backdrop-blur-md px-2.5 py-2.5 text-center hover:border-[#00E5FF] transition-colors cursor-pointer"
+                  >
+                    <div className="text-xs font-extrabold text-[#00E5FF]">Free Fire</div>
+                    <div className="text-[10px] text-[#CBD5E1]">UID &amp; Gear</div>
+                  </button>
+                )}
+                {showPubg && (
+                  <button
+                    type="button"
+                    onClick={onGoToPubg}
+                    className="rounded-xl border border-[#9333EA]/40 bg-[#080B16]/85 backdrop-blur-md px-2.5 py-2.5 text-center hover:border-[#C084FC] transition-colors cursor-pointer"
+                  >
+                    <div className="text-xs font-extrabold text-[#C084FC]">PUBG</div>
+                    <div className="text-[10px] text-[#CBD5E1]">Player ID</div>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={onGoToStudio}
@@ -217,28 +232,34 @@ export function HeroSection({
 
         {/* Repositioned 4-column Highlights Dock */}
         <div className="mt-6 grid grid-cols-1 min-[420px]:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-          <button
-            type="button"
-            onClick={onGoToChecker}
-            className="text-start rounded-xl krypton-surface p-4 border-t-2 border-t-[#00E5FF]/70 hover:border-[#00E5FF]/60 transition-all cursor-pointer"
-          >
-            <div className="text-xs text-[#94A3B8]">
-              {lang === 'ar' ? 'فحص الحسابات' : 'Account Lookup'}
+          {(showFf || showPubg) && (
+            <button
+              type="button"
+              onClick={showFf ? onGoToChecker : onGoToPubg}
+              className="text-start rounded-xl krypton-surface p-4 border-t-2 border-t-[#00E5FF]/70 hover:border-[#00E5FF]/60 transition-all cursor-pointer"
+            >
+              <div className="text-xs text-[#94A3B8]">
+                {lang === 'ar' ? 'فحص الحسابات' : 'Account Lookup'}
+              </div>
+              <div className="mt-1 text-base font-bold text-[#00E5FF] flex items-center gap-1.5">
+                <Search className="h-4 w-4 shrink-0" />
+                <span>
+                  {showFf && showPubg ? 'Free Fire & PUBG' : showFf ? 'Free Fire' : 'PUBG Mobile'}
+                </span>
+              </div>
+            </button>
+          )}
+          {showDna && (
+            <div className="rounded-xl krypton-surface p-4 border-t-2 border-t-[#9333EA]/80 hover:border-[#9333EA]/70 transition-colors">
+              <div className="text-xs text-[#94A3B8]">
+                {lang === 'ar' ? 'بطاقة الهوية الرقمية' : 'Digital Identity'}
+              </div>
+              <div className="mt-1 text-base font-semibold text-[#F8FAFC] flex items-center gap-1.5">
+                <Dna className="h-4 w-4 text-[#C084FC] shrink-0" />
+                <span>KRYPTON DNA HD</span>
+              </div>
             </div>
-            <div className="mt-1 text-base font-bold text-[#00E5FF] flex items-center gap-1.5">
-              <Search className="h-4 w-4 shrink-0" />
-              <span>Free Fire &amp; PUBG</span>
-            </div>
-          </button>
-          <div className="rounded-xl krypton-surface p-4 border-t-2 border-t-[#9333EA]/80 hover:border-[#9333EA]/70 transition-colors">
-            <div className="text-xs text-[#94A3B8]">
-              {lang === 'ar' ? 'بطاقة الهوية الرقمية' : 'Digital Identity'}
-            </div>
-            <div className="mt-1 text-base font-semibold text-[#F8FAFC] flex items-center gap-1.5">
-              <Dna className="h-4 w-4 text-[#C084FC] shrink-0" />
-              <span>KRYPTON DNA HD</span>
-            </div>
-          </div>
+          )}
           <button
             type="button"
             onClick={onGoToStudio}
