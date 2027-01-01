@@ -17,6 +17,8 @@ const { createApp } = await import('../server.ts');
 const { signAuthToken } = await import('./auth.ts');
 const {
   ALLOWED_LIKES_COUNTS,
+  buildLikesRequest,
+  createDefaultLikesProviderConfig,
   clearLikesIdempotencyCacheForTests,
   getLikesProviderPublicConfig,
   submitFreeFireLikesOrder,
@@ -87,6 +89,45 @@ before(async () => {
 after(async () => {
   await (appServer ? new Promise<void>((resolve) => appServer.close(() => resolve())) : Promise.resolve());
   fs.rmSync(tempDataDir, { recursive: true, force: true });
+});
+
+test('Likes URL builder avoids duplicating endpoint paths', () => {
+  const cfg = {
+    ...createDefaultLikesProviderConfig(),
+    baseUrl: 'https://nexff.vercel.app/api/like',
+    endpoint: '/api/like',
+    httpMethod: 'GET' as const,
+    enabled: true,
+  };
+  const samePath = buildLikesRequest(cfg, {
+    uid: '338277714',
+    count: 25,
+    region: 'ME',
+  });
+  assert.equal(new URL(samePath.url).origin, 'https://nexff.vercel.app');
+  assert.equal(new URL(samePath.url).pathname, '/api/like');
+
+  const hostOnly = buildLikesRequest({
+    ...cfg,
+    baseUrl: 'https://nexff.vercel.app',
+    endpoint: '/api/like',
+  }, {
+    uid: '338277714',
+    count: 25,
+    region: 'ME',
+  });
+  assert.equal(new URL(hostOnly.url).pathname, '/api/like');
+
+  const sharedPrefix = buildLikesRequest({
+    ...cfg,
+    baseUrl: 'https://nexff.vercel.app/api',
+    endpoint: '/api/like',
+  }, {
+    uid: '338277714',
+    count: 25,
+    region: 'ME',
+  });
+  assert.equal(new URL(sharedPrefix.url).pathname, '/api/like');
 });
 
 test('ALLOWED_LIKES_COUNTS strictly permits 25, 50, and 100 and rejects invalid counts', async () => {
