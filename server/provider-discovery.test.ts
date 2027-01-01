@@ -486,3 +486,45 @@ test('Server-side monitoring, schema drift alerts, alert ack, and RBAC routes wo
     assert.equal(found?.acknowledged, true);
   }
 });
+
+
+test('Provider endpoint joining does not duplicate a path already present in the base URL', async () => {
+  const cases = [
+    { baseUrl: 'https://nexff.example.test', endpoint: '/api/info', expected: 'https://nexff.example.test/api/info' },
+    { baseUrl: 'https://nexff.example.test/api/info', endpoint: '/api/info', expected: 'https://nexff.example.test/api/info' },
+    { baseUrl: 'https://nexff.example.test/api', endpoint: '/api/info', expected: 'https://nexff.example.test/api/info' },
+    { baseUrl: 'https://nexff.example.test/v1', endpoint: '/api/info', expected: 'https://nexff.example.test/v1/api/info' },
+  ];
+  for (const item of cases) {
+    const res = await discoverProviderEndpoint(
+      { baseUrl: item.baseUrl, endpoint: item.endpoint, httpMethod: 'GET', authType: 'none',
+        testUid: '3969086595', region: 'ME', uidParam: 'uid', regionParam: 'region' },
+      { fetchImpl: async (input) => {
+        const url = new URL(String(input));
+        assert.equal(`${url.origin}${url.pathname}`, item.expected);
+        assert.equal(url.searchParams.get('uid'), '3969086595');
+        assert.equal(url.searchParams.get('region'), 'ME');
+        return new Response(JSON.stringify({ basicInfo: {
+          accountId: '3969086595', nickname: 'TestPlayer', level: 50, liked: 100,
+          region: 'ME', brRank: 'Heroic', csRank: 'Master',
+          headPic: 'https://cdn.example.test/avatar.png',
+        }}), { status: 200, headers: { 'content-type': 'application/json' } });
+      }}
+    );
+    assert.equal(res.ok, true);
+  }
+});
+
+test('Discovery reports missing configured credentials without sending a request', async () => {
+  let fetchCalled = false;
+  const res = await discoverProviderEndpoint(
+    { baseUrl: 'https://nexff.example.test', endpoint: '/api/info', httpMethod: 'GET',
+      authType: 'header', authParamName: 'X-API-Key', apiKey: '',
+      testUid: '3969086595', region: 'ME' },
+    { fetchImpl: async () => { fetchCalled = true; return new Response('{}', { status: 200 }); }}
+  );
+  assert.equal(res.ok, false);
+  assert.equal(res.httpStatus, 401);
+  assert.equal(fetchCalled, false);
+  assert.match(res.diagnosticDetail || '', /no API Key|API Key/i);
+});
