@@ -517,12 +517,14 @@ export function DeveloperApiKeysManager({
             <div className="flex flex-wrap items-center gap-2 pt-1">
               <code
                 dir="ltr"
+                data-allow-copy="true"
                 className="flex-1 min-w-[240px] truncate rounded-lg bg-black/80 border border-[#00FF87]/40 px-3 py-2 text-xs font-mono text-[#00FF87] select-all tracking-wider"
               >
                 {revealedData.key}
               </code>
               <button
                 type="button"
+                data-copy-btn="true"
                 onClick={() => void handleCopyText(revealedData.key, true)}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#00FF87] hover:bg-[#33FFA3] px-4 py-2 text-xs font-mono font-bold text-[#030604] cursor-pointer shadow transition-colors"
               >
@@ -566,11 +568,16 @@ export function DeveloperApiKeysManager({
               </button>
             </div>
             <div className="flex items-center gap-2">
-              <code dir="ltr" className="flex-1 truncate rounded bg-black/60 px-2 py-1 text-xs font-mono text-[#00FF87]">
+              <code
+                dir="ltr"
+                data-allow-copy="true"
+                className="flex-1 min-w-[240px] truncate rounded bg-black/60 px-2 py-1 text-xs font-mono text-[#00FF87] select-all"
+              >
                 {externalRevealedKey}
               </code>
               <button
                 type="button"
+                data-copy-btn="true"
                 onClick={() => void handleCopyText(externalRevealedKey, true)}
                 className="rounded border border-white/20 bg-[#080B16] px-3 py-1 text-xs text-white"
               >

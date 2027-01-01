@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { getSessionSecret, hashPassword, verifyPassword } from './auth.ts';
+import { decryptSecret, encryptSecret, isEncryptedSecret } from './crypto.ts';
 import { ensureDataDirs, isWritableLocalFs } from './store.ts';
 import {
   getAppSettingFromSupabase,
@@ -73,6 +74,7 @@ interface StoredDeveloperGateConfig {
   enabled: boolean;
   disabledBehavior: DeveloperGateDisabledBehavior;
   codeHash: string | null;
+  codeEncrypted: string | null;
   codeSetAt: string | null;
   codeUpdatedBy: string | null;
   usageMode: DeveloperGateUsageMode;
@@ -109,6 +111,7 @@ export interface DeveloperGateAdminOverview {
   enabled: boolean;
   disabledBehavior: DeveloperGateDisabledBehavior;
   configured: boolean;
+  canRevealCode: boolean;
   expired: boolean;
   revoked: boolean;
   consumed: boolean;
@@ -164,6 +167,7 @@ function createDefaultConfig(): StoredDeveloperGateConfig {
     enabled: true,
     disabledBehavior: 'locked',
     codeHash: null,
+    codeEncrypted: null,
     codeSetAt: null,
     codeUpdatedBy: null,
     usageMode: 'multi',
@@ -254,6 +258,10 @@ function sanitizeStoredConfig(raw: unknown): StoredDeveloperGateConfig {
     enabled: typeof obj.enabled === 'boolean' ? obj.enabled : base.enabled,
     disabledBehavior: obj.disabledBehavior === 'open' ? 'open' : 'locked',
     codeHash: typeof obj.codeHash === 'string' && obj.codeHash.includes(':') ? obj.codeHash : null,
+    codeEncrypted:
+      typeof obj.codeEncrypted === 'string' && isEncryptedSecret(obj.codeEncrypted)
+        ? obj.codeEncrypted
+        : null,
     codeSetAt: typeof obj.codeSetAt === 'string' ? obj.codeSetAt : null,
     codeUpdatedBy: typeof obj.codeUpdatedBy === 'string' ? obj.codeUpdatedBy : null,
     usageMode: obj.usageMode === 'single' ? 'single' : 'multi',
@@ -361,6 +369,7 @@ export async function hydrateDeveloperGateFromSupabase(): Promise<void> {
       // Safety preservation: only preserve active local codeHash if remote has never been revoked
       if (!sanitized.codeHash && !sanitized.revokedAt && cachedConfig?.codeHash) {
         sanitized.codeHash = cachedConfig.codeHash;
+        sanitized.codeEncrypted = cachedConfig.codeEncrypted;
         sanitized.codeSetAt = cachedConfig.codeSetAt;
         sanitized.codeUpdatedBy = cachedConfig.codeUpdatedBy;
         sanitized.sessionVersion = Math.max(sanitized.sessionVersion, cachedConfig.sessionVersion);
@@ -589,6 +598,12 @@ export function getDeveloperGateAdminOverview(): DeveloperGateAdminOverview {
     enabled: cfg.enabled,
     disabledBehavior: cfg.disabledBehavior,
     configured: Boolean(cfg.codeHash),
+    canRevealCode: Boolean(
+      cfg.codeHash &&
+        cfg.codeEncrypted &&
+        isEncryptedSecret(cfg.codeEncrypted) &&
+        !cfg.revokedAt
+    ),
     expired: isExpired(cfg),
     revoked: Boolean(cfg.revokedAt && !cfg.codeHash),
     consumed: Boolean(cfg.usageMode === 'single' && cfg.singleUseConsumedAt),
@@ -692,6 +707,7 @@ export async function generateNewDeveloperGateCode(
   const accessCode = buildStrongAccessCode();
   const normalizedExp = normalizeExpiresAt(opts.expiresAt);
   cfg.codeHash = hashPassword(accessCode);
+  cfg.codeEncrypted = encryptSecret(accessCode);
   cfg.codeSetAt = new Date().toISOString();
   cfg.codeUpdatedBy = actor;
   cfg.revokedAt = null;
@@ -728,6 +744,7 @@ export async function setCustomDeveloperGateCode(
   const cfg = cloneConfig(previousSnapshot);
   const normalizedExp = normalizeExpiresAt(opts.expiresAt);
   cfg.codeHash = hashPassword(clean);
+  cfg.codeEncrypted = encryptSecret(clean);
   cfg.codeSetAt = new Date().toISOString();
   cfg.codeUpdatedBy = actor;
   cfg.revokedAt = null;
@@ -749,12 +766,85 @@ export async function revokeDeveloperGateCode(actor: string): Promise<DeveloperG
   const previousSnapshot = cloneConfig(getConfig());
   const cfg = cloneConfig(previousSnapshot);
   cfg.codeHash = null;
+  cfg.codeEncrypted = null;
   cfg.revokedAt = new Date().toISOString();
   cfg.codeUpdatedBy = actor;
   cfg.singleUseConsumedAt = null;
   cfg.sessionVersion += 1;
   await persistConfig(cfg, { requireRemote: true, previousSnapshot });
   return getDeveloperGateAdminOverview();
+}
+
+export interface DeveloperGateRevealResult {
+  ok: boolean;
+  accessCode: string | null;
+  revealable: boolean;
+  codeSetAt: string | null;
+  codeUpdatedBy: string | null;
+  errorCode?: 'NOT_CONFIGURED' | 'CODE_REVOKED' | 'LEGACY_HASH_ONLY' | 'DECRYPT_FAILED';
+  error?: string;
+}
+
+export function revealDeveloperGateCode(): DeveloperGateRevealResult {
+  const cfg = getConfig();
+  if (!cfg.codeHash) {
+    const isRevoked = Boolean(cfg.revokedAt);
+    return {
+      ok: false,
+      accessCode: null,
+      revealable: false,
+      codeSetAt: cfg.codeSetAt,
+      codeUpdatedBy: cfg.codeUpdatedBy,
+      errorCode: isRevoked ? 'CODE_REVOKED' : 'NOT_CONFIGURED',
+      error: isRevoked
+        ? 'The Developer Portal access code has been revoked.'
+        : 'Developer Portal access code has not been configured yet.',
+    };
+  }
+  if (!cfg.codeEncrypted || !isEncryptedSecret(cfg.codeEncrypted)) {
+    return {
+      ok: false,
+      accessCode: null,
+      revealable: false,
+      codeSetAt: cfg.codeSetAt,
+      codeUpdatedBy: cfg.codeUpdatedBy,
+      errorCode: 'LEGACY_HASH_ONLY',
+      error:
+        'This access code was set before encrypted retrieval was enabled. Set or generate a new code to reveal/copy it.',
+    };
+  }
+  const plaintext = decryptSecret(cfg.codeEncrypted);
+  if (!plaintext) {
+    return {
+      ok: false,
+      accessCode: null,
+      revealable: false,
+      codeSetAt: cfg.codeSetAt,
+      codeUpdatedBy: cfg.codeUpdatedBy,
+      errorCode: 'DECRYPT_FAILED',
+      error: 'Unable to decrypt the stored access code with the active server encryption key.',
+    };
+  }
+  return {
+    ok: true,
+    accessCode: plaintext,
+    revealable: true,
+    codeSetAt: cfg.codeSetAt,
+    codeUpdatedBy: cfg.codeUpdatedBy,
+  };
+}
+
+export function inspectDeveloperGateStorageShapeForTests(): {
+  hasHash: boolean;
+  hasEncryptedCode: boolean;
+  encryptedPrefix: string | null;
+} {
+  const cfg = getConfig();
+  return {
+    hasHash: Boolean(cfg.codeHash),
+    hasEncryptedCode: Boolean(cfg.codeEncrypted && isEncryptedSecret(cfg.codeEncrypted)),
+    encryptedPrefix: cfg.codeEncrypted ? cfg.codeEncrypted.slice(0, 7) : null,
+  };
 }
 
 export async function revokeAllDeveloperGateSessions(

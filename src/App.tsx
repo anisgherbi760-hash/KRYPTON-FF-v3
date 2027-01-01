@@ -27,6 +27,7 @@ import {
   setStoredAuthToken,
 } from './lib/api.ts';
 import { markServerOnline, useServerConnectivity } from './lib/connectivity.ts';
+import { installCopyProtection } from './lib/copyProtection.ts';
 import { isFeatureActive, isFeatureVisibleToUser } from './lib/featureFlags.ts';
 import { I18nProvider, useI18n, type SupportedLanguage } from './lib/i18n.ts';
 import {
@@ -503,13 +504,16 @@ function KryptonApp() {
 
   const visitBeaconSentRef = useRef(false);
   useEffect(() => {
-    if (visitBeaconSentRef.current) return;
-    visitBeaconSentRef.current = true;
-    void fetch(apiUrl('/api/analytics/visit'), {
-      method: 'POST',
-      keepalive: true,
-      credentials: 'include',
-    }).catch(() => {});
+    const cleanupCopyProtection = installCopyProtection();
+    if (!visitBeaconSentRef.current) {
+      visitBeaconSentRef.current = true;
+      void fetch(apiUrl('/api/analytics/visit'), {
+        method: 'POST',
+        keepalive: true,
+        credentials: 'include',
+      }).catch(() => {});
+    }
+    return cleanupCopyProtection;
   }, []);
 
   // Initial pre-render VPN/Proxy/Tor & account-ban verification + global 403 listeners

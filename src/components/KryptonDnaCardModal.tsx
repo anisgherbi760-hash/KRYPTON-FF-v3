@@ -1275,7 +1275,7 @@ export const KryptonDnaCardModal: React.FC<KryptonDnaCardModalProps> = ({
             >
               {/* Card Inner Surface */}
               <div
-                className="relative overflow-hidden bg-[#080B16]"
+                className="krypton-no-select relative overflow-hidden bg-[#080B16]"
                 style={{
                   clipPath:
                     'polygon(21px 0%, calc(100% - 21px) 0%, 100% 21px, 100% calc(100% - 21px), calc(100% - 21px) 100%, 21px 100%, 0% calc(100% - 21px), 0% 21px)',
@@ -1287,11 +1287,19 @@ export const KryptonDnaCardModal: React.FC<KryptonDnaCardModalProps> = ({
                     src={bannerUrl}
                     alt=""
                     aria-hidden="true"
+                    draggable={false}
+                    data-protect-media="true"
                     referrerPolicy="no-referrer"
                     onError={() => setBannerBroken(true)}
-                    className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center opacity-35"
+                    className="krypton-protect-media pointer-events-none absolute inset-0 h-full w-full object-cover object-center opacity-35"
                   />
                 )}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none select-none absolute bottom-3 end-5 z-10 font-display text-[10px] font-bold tracking-[0.28em] text-[#FF8C33]/35 uppercase"
+                >
+                  KRYPTON FF VERIFIED
+                </div>
 
                 {/* Dynamic High-Contrast Obsidian & Cosmic Scrim */}
                 <div
@@ -1354,7 +1362,10 @@ export const KryptonDnaCardModal: React.FC<KryptonDnaCardModalProps> = ({
                         <div className="text-[9px] font-mono-tabular uppercase tracking-wider text-[#94A3B8]">
                           {claimedCard ? copy.verifiedTag : copy.previewTag}
                         </div>
-                        <div className="text-[11px] font-mono-tabular font-bold text-[#F8FAFC]">
+                        <div
+                          data-allow-copy="true"
+                          className="allow-copy text-[11px] font-mono-tabular font-bold text-[#F8FAFC] select-text"
+                        >
                           {certificateCode}
                         </div>
                       </div>
@@ -1381,9 +1392,11 @@ export const KryptonDnaCardModal: React.FC<KryptonDnaCardModalProps> = ({
                                 width={112}
                                 height={112}
                                 decoding="async"
+                                draggable={false}
+                                data-protect-media="true"
                                 referrerPolicy="no-referrer"
                                 onError={() => setAvatarBroken(true)}
-                                className="h-full w-full object-cover"
+                                className="krypton-protect-media h-full w-full object-cover"
                               />
                             ) : (
                               <KryptonDnaEmblem className="w-12 h-12 opacity-90" />
@@ -1406,7 +1419,10 @@ export const KryptonDnaCardModal: React.FC<KryptonDnaCardModalProps> = ({
                             {profile.nickname || `Player_${uid}`}
                           </h4>
                           <div className="mt-1 flex flex-wrap items-center justify-center sm:justify-start gap-2 font-mono-tabular text-xs">
-                            <span className="rounded-md border border-[#00E5FF]/35 bg-[#00E5FF]/10 px-2.5 py-0.5 font-bold text-[#00E5FF]">
+                            <span
+                              data-allow-copy="true"
+                              className="allow-copy rounded-md border border-[#00E5FF]/35 bg-[#00E5FF]/10 px-2.5 py-0.5 font-bold text-[#00E5FF] select-text"
+                            >
                               UID {uid}
                             </span>
                             <span className="rounded-md border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-[#E2E8F0]">
@@ -1644,8 +1660,10 @@ export const KryptonDnaCardModal: React.FC<KryptonDnaCardModalProps> = ({
                                 <img
                                   src={item.imageUrl}
                                   alt={item.name || item.category}
+                                  draggable={false}
+                                  data-protect-media="true"
                                   referrerPolicy="no-referrer"
-                                  className="h-9 w-9 rounded-lg object-cover bg-[#080B16] shrink-0"
+                                  className="krypton-protect-media h-9 w-9 rounded-lg object-cover bg-[#080B16] shrink-0"
                                 />
                               ) : (
                                 <div className="h-9 w-9 rounded-lg bg-[#080B16] border border-white/10 flex items-center justify-center shrink-0">

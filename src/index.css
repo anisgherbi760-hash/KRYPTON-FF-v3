@@ -72,11 +72,31 @@
     outline-offset: 2px;
   }
 
-  img {
+  img,
+  .krypton-protect-media {
     -webkit-user-select: none;
     user-select: none;
     -webkit-touch-callout: none;
     -webkit-user-drag: none;
+  }
+
+  .krypton-no-select {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+
+  input,
+  textarea,
+  select,
+  [contenteditable="true"],
+  [contenteditable=""],
+  code,
+  pre,
+  [data-allow-copy="true"],
+  .allow-copy {
+    -webkit-user-select: text;
+    user-select: text;
   }
 }
 

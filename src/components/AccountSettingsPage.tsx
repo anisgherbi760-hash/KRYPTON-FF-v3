@@ -77,11 +77,11 @@ interface AccountSettingsPageProps {
 }
 
 type ProfileTab = 'overview' | 'library' | 'dna_cards' | 'favorites' | 'settings';
-type LibraryFilter = 'all' | 'freefire' | 'pubg' | 'anime' | 'gaming';
+type LibraryFilter = 'all' | 'krypton' | 'freefire' | 'pubg' | 'anime' | 'gaming';
 type LibraryMediaType = 'avatars' | 'banners';
 
 const FALLBACK_AVATAR = '/assets/aistudio/Game_Streamer_9920a294.jpeg';
-const FALLBACK_BANNER = '/assets/freefire/ff_hero_bg.jpg';
+const FALLBACK_BANNER = '/assets/banners/krypton_ember_grid.jpg';
 
 const LEGACY_REPLACED_AVATAR_IDS = new Set([
   'ff_char_1',
@@ -105,6 +105,10 @@ const DEFAULT_AVATARS_FALLBACK: AvatarPresetItem[] = [
 ];
 
 const DEFAULT_BANNERS_FALLBACK: BannerPresetItem[] = [
+  { id: 'krypton-banner-ember-grid', name: 'KRYPTON Ember Grid', category: 'krypton', badge: 'KRYPTON FF', url: '/assets/banners/krypton_ember_grid.jpg', active: true },
+  { id: 'krypton-banner-cyber-phoenix', name: 'KRYPTON Cyber Phoenix', category: 'krypton', badge: 'KRYPTON FF', url: '/assets/banners/krypton_cyber_phoenix.jpg', active: true },
+  { id: 'krypton-banner-tactical-core', name: 'KRYPTON Tactical Core', category: 'krypton', badge: 'KRYPTON FF', url: '/assets/banners/krypton_tactical_core.jpg', active: true },
+  { id: 'krypton-banner-inferno-wave', name: 'KRYPTON Inferno Wave', category: 'krypton', badge: 'KRYPTON FF', url: '/assets/banners/krypton_inferno_wave.jpg', active: true },
   { id: 'ff-banner-hero', name: 'Free Fire Arena', category: 'freefire', badge: 'Free Fire', url: '/assets/freefire/ff_hero_bg.jpg', active: true },
   { id: 'ff-banner-esports', name: 'FF Esports Stage', category: 'freefire', badge: 'Free Fire', url: '/assets/freefire/ff_esports_bg.jpg', active: true },
   { id: 'ff-banner-event-1', name: 'World Series Drop', category: 'freefire', badge: 'Free Fire', url: '/assets/freefire/ff_event_1.jpg', active: true },
@@ -253,7 +257,7 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
     type: 'avatar' | 'banner';
     id: string;
     name: string;
-    category: 'freefire' | 'pubg' | 'anime' | 'gaming';
+    category: 'krypton' | 'freefire' | 'pubg' | 'anime' | 'gaming';
     url: string;
   } | null>(null);
 
@@ -623,7 +627,7 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
   const handleToggleFavorite = async (item: {
     id: string;
     title: string;
-    category: 'freefire' | 'pubg' | 'anime' | 'avatar' | 'banner';
+    category: 'krypton' | 'freefire' | 'pubg' | 'anime' | 'avatar' | 'banner';
     url: string;
   }) => {
     const exists = favorites.some((f) => f.url === item.url);
@@ -831,6 +835,8 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
             alt="Profile banner"
             loading="eager"
             decoding="async"
+            draggable={false}
+            data-protect-media="true"
             referrerPolicy="no-referrer"
             onLoad={() => setBannerLoading(false)}
             onError={() => {
@@ -844,11 +850,17 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
                 setBannerLoading(false);
               }
             }}
-            className={`h-full w-full object-cover object-center transition-all duration-700 hover:scale-[1.02] ${
+            className={`krypton-protect-media h-full w-full object-cover object-center transition-all duration-700 hover:scale-[1.02] ${
               bannerLoading ? 'opacity-0' : 'opacity-100'
             }`}
           />
           <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#080B16] via-[#080B16]/40 to-transparent" />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none select-none absolute bottom-2.5 start-4 font-display text-[10px] font-bold tracking-[0.25em] text-[#FF8C33]/40 uppercase"
+          >
+            KRYPTON FF
+          </div>
 
           {/* Banner quick actions */}
           <div className="absolute top-3 end-3 flex items-center gap-2">
@@ -1243,6 +1255,9 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
               {(
                 [
                   { id: 'all', label: isAr ? 'الكل' : 'All' },
+                  ...(libraryMediaType === 'banners'
+                    ? [{ id: 'krypton' as LibraryFilter, label: 'KRYPTON FF' }]
+                    : []),
                   ...(libraryMediaType === 'banners' ||
                   normalizedAvatars.some((a) => a.normCategory === 'freefire')
                     ? [{ id: 'freefire' as LibraryFilter, label: 'Free Fire' }]

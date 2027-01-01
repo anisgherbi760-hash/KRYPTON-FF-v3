@@ -47,6 +47,7 @@ import {
   getPublicApiAccessPolicy,
   hydrateDeveloperGateFromSupabase,
   refreshDeveloperGateFromSupabase,
+  revealDeveloperGateCode,
   revokeAllDeveloperGateSessions,
   revokeDeveloperGateCode,
   setCustomDeveloperGateCode,
@@ -60,6 +61,7 @@ import {
   recordVisitorHit,
 } from './server/visitorAnalytics.ts';
 import {
+  assignInitialBannerIfMissing,
   buildChartsPayload,
   buildAdminUserSummaries,
   checkFeatureGate,
@@ -3628,6 +3630,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         }
 
         await activatePendingAdminInviteForVerifiedUser(userRecord, true);
+        await assignInitialBannerIfMissing(userRecord.id).catch(() => null);
 
         await recordAuditLog({
           actorUserId: userRecord.id,
@@ -4453,7 +4456,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         z.object({
           id: z.string().trim().min(1).max(80),
           title: z.string().trim().min(1).max(80),
-          category: z.enum(['freefire', 'pubg', 'anime', 'avatar', 'banner']),
+          category: z.enum(['krypton', 'freefire', 'pubg', 'anime', 'avatar', 'banner']),
           url: SafeMediaUrlSchema.refine((v) => v.length > 0),
           addedAt: z.string().trim().max(40),
         })
@@ -5459,6 +5462,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
           saveDb();
         }
       }
+      await assignInitialBannerIfMissing(userRecord.id).catch(() => null);
       const publicUser = await buildPublicUserWithAccess(userRecord);
 
       // FIX: use the same configurable session lifetime as the other login routes
@@ -6203,8 +6207,6 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     const statusFilter = typeof req.query.status === 'string' ? req.query.status.trim().toLowerCase() : '';
     if (statusFilter === 'active' || statusFilter === 'suspended') {
       summaries = summaries.filter((u) => u.status === statusFilter);
-    } else if (statusFilter === 'plugin_allowed') {
-      summaries = summaries.filter((u) => Boolean(u.pluginAllowed));
     }
 
     const total = summaries.length;
@@ -6363,56 +6365,6 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     });
 
     res.json({ ok: true, status: nextStatus });
-  });
-
-  app.patch('/api/admin/users/:id/plugin', requirePermission('users'), async (req, res) => {
-    const userId = String(req.params.id || '').trim();
-    const pluginSchema = z.object({
-      allowed: z.boolean(),
-    });
-    const parsedPlugin = pluginSchema.safeParse(req.body);
-    if (!userId || !parsedPlugin.success) {
-      res.status(400).json({ error: 'قيمة صلاحية الـ plugin المطلوبة غير صالحة.' });
-      return;
-    }
-    const db = getDb();
-    let user: StoredUserRecord | null = null;
-    if (isSupabaseConfigured()) {
-      const lookup = await lookupUserByIdInSupabase(userId);
-      if (!lookup.ok) {
-        respondSupabaseUserError(
-          res,
-          lookup,
-          'تعذّر الاتصال بقاعدة البيانات للتحقق من المستخدم.'
-        );
-        return;
-      }
-      user = lookup.user;
-    } else {
-      user = db.users.find((u) => u.id === userId) ?? null;
-    }
-
-    if (!user) {
-      res.status(404).json({ error: 'المستخدم غير موجود.' });
-      return;
-    }
-
-    const allowed = parsedPlugin.data.allowed;
-    await saveUserProfileMeta(user.id, { pluginAllowed: allowed });
-
-    await recordAuditLog({
-      actorUserId: req.userRecord?.id ?? null,
-      actorEmail: req.userRecord?.email ?? 'admin',
-      actorRole: req.adminAccess?.adminRole ?? 'admin',
-      action: allowed ? 'USER_PLUGIN_ENABLED' : 'USER_PLUGIN_DISABLED',
-      targetType: 'user',
-      targetId: user.id,
-      targetEmail: user.email,
-      details: { pluginAllowed: allowed },
-      ipAddress: getClientIp(req),
-    });
-
-    res.json({ ok: true, userId: user.id, pluginAllowed: allowed });
   });
 
   // Admin: Allowlist & RBAC (Super Admin Only)
@@ -10459,7 +10411,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     const schema = z.object({
       id: z.string().trim().min(1).max(64),
       name: z.string().trim().min(1).max(80),
-      category: z.enum(['freefire', 'pubg', 'anime']).default('freefire'),
+      category: z.enum(['krypton', 'freefire', 'pubg', 'anime']).default('krypton'),
       badge: z.string().trim().min(1).max(30).default('Banner'),
       url: z
         .string()
@@ -10488,6 +10440,18 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       return;
     }
     const saved = await saveBannerPresets(sanitized);
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: req.userRecord?.email ?? 'admin',
+      actorRole: req.adminAccess?.adminRole ?? 'admin',
+      action: 'CMS_BANNERS_UPDATED',
+      targetType: 'settings',
+      details: {
+        totalCount: saved.length,
+        activeCount: saved.filter((b) => b.active).length,
+      },
+      ipAddress: getClientIp(req),
+    }).catch(() => {});
     res.json({ banners: saved });
   });
 
@@ -11692,6 +11656,50 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     await refreshDeveloperGateFromSupabase();
     res.setHeader('Cache-Control', 'no-store');
     res.json({ ok: true, security: getDeveloperGateAdminOverview() });
+  });
+
+  app.get('/api/admin/security/developer-portal/code/reveal', requireSuperAdmin, async (req, res) => {
+    await refreshDeveloperGateFromSupabase();
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+
+    const result = revealDeveloperGateCode();
+    const actor = req.userRecord?.email || req.userRecord?.id || 'super_admin';
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: actor,
+      actorRole: 'super_admin',
+      action: 'developer_portal_code_revealed',
+      targetType: 'developer_portal_security',
+      targetId: 'global',
+      details: {
+        ok: result.ok,
+        revealable: result.revealable,
+        errorCode: result.errorCode ?? null,
+      },
+      ipAddress: getClientIp(req),
+    }).catch(() => {});
+
+    if (!result.ok) {
+      const status =
+        result.errorCode === 'NOT_CONFIGURED' || result.errorCode === 'CODE_REVOKED' ? 404 : 409;
+      res.status(status).json({
+        ok: false,
+        revealable: false,
+        errorCode: result.errorCode,
+        error: result.error || 'Unable to reveal access code.',
+      });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      accessCode: result.accessCode,
+      revealable: true,
+      codeSetAt: result.codeSetAt,
+      codeUpdatedBy: result.codeUpdatedBy,
+    });
   });
 
   const UpdateDevPortalSecuritySchema = z.object({

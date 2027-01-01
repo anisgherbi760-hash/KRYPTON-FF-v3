@@ -410,16 +410,15 @@ export function AdminDashboardPage({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  // Users section state (cursor pagination: 25/page + plugin toggle + AbortController)
+  // Users section state (cursor pagination: 25/page + AbortController)
   const [usersList, setUsersList] = useState<AdminUserSummary[]>([]);
   const [loadingUsers, setLoadingUsers] = useState(false);
   const [loadingMoreUsers, setLoadingMoreUsers] = useState(false);
   const [userSearch, setUserSearch] = useState('');
-  const [userStatusFilter, setUserStatusFilter] = useState<'all' | 'active' | 'suspended' | 'plugin_allowed'>('all');
+  const [userStatusFilter, setUserStatusFilter] = useState<'all' | 'active' | 'suspended'>('all');
   const [userNextCursor, setUserNextCursor] = useState<string | null>(null);
   const [userHasMore, setUserHasMore] = useState(false);
   const [userTotal, setUserTotal] = useState<number | null>(null);
-  const [pluginSavingId, setPluginSavingId] = useState<string | null>(null);
   const [confirmUserToggle, setConfirmUserToggle] = useState<AdminUserSummary | null>(null);
   const [userDetail, setUserDetail] = useState<AdminUserDetail | null>(null);
   const [loadingUserDetail, setLoadingUserDetail] = useState(false);
@@ -889,39 +888,6 @@ export function AdminDashboardPage({
   const showNotice = (msg: string) => {
     setError(null);
     setNotice(msg);
-  };
-
-  const handleToggleUserPlugin = async (user: AdminUserSummary) => {
-    setPluginSavingId(user.id);
-    setError(null);
-    try {
-      const nextAllowed = !user.pluginAllowed;
-      const res = await fetch(
-        apiUrl(`/api/admin/users/${encodeURIComponent(user.id)}/plugin`),
-        {
-          method: 'PATCH',
-          cache: 'no-store',
-          headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
-          credentials: 'include',
-          body: JSON.stringify({ allowed: nextAllowed }),
-        }
-      );
-      const parsed = await readJsonSafe<{ ok?: boolean; pluginAllowed?: boolean; error?: string }>(res);
-      if (!parsed.ok) {
-        setError(parsed.error || 'تعذّر تحديث صلاحية الـ plugin.');
-        return;
-      }
-      setUsersList((prev) =>
-        prev.map((u) => (u.id === user.id ? { ...u, pluginAllowed: nextAllowed } : u))
-      );
-      showNotice(
-        nextAllowed
-          ? `Plugin access enabled for ${user.email}.`
-          : `Plugin access revoked for ${user.email}.`
-      );
-    } finally {
-      setPluginSavingId(null);
-    }
   };
 
   const handleResolveErrorLog = async (entry: ProviderFailureLogEntry) => {
@@ -1999,7 +1965,7 @@ export function AdminDashboardPage({
                   <select
                     value={userStatusFilter}
                     onChange={(e) => {
-                      const next = e.target.value as 'all' | 'active' | 'suspended' | 'plugin_allowed';
+                      const next = e.target.value as 'all' | 'active' | 'suspended';
                       setUserStatusFilter(next);
                       void fetchUsersPage({ status: next, cursor: null, append: false });
                     }}
@@ -2008,7 +1974,6 @@ export function AdminDashboardPage({
                     <option value="all">All Statuses</option>
                     <option value="active">Active</option>
                     <option value="suspended">Suspended</option>
-                    <option value="plugin_allowed">Plugin Allowed</option>
                   </select>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -2096,28 +2061,8 @@ export function AdminDashboardPage({
                             <span>{u.adminRole || 'player'}</span>
                             <span>·</span>
                             <span className="text-[#00E5FF]">{u.dnaCardsCount} DNA</span>
-                            <span>·</span>
-                            <span className={u.pluginAllowed ? 'text-[#00FF87]' : 'text-[#64748B]'}>
-                              Plugin: {u.pluginAllowed ? 'Allowed' : 'Restricted'}
-                            </span>
                           </div>
                           <div className="flex flex-wrap gap-2">
-                            <button
-                              type="button"
-                              disabled={pluginSavingId === u.id}
-                              onClick={() => void handleToggleUserPlugin(u)}
-                              className={`min-h-[36px] rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
-                                u.pluginAllowed
-                                  ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300'
-                                  : 'border-white/15 bg-[#080B16] text-[#94A3B8]'
-                              }`}
-                            >
-                              {pluginSavingId === u.id
-                                ? '...'
-                                : u.pluginAllowed
-                                ? 'Revoke Plugin'
-                                : 'Allow Plugin'}
-                            </button>
                             <button
                               type="button"
                               onClick={() => void handleOpenUserDetail(u.id)}
@@ -2152,7 +2097,6 @@ export function AdminDashboardPage({
                             <th className="px-4 py-3">User</th>
                             <th className="px-4 py-3">Verified / Role</th>
                             <th className="px-4 py-3">DNA Cards</th>
-                            <th className="px-4 py-3">Plugin Access</th>
                             <th className="px-4 py-3">Status</th>
                             <th className="px-4 py-3 text-right">Action</th>
                           </tr>
@@ -2193,24 +2137,6 @@ export function AdminDashboardPage({
                                 <div className="text-[#00E5FF]">
                                   {u.dnaCardsCount} DNA
                                 </div>
-                              </td>
-                              <td className="px-4 py-3 font-mono-tabular text-[11px]">
-                                <button
-                                  type="button"
-                                  disabled={pluginSavingId === u.id}
-                                  onClick={() => void handleToggleUserPlugin(u)}
-                                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
-                                    u.pluginAllowed
-                                      ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300'
-                                      : 'border-white/15 bg-[#080B16] text-[#94A3B8] hover:text-[#F8FAFC]'
-                                  }`}
-                                >
-                                  {pluginSavingId === u.id
-                                    ? '...'
-                                    : u.pluginAllowed
-                                    ? 'Allowed'
-                                    : 'Restricted'}
-                                </button>
                               </td>
                               <td className="px-4 py-3 font-mono-tabular">
                                 <span
@@ -3366,9 +3292,9 @@ export function AdminDashboardPage({
                           className="w-full rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 text-xs"
                         >
                           <option value="platform">platform</option>
-                          <option value="payment">payment</option>
-                          <option value="topup">topup</option>
                           <option value="checker">checker</option>
+                          <option value="pubg">pubg</option>
+                          <option value="dna">dna</option>
                           <option value="support">support</option>
                           <option value="freefire">freefire</option>
                           <option value="technical">technical</option>

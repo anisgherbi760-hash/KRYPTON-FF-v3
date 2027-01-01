@@ -143,10 +143,12 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
             height={pxSize}
             loading={priority ? 'eager' : 'lazy'}
             decoding="async"
+            draggable={false}
+            data-protect-media="true"
             referrerPolicy="no-referrer"
             onLoad={() => setLoading(false)}
             onError={handleError}
-            className={`h-full w-full object-cover transition-opacity duration-200 ${
+            className={`krypton-protect-media h-full w-full object-cover transition-opacity duration-200 ${
               loading ? 'opacity-0' : 'opacity-100'
             }`}
           />

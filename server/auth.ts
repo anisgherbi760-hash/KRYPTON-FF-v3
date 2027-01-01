@@ -637,9 +637,13 @@ export async function buildPublicUserWithAccess(
     privacy?: AuthUser['privacy'];
     favorites?: AuthUser['favorites'];
   } = {};
+  let assignedInitialBanner: string | null = null;
   try {
-    const { getUserProfileMeta } = await import('./adminAnalytics.ts');
+    const { assignInitialBannerIfMissing, getUserProfileMeta } = await import('./adminAnalytics.ts');
     meta = await getUserProfileMeta(user.id);
+    if (!meta.bannerUrl) {
+      assignedInitialBanner = await assignInitialBannerIfMissing(user.id).catch(() => null);
+    }
   } catch {
     meta = {};
   }
@@ -649,6 +653,10 @@ export async function buildPublicUserWithAccess(
     meta.previousAvatarUrl !== undefined
       ? meta.previousAvatarUrl
       : user.previousAvatarUrl ?? null;
+  const resolvedBannerUrl =
+    typeof meta.bannerUrl === 'string' && meta.bannerUrl.trim()
+      ? meta.bannerUrl
+      : assignedInitialBanner || null;
   return {
     id: user.id,
     username: user.username,
@@ -659,7 +667,7 @@ export async function buildPublicUserWithAccess(
     avatarUrl: resolvedAvatarUrl,
     previousAvatarUrl: resolvedPreviousAvatarUrl,
     bio: typeof meta.bio === 'string' ? meta.bio : '',
-    bannerUrl: meta.bannerUrl ?? null,
+    bannerUrl: resolvedBannerUrl,
     previousBannerUrl: meta.previousBannerUrl ?? null,
     profileBackground: meta.profileBackground || 'obsidian_grid',
     profileTheme: meta.profileTheme || 'cyber_cyan',

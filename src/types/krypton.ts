@@ -1052,7 +1052,7 @@ export interface ProfilePrivacySettings {
 export interface ProfileFavoriteItem {
   id: string;
   title: string;
-  category: 'freefire' | 'pubg' | 'anime' | 'avatar' | 'banner';
+  category: 'krypton' | 'freefire' | 'pubg' | 'anime' | 'avatar' | 'banner';
   url: string;
   addedAt: string;
 }
@@ -1150,7 +1150,6 @@ export interface AdminUserSummary {
   status: 'active' | 'suspended';
   authProvider: 'local' | 'supabase' | 'google' | 'tiktok' | 'firebase';
   adminRole: AdminRole | null;
-  pluginAllowed?: boolean;
   complaintsCount: number;
   createdAt: string;
   lastLoginAt?: string | null;
@@ -1260,7 +1259,7 @@ export interface AvatarPresetItem {
 export interface BannerPresetItem {
   id: string;
   name: string;
-  category: 'freefire' | 'pubg' | 'anime';
+  category: 'krypton' | 'freefire' | 'pubg' | 'anime';
   badge: string;
   url: string;
   active: boolean;

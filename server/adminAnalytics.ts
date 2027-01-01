@@ -1,4 +1,6 @@
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import type {
   AccountCheckLog,
   AdminAllowlistEntry,
@@ -234,7 +236,17 @@ export async function getBannerPresets(): Promise<BannerPresetItem[]> {
   const withoutProfileOnly = Array.isArray(raw)
     ? raw.filter((item) => item && !TEMPORARY_PROFILE_ONLY_BANNER_IDS.has(item.id))
     : raw;
-  return mergeWithCurrentDefaults(withoutProfileOnly, DEFAULT_BANNER_PRESETS);
+  const merged = mergeWithCurrentDefaults(withoutProfileOnly, DEFAULT_BANNER_PRESETS);
+  if (
+    Array.isArray(withoutProfileOnly) &&
+    withoutProfileOnly.length > 0 &&
+    !merged.some((item) => item.category === 'krypton') &&
+    merged.some((item) => item.id === 'ff-banner-hero')
+  ) {
+    const kryptonDefaults = DEFAULT_BANNER_PRESETS.filter((item) => item.category === 'krypton');
+    return [...kryptonDefaults, ...merged];
+  }
+  return merged;
 }
 
 export async function saveBannerPresets(
@@ -440,6 +452,130 @@ export async function saveUserProfileMeta(
     db.userProfilesMeta = updatedMap;
     saveDb();
     return next;
+  });
+}
+
+export function resolvePublicAssetFileExists(
+  url: string,
+  baseDirOverride?: string
+): boolean {
+  if (typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('https://') || trimmed.startsWith('/api/avatars/')) {
+    return !/\.svg(\?|#|$)/i.test(trimmed);
+  }
+  if (!trimmed.startsWith('/assets/')) return false;
+  const relativePath = trimmed.slice(1).split(/[?#]/)[0];
+  if (!relativePath || relativePath.includes('..')) return false;
+  const candidateRoots = baseDirOverride
+    ? [path.resolve(baseDirOverride)]
+    : [
+        path.resolve(process.cwd(), 'public'),
+        path.resolve(process.cwd(), 'dist'),
+      ];
+  for (const root of candidateRoots) {
+    const resolved = path.resolve(root, relativePath);
+    if (!resolved.startsWith(root + path.sep)) continue;
+    try {
+      const stat = fs.statSync(resolved);
+      if (stat.isFile() && stat.size > 0) {
+        return true;
+      }
+    } catch {
+      // try next root
+    }
+  }
+  return false;
+}
+
+export async function pickRandomValidBannerUrl(options?: {
+  presets?: BannerPresetItem[];
+  publicRootDir?: string;
+}): Promise<string | null> {
+  const presets = options?.presets ?? (await getBannerPresets());
+  const activeValid = presets.filter(
+    (item) =>
+      item &&
+      item.active !== false &&
+      typeof item.url === 'string' &&
+      resolvePublicAssetFileExists(item.url, options?.publicRootDir)
+  );
+  if (activeValid.length === 0) return null;
+  const kryptonPool = activeValid.filter((item) => item.category === 'krypton');
+  const pool = kryptonPool.length > 0 ? kryptonPool : activeValid;
+  const index = crypto.randomInt(pool.length);
+  return pool[index]?.url || null;
+}
+
+export async function assignInitialBannerIfMissing(
+  userId: string,
+  options?: {
+    presets?: BannerPresetItem[];
+    publicRootDir?: string;
+  }
+): Promise<string | null> {
+  if (!userId || FORBIDDEN_META_KEYS.has(userId)) return null;
+  return withAppSettingLock('user_profiles_meta', async () => {
+    if (isSupabaseConfigured()) {
+      const strict = await getAppSettingStrictFromSupabase<Record<string, UserProfileMeta>>(
+        'user_profiles_meta'
+      );
+      if (!strict.ok) {
+        return null;
+      }
+      const existingMap =
+        strict.found && strict.value && typeof strict.value === 'object' && !Array.isArray(strict.value)
+          ? strict.value
+          : {};
+      const existing = Object.prototype.hasOwnProperty.call(existingMap, userId)
+        ? existingMap[userId] || {}
+        : {};
+      if (typeof existing.bannerUrl === 'string' && existing.bannerUrl.trim().length > 0) {
+        return existing.bannerUrl;
+      }
+      const chosen = await pickRandomValidBannerUrl(options);
+      if (!chosen) return null;
+      const next: UserProfileMeta = {
+        ...existing,
+        bannerUrl: chosen,
+        updatedAt: new Date().toISOString(),
+      };
+      const mergedRes = await mergeAppSettingKeyInSupabaseUnlocked<UserProfileMeta>(
+        'user_profiles_meta',
+        userId,
+        next
+      );
+      if (!mergedRes.ok) {
+        return null;
+      }
+      getDb().userProfilesMeta = mergedRes.value;
+      profileMetaCache = {
+        expiresAt: Date.now() + PROFILE_META_CACHE_TTL_MS,
+        data: mergedRes.value,
+      };
+      return chosen;
+    }
+
+    const db = getDb();
+    const map =
+      db.userProfilesMeta && typeof db.userProfilesMeta === 'object'
+        ? db.userProfilesMeta
+        : {};
+    const existing = Object.prototype.hasOwnProperty.call(map, userId) ? map[userId] || {} : {};
+    if (typeof existing.bannerUrl === 'string' && existing.bannerUrl.trim().length > 0) {
+      return existing.bannerUrl;
+    }
+    const chosen = await pickRandomValidBannerUrl(options);
+    if (!chosen) return null;
+    const next: UserProfileMeta = {
+      ...existing,
+      bannerUrl: chosen,
+      updatedAt: new Date().toISOString(),
+    };
+    db.userProfilesMeta = { ...map, [userId]: next };
+    saveDb();
+    return chosen;
   });
 }
 
@@ -671,7 +807,7 @@ function clampIntSetting(value: unknown, fallback: number, min: number, max: num
 }
 
 export function normalizeSystemSettings(
-  raw: Partial<SystemSettings> & { topupEnabled?: boolean }
+  raw: Partial<SystemSettings>
 ): SystemSettings {
   const freeFireEnabled =
     typeof raw.freeFireEnabled === 'boolean'
@@ -1220,7 +1356,6 @@ export function buildAdminUserSummaries(params: {
       status: u.status || 'active',
       authProvider: u.authProvider,
       adminRole: allowMap.get(u.email.toLowerCase()) ?? null,
-      pluginAllowed: Boolean(meta?.pluginAllowed),
       complaintsCount: userComplaints.length,
       createdAt: u.createdAt,
       lastLoginAt: u.lastLoginAt ?? null,

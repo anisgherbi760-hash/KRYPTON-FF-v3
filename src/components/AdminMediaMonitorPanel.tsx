@@ -39,7 +39,7 @@ export const AdminMediaMonitorPanel: React.FC<AdminMediaMonitorPanelProps> = ({
 
   const [banners, setBanners] = useState<BannerPresetItem[]>([]);
   const [newBannerName, setNewBannerName] = useState('');
-  const [newBannerCategory, setNewBannerCategory] = useState<'freefire' | 'pubg' | 'anime'>('freefire');
+  const [newBannerCategory, setNewBannerCategory] = useState<'krypton' | 'freefire' | 'pubg' | 'anime'>('krypton');
   const [newBannerUrl, setNewBannerUrl] = useState('');
 
   const [profileSettings, setProfileSettings] = useState<ProfileSystemSettings>({
@@ -47,7 +47,7 @@ export const AdminMediaMonitorPanel: React.FC<AdminMediaMonitorPanelProps> = ({
     defaultTheme: 'cyber_cyan',
     defaultBackground: 'obsidian_grid',
     defaultAvatarUrl: '/assets/aistudio/Game_Streamer_9920a294.jpeg',
-    defaultBannerUrl: '/assets/freefire/ff_hero_bg.jpg',
+    defaultBannerUrl: '/assets/banners/krypton_ember_grid.jpg',
     allowCustomAvatarUpload: true,
     allowCustomBannerUpload: true,
     allowUsernameChange: true,
@@ -277,10 +277,12 @@ export const AdminMediaMonitorPanel: React.FC<AdminMediaMonitorPanelProps> = ({
               className="rounded-xl border border-white/10 bg-[#080B16]/70 overflow-hidden flex flex-col"
             >
               <img
-                src={resolveAvatarSrc(b.url) || '/assets/freefire/ff_hero_bg.jpg'}
+                src={resolveAvatarSrc(b.url) || '/assets/banners/krypton_ember_grid.jpg'}
                 alt={b.name}
                 loading="lazy"
                 decoding="async"
+                draggable={false}
+                data-protect-media="true"
                 className="w-full h-20 object-cover"
               />
               <div className="p-2.5 flex items-center justify-between gap-2">
@@ -324,9 +326,10 @@ export const AdminMediaMonitorPanel: React.FC<AdminMediaMonitorPanelProps> = ({
           />
           <select
             value={newBannerCategory}
-            onChange={(e) => setNewBannerCategory(e.target.value as 'freefire' | 'pubg' | 'anime')}
+            onChange={(e) => setNewBannerCategory(e.target.value as 'krypton' | 'freefire' | 'pubg' | 'anime')}
             className="rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 min-h-[38px]"
           >
+            <option value="krypton">KRYPTON FF (Black &amp; Orange)</option>
             <option value="freefire">Free Fire</option>
             <option value="pubg">PUBG Mobile</option>
             <option value="anime">Anime</option>
@@ -334,7 +337,7 @@ export const AdminMediaMonitorPanel: React.FC<AdminMediaMonitorPanelProps> = ({
           <input
             value={newBannerUrl}
             onChange={(e) => setNewBannerUrl(e.target.value)}
-            placeholder="/assets/freefire/..."
+            placeholder="/assets/banners/..."
             className="rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 min-h-[38px]"
           />
           <button
@@ -342,7 +345,9 @@ export const AdminMediaMonitorPanel: React.FC<AdminMediaMonitorPanelProps> = ({
             onClick={() => {
               if (!newBannerName.trim() || !newBannerUrl.trim()) return;
               const badge =
-                newBannerCategory === 'freefire'
+                newBannerCategory === 'krypton'
+                  ? 'KRYPTON FF'
+                  : newBannerCategory === 'freefire'
                   ? 'Free Fire'
                   : newBannerCategory === 'pubg'
                   ? 'PUBG Mobile'

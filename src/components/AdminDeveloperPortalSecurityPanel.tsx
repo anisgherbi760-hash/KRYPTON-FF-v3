@@ -37,6 +37,7 @@ interface DeveloperPortalSecurityOverview {
   enabled: boolean;
   disabledBehavior: 'locked' | 'open';
   configured: boolean;
+  canRevealCode?: boolean;
   expired: boolean;
   revoked: boolean;
   consumed: boolean;
@@ -84,6 +85,15 @@ export const AdminDeveloperPortalSecurityPanel: React.FC<Props> = ({ authToken, 
   const [revealedCode, setRevealedCode] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
+  const [currentCode, setCurrentCode] = useState<string | null>(null);
+  const [currentCodeVisible, setCurrentCodeVisible] = useState(false);
+  const [currentCodeCopied, setCurrentCodeCopied] = useState(false);
+  const [pendingReplaceAction, setPendingReplaceAction] = useState<
+    | { kind: 'generate' }
+    | { kind: 'custom'; code: string }
+    | null
+  >(null);
+
   const [disabledBehavior, setDisabledBehavior] = useState<'locked' | 'open'>('locked');
   const [usageMode, setUsageMode] = useState<'multi' | 'single'>('multi');
   const [expiresAtInput, setExpiresAtInput] = useState('');
@@ -98,6 +108,13 @@ export const AdminDeveloperPortalSecurityPanel: React.FC<Props> = ({ authToken, 
 
   const [customCode, setCustomCode] = useState('');
   const [showCustomCode, setShowCustomCode] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      setCurrentCode(null);
+      setRevealedCode(null);
+    };
+  }, []);
 
   const authHeaders = useCallback((): Record<string, string> => {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -239,7 +256,7 @@ export const AdminDeveloperPortalSecurityPanel: React.FC<Props> = ({ authToken, 
     );
   };
 
-  const handleGenerateCode = async () => {
+  const executeGenerateCode = async () => {
     const expiresAtIso = expiresAtInput ? new Date(expiresAtInput).toISOString() : null;
     const json = await runAction(
       'generate',
@@ -252,7 +269,36 @@ export const AdminDeveloperPortalSecurityPanel: React.FC<Props> = ({ authToken, 
     );
     if (json?.accessCode) {
       setRevealedCode(String(json.accessCode));
+      setCurrentCode(null);
+      setCurrentCodeVisible(false);
       setCopied(false);
+    }
+  };
+
+  const handleGenerateCode = async () => {
+    if (data?.configured) {
+      setPendingReplaceAction({ kind: 'generate' });
+      return;
+    }
+    await executeGenerateCode();
+  };
+
+  const executeSetCustomCode = async (clean: string) => {
+    const expiresAtIso = expiresAtInput ? new Date(expiresAtInput).toISOString() : null;
+    const json = await runAction(
+      'custom',
+      '/api/admin/security/developer-portal/code/set',
+      'POST',
+      { code: clean, usageMode, expiresAt: expiresAtIso },
+      isAr
+        ? 'تم تحديث الكود وتشفيره وإبطال الجلسات السابقة.'
+        : 'Access code updated, encrypted, and previous sessions revoked.'
+    );
+    if (json?.ok) {
+      setCustomCode('');
+      setRevealedCode(null);
+      setCurrentCode(null);
+      setCurrentCodeVisible(false);
     }
   };
 
@@ -263,24 +309,29 @@ export const AdminDeveloperPortalSecurityPanel: React.FC<Props> = ({ authToken, 
       setError(isAr ? 'يجب أن يكون الكود 6 أحرف على الأقل.' : 'Access code must be at least 6 characters.');
       return;
     }
-    const expiresAtIso = expiresAtInput ? new Date(expiresAtInput).toISOString() : null;
-    const json = await runAction(
-      'custom',
-      '/api/admin/security/developer-portal/code/set',
-      'POST',
-      { code: clean, usageMode, expiresAt: expiresAtIso },
-      isAr
-        ? 'تم تحديث الكود وتشفيره بـ scrypt وإبطال الجلسات السابقة.'
-        : 'Access code updated (scrypt hashed) and previous sessions revoked.'
-    );
-    if (json?.ok) {
-      setCustomCode('');
-      setRevealedCode(null);
+    if (data?.configured) {
+      setPendingReplaceAction({ kind: 'custom', code: clean });
+      return;
+    }
+    await executeSetCustomCode(clean);
+  };
+
+  const handleConfirmPendingReplace = async () => {
+    const pending = pendingReplaceAction;
+    if (!pending) return;
+    setPendingReplaceAction(null);
+    if (pending.kind === 'generate') {
+      await executeGenerateCode();
+    } else {
+      await executeSetCustomCode(pending.code);
     }
   };
 
   const handleRevokeCode = async () => {
     setRevealedCode(null);
+    setCurrentCode(null);
+    setCurrentCodeVisible(false);
+    setPendingReplaceAction(null);
     await runAction(
       'revoke-code',
       '/api/admin/security/developer-portal/code/revoke',
@@ -312,6 +363,61 @@ export const AdminDeveloperPortalSecurityPanel: React.FC<Props> = ({ authToken, 
       setTimeout(() => setCopied(false), 1800);
     } catch {
       // Ignore clipboard failure
+    }
+  };
+
+  const fetchRevealCurrentCode = useCallback(async (): Promise<string | null> => {
+    setBusy('reveal-current');
+    setError(null);
+    try {
+      const res = await fetch('/api/admin/security/developer-portal/code/reveal', {
+        method: 'GET',
+        cache: 'no-store',
+        headers: authToken ? { Authorization: `Bearer ${authToken}` } : undefined,
+        credentials: 'include',
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json?.accessCode) {
+        const msg =
+          json?.errorCode === 'LEGACY_HASH_ONLY'
+            ? isAr
+              ? 'الكود الحالي مخزن بصيغة هاش فقط (إصدار قديم). أنشئ أو حدّث الكود لتفعيل العرض والنسخ المشفّر.'
+              : 'Current code is legacy hash-only. Set or generate a new code to enable encrypted reveal & copy.'
+            : json?.error || (isAr ? 'تعذر استرجاع كود الوصول الحالي.' : 'Unable to retrieve current access code.');
+        setError(msg);
+        return null;
+      }
+      return String(json.accessCode);
+    } catch {
+      setError(isAr ? 'خطأ في الاتصال بالخادم أثناء كشف الكود.' : 'Network error revealing access code.');
+      return null;
+    } finally {
+      setBusy(null);
+    }
+  }, [authToken, isAr]);
+
+  const handleToggleCurrentCodeVisibility = async () => {
+    if (currentCodeVisible) {
+      setCurrentCodeVisible(false);
+      setCurrentCode(null);
+      return;
+    }
+    const code = await fetchRevealCurrentCode();
+    if (code) {
+      setCurrentCode(code);
+      setCurrentCodeVisible(true);
+    }
+  };
+
+  const handleCopyCurrentCode = async () => {
+    const code = currentCode || (await fetchRevealCurrentCode());
+    if (!code) return;
+    try {
+      await navigator.clipboard.writeText(code);
+      setCurrentCodeCopied(true);
+      setTimeout(() => setCurrentCodeCopied(false), 1800);
+    } catch {
+      setError(isAr ? 'تعذر النسخ إلى الحافظة.' : 'Clipboard copy failed.');
     }
   };
 
@@ -368,7 +474,7 @@ export const AdminDeveloperPortalSecurityPanel: React.FC<Props> = ({ authToken, 
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h4 className="font-display text-sm sm:text-base font-bold text-[#F8FAFC]">
-                Developer Portal Security
+                Developer Portal Access Control
               </h4>
               <span
                 className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[10px] font-semibold ${statusLabel.tone}`}
@@ -379,8 +485,8 @@ export const AdminDeveloperPortalSecurityPanel: React.FC<Props> = ({ authToken, 
             </div>
             <p className="text-xs text-[#94A3B8]">
               {isAr
-                ? 'إدارة كود الدخول الخاص بواجهة /developers (مشفر بـ scrypt + HttpOnly Cookie — حصري للمشرف الأعلى).'
-                : 'Manage the /developers access gate code (scrypt hashed + HttpOnly session — Super Admin only).'}
+                ? 'إدارة كود الوصول لبوابة المطورين /developers (تشفير AES-256-GCM + scrypt + HttpOnly Cookie — حصري للمشرف الأعلى).'
+                : 'Manage /developers access gate code (AES-256-GCM + scrypt + HttpOnly session — Super Admin only).'}
             </p>
           </div>
         </div>
@@ -428,14 +534,14 @@ export const AdminDeveloperPortalSecurityPanel: React.FC<Props> = ({ authToken, 
         </div>
       )}
 
-      {/* One-time reveal for generated access code */}
+      {/* Newly Generated Code Callout */}
       {revealedCode && (
         <div className="rounded-xl border border-[#00FF87]/45 bg-[#00FF87]/10 p-3.5 space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-bold text-[#00FF87]">
               {isAr
-                ? 'انسخ كود الدخول الآن — يُعرض لمرة واحدة فقط ولا يُخزّن بنصه الصريح:'
-                : 'Copy this access code now — shown once only and never stored in plaintext:'}
+                ? 'تم إصدار كود الوصول الجديد بنجاح وحُفظ مشفّراً في القاعدة:'
+                : 'New access code generated and saved encrypted in storage:'}
             </span>
             <button
               type="button"
@@ -448,12 +554,14 @@ export const AdminDeveloperPortalSecurityPanel: React.FC<Props> = ({ authToken, 
           <div className="flex flex-wrap items-center gap-2">
             <code
               dir="ltr"
+              data-allow-copy="true"
               className="flex-1 min-w-[200px] rounded-lg border border-[#00FF87]/35 bg-[#050806] px-3 py-2 font-mono text-sm font-bold tracking-wider text-[#00FF87] select-all"
             >
               {revealedCode}
             </code>
             <button
               type="button"
+              data-copy-btn="true"
               onClick={() => void handleCopyRevealed()}
               className="inline-flex items-center gap-1.5 rounded-lg bg-[#00FF87] px-3.5 py-2 text-xs font-bold text-[#050806] hover:bg-[#33FF9F]"
             >
@@ -629,6 +737,115 @@ export const AdminDeveloperPortalSecurityPanel: React.FC<Props> = ({ authToken, 
             {isAr ? 'إدارة كود الدخول والجلسات' : 'Access Code & Session Control'}
           </h5>
 
+          {/* Current Stored Access Code (Show/Hide & Copy for Authorized Super Admin) */}
+          <div className="rounded-xl border border-white/10 bg-[#0C1120] p-3 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold text-[#CBD5E1]">
+                {isAr ? 'كود الوصول الحالي' : 'Current Access Code'}
+              </span>
+              <span
+                className={`rounded border px-2 py-0.5 font-mono text-[10px] ${
+                  data?.configured
+                    ? 'border-[#00FF87]/35 bg-[#00FF87]/10 text-[#00FF87]'
+                    : 'border-white/15 bg-white/5 text-[#94A3B8]'
+                }`}
+              >
+                {data?.configured
+                  ? isAr
+                    ? 'مُعيّن ومحفوظ'
+                    : 'Configured'
+                  : isAr
+                  ? 'غير مُعيّن'
+                  : 'Not Set'}
+              </span>
+            </div>
+
+            {data?.configured ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <code
+                  dir="ltr"
+                  data-allow-copy={currentCodeVisible && currentCode ? 'true' : undefined}
+                  className={`flex-1 min-w-[160px] rounded-lg border border-white/10 bg-[#05080F] px-3 py-2 font-mono text-xs tracking-wider ${
+                    currentCodeVisible && currentCode
+                      ? 'text-[#00FF87] select-all'
+                      : 'text-[#64748B] select-none'
+                  }`}
+                >
+                  {currentCodeVisible && currentCode ? currentCode : '••••••••••••••••'}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => void handleToggleCurrentCodeVisibility()}
+                  disabled={Boolean(busy)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#080B16] px-3 py-2 text-xs font-semibold text-[#CBD5E1] hover:border-white/30 hover:text-white disabled:opacity-50"
+                >
+                  {currentCodeVisible ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                  {currentCodeVisible ? (isAr ? 'إخفاء' : 'Hide') : isAr ? 'إظهار' : 'Show'}
+                </button>
+                <button
+                  type="button"
+                  data-copy-btn="true"
+                  onClick={() => void handleCopyCurrentCode()}
+                  disabled={Boolean(busy) || data.canRevealCode === false}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#00E5FF]/35 bg-[#00E5FF]/10 px-3 py-2 text-xs font-semibold text-[#00E5FF] hover:bg-[#00E5FF]/20 disabled:opacity-50"
+                >
+                  {currentCodeCopied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                  {currentCodeCopied ? (isAr ? 'تم النسخ' : 'Copied') : isAr ? 'نسخ' : 'Copy'}
+                </button>
+              </div>
+            ) : (
+              <p className="text-[11px] text-[#64748B]">
+                {isAr
+                  ? 'لا يوجد كود وصول مفعّل حالياً. قم بتوليد كود جديد أو إدخال كود مخصص.'
+                  : 'No active access code is set. Generate a strong code or enter a custom code below.'}
+              </p>
+            )}
+
+            {data?.configured && data.canRevealCode === false && (
+              <p className="text-[10px] text-[#FFB347]">
+                {isAr
+                  ? 'تنبيه: هذا الكود محفوظ بصيغة هاش قديمة لا تدعم الاسترجاع؛ أنشئ أو عيّن كوداً جديداً لتفعيل الإظهار والنسخ.'
+                  : 'Legacy hash-only code cannot be revealed; set or generate a new code to enable Show & Copy.'}
+              </p>
+            )}
+          </div>
+
+          {/* Explicit confirmation before overwriting an active access code */}
+          {pendingReplaceAction && (
+            <div className="rounded-xl border border-[#FFB347]/45 bg-[#FFB347]/10 p-3 space-y-2.5">
+              <div className="text-xs font-bold text-[#FFB347]">
+                {isAr ? 'تأكيد استبدال كود الوصول الحالي' : 'Confirm Overwriting Current Access Code'}
+              </div>
+              <p className="text-[11px] text-[#FDE68A] leading-relaxed">
+                {pendingReplaceAction.kind === 'generate'
+                  ? isAr
+                    ? 'سيؤدي توليد كود جديد إلى استبدال الكود الحالي نهائياً وإبطال جميع جلسات بوابة المطورين النشطة فوراً.'
+                    : 'Generating a new code will permanently overwrite the current access code and immediately invalidate all active Developer Portal sessions.'
+                  : isAr
+                  ? 'سيؤدي حفظ الكود المخصص الجديد إلى استبدال الكود الحالي نهائياً وإبطال جميع جلسات بوابة المطورين النشطة فوراً.'
+                  : 'Saving this custom code will permanently overwrite the current access code and immediately invalidate all active Developer Portal sessions.'}
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleConfirmPendingReplace()}
+                  disabled={Boolean(busy)}
+                  className="rounded-lg bg-[#FFB347] px-3 py-1.5 text-xs font-bold text-[#080B16] hover:bg-[#FFC46B] disabled:opacity-50"
+                >
+                  {isAr ? 'تأكيد الاستبدال' : 'Confirm Overwrite'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPendingReplaceAction(null)}
+                  disabled={Boolean(busy)}
+                  className="rounded-lg border border-white/15 bg-[#080B16] px-3 py-1.5 text-xs text-[#CBD5E1] hover:text-white disabled:opacity-50"
+                >
+                  {isAr ? 'إلغاء' : 'Cancel'}
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -667,7 +884,7 @@ export const AdminDeveloperPortalSecurityPanel: React.FC<Props> = ({ authToken, 
 
           <form onSubmit={handleSetCustomCode} className="space-y-2 border-t border-white/10 pt-3">
             <label className="block text-[11px] text-[#94A3B8]">
-              {isAr ? 'تعيين / تغيير كود مخصص (يُخزّن مشفراً فقط):' : 'Set / Change Custom Code (hashed only):'}
+              {isAr ? 'تعيين / تغيير كود مخصص (مشفر بأمان):' : 'Set / Change Custom Code (encrypted):'}
             </label>
             <div className="flex items-center gap-2">
               <div className="relative flex-1">

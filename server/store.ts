@@ -595,6 +595,38 @@ export const DEFAULT_AVATAR_PRESETS: AvatarPresetItem[] = [
 
 export const DEFAULT_BANNER_PRESETS: BannerPresetItem[] = [
   {
+    id: 'krypton-banner-ember-grid',
+    name: 'KRYPTON Ember Grid',
+    category: 'krypton',
+    badge: 'KRYPTON FF',
+    url: '/assets/banners/krypton_ember_grid.jpg',
+    active: true,
+  },
+  {
+    id: 'krypton-banner-cyber-phoenix',
+    name: 'KRYPTON Cyber Phoenix',
+    category: 'krypton',
+    badge: 'KRYPTON FF',
+    url: '/assets/banners/krypton_cyber_phoenix.jpg',
+    active: true,
+  },
+  {
+    id: 'krypton-banner-tactical-core',
+    name: 'KRYPTON Tactical Core',
+    category: 'krypton',
+    badge: 'KRYPTON FF',
+    url: '/assets/banners/krypton_tactical_core.jpg',
+    active: true,
+  },
+  {
+    id: 'krypton-banner-inferno-wave',
+    name: 'KRYPTON Inferno Wave',
+    category: 'krypton',
+    badge: 'KRYPTON FF',
+    url: '/assets/banners/krypton_inferno_wave.jpg',
+    active: true,
+  },
+  {
     id: 'ff-banner-hero',
     name: 'Free Fire Arena',
     category: 'freefire',
@@ -673,7 +705,7 @@ export const DEFAULT_PROFILE_SETTINGS: ProfileSystemSettings = {
   defaultTheme: 'cyber_cyan',
   defaultBackground: 'obsidian_grid',
   defaultAvatarUrl: '/assets/aistudio/Game_Streamer_9920a294.jpeg',
-  defaultBannerUrl: '/assets/freefire/ff_hero_bg.jpg',
+  defaultBannerUrl: '/assets/banners/krypton_ember_grid.jpg',
   allowCustomAvatarUpload: true,
   allowCustomBannerUpload: true,
   allowUsernameChange: true,
@@ -2016,7 +2048,7 @@ export function getDb(): KryptonDatabase {
     try {
       const raw = fs.readFileSync(DB_FILE, 'utf8');
       const parsed = JSON.parse(raw) as Partial<KryptonDatabase> & {
-        systemSettings?: Partial<SystemSettings> & { topupEnabled?: boolean };
+        systemSettings?: Partial<SystemSettings>;
         securitySettings?: Partial<SecuritySettings> & { requireVerifiedEmailForOrders?: boolean };
       };
 

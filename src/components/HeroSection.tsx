@@ -168,7 +168,7 @@ export function HeroSection({
           </div>
 
           {/* Right/End Static Arena Artwork Showcase — Video stays in WelcomeGate only */}
-          <div className="krypton-hero-enter lg:col-span-5 relative rounded-2xl overflow-hidden border border-[#00E5FF]/30 bg-[#0E1326] min-h-[290px] sm:min-h-[340px] lg:min-h-full shadow-[0_20px_50px_-20px_rgba(0,229,255,0.28)]">
+          <div className="krypton-hero-enter krypton-no-select lg:col-span-5 relative rounded-2xl overflow-hidden border border-[#00E5FF]/30 bg-[#0E1326] min-h-[290px] sm:min-h-[340px] lg:min-h-full shadow-[0_20px_50px_-20px_rgba(0,229,255,0.28)]">
             <img
               src="/assets/freefire/ff_event_1.webp"
               width={1280}
@@ -177,10 +177,18 @@ export function HeroSection({
               loading={prioritizeHeroImage ? 'eager' : 'lazy'}
               fetchPriority={prioritizeHeroImage ? 'high' : 'low'}
               decoding="async"
+              draggable={false}
+              data-protect-media="true"
               referrerPolicy="no-referrer"
-              className="h-full w-full object-cover object-center transition-transform duration-700 hover:scale-105"
+              className="krypton-protect-media h-full w-full object-cover object-center transition-transform duration-700 hover:scale-105"
             />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#080B16] via-[#080B16]/55 to-[#9333EA]/20" />
+            <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#080B16] via-[#080B16]/55 to-[#9333EA]/20" />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none select-none absolute top-3.5 end-4 font-display text-[10px] font-bold tracking-[0.26em] text-white/30 uppercase"
+            >
+              KRYPTON FF
+            </div>
 
             <div className="absolute bottom-0 inset-x-0 p-5 sm:p-7 space-y-4">
               <div>
