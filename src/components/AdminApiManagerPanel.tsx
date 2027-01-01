@@ -2478,50 +2478,6 @@ export function AdminApiManagerPanel({
         </div>
       )}
 
-      {/* Phase 3: Server-Side Monitoring, Alerts & Provider Discovery Engine */}
-      <ProviderDiscoverySection
-        authToken={authToken}
-        monitoring={manager?.monitoring}
-        alerts={manager?.alerts}
-        onManagerUpdated={(next) => {
-          setManager(next);
-          onProviderChanged();
-        }}
-        onNotice={onNotice}
-        onError={onError}
-        onImportDiscovered={(discovered) => {
-          setEditorDraft({
-            id: null,
-            name: '',
-            baseUrl: discovered.baseUrl,
-            endpoint: discovered.endpoint,
-            apiKeyEnvVar: '',
-            envKeyConfigured: false,
-            httpMethod: discovered.httpMethod,
-            authType: discovered.authType,
-            authParamName: discovered.authParamName || 'X-API-Key',
-            headersJson: discovered.headersJson,
-            uidParam: discovered.uidParam || 'uid',
-            regionParam: discovered.regionParam,
-            extraParamsJson: discovered.extraParamsJson,
-            responseMapping: {
-              ...DEFAULT_MAPPING_DRAFT,
-              ...discovered.mapping,
-            },
-            timeoutMs: 8000,
-            cacheTtlSeconds: 300,
-            rateLimitPerMinute: 30,
-            supportedRegions:
-              discovered.region === 'AUTO'
-                ? ['AUTO']
-                : [discovered.region, 'AUTO'],
-            status: 'disabled',
-            testUid: discovered.testUid || '1633864660',
-          });
-          onNotice('تم استيراد بيانات المزوّد المكتشف إلى نموذج الإنشاء. راجع الاسم واضغط حفظ.');
-        }}
-      />
-
       {/* Create / Edit Provider Form */}
       {editorDraft && (
         <form
@@ -2983,6 +2939,52 @@ export function AdminApiManagerPanel({
           </div>
         </form>
       )}
+
+
+      {/* Phase 3: Server-Side Monitoring, Alerts & Provider Discovery Engine */}
+      <ProviderDiscoverySection
+        authToken={authToken}
+        monitoring={manager?.monitoring}
+        alerts={manager?.alerts}
+        onManagerUpdated={(next) => {
+          setManager(next);
+          onProviderChanged();
+        }}
+        onNotice={onNotice}
+        onError={onError}
+        onImportDiscovered={(discovered) => {
+          setEditorDraft({
+            id: null,
+            name: '',
+            baseUrl: discovered.baseUrl,
+            endpoint: discovered.endpoint,
+            apiKeyEnvVar: '',
+            envKeyConfigured: false,
+            httpMethod: discovered.httpMethod,
+            authType: discovered.authType,
+            authParamName: discovered.authParamName || 'X-API-Key',
+            headersJson: discovered.headersJson,
+            uidParam: discovered.uidParam || 'uid',
+            regionParam: discovered.regionParam,
+            extraParamsJson: discovered.extraParamsJson,
+            responseMapping: {
+              ...DEFAULT_MAPPING_DRAFT,
+              ...discovered.mapping,
+            },
+            timeoutMs: 8000,
+            cacheTtlSeconds: 300,
+            rateLimitPerMinute: 30,
+            supportedRegions:
+              discovered.region === 'AUTO'
+                ? ['AUTO']
+                : [discovered.region, 'AUTO'],
+            status: 'disabled',
+            testUid: discovered.testUid || '1633864660',
+          });
+          onNotice('تم استيراد بيانات المزوّد المكتشف إلى نموذج الإنشاء. راجع الاسم واضغط حفظ.');
+        }}
+      />
+
 
       {/* Search, Filter & Sort Toolbar */}
       <div className="rounded-xl border border-white/10 bg-[#0E1326] p-3 flex flex-wrap items-center gap-2.5 text-xs">
