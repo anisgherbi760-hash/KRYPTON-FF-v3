@@ -310,6 +310,29 @@ export function suggestFieldMapping(
   };
 }
 
+/**
+ * Join a provider base URL and endpoint without duplicating an endpoint path
+ * that is already present in the base URL.
+ */
+function joinProviderEndpoint(baseUrl: string, endpoint: string): URL {
+  const base = new URL(baseUrl);
+  const endpointUrl = new URL(endpoint || '/', 'https://provider-endpoint.invalid');
+  const basePath = base.pathname.replace(/\/+$/, '') || '';
+  const endpointPath = endpointUrl.pathname.replace(/^\/+/, '');
+  const baseSegments = basePath.split('/').filter(Boolean);
+  const endpointSegments = endpointPath.split('/').filter(Boolean);
+  let overlap = Math.min(baseSegments.length, endpointSegments.length);
+  while (overlap > 0) {
+    if (baseSegments.slice(-overlap).join('/') === endpointSegments.slice(0, overlap).join('/')) break;
+    overlap -= 1;
+  }
+  const suffix = endpointSegments.slice(overlap).join('/');
+  const joinedPath = [basePath, suffix].filter(Boolean).join('/');
+  base.pathname = joinedPath ? (joinedPath.startsWith('/') ? joinedPath : `/${joinedPath}`) : '/';
+  for (const [key, value] of endpointUrl.searchParams) base.searchParams.append(key, value);
+  return base;
+}
+
 function isErrorEnvelopePayload(json: Record<string, unknown>): string | null {
   if (json.success === false) {
     return typeof json.error === 'string'
@@ -427,7 +450,7 @@ export async function discoverProviderEndpoint(
 
   let targetUrl: URL;
   try {
-    targetUrl = new URL(`${baseUrl}${cleanEndpoint}`);
+    targetUrl = joinProviderEndpoint(baseUrl, cleanEndpoint);
   } catch {
     return {
       ok: false,
