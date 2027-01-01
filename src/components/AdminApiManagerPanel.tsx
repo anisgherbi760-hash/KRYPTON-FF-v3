@@ -171,6 +171,8 @@ interface ProviderFormDraft {
   baseUrl: string;
   endpoint: string;
   apiKeyEnvVar: string;
+  apiKey: string;
+  hasApiKey: boolean;
   envKeyConfigured: boolean;
   httpMethod: ApiHttpMethod;
   authType: ApiAuthType;
@@ -195,6 +197,8 @@ function emptyDraft(): ProviderFormDraft {
     baseUrl: 'https://',
     endpoint: '/player-info',
     apiKeyEnvVar: '',
+    apiKey: '',
+    hasApiKey: false,
     envKeyConfigured: false,
     httpMethod: 'GET',
     authType: 'none',
@@ -220,6 +224,8 @@ function draftFromProvider(p: ApiProviderPublicConfig): ProviderFormDraft {
     baseUrl: p.baseUrl,
     endpoint: p.endpoint || '/player-info',
     apiKeyEnvVar: p.apiKeyEnvVar || '',
+    apiKey: '',
+    hasApiKey: Boolean(p.hasApiKey),
     envKeyConfigured: Boolean(p.envKeyConfigured),
     httpMethod: p.httpMethod || 'GET',
     authType: p.authType || 'none',
@@ -534,6 +540,7 @@ export function AdminApiManagerPanel({
       baseUrl: draft.baseUrl.trim(),
       endpoint: draft.endpoint.trim() || '/',
       apiKeyEnvVar: envVar || null,
+      ...(draft.apiKey.trim() ? { apiKey: draft.apiKey.trim() } : {}),
       httpMethod: draft.httpMethod,
       authType: draft.authType,
       authParamName: draft.authParamName.trim() || undefined,
@@ -2643,8 +2650,30 @@ export function AdminApiManagerPanel({
             )}
 
             <div className="sm:col-span-2 lg:col-span-2">
+              <label className="block text-[#94A3B8] mb-1">API Key (يُشفّر ويحفظ على الخادم)</label>
+              <input
+                type="password"
+                autoComplete="new-password"
+                disabled={editorDraft.authType === 'none'}
+                value={editorDraft.apiKey}
+                onChange={(e) => setEditorDraft({ ...editorDraft, apiKey: e.target.value })}
+                placeholder={
+                  editorDraft.authType === 'none'
+                    ? 'Authentication set to None'
+                    : editorDraft.hasApiKey
+                    ? 'مفتاح محفوظ مسبقاً — اتركه فارغاً للإبقاء عليه'
+                    : 'أدخل مفتاح API للمزوّد'
+                }
+                className="w-full rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 font-mono-tabular text-[#F8FAFC] disabled:opacity-50 min-h-[40px]"
+              />
+              <p className="mt-1 text-[10px] text-[#94A3B8]">
+                لا يُعاد عرض المفتاح المحفوظ. اترك الحقل فارغاً للإبقاء عليه، أو أدخل مفتاحاً جديداً لاستبداله.
+              </p>
+            </div>
+
+            <div className="sm:col-span-2 lg:col-span-2">
               <label className="block text-[#94A3B8] mb-1">
-                API Key Env Variable Name (Server <code className="text-[#00E5FF]">process.env</code> Only)
+                API Key Env Variable Name (اختياري — Server <code className="text-[#00E5FF]">process.env</code>)
               </label>
               <div className="flex flex-wrap items-center gap-2">
                 <input
@@ -2655,6 +2684,7 @@ export function AdminApiManagerPanel({
                     setEditorDraft({
                       ...editorDraft,
                       apiKeyEnvVar: e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, ''),
+                      envKeyConfigured: false,
                     })
                   }
                   placeholder={
@@ -2664,20 +2694,24 @@ export function AdminApiManagerPanel({
                   }
                   className="w-full sm:w-auto sm:flex-1 sm:min-w-[200px] min-w-0 rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 font-mono-tabular text-[#F8FAFC] disabled:opacity-50 min-h-[40px]"
                 />
-                {editorDraft.authType !== 'none' && editorDraft.apiKeyEnvVar && (
-                  <span
-                    className={`rounded-lg border px-2.5 py-1.5 text-[10px] font-bold ${
-                      editorDraft.envKeyConfigured
-                        ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300'
-                        : 'border-amber-400/40 bg-amber-500/15 text-amber-200'
-                    }`}
-                  >
-                    {editorDraft.envKeyConfigured ? 'Configured on Server' : 'Not Set in Env'}
+                {editorDraft.authType !== 'none' && (editorDraft.apiKey || editorDraft.apiKeyEnvVar || editorDraft.hasApiKey) && (
+                  <span className={`rounded-lg border px-2.5 py-1.5 text-[10px] font-bold ${
+                    editorDraft.apiKey.trim() || editorDraft.hasApiKey || editorDraft.envKeyConfigured
+                      ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300'
+                      : 'border-amber-400/40 bg-amber-500/15 text-amber-200'
+                  }`}>
+                    {editorDraft.apiKey.trim()
+                      ? 'Will be encrypted on save'
+                      : editorDraft.envKeyConfigured
+                      ? 'Environment key configured'
+                      : editorDraft.hasApiKey
+                      ? 'Saved server key configured'
+                      : 'Environment variable missing'}
                   </span>
                 )}
               </div>
               <p className="mt-1 text-[10px] text-[#94A3B8]">
-                لا تُخزّن أو تُعرض المفاتيح السرية في الواجهة؛ يُقرأ المفتاح مباشرة من متغير البيئة على الخادم.
+                يمكنك استخدام مفتاح محفوظ هنا أو متغير بيئة في Vercel. لا يلزم إعداد الاثنين معاً.
               </p>
             </div>
 
@@ -2959,6 +2993,8 @@ export function AdminApiManagerPanel({
             baseUrl: discovered.baseUrl,
             endpoint: discovered.endpoint,
             apiKeyEnvVar: '',
+            apiKey: discovered.apiKey || '',
+            hasApiKey: false,
             envKeyConfigured: false,
             httpMethod: discovered.httpMethod,
             authType: discovered.authType,
@@ -3144,11 +3180,15 @@ export function AdminApiManagerPanel({
                       {prov.authType === 'none'
                         ? 'Auth: None (Keyless)'
                         : `Auth: ${prov.authType.toUpperCase()} · ${
-                            prov.apiKeyEnvVar
-                              ? `Env: ${prov.apiKeyEnvVar} (${prov.envKeyConfigured ? 'Set' : 'Missing'})`
+                            prov.apiKeySource === 'encrypted_db'
+                              ? 'Encrypted Server Key Configured'
+                              : prov.envKeyConfigured
+                              ? `Env: ${prov.apiKeyEnvVar || 'configured'} (Set)`
+                              : prov.apiKeyEnvVar
+                              ? `Env: ${prov.apiKeyEnvVar} (Missing)`
                               : prov.hasApiKey
-                              ? 'Server Secret Configured'
-                              : 'Missing Env Var'
+                              ? 'Server Key Configured'
+                              : 'API Key Missing'
                           }`}
                     </span>
                     <span>Regions: {prov.supportedRegions.join(', ')}</span>
