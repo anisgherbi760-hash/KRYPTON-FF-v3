@@ -512,7 +512,7 @@ test('Public Developer Portal E2E: guest gating, self-service key lifecycle, liv
     });
     assert.equal(guestCreateRes.status, 401);
 
-    // 3. User A cannot exceed max user rateLimitPerMinute (60)
+    // 3. User A cannot submit negative or out-of-range rate limits (> 100000)
     const tooHighLimitRes = await fetch(`${baseUrl}/api/developer/keys`, {
       method: 'POST',
       headers: {
@@ -522,7 +522,7 @@ test('Public Developer Portal E2E: guest gating, self-service key lifecycle, liv
       body: JSON.stringify({
         name: 'Too Fast Key',
         scopes: ['stats:read'],
-        rateLimitPerMinute: 150,
+        rateLimit: 250000,
       }),
     });
     assert.equal(tooHighLimitRes.status, 400);
@@ -709,3 +709,50 @@ test('Public Developer Portal E2E: guest gating, self-service key lifecycle, liv
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test('API Gateway: supports canonical scopes, unlimited rateLimit=0, and hour/day windows without expiration', () => {
+  resetGatewayStoreForTests();
+
+  const unlimitedKey = createGatewayKey({
+    name: 'Unlimited App',
+    scopes: ['lookup', 'stats', 'like', 'banner', 'pubg'],
+    rateLimit: 0,
+    rateLimitWindow: 'day',
+    expiresAt: null,
+  });
+
+  assert.equal(unlimitedKey.key.expiresAt, null);
+  assert.equal(unlimitedKey.key.rateLimit, 0);
+  assert.equal(unlimitedKey.key.rateLimitWindow, 'day');
+  assert.deepEqual(unlimitedKey.key.scopes, ['lookup', 'stats', 'like', 'banner', 'pubg']);
+
+  // All canonical + mapped legacy scopes are authorized and never rate-limited when rateLimit=0
+  for (let i = 0; i < 15; i += 1) {
+    const checkLookup = authenticateGatewayKey(unlimitedKey.plaintextKey, 'freefire:read', 10_000 + i);
+    assert.equal(checkLookup.ok, true);
+    const checkPubg = authenticateGatewayKey(unlimitedKey.plaintextKey, 'pubg:read', 10_000 + i);
+    assert.equal(checkPubg.ok, true);
+    const checkBanner = authenticateGatewayKey(unlimitedKey.plaintextKey, 'banner', 10_000 + i);
+    assert.equal(checkBanner.ok, true);
+  }
+
+  // Hourly window enforces exact count per hour
+  const hourlyKey = createGatewayKey({
+    name: 'Hourly App',
+    scopes: ['lookup'],
+    rateLimit: 2,
+    rateLimitWindow: 'hour',
+    expiresAt: null,
+  });
+  assert.equal(authenticateGatewayKey(hourlyKey.plaintextKey, 'lookup', 1_000_000).ok, true);
+  assert.equal(authenticateGatewayKey(hourlyKey.plaintextKey, 'freefire:read', 1_065_000).ok, true);
+  const hourlyLimited = authenticateGatewayKey(hourlyKey.plaintextKey, 'lookup', 1_070_000);
+  assert.equal(hourlyLimited.ok, false);
+  if (!hourlyLimited.ok) {
+    assert.equal(hourlyLimited.status, 429);
+    assert.equal(hourlyLimited.errorCode, 'RATE_LIMIT_EXCEEDED');
+  }
+  // Succeeds again after 1 hour passes
+  assert.equal(authenticateGatewayKey(hourlyKey.plaintextKey, 'lookup', 4_700_000).ok, true);
+});
+

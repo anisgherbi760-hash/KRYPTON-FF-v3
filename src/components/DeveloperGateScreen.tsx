@@ -30,10 +30,12 @@ export interface DeveloperGateStatusPayload {
   lockoutMinutes: number;
 }
 
+export const DEV_GATE_SESSION_STORAGE_KEY = 'krypton_dev_gate_token';
+
 interface DeveloperGateScreenProps {
   lang: SupportedLanguage;
   status: DeveloperGateStatusPayload | null;
-  onAuthenticated: () => void;
+  onAuthenticated: (payload?: { expiresInSeconds?: number; gateToken?: string }) => void;
   onBackHome: () => void;
   onRefreshStatus: () => void;
 }
@@ -107,14 +109,26 @@ export const DeveloperGateScreen: React.FC<DeveloperGateScreenProps> = ({
       const { data } = await readJsonSafe<{
         ok?: boolean;
         authenticated?: boolean;
+        expiresInSeconds?: number;
+        gateToken?: string;
         error?: string;
         errorCode?: string;
         retryAfterSec?: number;
         remainingAttempts?: number;
       }>(res);
       if (res.ok && data?.authenticated) {
+        if (data.gateToken && typeof window !== 'undefined') {
+          try {
+            window.sessionStorage.setItem(DEV_GATE_SESSION_STORAGE_KEY, data.gateToken);
+          } catch {
+            // ignore storage errors
+          }
+        }
         setCode('');
-        onAuthenticated();
+        onAuthenticated({
+          expiresInSeconds: data.expiresInSeconds,
+          gateToken: data.gateToken,
+        });
         return;
       }
       if (typeof data?.retryAfterSec === 'number' && data.retryAfterSec > 0) {

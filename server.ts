@@ -11270,11 +11270,16 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   });
 
   const UpdateGatewayKeySchema = z.object({
-    name: z.string().trim().min(2).max(80).optional(),
+    name: z.string().trim().min(1).max(80).optional(),
     description: z.string().trim().max(200).optional(),
     enabled: z.boolean().optional(),
-    scopes: z.array(z.enum(['freefire:read', 'pubg:read', 'stats:read'])).min(1).optional(),
-    rateLimitPerMinute: z.number().int().min(1).max(600).optional(),
+    scopes: z
+      .array(z.enum(['lookup', 'stats', 'like', 'banner', 'pubg', 'freefire:read', 'pubg:read', 'stats:read']))
+      .min(1)
+      .optional(),
+    rateLimit: z.number().int().min(0).max(100000).optional(),
+    rateLimitPerMinute: z.number().int().min(0).max(100000).optional(),
+    rateLimitWindow: z.enum(['minute', 'hour', 'day']).optional(),
     expiresAt: z.string().trim().max(64).nullable().optional(),
   });
 
@@ -11286,8 +11291,13 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     }
     let updated: ReturnType<typeof updateGatewayKey>;
     try {
+      const effectiveLimit =
+        parsed.data.rateLimit !== undefined ? parsed.data.rateLimit : parsed.data.rateLimitPerMinute;
       updated = updateGatewayKey(req.params.id, {
         ...parsed.data,
+        rateLimit: effectiveLimit,
+        rateLimitPerMinute: effectiveLimit,
+        rateLimitWindow: parsed.data.rateLimitWindow as GatewayRateLimitWindow | undefined,
         scopes: parsed.data.scopes as GatewayScope[] | undefined,
       });
     } catch (err) {
@@ -11479,6 +11489,16 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   // ==================================================
   // DEVELOPER PORTAL ACCESS GATE (Backend Enforced)
   // ==================================================
+  const extractDeveloperGateToken = (req: Request): string | null => {
+    const fromCookie = parseCookieHeader(req.headers.cookie, DEV_GATE_COOKIE);
+    if (fromCookie) return fromCookie;
+    const fromHeader = req.headers['x-developer-gate-token'];
+    if (typeof fromHeader === 'string' && fromHeader.trim()) {
+      return fromHeader.trim();
+    }
+    return null;
+  };
+
   const requireDeveloperGate = (req: Request, res: Response, next: NextFunction): void => {
     const decision = getDeveloperGateAccessDecision();
     if (decision === 'open') {
@@ -11496,7 +11516,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       });
       return;
     }
-    const token = parseCookieHeader(req.headers.cookie, DEV_GATE_COOKIE);
+    const token = extractDeveloperGateToken(req);
     if (!verifyDeveloperGateToken(token)) {
       res.setHeader('Cache-Control', 'no-store');
       res.status(403).json({
@@ -11513,7 +11533,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   app.get('/api/developer/gate/status', (req, res) => {
     const status = getDeveloperGatePublicStatus();
     const decision = getDeveloperGateAccessDecision();
-    const token = parseCookieHeader(req.headers.cookie, DEV_GATE_COOKIE);
+    const token = extractDeveloperGateToken(req);
     const authenticated =
       decision === 'open' || (decision === 'gate_required' && verifyDeveloperGateToken(token));
     res.setHeader('Cache-Control', 'no-store');
@@ -11569,6 +11589,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       ok: true,
       authenticated: true,
       expiresInSeconds: ttlSeconds,
+      gateToken: signedToken,
     });
   });
 

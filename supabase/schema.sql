@@ -659,7 +659,8 @@ create table if not exists public.developer_api_keys (
   key_prefix text not null,
   key_hash text not null unique,
   scopes text[] not null default array['freefire:read', 'stats:read']::text[],
-  rate_limit_per_minute integer not null default 30 check (rate_limit_per_minute between 1 and 600),
+  rate_limit_per_minute integer not null default 30 check (rate_limit_per_minute >= 0),
+  rate_limit_window text not null default 'minute' check (rate_limit_window in ('minute', 'hour', 'day')),
   enabled boolean not null default true,
   expires_at timestamptz null,
   revoked_at timestamptz null,
@@ -741,7 +742,8 @@ as $$
 declare
   v_now timestamptz := clock_timestamp();
   v_day text := to_char(v_now at time zone 'UTC', 'YYYY-MM-DD');
-  v_limit integer := least(greatest(coalesce(p_limit, 30), 1), 600);
+  v_unlimited boolean := (p_limit is not null and p_limit <= 0);
+  v_limit integer := case when v_unlimited then 0 else greatest(coalesce(p_limit, 30), 1) end;
   v_row public.developer_api_usage%rowtype;
   v_min_start timestamptz;
   v_min_count integer;
@@ -776,7 +778,7 @@ begin
 
   v_reset_at := v_min_start + interval '60 seconds';
 
-  if v_min_count >= v_limit then
+  if not v_unlimited and v_min_count >= v_limit then
     v_retry_after := greatest(1, ceil(extract(epoch from (v_reset_at - v_now)))::integer);
     update public.developer_api_usage
     set
@@ -816,7 +818,7 @@ begin
     'allowed', true,
     'limit', v_limit,
     'used', v_min_count,
-    'remaining', greatest(0, v_limit - v_min_count),
+    'remaining', case when v_unlimited then 999999 else greatest(0, v_limit - v_min_count) end,
     'reset_at', v_reset_at,
     'retry_after_seconds', 0,
     'day_key', v_day,

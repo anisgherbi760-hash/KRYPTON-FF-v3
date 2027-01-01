@@ -831,6 +831,8 @@ export async function updateGatewayKeyAsync(
       description: updated.description,
       enabled: updated.enabled,
       scopes: updated.scopes,
+      rateLimit: updated.rateLimit,
+      rateLimitWindow: updated.rateLimitWindow,
       rateLimitPerMinute: updated.rateLimitPerMinute,
       expiresAt: updated.expiresAt ?? null,
     });
@@ -862,8 +864,12 @@ export async function updateGatewayKeyAsync(
         );
         if (validScopes.length > 0) pgPatch.scopes = validScopes;
       }
-      if (typeof patch.rateLimitPerMinute === 'number' && Number.isFinite(patch.rateLimitPerMinute)) {
-        pgPatch.rate_limit_per_minute = Math.max(1, Math.min(600, Math.round(patch.rateLimitPerMinute)));
+      const rawLimit = patch.rateLimit !== undefined ? patch.rateLimit : patch.rateLimitPerMinute;
+      if (typeof rawLimit === 'number' && Number.isFinite(rawLimit)) {
+        pgPatch.rate_limit_per_minute = Math.max(0, Math.min(100000, Math.round(rawLimit)));
+      }
+      if (patch.rateLimitWindow === 'minute' || patch.rateLimitWindow === 'hour' || patch.rateLimitWindow === 'day') {
+        pgPatch.rate_limit_window = patch.rateLimitWindow;
       }
       const { data: updatedRow, error: updErr } = await client
         .from('developer_api_keys')
@@ -1192,8 +1198,21 @@ export async function authenticateGatewayKeyAsync(
         const validationErr = validateMatchedGatewayKey(match, requiredScope, nowMs);
         if (validationErr) return validationErr;
 
-        if (match.rateLimit === 0) {
+        const effectiveLimit =
+          match.rateLimit !== undefined ? match.rateLimit : match.rateLimitPerMinute;
+        const effectiveWindow = match.rateLimitWindow || 'minute';
+        if (effectiveLimit <= 0 || effectiveWindow !== 'minute' || effectiveLimit > 600) {
           const quota = consumeLocalQuotaAtomic(match, nowMs);
+          if (!quota.ok) {
+            return {
+              ok: false,
+              status: 429,
+              errorCode: 'RATE_LIMIT_EXCEEDED',
+              error: `Rate limit exceeded (${effectiveLimit} req/${effectiveWindow}). Retry in ${quota.retryAfterSec}s.`,
+              retryAfterSec: quota.retryAfterSec,
+              rateLimit: quota.rateLimit,
+            };
+          }
           return {
             ok: true,
             key: match,

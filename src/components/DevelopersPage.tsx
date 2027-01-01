@@ -48,6 +48,7 @@ import {
   type CreateApiKeyPayload,
 } from './DeveloperApiKeysManager.tsx';
 import {
+  DEV_GATE_SESSION_STORAGE_KEY,
   DeveloperGateScreen,
   type DeveloperGateStatusPayload,
 } from './DeveloperGateScreen.tsx';
@@ -190,6 +191,34 @@ function downloadJsonFile(filename: string, payload: unknown): void {
   }
 }
 
+function getStoredDeveloperGateToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const token = window.sessionStorage.getItem(DEV_GATE_SESSION_STORAGE_KEY);
+    return token && token.trim() ? token.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+function getDeveloperGateHeaders(extra?: Record<string, string>): Record<string, string> {
+  const headers: Record<string, string> = { ...(extra || {}) };
+  const token = getStoredDeveloperGateToken();
+  if (token) {
+    headers['X-Developer-Gate-Token'] = token;
+  }
+  return headers;
+}
+
+function clearDeveloperGateToken(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.removeItem(DEV_GATE_SESSION_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function DevelopersPage({
   currentUser,
   authToken,
@@ -261,6 +290,7 @@ export function DevelopersPage({
       status === 403 &&
       (errorCode === 'DEV_GATE_REQUIRED' || errorCode === 'DEV_GATE_DISABLED_LOCKED')
     ) {
+      clearDeveloperGateToken();
       setGateUnlocked(false);
       setPortal(null);
       setDocsPayload(null);
@@ -278,15 +308,21 @@ export function DevelopersPage({
     }
     try {
       const res = await fetch(apiUrl('/api/developer/gate/status'), {
+        headers: getDeveloperGateHeaders(),
         credentials: 'include',
         cache: 'no-store',
       });
       const { data } = await readJsonSafe<DeveloperGateStatusPayload>(res);
       if (res.ok && data) {
         setGateStatus(data);
+        const unlocked = data.authenticated === true && !data.lockedClosed;
+        if (!unlocked) {
+          clearDeveloperGateToken();
+        }
         // STRICT FAIL-CLOSED: unlock only if backend explicitly confirms authenticated && !lockedClosed
-        setGateUnlocked(data.authenticated === true && !data.lockedClosed);
+        setGateUnlocked(unlocked);
       } else if (res.status === 401 || res.status === 403) {
+        clearDeveloperGateToken();
         setGateUnlocked(false);
         if (data) setGateStatus(data);
       }
@@ -307,9 +343,11 @@ export function DevelopersPage({
     try {
       await fetch(apiUrl('/api/developer/gate/logout'), {
         method: 'POST',
+        headers: getDeveloperGateHeaders(),
         credentials: 'include',
       });
     } finally {
+      clearDeveloperGateToken();
       setGateUnlocked(false);
       setPortal(null);
       setDocsPayload(null);
@@ -329,6 +367,7 @@ export function DevelopersPage({
     setError(null);
     try {
       const docsRes = await fetch(apiUrl('/api/developer/docs'), {
+        headers: getDeveloperGateHeaders(),
         credentials: 'include',
         cache: 'no-store',
       });
@@ -345,7 +384,7 @@ export function DevelopersPage({
         return;
       }
       const ovRes = await fetch(apiUrl('/api/developer/overview'), {
-        headers: getAuthHeaders(authToken),
+        headers: getDeveloperGateHeaders(getAuthHeaders(authToken)),
         credentials: 'include',
         cache: 'no-store',
       });
@@ -376,6 +415,7 @@ export function DevelopersPage({
     setStatusLoading(true);
     try {
       const res = await fetch(apiUrl('/api/developer/status'), {
+        headers: getDeveloperGateHeaders(),
         credentials: 'include',
         cache: 'no-store',
       });
@@ -391,9 +431,10 @@ export function DevelopersPage({
     if (!gateUnlocked) return;
     setSpecsLoading(true);
     try {
+      const gateHeaders = getDeveloperGateHeaders();
       const [oaRes, pmRes] = await Promise.all([
-        fetch(apiUrl('/api/developer/openapi.json'), { credentials: 'include', cache: 'no-store' }),
-        fetch(apiUrl('/api/developer/postman.json'), { credentials: 'include', cache: 'no-store' }),
+        fetch(apiUrl('/api/developer/openapi.json'), { headers: gateHeaders, credentials: 'include', cache: 'no-store' }),
+        fetch(apiUrl('/api/developer/postman.json'), { headers: gateHeaders, credentials: 'include', cache: 'no-store' }),
       ]);
       const [oaRead, pmRead] = await Promise.all([
         readJsonSafe<Record<string, unknown> & { errorCode?: string }>(oaRes),
@@ -424,7 +465,7 @@ export function DevelopersPage({
     setNotice(null);
     const res = await fetch(apiUrl('/api/developer/keys'), {
       method: 'POST',
-      headers: getAuthHeaders(authToken),
+      headers: getDeveloperGateHeaders(getAuthHeaders(authToken)),
       credentials: 'include',
       body: JSON.stringify(payload),
     });
@@ -451,7 +492,7 @@ export function DevelopersPage({
     setError(null);
     const res = await fetch(apiUrl(`/api/developer/keys/${encodeURIComponent(key.id)}`), {
       method: 'PATCH',
-      headers: getAuthHeaders(authToken),
+      headers: getDeveloperGateHeaders(getAuthHeaders(authToken)),
       credentials: 'include',
       body: JSON.stringify({ enabled: !key.enabled }),
     });
@@ -468,7 +509,7 @@ export function DevelopersPage({
     setError(null);
     const res = await fetch(apiUrl(`/api/developer/keys/${encodeURIComponent(keyId)}/revoke`), {
       method: 'POST',
-      headers: getAuthHeaders(authToken),
+      headers: getDeveloperGateHeaders(getAuthHeaders(authToken)),
       credentials: 'include',
     });
     const { data } = await readJsonSafe<{ error?: string; errorCode?: string }>(res);
@@ -484,7 +525,7 @@ export function DevelopersPage({
     setError(null);
     const res = await fetch(apiUrl(`/api/developer/keys/${encodeURIComponent(key.id)}`), {
       method: 'DELETE',
-      headers: getAuthHeaders(authToken),
+      headers: getDeveloperGateHeaders(getAuthHeaders(authToken)),
       credentials: 'include',
     });
     const { data } = await readJsonSafe<{ error?: string; errorCode?: string }>(res);
@@ -502,7 +543,7 @@ export function DevelopersPage({
       apiUrl(`/api/developer/keys/${encodeURIComponent(key.id)}/regenerate`),
       {
         method: 'POST',
-        headers: getAuthHeaders(authToken),
+        headers: getDeveloperGateHeaders(getAuthHeaders(authToken)),
         credentials: 'include',
       }
     );
@@ -588,7 +629,7 @@ export function DevelopersPage({
       const res = await fetch(apiUrl('/api/developer/test'), {
         method: 'POST',
         credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getDeveloperGateHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           apiKey: apiKeyInput.trim() || undefined,
           authMethod,
@@ -682,8 +723,30 @@ export function DevelopersPage({
       <DeveloperGateScreen
         lang={lang}
         status={gateStatus}
-        onAuthenticated={() => {
-          void checkGateStatus();
+        onAuthenticated={(payload) => {
+          setGateUnlocked(true);
+          setGateChecking(false);
+          setGateStatus((prev) =>
+            prev
+              ? { ...prev, authenticated: true, lockedClosed: false }
+              : {
+                  ok: true,
+                  enabled: true,
+                  lockedClosed: false,
+                  configured: true,
+                  expired: false,
+                  revoked: false,
+                  consumed: false,
+                  authenticated: true,
+                  usageMode: 'multi',
+                  expiresAt: null,
+                  sessionTtlMinutes: payload?.expiresInSeconds
+                    ? Math.round(payload.expiresInSeconds / 60)
+                    : 120,
+                  maxAttempts: 5,
+                  lockoutMinutes: 15,
+                }
+          );
         }}
         onBackHome={onBackToHome}
         onRefreshStatus={() => {
@@ -1057,7 +1120,7 @@ export function DevelopersPage({
                     </div>
                   </div>
                 ) : (
-                  <div className="rounded-xl border border-[#00FF87]/25 bg-[#050907]/92 p-4 sm:p-5">
+                  <div className="space-y-4">
                     <DeveloperApiKeysManager
                       keys={portal?.keys || []}
                       loading={loading}

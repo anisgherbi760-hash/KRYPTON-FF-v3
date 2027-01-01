@@ -275,18 +275,39 @@ describe('Developer Portal Security Gate & Unified Gateway Flow', () => {
     });
     assert.equal(oldRes.status, 401);
 
-    // Correct new code sets HttpOnly cookie and unlocks /api/developer/*
+    // Correct new code sets HttpOnly cookie and returns fallback gateToken, unlocking /api/developer/*
     const okRes = await fetch(`${baseUrl}/api/developer/gate/authenticate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ code: 'NewStrongCode#2026' }),
     });
     assert.equal(okRes.status, 200);
+    const okJson = (await okRes.json()) as {
+      ok: boolean;
+      authenticated: boolean;
+      gateToken?: string;
+    };
+    assert.equal(okJson.ok, true);
+    assert.equal(okJson.authenticated, true);
+    assert.ok(okJson.gateToken && okJson.gateToken.length > 20, 'Expected signed gateToken fallback');
+    const gateTokenHeader = okJson.gateToken!;
     const setCookieHeader = extractCookieValue(okRes, DEV_GATE_COOKIE);
     assert(setCookieHeader, 'Expected HttpOnly krypton_dev_gate Set-Cookie header');
     assert.match(setCookieHeader, /HttpOnly/i);
     assert.match(setCookieHeader, /SameSite=(Lax|None)/i);
     const gateCookie = cookiePair(setCookieHeader);
+
+    // Verify /api/developer/docs works with X-Developer-Gate-Token even without Cookie header
+    const docsTokenRes = await fetch(`${baseUrl}/api/developer/docs`, {
+      headers: { 'X-Developer-Gate-Token': gateTokenHeader },
+    });
+    assert.equal(docsTokenRes.status, 200);
+
+    const statusTokenRes = await fetch(`${baseUrl}/api/developer/gate/status`, {
+      headers: { 'X-Developer-Gate-Token': gateTokenHeader },
+    });
+    const statusTokenJson = (await statusTokenRes.json()) as { authenticated: boolean };
+    assert.equal(statusTokenJson.authenticated, true);
 
     // Verify /api/developer/docs and /api/developer/overview now succeed
     const docsRes = await fetch(`${baseUrl}/api/developer/docs`, {
@@ -364,7 +385,7 @@ describe('Developer Portal Security Gate & Unified Gateway Flow', () => {
     const afterRevokeBody = (await afterRevokeRes.json()) as { errorCode?: string };
     assert.equal(afterRevokeBody.errorCode, 'API_KEY_REVOKED');
 
-    // Scenario 6: Revoke all sessions immediately invalidates existing gate cookie
+    // Scenario 6: Revoke all sessions immediately invalidates existing gate cookie AND header token
     const revSessRes = await fetch(`${baseUrl}/api/admin/security/developer-portal/sessions/revoke`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${superAdminToken}` },
@@ -376,6 +397,11 @@ describe('Developer Portal Security Gate & Unified Gateway Flow', () => {
     assert.equal(staleRes.status, 403);
     const staleBody = (await staleRes.json()) as { errorCode?: string };
     assert.equal(staleBody.errorCode, 'DEV_GATE_REQUIRED');
+
+    const staleHeaderRes = await fetch(`${baseUrl}/api/developer/docs`, {
+      headers: { 'X-Developer-Gate-Token': gateTokenHeader },
+    });
+    assert.equal(staleHeaderRes.status, 403);
   });
 
   it('4. rejects expired and single-use consumed codes', async () => {
