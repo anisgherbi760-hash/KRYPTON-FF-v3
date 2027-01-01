@@ -407,9 +407,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
   }
 }
 
-export function AdminApiGatewayPanel({ authToken, lang }: AdminApiGatewayPanelProps) {
+export function AdminApiGatewayPanel({ authToken, lang, defaultTab }: AdminApiGatewayPanelProps) {
   const isAr = lang === 'ar';
-  const [activeTab, setActiveTab] = useState<LabTabId>('keys');
+  const [activeTab, setActiveTab] = useState<LabTabId>(defaultTab || 'keys');
   const [data, setData] = useState<GatewayAnalyticsPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
