@@ -525,7 +525,7 @@ export function AdminLikesProviderCard({
                 required
                 value={form.baseUrl}
                 onChange={(e) => setForm((p) => ({ ...p, baseUrl: e.target.value }))}
-                className="w-full rounded-xl border border-white/10 bg-[#0E1326] px-3 py-2 text-xs font-mono text-white focus:border-[#00E5FF] focus:outline-none"
+                className="w-full min-w-0 rounded-xl border border-white/10 bg-[#0E1326] px-3 py-2 text-[10px] sm:text-[11px] font-mono tracking-tight text-white focus:border-[#00E5FF] focus:outline-none"
                 placeholder="https://likes.example.com"
               />
             </div>
