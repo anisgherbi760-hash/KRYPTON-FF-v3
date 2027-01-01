@@ -32,6 +32,9 @@ import type {
 interface AdminApiGatewayPanelProps {
   authToken?: string | null;
   lang: 'ar' | 'en' | 'fr';
+  defaultTab?: LabTabId;
+  initialTesterKey?: string;
+  onOpenKeysSection?: () => void;
 }
 
 type LabTabId = 'keys' | 'tester' | 'codegen' | 'docs' | 'logs';
@@ -407,15 +410,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
   }
 }
 
-export function AdminApiGatewayPanel({ authToken, lang, defaultTab }: AdminApiGatewayPanelProps) {
+export function AdminApiGatewayPanel({
+  authToken,
+  lang,
+  defaultTab,
+  initialTesterKey,
+  onOpenKeysSection,
+}: AdminApiGatewayPanelProps) {
   const isAr = lang === 'ar';
-  const [activeTab, setActiveTab] = useState<LabTabId>(defaultTab || 'keys');
+  const [activeTab, setActiveTab] = useState<LabTabId>(
+    defaultTab || (initialTesterKey ? 'tester' : 'keys')
+  );
   const [data, setData] = useState<GatewayAnalyticsPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   // Tester State
-  const [testerKey, setTesterKey] = useState('');
+  const [testerKey, setTesterKey] = useState(initialTesterKey || '');
   const [showTesterKey, setShowTesterKey] = useState(false);
   const [testEndpoint, setTestEndpoint] = useState<GatewayEndpointPath>('/api/v1/freefire/account');
   const [testUid, setTestUid] = useState('');
@@ -423,6 +434,13 @@ export function AdminApiGatewayPanel({ authToken, lang, defaultTab }: AdminApiGa
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<GatewayKeyTestResult | null>(null);
   const [copiedTestJson, setCopiedTestJson] = useState(false);
+
+  useEffect(() => {
+    if (initialTesterKey) {
+      setTesterKey(initialTesterKey);
+      setActiveTab('tester');
+    }
+  }, [initialTesterKey]);
 
   // Code Generator State
   const [codeEndpoint, setCodeEndpoint] = useState<GatewayEndpointPath>('/api/v1/freefire/account');
@@ -653,14 +671,26 @@ export function AdminApiGatewayPanel({ authToken, lang, defaultTab }: AdminApiGa
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => void loadGateway()}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#080B16] px-3 py-1.5 text-xs font-semibold text-[#F8FAFC] hover:border-[#00E5FF]/50 cursor-pointer"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-            <span>{isAr ? 'تحديث' : 'Refresh'}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {onOpenKeysSection && (
+              <button
+                type="button"
+                onClick={onOpenKeysSection}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#00E5FF]/40 bg-[#00E5FF]/10 px-3 py-1.5 text-xs font-bold text-[#00E5FF] hover:bg-[#00E5FF]/20 cursor-pointer whitespace-nowrap"
+              >
+                <KeyRound className="h-3.5 w-3.5" />
+                <span>{isAr ? 'إدارة المفاتيح' : 'Manage API Keys'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => void loadGateway()}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#080B16] px-3 py-1.5 text-xs font-semibold text-[#F8FAFC] hover:border-[#00E5FF]/50 cursor-pointer whitespace-nowrap"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+              <span>{isAr ? 'تحديث' : 'Refresh'}</span>
+            </button>
+          </div>
         </div>
 
         {error && (

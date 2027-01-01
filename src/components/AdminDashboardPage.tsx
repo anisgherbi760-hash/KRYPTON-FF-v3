@@ -132,6 +132,11 @@ const AdminDeveloperPortalSecurityPanel = lazy(() =>
     default: m.AdminDeveloperPortalSecurityPanel,
   }))
 );
+const AdminDeveloperApiKeysPanel = lazy(() =>
+  import('./AdminDeveloperApiKeysPanel.tsx').then((m) => ({
+    default: m.AdminDeveloperApiKeysPanel,
+  }))
+);
 const ApiCredentialsManager = lazy(() =>
   import('./ApiCredentialsManager.tsx').then((m) => ({ default: m.ApiCredentialsManager }))
 );
@@ -155,7 +160,11 @@ function AdminPanelSkeleton() {
 }
 
 export type AdminSectionId = AdminPermission;
-export type AdminNavId = AdminSectionId | 'error_logs' | 'disabled_features';
+export type AdminNavId =
+  | AdminSectionId
+  | 'developer_api_keys'
+  | 'error_logs'
+  | 'disabled_features';
 
 interface AdminDashboardPageProps {
   currentUser: AuthUser;
@@ -166,124 +175,146 @@ interface AdminDashboardPageProps {
   onCatalogUpdated: () => void | Promise<void>;
 }
 
-interface AdminCategory {
+export interface AdminCategory {
   id: string;
   label: { ar: string; en: string; fr: string };
   description: { ar: string; en: string; fr: string };
   sections: AdminNavId[];
 }
 
-const ADMIN_CATEGORIES: AdminCategory[] = [
+export const ADMIN_CATEGORIES: AdminCategory[] = [
   {
     id: 'dashboard',
     label: { ar: 'لوحة التحكم', en: 'Dashboard', fr: 'Tableau de bord' },
-    description: { ar: 'ملخص الأداء والإحصاءات الحية للمنصة.', en: 'Live platform metrics and analytics overview.', fr: 'Vue d’ensemble et analytique en direct.' },
+    description: {
+      ar: 'ملخص الأداء والإحصاءات الحية للمنصة.',
+      en: 'Live platform metrics and analytics overview.',
+      fr: 'Vue d’ensemble et analytique en direct.',
+    },
     sections: ['overview', 'analytics'],
   },
   {
+    id: 'users_mgmt',
+    label: { ar: 'إدارة المستخدمين', en: 'Users & Access', fr: 'Utilisateurs & Accès' },
+    description: {
+      ar: 'إدارة حسابات اللاعبين وصلاحيات المشرفين (RBAC).',
+      en: 'Player accounts and admin RBAC roles.',
+      fr: 'Comptes joueurs et rôles RBAC.',
+    },
+    sections: ['users', 'admins'],
+  },
+  {
     id: 'freefire',
-    label: { ar: 'إدارة Free Fire', en: 'Free Fire Management', fr: 'Gestion Free Fire' },
-    description: { ar: 'أدوات فحص حسابات Free Fire ومزود الإعجابات.', en: 'Free Fire UID lookup tools and likes provider.', fr: 'Outils UID Free Fire et fournisseur likes.' },
-    sections: ['uid_checker', 'likes_provider'],
+    label: { ar: 'إدارة Free Fire', en: 'Free Fire Providers & Tools', fr: 'Gestion Free Fire' },
+    description: {
+      ar: 'مزودو فحص Free Fire UID، أداة الفحص المباشر، ومزود الإعجابات (معزول عن PUBG).',
+      en: 'Isolated Free Fire UID providers, live UID checker, and likes provider.',
+      fr: 'Fournisseurs UID Free Fire, vérificateur et fournisseur likes (isolés de PUBG).',
+    },
+    sections: ['providers', 'uid_checker', 'likes_provider'],
   },
   {
     id: 'pubg',
-    label: { ar: 'إدارة PUBG', en: 'PUBG Management', fr: 'Gestion PUBG' },
-    description: { ar: 'إدارة مستقلة تماماً لمزودي فحص PUBG Mobile.', en: 'Isolated PUBG Mobile lookup providers.', fr: 'Fournisseurs PUBG Mobile isolés.' },
+    label: { ar: 'إدارة PUBG Mobile', en: 'PUBG Mobile Providers', fr: 'Fournisseurs PUBG Mobile' },
+    description: {
+      ar: 'قسم مستقل ومعزول تماماً لإدارة مزودي فحص حسابات PUBG Mobile.',
+      en: 'Completely isolated PUBG Mobile API lookup providers.',
+      fr: 'Gestion isolée des fournisseurs API PUBG Mobile.',
+    },
     sections: ['pubg_providers'],
   },
   {
-    id: 'apis',
-    label: { ar: 'API والتكاملات', en: 'API & Integrations', fr: 'API & Intégrations' },
-    description: { ar: 'مزودو Free Fire، خزنة المفاتيح المشفرة، والمراقبة.', en: 'FF providers, encrypted credentials vault, and monitoring.', fr: 'Fournisseurs FF, clés chiffrées et suivi.' },
-    sections: ['providers', 'api_credentials', 'api_monitoring'],
-  },
-  {
-    id: 'ai_mgmt',
-    label: { ar: 'إدارة الذكاء الاصطناعي', en: 'AI Management', fr: 'Gestion IA' },
-    description: { ar: 'إعدادات المساعد وتكاملات نماذج AI للإدارة.', en: 'Admin assistant and AI provider integrations.', fr: 'Assistant et intégrations IA.' },
-    sections: ['ai', 'ai_integrations'],
-  },
-  {
-    id: 'users_mgmt',
-    label: { ar: 'إدارة المستخدمين', en: 'Users Management', fr: 'Utilisateurs' },
-    description: { ar: 'إدارة حسابات اللاعبين وصلاحيات المشرفين (RBAC).', en: 'Player accounts and admin RBAC roles.', fr: 'Comptes joueurs et rôles RBAC.' },
-    sections: ['users', 'admins'],
+    id: 'developer_apis',
+    label: { ar: 'منصة API والمطورين', en: 'Developer API & Gateway', fr: 'API Développeurs' },
+    description: {
+      ar: 'مفاتيح API للمطورين، مختبر API، خزنة مفاتيح المزودين، والمراقبة المباشرة.',
+      en: 'Developer API keys, interactive API Lab, provider credentials vault, and live monitoring.',
+      fr: 'Clés API développeur, Labo API, coffre-fort et surveillance en direct.',
+    },
+    sections: ['developer_api_keys', 'developer_api_lab', 'api_credentials', 'api_monitoring'],
   },
   {
     id: 'security_mgmt',
     label: { ar: 'الأمان والحماية', en: 'Security & Protection', fr: 'Sécurité' },
-    description: { ar: 'مركز الأمان، حظر VPN/IP، والتحقق البشري.', en: 'Security center, VPN/IP rules, and verification.', fr: 'Sécurité, VPN/IP et vérification.' },
+    description: {
+      ar: 'مركز الأمان، حظر VPN/IP، كود بوابة المطورين، والتحقق البشري.',
+      en: 'Security center, VPN/IP protection, developer portal access code, and human verification.',
+      fr: 'Sécurité, VPN/IP, code portail développeur et vérification humaine.',
+    },
     sections: ['security', 'verification'],
   },
   {
-    id: 'db_system',
-    label: { ar: 'قاعدة البيانات والنظام', en: 'Database & System', fr: 'Base & Système' },
-    description: { ar: 'تشخيص النظام والميزات المعطّلة وبطاقات DNA دون أزرار حذف.', en: 'Feature flags, disabled features inspection, DNA records, and diagnostics.', fr: 'Fonctionnalités, inspection et diagnostics.' },
-    sections: ['features', 'disabled_features', 'dna'],
+    id: 'content_community',
+    label: { ar: 'المحتوى والدعم', en: 'Content & Community', fr: 'Contenu & Support' },
+    description: {
+      ar: 'بطاقات DNA، تذاكر الدعم والشكاوى، المعرض، النصوص، الأسئلة، والإشعارات.',
+      en: 'DNA cards, player complaints, gallery media, site copy, FAQs, and notifications.',
+      fr: 'Cartes DNA, plaintes, galerie, contenu du site, FAQ et notifications.',
+    },
+    sections: ['dna', 'complaints', 'gallery', 'content', 'faqs', 'notifications'],
   },
   {
-    id: 'website',
-    label: { ar: 'إعدادات الموقع', en: 'Website Settings', fr: 'Paramètres site' },
-    description: { ar: 'المحتوى، المعرض، الأسئلة الشائعة، وبث الإشعارات.', en: 'Content, gallery, FAQs, and notifications.', fr: 'Contenu, galerie, FAQ et alertes.' },
-    sections: ['content', 'gallery', 'faqs', 'notifications'],
+    id: 'ai_mgmt',
+    label: { ar: 'الذكاء الاصطناعي', en: 'AI Management', fr: 'Gestion IA' },
+    description: {
+      ar: 'إعدادات المساعد الذكي، قاعدة المعرفة، وتكاملات نماذج AI.',
+      en: 'Assistant settings, knowledge base, and AI provider integrations.',
+      fr: 'Paramètres assistant, base de connaissances et intégrations IA.',
+    },
+    sections: ['ai', 'ai_integrations'],
   },
   {
-    id: 'logs_mgmt',
-    label: { ar: 'السجلات والمراقبة', en: 'Logs & Monitoring', fr: 'Journaux & Suivi' },
-    description: { ar: 'سجل الرقابة غير القابل للتعديل وسجل الأخطاء التقنية.', en: 'Immutable audit trail and technical error logs.', fr: 'Audit immuable et journaux erreurs.' },
-    sections: ['logs', 'error_logs'],
-  },
-  {
-    id: 'developer_api_lab',
-    label: { ar: 'مختبر API المطورين', en: 'Developer API Lab', fr: 'Labo API Développeurs' },
-    description: { ar: 'إدارة مفاتيح API Gateway، اختبار الطلبات الحية، ومولّد الأكواد بـ 10 لغات.', en: 'Manage API keys, run live endpoint tests, generate code in 10 languages, and inspect error logs.', fr: 'Clés API, tests en direct, générateur 10 langages et journaux.' },
-    sections: ['developer_api_lab'],
-  },
-  {
-    id: 'support',
-    label: { ar: 'الشكاوى والدعم', en: 'Complaints & Support', fr: 'Support' },
-    description: { ar: 'مراجعة تذاكر الدعم والرد على شكاوى اللاعبين.', en: 'Review and resolve player support tickets.', fr: 'Traiter les tickets et plaintes.' },
-    sections: ['complaints'],
-  },
-  {
-    id: 'admin_settings',
-    label: { ar: 'إعدادات الإدارة', en: 'Admin Settings', fr: 'Réglages Admin' },
-    description: { ar: 'الإعدادات المركزية للمهل والحدود والتخزين المؤقت والصيانة.', en: 'Central settings for timeouts, cache, limits, and maintenance.', fr: 'Réglages centraux système et maintenance.' },
-    sections: ['settings'],
+    id: 'system_logs',
+    label: { ar: 'النظام والسجلات', en: 'System & Logs', fr: 'Système & Journaux' },
+    description: {
+      ar: 'إدارة الميزات، الميزات المعطّلة، سجلات الرقابة، الأخطاء التقنية، وإعدادات النظام.',
+      en: 'Feature toggles, disabled features, audit logs, error logs, and central settings.',
+      fr: 'Fonctionnalités, journaux d’audit, journaux d’erreurs et réglages système.',
+    },
+    sections: ['features', 'disabled_features', 'logs', 'error_logs', 'settings'],
   },
 ];
 
-const SIDEBAR_ITEMS: {
+export const SIDEBAR_ITEMS: {
   id: AdminNavId;
   label: { ar: string; en: string; fr: string };
   icon: typeof LayoutDashboard;
 }[] = [
+  // 1. Dashboard
   { id: 'overview', label: { ar: 'نظرة عامة', en: 'Overview', fr: 'Vue générale' }, icon: LayoutDashboard },
+  { id: 'analytics', label: { ar: 'التحليلات والمخططات', en: 'Analytics & Charts', fr: 'Analytiques' }, icon: BarChart3 },
+  // 2. Users & Access
   { id: 'users', label: { ar: 'المستخدمون', en: 'Users', fr: 'Utilisateurs' }, icon: Users },
   { id: 'admins', label: { ar: 'المشرفون', en: 'Administrators', fr: 'Administrateurs' }, icon: ShieldCheck },
+  // 3. Free Fire Providers & Tools
+  { id: 'providers', label: { ar: 'مزودو فحص Free Fire', en: 'Free Fire API Providers', fr: 'Fournisseurs API FF' }, icon: Server },
   { id: 'uid_checker', label: { ar: 'فحص UID Free Fire', en: 'Free Fire UID Checker', fr: 'Vérif. UID FF' }, icon: Search },
-  { id: 'developer_api_lab', label: { ar: 'مختبر API المطورين', en: 'Developer API Lab', fr: 'Labo API Dev' }, icon: Terminal },
-  { id: 'complaints', label: { ar: 'الشكاوى والدعم', en: 'Complaints & Support', fr: 'Support & Plaintes' }, icon: MessageSquare },
-  { id: 'dna', label: { ar: 'بطاقات DNA', en: 'DNA Cards', fr: 'Cartes DNA' }, icon: Dna },
-  { id: 'ai', label: { ar: 'الذكاء الاصطناعي', en: 'AI Management', fr: 'Gestion IA' }, icon: Bot },
-  { id: 'ai_integrations', label: { ar: 'AI Integrations', en: 'AI Integrations', fr: 'AI Integrations' }, icon: Sparkles },
-  { id: 'providers', label: { ar: 'مزودو فحص Free Fire', en: 'FF API Manager', fr: 'Gestionnaire API FF' }, icon: Server },
+  { id: 'likes_provider', label: { ar: 'مزود إعجابات Free Fire', en: 'Free Fire Likes Provider', fr: 'Fournisseur Likes FF' }, icon: Heart },
+  // 4. PUBG Mobile Providers
   { id: 'pubg_providers', label: { ar: 'مزودو فحص PUBG', en: 'PUBG API Providers', fr: 'Fournisseurs PUBG API' }, icon: Crosshair },
-  { id: 'likes_provider', label: { ar: 'مفتاح ومزود الإعجابات', en: 'Likes API Provider', fr: 'Clé API Likes' }, icon: Heart },
-  { id: 'api_credentials', label: { ar: 'خزنة مفاتيح API', en: 'API Credentials', fr: 'Identifiants API' }, icon: KeyRound },
+  // 5. Developer API & Gateway
+  { id: 'developer_api_keys', label: { ar: 'مفاتيح API المطورين', en: 'Developer API Keys', fr: 'Clés API Développeur' }, icon: KeyRound },
+  { id: 'developer_api_lab', label: { ar: 'مختبر API المطورين', en: 'Developer API Lab', fr: 'Labo API Dev' }, icon: Terminal },
+  { id: 'api_credentials', label: { ar: 'خزنة مفاتيح المزودين', en: 'Provider Credentials', fr: 'Identifiants Fournisseurs' }, icon: Lock },
   { id: 'api_monitoring', label: { ar: 'مراقبة حالة المزودين', en: 'API Monitoring', fr: 'Surveillance API' }, icon: Activity },
+  // 6. Security & Protection
+  { id: 'security', label: { ar: 'مركز الأمان والحماية', en: 'Security Center', fr: 'Sécurité' }, icon: ShieldCheck },
   { id: 'verification', label: { ar: 'التحقق البشري', en: 'Human Verification', fr: 'Vérif. Humaine' }, icon: ShieldAlert },
+  // 7. Content & Community
+  { id: 'dna', label: { ar: 'بطاقات DNA', en: 'DNA Cards', fr: 'Cartes DNA' }, icon: Dna },
+  { id: 'complaints', label: { ar: 'الشكاوى والدعم', en: 'Complaints & Support', fr: 'Support & Plaintes' }, icon: MessageSquare },
   { id: 'gallery', label: { ar: 'إدارة المعرض والوسائط', en: 'Gallery & Media', fr: 'Galerie' }, icon: ImageIcon },
-  { id: 'faqs', label: { ar: 'الأسئلة الشائعة', en: 'FAQ Management', fr: 'FAQ' }, icon: HelpCircle },
   { id: 'content', label: { ar: 'محتوى ونصوص الموقع', en: 'Website Content', fr: 'Contenu Site' }, icon: Globe },
+  { id: 'faqs', label: { ar: 'الأسئلة الشائعة', en: 'FAQ Management', fr: 'FAQ' }, icon: HelpCircle },
   { id: 'notifications', label: { ar: 'إشعارات Push والبث', en: 'Push & Notifications', fr: 'Notifications Push' }, icon: Bell },
-  { id: 'analytics', label: { ar: 'التحليلات والمخططات', en: 'Analytics & Charts', fr: 'Analytiques' }, icon: BarChart3 },
-  { id: 'logs', label: { ar: 'سجلات النشاط والرقابة', en: 'Audit Logs', fr: "Journaux d'activité" }, icon: FileText },
-  { id: 'error_logs', label: { ar: 'سجل الأخطاء التقنية', en: 'Error Logs', fr: 'Journaux erreurs' }, icon: AlertTriangle },
-  { id: 'security', label: { ar: 'مركز الأمان والحماية', en: 'Security Center', fr: 'Sécurité' }, icon: Lock },
+  // 8. AI Management
+  { id: 'ai', label: { ar: 'مساعد الذكاء الاصطناعي', en: 'AI Management', fr: 'Gestion IA' }, icon: Bot },
+  { id: 'ai_integrations', label: { ar: 'تكاملات الذكاء الاصطناعي', en: 'AI Integrations', fr: 'Intégrations IA' }, icon: Sparkles },
+  // 9. System & Logs
   { id: 'features', label: { ar: 'إدارة الخدمات والميزات', en: 'Services & Features', fr: 'Services & Fonctionnalités' }, icon: Sliders },
   { id: 'disabled_features', label: { ar: 'الميزات المعطّلة', en: 'Disabled Features', fr: 'Fonctions désactivées' }, icon: Eye },
+  { id: 'logs', label: { ar: 'سجلات النشاط والرقابة', en: 'Audit Logs', fr: "Journaux d'activité" }, icon: FileText },
+  { id: 'error_logs', label: { ar: 'سجل الأخطاء التقنية', en: 'Error Logs', fr: 'Journaux erreurs' }, icon: AlertTriangle },
   { id: 'settings', label: { ar: 'إعدادات النظام والصيانة', en: 'System Settings', fr: 'Paramètres' }, icon: Settings },
 ];
 
@@ -312,6 +343,9 @@ export function AdminDashboardPage({
   const visibleSections = SIDEBAR_ITEMS.filter((item) => {
     if (item.id === 'providers' || item.id === 'pubg_providers' || item.id === 'likes_provider') {
       return isSuperAdmin;
+    }
+    if (item.id === 'developer_api_keys') {
+      return hasPerm('developer_api_lab');
     }
     if (item.id === 'error_logs') {
       return hasPerm('logs');
@@ -374,7 +408,7 @@ export function AdminDashboardPage({
     } catch {
       // Ignore parse errors
     }
-    return { dashboard: true, freefire: true, apis: true, admin_settings: true };
+    return { dashboard: true, freefire: true, pubg: true, developer_apis: true, system_logs: true };
   });
   const toggleCategory = useCallback((catId: string) => {
     setOpenCategories((prev) => {
@@ -399,6 +433,8 @@ export function AdminDashboardPage({
     });
   }, []);
   const [sidebarSearch, setSidebarSearch] = useState('');
+  const [labDefaultTab, setLabDefaultTab] = useState<'keys' | 'tester' | 'codegen' | 'docs' | 'logs'>('tester');
+  const [labTesterKey, setLabTesterKey] = useState('');
   const { lang, setLang } = useI18n();
 
   const [overview, setOverview] = useState<AdminOverviewData | null>(null);
@@ -2660,9 +2696,32 @@ export function AdminDashboardPage({
             </div>
           )}
 
-          {/* 4B. DEVELOPER API LAB (BEFORE COMPLAINTS) */}
+          {/* 4A. DEDICATED DEVELOPER API KEYS SECTION */}
+          {activeSection === 'developer_api_keys' && hasPerm('developer_api_lab') && (
+            <AdminDeveloperApiKeysPanel
+              authToken={authToken}
+              lang={lang}
+              isSuperAdmin={isSuperAdmin}
+              onOpenLab={(plainKey) => {
+                setLabDefaultTab('tester');
+                if (plainKey) setLabTesterKey(plainKey);
+                setActiveSection('developer_api_lab');
+              }}
+              onOpenPortalSecurity={
+                isSuperAdmin ? () => setActiveSection('security') : undefined
+              }
+            />
+          )}
+
+          {/* 4B. DEVELOPER API LAB */}
           {activeSection === 'developer_api_lab' && hasPerm('developer_api_lab') && (
-            <AdminApiGatewayPanel authToken={authToken} lang={lang} />
+            <AdminApiGatewayPanel
+              authToken={authToken}
+              lang={lang}
+              defaultTab={labDefaultTab}
+              initialTesterKey={labTesterKey}
+              onOpenKeysSection={() => setActiveSection('developer_api_keys')}
+            />
           )}
 
           {/* 5. COMPLAINTS & SUPPORT */}

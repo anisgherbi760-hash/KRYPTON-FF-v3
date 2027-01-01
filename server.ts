@@ -405,10 +405,10 @@ const registerLimiter = createRateLimiter({
   keyPrefix: 'register',
   getMaxRequests: async () => (await getSecuritySettings()).registerRateLimitPerMinute ?? 10,
 });
-const economyLimiter = createRateLimiter({
+const dnaClaimLimiter = createRateLimiter({
   windowMs: 60_000,
   maxRequests: 25,
-  keyPrefix: 'economy',
+  keyPrefix: 'dna_claim',
   keyByUser: true,
 });
 const aiLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 25, keyPrefix: 'ai', keyByUser: true });
@@ -3132,7 +3132,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     res.json({ cards });
   });
 
-  app.post('/api/dna/claim', requireAuth, economyLimiter, async (req, res) => {
+  app.post('/api/dna/claim', requireAuth, dnaClaimLimiter, async (req, res) => {
     if (!req.userRecord) {
       res.status(401).json({ error: 'يجب تسجيل الدخول أولاً.' });
       return;

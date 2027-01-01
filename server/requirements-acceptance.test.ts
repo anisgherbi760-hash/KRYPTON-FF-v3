@@ -499,4 +499,122 @@ describe('KRYPTON FF Mandatory Additions — Acceptance Suite', () => {
       'Public content should expose Black & Orange KRYPTON banner presets'
     );
   });
+
+  it('5. Admin Panel cleanup, dedicated Developer API Keys section, logical tab hierarchy, and Free Fire vs PUBG separation', async () => {
+    const typesSource = fs.readFileSync(
+      path.resolve(process.cwd(), 'src', 'types', 'krypton.ts'),
+      'utf8'
+    );
+    assert.equal(typesSource.includes('pluginAllowed'), false, 'pluginAllowed should be removed from types');
+
+    const serverSource = fs.readFileSync(path.resolve(process.cwd(), 'server.ts'), 'utf8');
+    assert.equal(serverSource.includes('economyLimiter'), false, 'economyLimiter should be renamed to dnaClaimLimiter');
+    assert.equal(serverSource.includes('dnaClaimLimiter'), true);
+
+    const legacyRemovedEndpoints = [
+      '/api/wallets/me',
+      '/api/referrals/me',
+      '/api/admin/referrals',
+      '/api/admin/points/adjust',
+    ];
+    for (const ep of legacyRemovedEndpoints) {
+      const res = await fetch(`${baseUrl}${ep}`, {
+        headers: { Authorization: `Bearer ${superAdminToken}` },
+      });
+      assert.equal(res.status, 404, `Legacy endpoint ${ep} must return 404`);
+    }
+
+    const keysPanelPath = path.resolve(
+      process.cwd(),
+      'src',
+      'components',
+      'AdminDeveloperApiKeysPanel.tsx'
+    );
+    assert.equal(fs.existsSync(keysPanelPath), true, 'AdminDeveloperApiKeysPanel.tsx must exist');
+    const keysPanelSource = fs.readFileSync(keysPanelPath, 'utf8');
+    assert.equal(keysPanelSource.includes('/api/admin/gateway/keys'), true);
+    assert.equal(keysPanelSource.includes('DeveloperApiKeysManager'), true);
+
+    const adminDashSource = fs.readFileSync(
+      path.resolve(process.cwd(), 'src', 'components', 'AdminDashboardPage.tsx'),
+      'utf8'
+    );
+    assert.equal(adminDashSource.includes("'developer_api_keys'"), true);
+    assert.equal(adminDashSource.includes('<AdminDeveloperApiKeysPanel'), true);
+
+    const catBlockMatch = adminDashSource.match(
+      /export const ADMIN_CATEGORIES:[\s\S]*?^];/m
+    );
+    assert(catBlockMatch, 'ADMIN_CATEGORIES block must exist');
+    const catIds = [...catBlockMatch[0].matchAll(/^\s{4}id:\s*'([^']+)'/gm)].map((m) => m[1]);
+    assert.deepEqual(catIds, [
+      'dashboard',
+      'users_mgmt',
+      'freefire',
+      'pubg',
+      'developer_apis',
+      'security_mgmt',
+      'content_community',
+      'ai_mgmt',
+      'system_logs',
+    ]);
+
+    const catSectionMatches = [...catBlockMatch[0].matchAll(/sections:\s*\[([^\]]+)\]/g)].flatMap(
+      (m) => [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1])
+    );
+
+    const sidebarBlockMatch = adminDashSource.match(
+      /export const SIDEBAR_ITEMS:[\s\S]*?^];/m
+    );
+    assert(sidebarBlockMatch, 'SIDEBAR_ITEMS block must exist');
+    const sidebarIds = [...sidebarBlockMatch[0].matchAll(/\{\s*id:\s*'([^']+)'/g)].map((m) => m[1]);
+
+    assert.equal(
+      new Set(catSectionMatches).size,
+      catSectionMatches.length,
+      'ADMIN_CATEGORIES must not contain duplicate section IDs'
+    );
+    assert.equal(
+      new Set(sidebarIds).size,
+      sidebarIds.length,
+      'SIDEBAR_ITEMS must not contain duplicate section IDs'
+    );
+    assert.deepEqual(
+      sidebarIds,
+      catSectionMatches,
+      'SIDEBAR_ITEMS must match ADMIN_CATEGORIES section order 1-to-1 with zero orphans'
+    );
+
+    // Free Fire vs PUBG separation assertions
+    const ffCatMatch = catBlockMatch[0].match(/id:\s*'freefire'[\s\S]*?sections:\s*\[([^\]]+)\]/);
+    const pubgCatMatch = catBlockMatch[0].match(/id:\s*'pubg'[\s\S]*?sections:\s*\[([^\]]+)\]/);
+    const devCatMatch = catBlockMatch[0].match(
+      /id:\s*'developer_apis'[\s\S]*?sections:\s*\[([^\]]+)\]/
+    );
+    assert(ffCatMatch && ffCatMatch[1].includes("'providers'") && ffCatMatch[1].includes("'uid_checker'") && ffCatMatch[1].includes("'likes_provider'"));
+    assert.equal(ffCatMatch[1].includes('pubg'), false);
+    assert(pubgCatMatch && pubgCatMatch[1].includes("'pubg_providers'"));
+    assert.equal(pubgCatMatch[1].includes("'providers'"), false);
+    assert(devCatMatch && devCatMatch[1].includes("'developer_api_keys'") && devCatMatch[1].includes("'developer_api_lab'"));
+
+    const ffPanelSource = fs.readFileSync(
+      path.resolve(process.cwd(), 'src', 'components', 'AdminApiManagerPanel.tsx'),
+      'utf8'
+    );
+    const pubgPanelSource = fs.readFileSync(
+      path.resolve(process.cwd(), 'src', 'components', 'AdminPubgProvidersPanel.tsx'),
+      'utf8'
+    );
+    const liveStatusSource = fs.readFileSync(
+      path.resolve(process.cwd(), 'src', 'components', 'AdminLiveStatusPanel.tsx'),
+      'utf8'
+    );
+    assert.equal(ffPanelSource.includes('FREE FIRE API PROVIDERS'), true);
+    assert.equal(ffPanelSource.includes('ISOLATED FROM PUBG'), true);
+    assert.equal(pubgPanelSource.includes('PUBG API PROVIDERS'), true);
+    assert.equal(pubgPanelSource.includes('ISOLATED FROM FREE FIRE'), true);
+    assert.equal(liveStatusSource.includes('Free Fire Providers'), true);
+    assert.equal(liveStatusSource.includes('PUBG Mobile Provider'), true);
+  });
 });
+

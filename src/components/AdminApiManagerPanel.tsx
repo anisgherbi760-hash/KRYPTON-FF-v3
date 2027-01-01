@@ -1578,6 +1578,27 @@ export function AdminApiManagerPanel({
         </div>
       )}
 
+      {/* Dedicated Free Fire Providers Header Banner (Isolated from PUBG) */}
+      <div className="rounded-xl border border-[#00E5FF]/30 bg-[#0E1326] p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <Server className="h-4 w-4 text-[#00E5FF] shrink-0" />
+            <h2 className="font-display text-base font-bold text-[#F8FAFC]">
+              FREE FIRE API PROVIDERS
+            </h2>
+            <span className="rounded-md border border-[#00E5FF]/35 bg-[#00E5FF]/10 px-2 py-0.5 text-[10px] font-mono text-[#00E5FF]">
+              ISOLATED FROM PUBG
+            </span>
+          </div>
+          <p className="text-[11px] text-[#94A3B8]">
+            إدارة مستقلة لمزودي فحص حسابات Free Fire (UID) والمزود الأساسي والاحتياطي والمكملين (MobileVerso / NexFF) — منفصل تماماً عن مزودي PUBG Mobile.
+          </p>
+        </div>
+        <span className="text-[11px] font-mono-tabular text-[#CBD5E1]">
+          Registry: Free Fire UID
+        </span>
+      </div>
+
       {/* Top Runtime Overview Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 font-mono-tabular">
         <div className="rounded-xl border border-white/10 bg-[#0E1326] p-4 space-y-1">

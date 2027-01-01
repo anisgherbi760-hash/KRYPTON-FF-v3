@@ -336,53 +336,72 @@ export function AdminLiveStatusPanel({
       )}
 
       {statusReport ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3.5">
-          {/* Primary Provider — Visually Distinguished AuraFFX Card */}
-          <ProviderStatusCard
-            node={statusReport.primaryProvider}
-            effectiveState={
-              checking ? 'CHECKING' : statusReport.primaryProvider.status
-            }
-            primary
-            lang={lang}
-          />
+        <div className="space-y-4">
+          {/* Core Infrastructure */}
+          <div className="space-y-2">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8]">
+              {lang === 'ar' ? 'البنية الأساسية للمنصة' : 'Core Platform Infrastructure'}
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+              <ProviderStatusCard
+                node={statusReport.backend}
+                effectiveState={backendEffective}
+                lang={lang}
+              />
+              <ProviderStatusCard
+                node={statusReport.database}
+                effectiveState={
+                  fetchFailed
+                    ? 'OFFLINE'
+                    : checking
+                    ? 'CHECKING'
+                    : statusReport.database.status
+                }
+                lang={lang}
+              />
+            </div>
+          </div>
 
-          {/* Core Services */}
-          <ProviderStatusCard
-            node={statusReport.backend}
-            effectiveState={backendEffective}
-            lang={lang}
-          />
-          <ProviderStatusCard
-            node={statusReport.database}
-            effectiveState={
-              fetchFailed
-                ? 'OFFLINE'
-                : checking
-                ? 'CHECKING'
-                : statusReport.database.status
-            }
-            lang={lang}
-          />
+          {/* Free Fire Providers (Isolated from PUBG) */}
+          <div className="space-y-2 pt-2 border-t border-white/10">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-[#00E5FF]">
+              {lang === 'ar' ? 'مزودو Free Fire (معزول عن PUBG)' : 'Free Fire Providers'}
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3.5">
+              <ProviderStatusCard
+                node={statusReport.primaryProvider}
+                effectiveState={
+                  checking ? 'CHECKING' : statusReport.primaryProvider.status
+                }
+                primary
+                lang={lang}
+              />
+              {statusReport.supplementaryProviders.map((prov) => (
+                <ProviderStatusCard
+                  key={prov.id}
+                  node={prov}
+                  effectiveState={checking ? 'CHECKING' : prov.status}
+                  lang={lang}
+                />
+              ))}
+            </div>
+          </div>
 
-          {/* Supplementary Providers */}
-          {statusReport.supplementaryProviders.map((prov) => (
-            <ProviderStatusCard
-              key={prov.id}
-              node={prov}
-              effectiveState={checking ? 'CHECKING' : prov.status}
-              lang={lang}
-            />
-          ))}
-
-          {/* PUBG Provider */}
-          <ProviderStatusCard
-            node={statusReport.pubgProvider}
-            effectiveState={
-              checking ? 'CHECKING' : statusReport.pubgProvider.status
-            }
-            lang={lang}
-          />
+          {/* PUBG Mobile Provider (Isolated from Free Fire) */}
+          <div className="space-y-2 pt-2 border-t border-white/10">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-amber-300">
+              {lang === 'ar' ? 'مزود PUBG Mobile (معزول عن Free Fire)' : 'PUBG Mobile Provider'}
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+              <ProviderStatusCard
+                node={statusReport.pubgProvider}
+                effectiveState={
+                  checking ? 'CHECKING' : statusReport.pubgProvider.status
+                }
+                lang={lang}
+              />
+            </div>
+          </div>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs text-[#94A3B8]">

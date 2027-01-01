@@ -1075,7 +1075,6 @@ export interface UserProfileMeta {
   profileTheme?: ProfileThemeId;
   privacy?: ProfilePrivacySettings;
   favorites?: ProfileFavoriteItem[];
-  pluginAllowed?: boolean;
   updatedAt?: string;
 }
 
