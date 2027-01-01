@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
+import { formatAlgiersDate, formatAlgiersDateTime } from '../lib/dateTime.ts';
 import type {
   AdminAllowlistEntry,
   AdminPermission,
@@ -586,11 +587,14 @@ export function AdminAdminsManager({
                       </td>
 
                       <td className="px-4 py-3 font-mono-tabular text-[11px] text-[#94A3B8]">
-                        <div>Added: {entry.addedAt.slice(0, 10)}</div>
+                        <div>Added: {formatAlgiersDate(entry.addedAt)}</div>
                         <div>
                           Login:{' '}
                           {entry.lastLoginAt
-                            ? entry.lastLoginAt.slice(0, 16).replace('T', ' ')
+                            ? formatAlgiersDateTime(entry.lastLoginAt, {
+                                includeSeconds: false,
+                                includeTz: true,
+                              })
                             : 'Never'}
                         </div>
                       </td>

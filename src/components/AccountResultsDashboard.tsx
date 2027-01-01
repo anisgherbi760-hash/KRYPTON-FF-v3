@@ -17,6 +17,9 @@ import {
   Users,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { apiUrl } from '../lib/api.ts';
+import { formatAlgiersExactParts, formatAlgiersTime } from '../lib/dateTime.ts';
+import { isImageUrlFailed, markImageUrlFailed } from '../lib/imageCache.ts';
 import { useI18n } from '../lib/i18n.ts';
 import type {
   FreeFireAccountProfile,
@@ -72,31 +75,17 @@ function sourceLabel(src?: string): string {
 function formatExactDateTime(
   iso?: string,
   datePart?: string,
-  timePart?: string,
-  timezone?: string
+  _timePart?: string,
+  _timezone?: string
 ): { date: string; time: string | null; tz: string; available: boolean } {
-  if (!hasPresentValue(iso) && !hasPresentValue(datePart)) {
+  const validIso = hasPresentValue(iso) ? iso : undefined;
+  const validDate = hasPresentValue(datePart) ? String(datePart) : undefined;
+  if (!validIso && !validDate) {
     return { date: '', time: null, tz: '', available: false };
   }
-  if (hasPresentValue(datePart)) {
-    return {
-      date: String(datePart),
-      time: hasPresentValue(timePart) ? String(timePart) : null,
-      tz: hasPresentValue(timezone) ? String(timezone) : 'UTC',
-      available: true,
-    };
-  }
-  const d = new Date(iso!);
-  if (Number.isNaN(d.getTime())) {
-    return { date: '', time: null, tz: '', available: false };
-  }
-  const [date, timeFull] = d.toISOString().split('T');
-  return {
-    date,
-    time: timeFull.slice(0, 8),
-    tz: hasPresentValue(timezone) ? String(timezone) : 'UTC',
-    available: true,
-  };
+  // Always convert canonical UTC ISO timestamp to Africa/Algiers time.
+  // Never trust pre-sliced UTC date/time fields when ISO is available.
+  return formatAlgiersExactParts(validIso, validDate);
 }
 
 function getBrStatFields(s: FreeFireBrModeStats): Array<[string, string | number]> {
@@ -170,18 +159,20 @@ function ResilientAssetImage({
   onExhausted: () => void;
   priority?: boolean;
 }) {
+  const effectiveSrc = src.startsWith('/api/') ? apiUrl(src) : src;
   const [loaded, setLoaded] = useState(false);
-  const [retryCount, setRetryCount] = useState(0);
 
   useEffect(() => {
+    if (isImageUrlFailed(effectiveSrc)) {
+      onExhausted();
+      return;
+    }
     setLoaded(false);
-    setRetryCount(0);
-  }, [src]);
+  }, [effectiveSrc]);
 
-  const effectiveSrc =
-    retryCount === 0
-      ? src
-      : `${src}${src.includes('?') ? '&' : '?'}_img_retry=${retryCount}`;
+  if (isImageUrlFailed(effectiveSrc)) {
+    return null;
+  }
 
   return (
     <div className="relative shrink-0 inline-flex items-center justify-center">
@@ -203,11 +194,8 @@ function ResilientAssetImage({
         referrerPolicy="no-referrer"
         onLoad={() => setLoaded(true)}
         onError={() => {
-          if (retryCount < 1) {
-            setRetryCount((prev) => prev + 1);
-          } else {
-            onExhausted();
-          }
+          markImageUrlFailed(effectiveSrc);
+          onExhausted();
         }}
       />
     </div>
@@ -234,7 +222,13 @@ function ItemGrid({
     <div className="grid grid-cols-1 min-[360px]:grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
       {items.map((item, i) => {
         const key = `${prefix}-${item.id || i}`;
-        const showImg = hasPresentValue(item.imageUrl) && !brokenKeys[key];
+        const resolvedItemSrc = hasPresentValue(item.imageUrl)
+          ? item.imageUrl!.startsWith('/api/')
+            ? apiUrl(item.imageUrl!)
+            : item.imageUrl!
+          : '';
+        const showImg =
+          Boolean(resolvedItemSrc) && !brokenKeys[key] && !isImageUrlFailed(resolvedItemSrc);
         const title = hasPresentValue(item.name)
           ? String(item.name)
           : hasPresentValue(item.id)
@@ -307,7 +301,13 @@ export function AccountResultsDashboard({
   const markBroken = (key: string) =>
     setBrokenAssetKeys((prev) => ({ ...prev, [key]: true }));
 
-  const showPrimeBanner = hasPresentValue(profile.primeBannerUrl) && !primeBannerBroken;
+  const primeBannerSrc = hasPresentValue(profile.primeBannerUrl)
+    ? profile.primeBannerUrl!.startsWith('/api/')
+      ? apiUrl(profile.primeBannerUrl!)
+      : profile.primeBannerUrl!
+    : '';
+  const showPrimeBanner =
+    Boolean(primeBannerSrc) && !primeBannerBroken && !isImageUrlFailed(primeBannerSrc);
 
   const created = formatExactDateTime(
     profile.accountCreatedAt,
@@ -322,7 +322,7 @@ export function AccountResultsDashboard({
     profile.lastLoginTimezone
   );
   const hasAccountAge = Boolean(profile.accountAge && Number.isFinite(profile.accountAge.totalDays));
-  const hasAnyTimelineCard = created.available || lastLogin.available || hasAccountAge;
+  const hasAnyTimelineCard = true;
 
   const sourcesLine = isAdmin
     ? [
@@ -525,7 +525,10 @@ export function AccountResultsDashboard({
             )}
             {profile.cached && (
               <span className="text-[#00E5FF]">
-                · Cached{profile.cachedAt ? ` (${profile.cachedAt.slice(11, 16)} UTC)` : ''}
+                · Cached
+                {profile.cachedAt
+                  ? ` (${formatAlgiersTime(profile.cachedAt, { includeSeconds: false, includeTz: true })})`
+                  : ''}
               </span>
             )}
           </div>
@@ -557,13 +560,16 @@ export function AccountResultsDashboard({
               />
               {showPrimeBanner && (
                 <img
-                  src={profile.primeBannerUrl}
+                  src={primeBannerSrc}
                   alt="Prime Banner"
                   data-testid="prime-banner-badge"
                   loading="eager"
                   decoding="async"
                   referrerPolicy="no-referrer"
-                  onError={() => setPrimeBannerBroken(true)}
+                  onError={() => {
+                    markImageUrlFailed(primeBannerSrc);
+                    setPrimeBannerBroken(true);
+                  }}
                   className="pointer-events-none select-none absolute -top-2 -right-2 sm:-top-2.5 sm:-right-2.5 z-20 h-7 w-auto max-w-[76px] sm:h-8 sm:max-w-[92px] object-contain rounded drop-shadow-[0_4px_12px_rgba(0,0,0,0.85)]"
                 />
               )}
@@ -795,29 +801,39 @@ export function AccountResultsDashboard({
         {/* 3. Account Creation Date & Time · 4. Last Login Date & Time · 13. Account Age */}
         {hasAnyTimelineCard && (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-            {created.available && (
-              <section className="rounded-xl border border-white/10 bg-[#0C1124] p-4 space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-[#E2E8F0] inline-flex items-center gap-1.5">
-                    <Calendar className="h-3.5 w-3.5 text-[#00E5FF]" />
-                    تاريخ ووقت الإنشاء
+            <section className="rounded-xl border border-white/10 bg-[#0C1124] p-4 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-[#E2E8F0] inline-flex items-center gap-1.5">
+                  <Calendar className="h-3.5 w-3.5 text-[#00E5FF]" />
+                  تاريخ ووقت الإنشاء
+                </span>
+                {isAdmin && created.available && (
+                  <span className="text-[10px] font-mono-tabular text-[#94A3B8]">
+                    {sourceLabel(profile.fieldSources?.accountCreatedAt)}
                   </span>
-                  {isAdmin && (
-                    <span className="text-[10px] font-mono-tabular text-[#94A3B8]">
-                      {sourceLabel(profile.fieldSources?.accountCreatedAt)}
-                    </span>
-                  )}
-                </div>
-                <div className="font-mono-tabular text-base font-extrabold text-[#F8FAFC]">
-                  {created.date}
-                </div>
-                {created.time && (
-                  <div className="font-mono-tabular text-[11px] text-[#94A3B8]">
-                    الوقت: {created.time} · المنطقة الزمنية: {created.tz}
-                  </div>
                 )}
-              </section>
-            )}
+              </div>
+              {created.available ? (
+                <>
+                  <div className="font-mono-tabular text-base font-extrabold text-[#F8FAFC]">
+                    {created.date}
+                  </div>
+                  {created.time ? (
+                    <div className="font-mono-tabular text-[11px] text-[#94A3B8]">
+                      الوقت: {created.time} · {created.tz}
+                    </div>
+                  ) : (
+                    <div className="font-mono-tabular text-[11px] text-[#94A3B8]">
+                      تاريخ فقط من المصدر (الوقت غير متاح)
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="text-xs text-[#94A3B8]">
+                  غير متاح من المصدر الحالي
+                </div>
+              )}
+            </section>
 
             {lastLogin.available && (
               <section className="rounded-xl border border-white/10 bg-[#0C1124] p-4 space-y-1.5">
@@ -837,7 +853,7 @@ export function AccountResultsDashboard({
                 </div>
                 {lastLogin.time && (
                   <div className="font-mono-tabular text-[11px] text-[#94A3B8]">
-                    الوقت: {lastLogin.time} · المنطقة الزمنية: {lastLogin.tz}
+                    الوقت: {lastLogin.time} · {lastLogin.tz}
                   </div>
                 )}
               </section>
@@ -856,7 +872,7 @@ export function AccountResultsDashboard({
                   {profile.accountAge.years}y · {profile.accountAge.months}m · {profile.accountAge.days}d
                 </div>
                 <div className="font-mono-tabular text-[11px] text-[#94A3B8]">
-                  إجمالي: {profile.accountAge.totalDays.toLocaleString()} يوم منذ الإنشاء (UTC)
+                  إجمالي: {profile.accountAge.totalDays.toLocaleString()} يوم منذ الإنشاء
                 </div>
               </section>
             )}

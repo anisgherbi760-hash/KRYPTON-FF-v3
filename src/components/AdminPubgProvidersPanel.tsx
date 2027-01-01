@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
+import { formatAlgiersDateTime } from '../lib/dateTime.ts';
 import type {
   ApiAuthType,
   ApiHttpMethod,
@@ -1257,7 +1258,7 @@ export function AdminPubgProvidersPanel({
                       <span>
                         Last Success:{' '}
                         {p.lastSuccessAt
-                          ? p.lastSuccessAt.slice(0, 19).replace('T', ' ')
+                          ? formatAlgiersDateTime(p.lastSuccessAt, { includeTz: true })
                           : 'Never'}
                       </span>
                       <span>Timeout: {p.timeoutMs}ms</span>
@@ -1463,8 +1464,8 @@ export function AdminPubgProvidersPanel({
                   <span className="text-[#F8FAFC]">({entry.providerName})</span>{' '}
                   <span className="text-[#94A3B8]">— {entry.details}</span>
                 </div>
-                <span className="font-mono-tabular text-[10px] text-[#94A3B8]">
-                  {new Date(entry.createdAt).toLocaleString()}
+                <span className="font-mono-tabular text-[10px] text-[#94A3B8]" dir="ltr">
+                  {formatAlgiersDateTime(entry.createdAt, { includeTz: true })}
                 </span>
               </div>
             ))}

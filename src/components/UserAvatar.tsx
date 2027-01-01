@@ -1,6 +1,7 @@
 import { User as UserIcon } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
 import { apiUrl } from '../lib/api.ts';
+import { isImageUrlFailed, markImageUrlFailed } from '../lib/imageCache.ts';
 
 interface UserAvatarProps {
   src?: string | null;
@@ -47,12 +48,6 @@ export function resolveAvatarSrc(src?: string | null): string | null {
   return trimmed;
 }
 
-function appendRetryParam(url: string, retryCount: number): string {
-  if (retryCount <= 0) return url;
-  const sep = url.includes('?') ? '&' : '?';
-  return `${url}${sep}_avatar_retry=${retryCount}`;
-}
-
 export const UserAvatar: React.FC<UserAvatarProps> = ({
   src,
   name,
@@ -67,20 +62,28 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
   const normalizedFallback = resolveAvatarSrc(fallbackSrc);
   const pxSize = SIZE_PIXELS[size];
 
-  const [baseSrc, setBaseSrc] = useState<string | null>(normalizedSrc);
-  const [retryCount, setRetryCount] = useState<number>(0);
-  const [loading, setLoading] = useState<boolean>(Boolean(normalizedSrc));
-  const [failed, setFailed] = useState<boolean>(false);
+  const [baseSrc, setBaseSrc] = useState<string | null>(() => {
+    if (normalizedSrc && !isImageUrlFailed(normalizedSrc)) return normalizedSrc;
+    if (normalizedFallback && !isImageUrlFailed(normalizedFallback)) return normalizedFallback;
+    return null;
+  });
+  const [loading, setLoading] = useState<boolean>(Boolean(baseSrc));
+  const [failed, setFailed] = useState<boolean>(!baseSrc && Boolean(normalizedSrc || normalizedFallback));
   const imgRef = useRef<HTMLImageElement | null>(null);
 
   useEffect(() => {
-    setBaseSrc(normalizedSrc);
-    setRetryCount(0);
-    setFailed(false);
-    setLoading(Boolean(normalizedSrc));
-  }, [normalizedSrc]);
+    const next =
+      normalizedSrc && !isImageUrlFailed(normalizedSrc)
+        ? normalizedSrc
+        : normalizedFallback && !isImageUrlFailed(normalizedFallback)
+        ? normalizedFallback
+        : null;
+    setBaseSrc(next);
+    setFailed(!next);
+    setLoading(Boolean(next));
+  }, [normalizedSrc, normalizedFallback]);
 
-  const effectiveSrc = baseSrc ? appendRetryParam(baseSrc, retryCount) : null;
+  const effectiveSrc = baseSrc;
 
   useEffect(() => {
     const img = imgRef.current;
@@ -106,15 +109,15 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
       : 'rounded-xl';
 
   const handleError = () => {
-    if (baseSrc && retryCount < 1) {
-      setRetryCount((prev) => prev + 1);
-      setLoading(true);
-      setFailed(false);
-      return;
+    if (baseSrc) {
+      markImageUrlFailed(baseSrc);
     }
-    if (normalizedFallback && baseSrc !== normalizedFallback) {
+    if (
+      normalizedFallback &&
+      baseSrc !== normalizedFallback &&
+      !isImageUrlFailed(normalizedFallback)
+    ) {
       setBaseSrc(normalizedFallback);
-      setRetryCount(0);
       setLoading(true);
       setFailed(false);
       return;

@@ -10,6 +10,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
+import { formatAlgiersDate } from '../lib/dateTime.ts';
 import { useI18n } from '../lib/i18n.ts';
 import {
   detectPushCapabilities,
@@ -383,7 +384,7 @@ export function PushNotificationButton({
                       {dev.platform} · {dev.browser}
                     </div>
                     <div className="text-[10px] text-[#94A3B8] font-mono-tabular truncate">
-                      Token {dev.tokenPreview} · {new Date(dev.lastSeenAt).toLocaleDateString()}
+                      Token {dev.tokenPreview} · {formatAlgiersDate(dev.lastSeenAt)}
                     </div>
                   </div>
                 </div>

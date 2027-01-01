@@ -29,6 +29,7 @@ import {
   User as UserIcon,
   X,
 } from 'lucide-react';
+import { formatAlgiersDate } from '../lib/dateTime.ts';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
 import {
@@ -752,12 +753,10 @@ export const AccountSettingsPage: React.FC<AccountSettingsPageProps> = ({
   }
 
   const stats = currentUser.activityStats;
-  const joinedFormatted = currentUser.createdAt
-    ? new Date(currentUser.createdAt).toLocaleDateString(
-        isAr ? 'ar-EG' : isFr ? 'fr-FR' : 'en-US',
-        { year: 'numeric', month: 'short', day: 'numeric' }
-      )
-    : '—';
+  const joinedFormatted = formatAlgiersDate(currentUser.createdAt, {
+    locale: isAr ? 'ar-EG' : isFr ? 'fr-FR' : 'en-US',
+    month: 'short',
+  });
 
   const tabs: Array<{ id: ProfileTab; icon: React.ReactNode; label: string }> = [
     { id: 'overview', icon: <UserIcon className="h-4 w-4" />, label: isAr ? 'نظرة عامة' : isFr ? 'Aperçu' : 'Overview' },

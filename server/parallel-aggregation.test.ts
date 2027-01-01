@@ -461,8 +461,8 @@ describe('Parallel Smart Aggregation & Equal-Peer Providers', () => {
     assert.equal(profile.level, 77);
     assert.equal(profile.likes, 88200);
     assert.equal(profile.avatarUrl, 'https://cdn.example.com/avatar.png');
-    assert.equal(profile.accountCreatedAt, '2019-04-12T00:00:00Z');
-    assert.equal(profile.lastLogin, '2026-12-01T09:00:00Z');
+    assert.equal(profile.accountCreatedAt, '2019-04-12T00:00:00.000Z');
+    assert.equal(profile.lastLogin, '2026-12-01T09:00:00.000Z');
     assert.equal(profile.guildName, 'ROYAL_FORCE');
     assert.equal(profile.signature, 'Never Give Up');
     assert.equal(profile.brRank, 'Grandmaster');

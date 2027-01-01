@@ -11,6 +11,7 @@ interface ImageCacheEntry {
 }
 
 const imageValidationCache = new Map<string, ImageCacheEntry>();
+const inFlightImageProbes = new Map<string, Promise<string | undefined>>();
 const VALID_CACHE_TTL_MS = 30 * 60 * 1000;
 const INVALID_CACHE_TTL_MS = 5 * 60 * 1000;
 
@@ -18,8 +19,25 @@ const BROKEN_IMAGE_PATTERNS = [
   /^https?:\/\/(?:www\.)?gameskinbo\.com\/api\/banner\//i,
 ];
 
+function setValidationCache(url: string, valid: boolean): void {
+  const now = Date.now();
+  if (imageValidationCache.size >= 1500) {
+    for (const [k, entry] of imageValidationCache) {
+      if (entry.expiresAt <= now) imageValidationCache.delete(k);
+    }
+    if (imageValidationCache.size >= 1500) {
+      imageValidationCache.clear();
+    }
+  }
+  imageValidationCache.set(url, {
+    valid,
+    expiresAt: now + (valid ? VALID_CACHE_TTL_MS : INVALID_CACHE_TTL_MS),
+  });
+}
+
 export function clearImageValidationCache(): void {
   imageValidationCache.clear();
+  inFlightImageProbes.clear();
 }
 
 export function isKnownBrokenImageUrl(rawUrl?: string | null): boolean {
@@ -63,51 +81,55 @@ export async function verifyLiveImageUrl(
     return cached.valid ? trimmed : undefined;
   }
 
+  const useSharedInFlight = !options.fetchImpl;
+  if (useSharedInFlight) {
+    const existing = inFlightImageProbes.get(trimmed);
+    if (existing) return existing;
+  }
+
   const probe = options.fetchImpl ?? globalThis.fetch;
-  const timeoutMs = Math.min(Math.max(options.timeoutMs ?? 1200, 300), 6000);
+  const timeoutMs = Math.min(Math.max(options.timeoutMs ?? 2000, 300), 6000);
 
-  try {
-    let res = await probe(trimmed, {
-      method: 'HEAD',
-      redirect: 'follow',
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-
-    if (res.status === 405 || res.status === 501) {
-      res = await probe(trimmed, {
-        method: 'GET',
-        headers: { Range: 'bytes=0-1023' },
+  const task = (async (): Promise<string | undefined> => {
+    try {
+      let res = await probe(trimmed, {
+        method: 'HEAD',
         redirect: 'follow',
         signal: AbortSignal.timeout(timeoutMs),
       });
-    }
 
-    const ct = (res.headers.get('content-type') || '').toLowerCase();
-    const isImage =
-      res.ok &&
-      (ct.startsWith('image/') ||
-        ct === 'application/octet-stream' ||
-        /\.(png|webp|jpg|jpeg|gif)(\?|$)/i.test(trimmed));
+      if (res.status === 405 || res.status === 501 || res.status === 403) {
+        res = await probe(trimmed, {
+          method: 'GET',
+          headers: { Range: 'bytes=0-1023' },
+          redirect: 'follow',
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+      }
 
-    if (imageValidationCache.size > 1500) {
-      imageValidationCache.clear();
-    }
-    imageValidationCache.set(trimmed, {
-      valid: isImage,
-      expiresAt: Date.now() + (isImage ? VALID_CACHE_TTL_MS : INVALID_CACHE_TTL_MS),
-    });
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
+      const isImage =
+        res.ok &&
+        (ct.startsWith('image/') ||
+          ct === 'application/octet-stream' ||
+          /\.(png|webp|jpg|jpeg|gif)(\?|$)/i.test(trimmed));
 
-    return isImage ? trimmed : undefined;
-  } catch {
-    if (imageValidationCache.size > 1500) {
-      imageValidationCache.clear();
+      setValidationCache(trimmed, isImage);
+      return isImage ? trimmed : undefined;
+    } catch {
+      setValidationCache(trimmed, false);
+      return undefined;
+    } finally {
+      if (useSharedInFlight) {
+        inFlightImageProbes.delete(trimmed);
+      }
     }
-    imageValidationCache.set(trimmed, {
-      valid: false,
-      expiresAt: Date.now() + INVALID_CACHE_TTL_MS,
-    });
-    return undefined;
+  })();
+
+  if (useSharedInFlight) {
+    inFlightImageProbes.set(trimmed, task);
   }
+  return task;
 }
 
 export async function resolveFirstVerifiedImageUrl(
@@ -127,6 +149,7 @@ export async function resolveFirstVerifiedImageUrl(
     return unique[0];
   }
 
+  // Probe in parallel and return the highest-priority valid URL
   const results = await Promise.all(
     unique.map((url) => verifyLiveImageUrl(url, options))
   );
@@ -137,7 +160,10 @@ export type FreeFireAssetKind =
   | 'avatar'
   | 'banner'
   | 'outfit'
+  | 'bundle'
   | 'weapon'
+  | 'vehicle'
+  | 'emote'
   | 'pet'
   | 'badge'
   | 'pin'
@@ -163,6 +189,14 @@ export function buildCandidateCdnUrlsForItemId(
       `https://cdn.jsdelivr.net/gh/90xExe/FreeFireAllIconBy90x@main/BANNERS/${id}.png`,
       `https://cdn.jsdelivr.net/gh/TSun-FreeFire/TSun-FF-Avatar-And-Banners@main/BANNERS/${id}.png`,
       `https://cdn.jsdelivr.net/gh/AfnanTawsif/ff-catalog@main/Item-icons/${id}.webp`,
+    ];
+  }
+
+  if (kind === 'weapon' || kind === 'vehicle' || kind === 'emote' || kind === 'bundle' || kind === 'outfit') {
+    return [
+      `https://cdn.jsdelivr.net/gh/AfnanTawsif/ff-catalog@main/Item-icons/${id}.webp`,
+      `https://cdn.jsdelivr.net/gh/90xExe/FreeFireAllIconBy90x@main/icons/${id}.png`,
+      `https://cdn.jsdelivr.net/gh/TSun-FreeFire/TSun-FF-Avatar-And-Banners@main/icons/${id}.png`,
     ];
   }
 

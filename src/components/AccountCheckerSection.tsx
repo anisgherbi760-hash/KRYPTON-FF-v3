@@ -15,6 +15,8 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiUrl, getAuthHeaders, getStoredAuthToken, readJsonSafe } from '../lib/api.ts';
+import { formatAlgiersShortHistory } from '../lib/dateTime.ts';
+import { isImageUrlFailed, markImageUrlFailed } from '../lib/imageCache.ts';
 import { isFeatureVisibleToUser } from '../lib/featureFlags.ts';
 import {
   streamAccountCheck,
@@ -515,23 +517,7 @@ export function AccountCheckerSection({
   }, [recentChecks, historySearch]);
 
   const formatHistoryTime = useCallback(
-    (iso: string) => {
-      const date = new Date(iso);
-      if (Number.isNaN(date.getTime())) return '';
-      try {
-        return date.toLocaleString(
-          lang === 'ar' ? 'ar-EG' : lang === 'fr' ? 'fr-FR' : 'en-US',
-          {
-            month: 'short',
-            day: 'numeric',
-            hour: '2-digit',
-            minute: '2-digit',
-          }
-        );
-      } catch {
-        return '';
-      }
-    },
+    (iso: string) => formatAlgiersShortHistory(iso, lang),
     [lang]
   );
 
@@ -684,6 +670,7 @@ export function AccountCheckerSection({
     setProfile(null);
     setCharImgError(false);
     setBannerImgError(false);
+    setDefaultBannerFallbackFailed(false);
     setLikesDrawerOpen(false);
     setLikesResult(null);
     setLikesError(null);
@@ -702,11 +689,32 @@ export function AccountCheckerSection({
         signal: controller.signal,
         onProgress: setProgress,
         onPartial: (partialProfile) => {
-          setProfile((prev) =>
-            prev && prev.uid === partialProfile.uid
-              ? { ...prev, ...partialProfile }
-              : partialProfile
-          );
+          setProfile((prev) => {
+            if (!prev || prev.uid !== partialProfile.uid) return partialProfile;
+            return {
+              ...prev,
+              ...partialProfile,
+              bannerUrl: partialProfile.bannerUrl || prev.bannerUrl,
+              avatarUrl: partialProfile.avatarUrl || prev.avatarUrl,
+              primeBannerUrl: partialProfile.primeBannerUrl || prev.primeBannerUrl,
+              equippedItems:
+                partialProfile.equippedItems && partialProfile.equippedItems.length > 0
+                  ? partialProfile.equippedItems
+                  : prev.equippedItems,
+              emotes:
+                partialProfile.emotes && partialProfile.emotes.length > 0
+                  ? partialProfile.emotes
+                  : prev.emotes,
+              badges:
+                partialProfile.badges && partialProfile.badges.length > 0
+                  ? partialProfile.badges
+                  : prev.badges,
+              decorations:
+                partialProfile.decorations && partialProfile.decorations.length > 0
+                  ? partialProfile.decorations
+                  : prev.decorations,
+            };
+          });
         },
       });
 
@@ -1054,10 +1062,15 @@ export function AccountCheckerSection({
     }
   };
 
+  useEffect(() => {
+    setBannerImgError(false);
+  }, [profile?.uid, profile?.bannerUrl]);
+
   const defaultBannerSrc = '/assets/freefire/ff_hero_bg.webp';
+  const candidateBannerUrl = profile?.bannerUrl ? apiUrl(profile.bannerUrl) : null;
   const resolvedBannerSrc =
-    profile?.bannerUrl && !bannerImgError
-      ? apiUrl(profile.bannerUrl)
+    candidateBannerUrl && !bannerImgError && !isImageUrlFailed(candidateBannerUrl)
+      ? candidateBannerUrl
       : defaultBannerFallbackFailed
       ? '/assets/freefire/ff_hero_bg.jpg'
       : defaultBannerSrc;
@@ -1494,7 +1507,8 @@ export function AccountCheckerSection({
                 profile={profile}
                 resolvedBannerSrc={resolvedBannerSrc}
                 onBannerError={() => {
-                  if (profile.bannerUrl && !bannerImgError) {
+                  if (candidateBannerUrl && !bannerImgError) {
+                    markImageUrlFailed(candidateBannerUrl);
                     setBannerImgError(true);
                   } else if (!defaultBannerFallbackFailed) {
                     setDefaultBannerFallbackFailed(true);

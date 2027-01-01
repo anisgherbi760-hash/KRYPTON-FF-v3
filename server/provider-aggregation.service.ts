@@ -8,7 +8,9 @@ import type {
   PubgRegionCode,
 } from '../src/types/krypton.ts';
 import type { StoredApiProviderConfig, StoredPubgProviderConfig } from './store.ts';
+import { normalizeTimestampToUtcIso } from './dateTime.ts';
 import { sanitizeProviderErrorText } from './providers/adapter.ts';
+import { isSafeDisplayImageUrl } from './providers/image-validator.ts';
 
 export const SUPPORTED_FREEFIRE_REGIONS: readonly ApiRegionCode[] = [
   'AUTO',
@@ -315,15 +317,101 @@ export function normalizeProviderResponse(
   ]);
   if (guildLevel !== undefined && guildLevel >= 0) out.guildLevel = Math.round(guildLevel);
 
-  const avatarUrl = pickString(obj, ['avatarUrl', 'avatar', 'profilePic']);
-  if (avatarUrl && /^https?:\/\//i.test(avatarUrl)) out.avatarUrl = avatarUrl;
+  const pickSafeImageUrl = (paths: string[]): string | undefined => {
+    const val = pickString(obj, paths);
+    if (!val) return undefined;
+    return isSafeDisplayImageUrl(val) ? val : undefined;
+  };
 
-  const bannerUrl = pickString(obj, ['bannerUrl', 'banner']);
-  if (bannerUrl && /^https?:\/\//i.test(bannerUrl)) out.bannerUrl = bannerUrl;
+  const avatarUrl = pickSafeImageUrl([
+    'avatarUrl',
+    'avatar_image',
+    'avatarImage',
+    'avatar_url',
+    'avatar',
+    'profilePic',
+    'mediaInfo.avatarUrl',
+    'images.avatar',
+    'basicInfo.avatarUrl',
+    'player.avatarUrl',
+    'data.player.avatarUrl',
+  ]);
+  if (avatarUrl) out.avatarUrl = avatarUrl;
 
-  const accountCreatedAt = pickString(obj, [
+  const bannerUrl = pickSafeImageUrl([
+    'bannerUrl',
+    'banner_image',
+    'bannerImage',
+    'banner_url',
+    'banner',
+    'profileBanner',
+    'equipped_banner_url',
+    'mediaInfo.bannerUrl',
+    'images.banner',
+    'basicInfo.bannerUrl',
+    'player.bannerUrl',
+    'data.player.bannerUrl',
+  ]);
+  if (bannerUrl) out.bannerUrl = bannerUrl;
+
+  const characterImageUrl = pickSafeImageUrl([
+    'characterImageUrl',
+    'character_image',
+    'characterImage',
+    'images.character',
+  ]);
+  if (characterImageUrl) out.characterImageUrl = characterImageUrl;
+
+  const petImageUrl = pickSafeImageUrl([
+    'petImageUrl',
+    'pet_image',
+    'petImage',
+    'pet.image_url',
+    'pet.imageUrl',
+    'images.pet',
+  ]);
+  if (petImageUrl) out.petImageUrl = petImageUrl;
+
+  const petSkinImageUrl = pickSafeImageUrl([
+    'petSkinImageUrl',
+    'pet_skin_image',
+    'petSkinImage',
+    'pet.skin_image_url',
+  ]);
+  if (petSkinImageUrl) out.petSkinImageUrl = petSkinImageUrl;
+
+  const rawBannerId = pickString(obj, [
+    'bannerId',
+    'banner_id',
+    'equipped_banner_id',
+    'basicInfo.bannerId',
+    'equipment.banner_id',
+  ]);
+  if (rawBannerId) (out as Record<string, unknown>).bannerId = rawBannerId;
+
+  const rawAvatarId = pickString(obj, [
+    'avatarId',
+    'avatar_id',
+    'equipped_avatar_id',
+    'basicInfo.headPic',
+    'profileInfo.avatarId',
+    'equipment.avatar_id',
+  ]);
+  if (rawAvatarId) (out as Record<string, unknown>).avatarId = rawAvatarId;
+
+  const pickRawTimestamp = (paths: string[]): string | undefined => {
+    for (const p of paths) {
+      const val = readPath(obj, p);
+      const iso = normalizeTimestampToUtcIso(val);
+      if (iso) return iso;
+    }
+    return undefined;
+  };
+
+  const accountCreatedAt = pickRawTimestamp([
     'accountCreatedAt',
     'createdAt',
+    'created_at',
     'createAt',
     'basicInfo.createAt',
     'player.createdAt',
@@ -331,8 +419,9 @@ export function normalizeProviderResponse(
   ]);
   if (accountCreatedAt) out.accountCreatedAt = accountCreatedAt;
 
-  const lastLogin = pickString(obj, [
+  const lastLogin = pickRawTimestamp([
     'lastLogin',
+    'last_login',
     'lastLoginAt',
     'basicInfo.lastLoginAt',
     'player.lastLoginAt',
@@ -377,6 +466,12 @@ export function normalizeProviderResponse(
   if (obj.brStats && typeof obj.brStats === 'object') {
     out.brStats = obj.brStats as FreeFireAccountProfile['brStats'];
   }
+  if (Array.isArray(obj.arrivalAnimations) && obj.arrivalAnimations.length > 0) {
+    out.arrivalAnimations = obj.arrivalAnimations as FreeFireAccountProfile['arrivalAnimations'];
+  }
+  if (obj.rankImages && typeof obj.rankImages === 'object') {
+    out.rankImages = obj.rankImages as FreeFireAccountProfile['rankImages'];
+  }
   const petName = pickString(obj, ['petName', 'petInfo.name', 'player.pet.name', 'data.player.pet.name']);
   if (petName) out.petName = petName;
   const petLevel = pickNumber(obj, ['petLevel', 'petInfo.level', 'player.pet.level', 'data.player.pet.level']);
@@ -388,7 +483,7 @@ export function normalizeProviderResponse(
   if (typeof obj.primeLevel === 'number' && Number.isFinite(obj.primeLevel)) {
     out.primeLevel = obj.primeLevel;
   }
-  const primeBannerUrl = pickString(obj, [
+  const primeBannerUrl = pickSafeImageUrl([
     'primeBannerUrl',
     'prime_banner_url',
     'prime_banner',
@@ -396,10 +491,7 @@ export function normalizeProviderResponse(
     'player.primeBannerUrl',
     'data.player.primeBannerUrl',
   ]);
-  if (
-    primeBannerUrl &&
-    (/^https?:\/\//i.test(primeBannerUrl) || primeBannerUrl.startsWith('/api/freefire/image?'))
-  ) {
+  if (primeBannerUrl) {
     out.primeBannerUrl = primeBannerUrl;
   }
   if (typeof obj.booyahPassBadges === 'number' && Number.isFinite(obj.booyahPassBadges)) {
@@ -434,6 +526,12 @@ export function normalizeProviderResponse(
     'apiKey',
     'token',
     'secret',
+    'bannerUrl',
+    'avatarUrl',
+    'characterImageUrl',
+    'petImageUrl',
+    'petSkinImageUrl',
+    'primeBannerUrl',
   ]);
   const outRec = out as Record<string, unknown>;
   for (const [key, v] of Object.entries(obj)) {
@@ -574,6 +672,23 @@ export function resolveFieldConflicts(
     const keyB = serializeConflictKey(b.value);
     const countA = voteCounts.get(keyA) ?? 0;
     const countB = voteCounts.get(keyB) ?? 0;
+
+    // 0. For image URL fields, always prefer safe, non-broken URLs; prefer direct HTTPS CDN over proxy URL if both valid
+    if (
+      field === 'bannerUrl' ||
+      field === 'avatarUrl' ||
+      field === 'primeBannerUrl' ||
+      field === 'characterImageUrl' ||
+      field === 'petImageUrl' ||
+      field === 'petSkinImageUrl'
+    ) {
+      const safeA = typeof a.value === 'string' && isSafeDisplayImageUrl(a.value);
+      const safeB = typeof b.value === 'string' && isSafeDisplayImageUrl(b.value);
+      if (safeA !== safeB) return safeA ? -1 : 1;
+      const directA = typeof a.value === 'string' && /^https:\/\//i.test(a.value);
+      const directB = typeof b.value === 'string' && /^https:\/\//i.test(b.value);
+      if (directA !== directB) return directA ? -1 : 1;
+    }
 
     // 1. Majority consensus wins when more providers agree on a value
     if (countA !== countB) return countB - countA;
@@ -859,8 +974,14 @@ export function mergeProviderResults(
       continue;
     }
 
-    // Combine array fields (badges, equippedItems, emotes, decorations) without duplicates
-    if (key === 'badges' || key === 'equippedItems' || key === 'emotes' || key === 'decorations') {
+    // Combine array fields (badges, equippedItems, emotes, decorations, arrivalAnimations) without duplicates
+    if (
+      key === 'badges' ||
+      key === 'equippedItems' ||
+      key === 'emotes' ||
+      key === 'decorations' ||
+      key === 'arrivalAnimations'
+    ) {
       const combinedArr = mergeArrayByKey(entries, (rec) => {
         const rawId = rec.id ?? rec.itemId ?? rec.badgeId ?? rec.name ?? '';
         return String(rawId).trim().toLowerCase();

@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { getAuthHeaders, getStoredAuthToken } from '../lib/api.ts';
+import { formatAlgiersTime } from '../lib/dateTime.ts';
 import { streamAccountCheck, type CheckProgressState } from '../lib/checkStream.ts';
 import {
   getNetworkOfflineMessage,
@@ -833,7 +834,7 @@ export function PubgAccountCheckerPage({
                     </span>
                   </span>
                   <span className="font-mono-tabular">
-                    {new Date(profile.checkedAt).toLocaleTimeString()}
+                    {formatAlgiersTime(profile.checkedAt, { includeTz: true })}
                   </span>
                 </div>
               </div>

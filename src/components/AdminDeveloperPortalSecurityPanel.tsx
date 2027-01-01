@@ -14,6 +14,7 @@ import {
   Terminal,
   Unlock,
 } from 'lucide-react';
+import { formatAlgiersDateTime } from '../lib/dateTime.ts';
 import type { SupportedLanguage } from '../lib/i18n.ts';
 
 interface AttemptLog {
@@ -920,7 +921,7 @@ export const AdminDeveloperPortalSecurityPanel: React.FC<Props> = ({ authToken, 
             <div className="text-[11px] font-mono text-[#64748B]">
               {isAr ? 'آخر تحديث:' : 'Last updated:'}{' '}
               <span className="text-[#CBD5E1]">
-                {data.codeSetAt.slice(0, 19).replace('T', ' ')} UTC
+                {formatAlgiersDateTime(data.codeSetAt, { includeTz: true })}
               </span>
               {data.codeUpdatedBy ? ` · ${data.codeUpdatedBy}` : ''}
             </div>
@@ -1066,7 +1067,7 @@ export const AdminDeveloperPortalSecurityPanel: React.FC<Props> = ({ authToken, 
                 data.attempts.map((att) => (
                   <tr key={att.id} className="hover:bg-white/[0.02]">
                     <td className="py-2 px-3 text-[#94A3B8] whitespace-nowrap">
-                      {att.timestamp.slice(0, 19).replace('T', ' ')}
+                      {formatAlgiersDateTime(att.timestamp)}
                     </td>
                     <td className="py-2 px-3 text-[#CBD5E1] whitespace-nowrap">{att.ipMasked}</td>
                     <td className="py-2 px-3 text-[#94A3B8] whitespace-nowrap">

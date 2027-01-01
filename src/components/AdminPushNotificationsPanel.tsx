@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
+import { formatAlgiersDateTime } from '../lib/dateTime.ts';
 import { useI18n } from '../lib/i18n.ts';
 import type {
   PushCampaignRecord,
@@ -655,7 +656,7 @@ export function AdminPushNotificationsPanel({
                   {overview.lastSent.successCount}/{overview.lastSent.targetedCount} OK
                 </span>
                 <span>· {overview.lastSent.mode}</span>
-                <span>· {new Date(overview.lastSent.createdAt).toLocaleString()}</span>
+                <span>· {formatAlgiersDateTime(overview.lastSent.createdAt, { includeTz: true })}</span>
               </div>
             </div>
           )}
@@ -746,7 +747,7 @@ export function AdminPushNotificationsPanel({
                       </span>
                     </td>
                     <td className="py-3 px-2 font-mono-tabular text-[10px] text-[#94A3B8]">
-                      <div>{new Date(c.createdAt).toLocaleString()}</div>
+                      <div>{formatAlgiersDateTime(c.createdAt, { includeTz: true })}</div>
                       <div className="truncate max-w-[140px]">{c.sentByEmail}</div>
                     </td>
                     <td className="py-3 px-2 text-end">

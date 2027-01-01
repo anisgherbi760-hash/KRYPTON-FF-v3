@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
+import { formatAlgiersDateTime } from '../lib/dateTime.ts';
 import type {
   MusicTrackId,
   SupabaseDiagnosticStatus,
@@ -328,7 +329,7 @@ export function AdminCentralSettingsPanel({
           <span className="text-[#475569]" aria-hidden="true">·</span>
           <span className="text-[#94A3B8]">
             {isAr ? 'آخر تحديث:' : 'Updated:'}{' '}
-            {saved?.updatedAt ? saved.updatedAt.slice(0, 19).replace('T', ' ') : isAr ? 'الافتراضي' : 'Default'}
+            {saved?.updatedAt ? formatAlgiersDateTime(saved.updatedAt, { includeTz: true }) : isAr ? 'الافتراضي' : 'Default'}
           </span>
           {isDirty && (
             <>

@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
+import { formatAlgiersDateTime } from '../lib/dateTime.ts';
 import {
   getNetworkOfflineMessage,
   getServiceUnavailableMessage,
@@ -983,7 +984,7 @@ export function ComplaintsSection({
                                   <span>{m.senderName}</span>
                                 </span>
                                 <span className="text-[#94A3B8] font-mono-tabular">
-                                  {new Date(m.createdAt).toLocaleString()}
+                                  {formatAlgiersDateTime(m.createdAt, { includeTz: true })}
                                 </span>
                               </div>
                               <p className="whitespace-pre-wrap leading-relaxed text-[#F8FAFC]">

@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import React, { useCallback, useEffect, useState } from 'react';
 import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
+import { formatAlgiersDateTime } from '../lib/dateTime.ts';
 import type {
   AdminAvatarMonitoringData,
   AdminPerformanceStats,
@@ -557,8 +558,8 @@ export const AdminMediaMonitorPanel: React.FC<AdminMediaMonitorPanelProps> = ({
                       <span className="text-[#94A3B8] truncate">{log.userEmail}</span>
                       {log.reason && <span className="text-red-300 truncate">— {log.reason}</span>}
                     </div>
-                    <span className="text-[10px] text-[#64748B] font-mono-tabular">
-                      {log.sizeBytes ? formatBytes(log.sizeBytes) : ''} · {new Date(log.createdAt).toLocaleString()}
+                    <span className="text-[10px] text-[#64748B] font-mono-tabular" dir="ltr">
+                      {log.sizeBytes ? formatBytes(log.sizeBytes) : ''} · {formatAlgiersDateTime(log.createdAt, { includeTz: true })}
                     </span>
                   </div>
                 ))}

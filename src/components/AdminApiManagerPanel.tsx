@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
+import { formatAlgiersDateTime, formatAlgiersTime } from '../lib/dateTime.ts';
 import { ProviderDiscoverySection } from './ProviderDiscoverySection.tsx';
 import type {
   AggregatedLookupMeta,
@@ -2030,9 +2031,9 @@ export function AdminApiManagerPanel({
                 <div className="text-[#94A3B8]">Last Success / Sync</div>
                 <div className="mt-1 font-bold text-[#00E5FF] truncate">
                   {supplementaryMv.lastSyncAt
-                    ? supplementaryMv.lastSyncAt.slice(0, 19).replace('T', ' ')
+                    ? formatAlgiersDateTime(supplementaryMv.lastSyncAt, { includeTz: true })
                     : supplementaryMv.lastSuccessAt
-                    ? supplementaryMv.lastSuccessAt.slice(0, 19).replace('T', ' ')
+                    ? formatAlgiersDateTime(supplementaryMv.lastSuccessAt, { includeTz: true })
                     : 'Never'}
                 </div>
               </div>
@@ -2273,7 +2274,7 @@ export function AdminApiManagerPanel({
               </div>
               {supplementaryNexff.cooldownUntil && (
                 <div className="mt-0.5 text-[10px] text-amber-300">
-                  Cooldown active until {supplementaryNexff.cooldownUntil.slice(11, 19)} UTC
+                  Cooldown active until {formatAlgiersTime(supplementaryNexff.cooldownUntil, { includeTz: true })}
                 </div>
               )}
             </div>
@@ -2282,7 +2283,7 @@ export function AdminApiManagerPanel({
               <div className="text-[#94A3B8]">Last Success / Sync</div>
               <div className="mt-1 font-bold text-[#00E5FF] truncate">
                 {supplementaryNexff.lastSuccessAt
-                  ? supplementaryNexff.lastSuccessAt.slice(0, 19).replace('T', ' ')
+                  ? formatAlgiersDateTime(supplementaryNexff.lastSuccessAt, { includeTz: true })
                   : 'Never'}
               </div>
             </div>
@@ -3181,29 +3182,29 @@ export function AdminApiManagerPanel({
                     <span className="text-[#64748B]">
                       Last Test:{' '}
                       {prov.lastTestedAt
-                        ? prov.lastTestedAt.slice(0, 19).replace('T', ' ')
+                        ? formatAlgiersDateTime(prov.lastTestedAt, { includeTz: true })
                         : 'Never'}
                       {' '}({prov.lastStatus})
                     </span>
                     <span className="text-emerald-300/90">
                       Last Success:{' '}
                       {prov.lastSuccessAt
-                        ? prov.lastSuccessAt.slice(0, 19).replace('T', ' ')
+                        ? formatAlgiersDateTime(prov.lastSuccessAt, { includeTz: true })
                         : 'Never'}
                     </span>
                     <span className="text-red-300/90">
                       Last Failure:{' '}
                       {lastFailureEntry?.timestamp
-                        ? lastFailureEntry.timestamp.slice(0, 19).replace('T', ' ')
+                        ? formatAlgiersDateTime(lastFailureEntry.timestamp, { includeTz: true })
                         : prov.lastError && prov.lastTestedAt
-                        ? prov.lastTestedAt.slice(0, 19).replace('T', ' ')
+                        ? formatAlgiersDateTime(prov.lastTestedAt, { includeTz: true })
                         : 'None'}
                     </span>
                   </div>
 
                   {isCircuitOpen && prov.circuitCooldownUntil && (
                     <div className="text-[11px] font-mono-tabular text-amber-200">
-                      Cooldown until {prov.circuitCooldownUntil.slice(11, 19)} UTC
+                      Cooldown until {formatAlgiersTime(prov.circuitCooldownUntil, { includeTz: true })}
                     </div>
                   )}
 
@@ -3605,7 +3606,7 @@ export function AdminApiManagerPanel({
                     </div>
                     <div className="flex items-center gap-2">
                       <span className="text-[10px] text-[#64748B]">
-                        {entry.timestamp.slice(0, 19).replace('T', ' ')}
+                        {formatAlgiersDateTime(entry.timestamp, { includeTz: true })}
                       </span>
                       <button
                         type="button"
@@ -3694,7 +3695,7 @@ export function AdminApiManagerPanel({
                   <div className="text-[#94A3B8] break-words">{log.details}</div>
                 </div>
                 <div className="text-[10px] text-[#64748B] shrink-0">
-                  {log.createdAt.slice(0, 19).replace('T', ' ')}
+                  {formatAlgiersDateTime(log.createdAt, { includeTz: true })}
                 </div>
               </div>
             ))

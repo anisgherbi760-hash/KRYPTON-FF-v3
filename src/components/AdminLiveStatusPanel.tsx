@@ -11,6 +11,7 @@ import {
   WifiOff,
   XCircle,
 } from 'lucide-react';
+import { formatAlgiersDateTime } from '../lib/dateTime.ts';
 import type {
   AdminSystemStatusReport,
   ServiceLiveState,
@@ -27,11 +28,7 @@ interface AdminLiveStatusPanelProps {
 }
 
 function formatUtcShort(iso: string | null | undefined): string {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '—';
-  const [date, timeFull] = d.toISOString().split('T');
-  return `${date} ${timeFull.slice(0, 8)} UTC`;
+  return formatAlgiersDateTime(iso, { includeSeconds: true, includeTz: true });
 }
 
 function getStateVisual(state: ServiceLiveState) {

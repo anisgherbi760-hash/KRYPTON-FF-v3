@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
+import { formatAlgiersDateTime } from '../lib/dateTime.ts';
 import type { AccountVpnSecurityRecord } from '../types/krypton.ts';
 
 interface AdminVpnBansSectionProps {
@@ -270,7 +271,7 @@ export function AdminVpnBansSection({
                                 {h.ipMasked} · {h.provider}
                               </span>
                               <span className="font-mono-tabular text-[#64748B]" dir="ltr">
-                                {h.createdAt.slice(0, 19).replace('T', ' ')}
+                                {formatAlgiersDateTime(h.createdAt)}
                               </span>
                             </div>
                           ))}
@@ -279,9 +280,9 @@ export function AdminVpnBansSection({
                     </td>
                     <td className="px-3 py-3 font-mono-tabular text-[11px] text-[#94A3B8] whitespace-nowrap" dir="ltr">
                       {rec.bannedAt
-                        ? rec.bannedAt.slice(0, 19).replace('T', ' ')
+                        ? formatAlgiersDateTime(rec.bannedAt)
                         : rec.lastStrikeAt
-                        ? rec.lastStrikeAt.slice(0, 19).replace('T', ' ')
+                        ? formatAlgiersDateTime(rec.lastStrikeAt)
                         : '—'}
                     </td>
                     <td className="px-3 py-3 whitespace-nowrap">

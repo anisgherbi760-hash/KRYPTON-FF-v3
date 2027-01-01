@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
+import { formatAlgiersDateTime } from '../lib/dateTime.ts';
 import { useI18n } from '../lib/i18n.ts';
 import type {
   ApiAuthType,
@@ -402,11 +403,11 @@ export function ProviderDiscoverySection({
         <div className={`flex flex-wrap gap-4 text-[11px] font-mono-tabular ${mutedCls}`}>
           <span>
             {L.lastRun}:{' '}
-            {monitoring?.lastRunAt ? monitoring.lastRunAt.slice(0, 19).replace('T', ' ') : '—'}
+            {monitoring?.lastRunAt ? formatAlgiersDateTime(monitoring.lastRunAt, { includeTz: true }) : '—'}
           </span>
           <span>
             {L.nextRun}:{' '}
-            {monitoring?.nextRunAt ? monitoring.nextRunAt.slice(0, 19).replace('T', ' ') : '—'}
+            {monitoring?.nextRunAt ? formatAlgiersDateTime(monitoring.nextRunAt, { includeTz: true }) : '—'}
           </span>
         </div>
 

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiUrl, getAuthHeaders, getStoredAuthToken, readJsonSafe } from '../lib/api.ts';
+import { formatAlgiersTime } from '../lib/dateTime.ts';
 import { useI18n } from '../lib/i18n.ts';
 import type {
   ApiRegionCode,
@@ -620,7 +621,7 @@ export function LikesPage({
                   +{item.likesAdded} {isAr ? 'إعجاب' : 'Likes'}
                 </div>
                 <div className="text-slate-400 font-mono-tabular">
-                  {new Date(item.processedAt).toLocaleTimeString()}
+                  {formatAlgiersTime(item.processedAt, { includeTz: true })}
                 </div>
               </div>
             ))}

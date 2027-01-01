@@ -20,6 +20,7 @@ import {
   verifyLiveImageUrl,
   type ImageProbeFn,
 } from './image-validator.ts';
+import { parseExactUtcTimestamp } from '../dateTime.ts';
 import type { FetchLike } from './nftoken-provider.ts';
 
 export const MOBILEVERSO_SUPPLEMENTARY_ID = 'mobileverso-supplementary' as const;
@@ -232,43 +233,14 @@ function asFiniteNum(val: unknown): number | undefined {
 }
 
 export function parseExactTimestamp(val: unknown): MobileVersoExactTimestamp | undefined {
-  if (val === null || val === undefined) return undefined;
-  let d: Date | null = null;
-  let tzLabel = 'UTC';
-
-  if (typeof val === 'number' && Number.isFinite(val) && val > 1_000_000_000) {
-    const ms = val > 10_000_000_000 ? val : val * 1000;
-    d = new Date(ms);
-  } else if (typeof val === 'string') {
-    const s = val.trim();
-    if (!s) return undefined;
-    if (/^\d{9,13}$/.test(s)) {
-      const n = Number(s);
-      d = new Date(s.length >= 12 ? n : n * 1000);
-    } else {
-      // Preserve explicit timezone offset if present (e.g. -03:00, +01:00, Z)
-      const offsetMatch = s.match(/([+-]\d{2}:\d{2}|Z)$/i);
-      if (offsetMatch) {
-        tzLabel = offsetMatch[1].toUpperCase() === 'Z' ? 'UTC' : `UTC${offsetMatch[1]}`;
-      }
-      // Check date-only string — do NOT invent HH:mm:ss if source gave only YYYY-MM-DD
-      if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
-        return {
-          iso: `${s}T00:00:00.000Z`,
-          date: s,
-          time: '',
-          timezone: 'Source date only (time unavailable)',
-        };
-      }
-      d = new Date(s);
-    }
-  }
-
-  if (!d || Number.isNaN(d.getTime())) return undefined;
-  const iso = d.toISOString();
-  const [date, timeFull] = iso.split('T');
-  const time = timeFull.slice(0, 8);
-  return { iso, date, time, timezone: tzLabel };
+  const parsed = parseExactUtcTimestamp(val);
+  if (!parsed) return undefined;
+  return {
+    iso: parsed.iso,
+    date: parsed.date,
+    time: parsed.time,
+    timezone: parsed.timezone,
+  };
 }
 
 export function computeExactAccountAge(

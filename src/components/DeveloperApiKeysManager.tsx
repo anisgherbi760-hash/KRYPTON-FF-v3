@@ -17,6 +17,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { formatAlgiersDate, formatAlgiersDateTime } from '../lib/dateTime.ts';
 import type { SupportedLanguage } from '../lib/i18n.ts';
 import type { GatewayKeyRow, GatewayRateLimitWindow, GatewayScope } from '../types/krypton.ts';
 
@@ -753,11 +754,16 @@ export function DeveloperApiKeysManager({
                       {/* 6. Creation date & Last used */}
                       <td className="py-3 px-3 text-[10px] text-[#94A3B8]">
                         <div>
-                          {isAr ? 'أنشئ:' : 'Created:'} {k.createdAt.slice(0, 10)}
+                          {isAr ? 'أنشئ:' : 'Created:'} {formatAlgiersDate(k.createdAt)}
                         </div>
                         <div>
                           {isAr ? 'استخدم:' : 'Used:'}{' '}
-                          {k.lastUsedAt ? k.lastUsedAt.slice(0, 16).replace('T', ' ') : '—'}
+                          {k.lastUsedAt
+                            ? formatAlgiersDateTime(k.lastUsedAt, {
+                                includeSeconds: false,
+                                includeTz: true,
+                              })
+                            : '—'}
                         </div>
                       </td>
 

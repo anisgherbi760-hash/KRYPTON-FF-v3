@@ -398,14 +398,22 @@ async function fetchNexffJsonSafe(
 function classifyAssetKind(
   typeStr?: string,
   typeCode?: string
-): 'avatar' | 'banner' | 'weapon' | 'pet' | 'badge' | 'pin' | 'outfit' {
+): 'avatar' | 'banner' | 'weapon' | 'vehicle' | 'emote' | 'bundle' | 'pet' | 'badge' | 'pin' | 'character' | 'outfit' {
   const t = `${typeStr || ''} ${typeCode || ''}`.toLowerCase();
   if (t.includes('أفاتار') || t.includes('avatar') || typeCode === 'A') return 'avatar';
   if (t.includes('بانر') || t.includes('banner') || typeCode === 'B') return 'banner';
   if (t.includes('سلاح') || t.includes('weapon') || t.includes('gun') || typeCode === 'W') {
     return 'weapon';
   }
-  if (t.includes('حيوان') || t.includes('pet')) return 'pet';
+  if (t.includes('مركبة') || t.includes('سيارة') || t.includes('vehicle') || t.includes('car') || t.includes('bike')) {
+    return 'vehicle';
+  }
+  if (t.includes('تعبير') || t.includes('رقص') || t.includes('emote') || t.includes('animation') || t.includes('arrival')) {
+    return 'emote';
+  }
+  if (t.includes('حزمة') || t.includes('bundle')) return 'bundle';
+  if (t.includes('شخصية') || t.includes('character')) return 'character';
+  if (t.includes('حيوان') || t.includes('أليف') || t.includes('pet')) return 'pet';
   if (t.includes('شارة') || t.includes('badge')) return 'badge';
   if (t.includes('دبوس') || t.includes('pin')) return 'pin';
   return 'outfit';
@@ -420,6 +428,14 @@ function normalizeDisplayCategory(typeStr?: string, kind?: string): string {
       return 'بانر / Banner';
     case 'weapon':
       return 'سكن سلاح / Weapon Skin';
+    case 'vehicle':
+      return 'مركبة / Vehicle';
+    case 'emote':
+      return 'تعبيرات / Emote';
+    case 'bundle':
+      return 'حزمة / Bundle';
+    case 'character':
+      return 'شخصية / Character';
     case 'pet':
       return 'أليف / Pet';
     case 'badge':
@@ -1193,57 +1209,80 @@ export async function enrichPrimaryProfileImages(
   } = {}
 ): Promise<FreeFireAccountProfile> {
   const skipProbe = options.skipImageLiveProbe ?? false;
+  const probeOpts = {
+    fetchImpl: options.imageProbeImpl,
+    skipLiveProbe: skipProbe,
+  };
 
   let avatarUrl = profile.avatarUrl;
   if (avatarUrl && !isSafeDisplayImageUrl(avatarUrl)) {
     avatarUrl = undefined;
   } else if (avatarUrl && avatarUrl.startsWith('https://')) {
-    avatarUrl = await verifyLiveImageUrl(avatarUrl, {
-      fetchImpl: options.imageProbeImpl,
-      skipLiveProbe: skipProbe,
-    });
+    avatarUrl = await verifyLiveImageUrl(avatarUrl, probeOpts);
   }
 
   let bannerUrl = profile.bannerUrl;
   if (bannerUrl && !isSafeDisplayImageUrl(bannerUrl)) {
     bannerUrl = undefined;
   } else if (bannerUrl && bannerUrl.startsWith('https://')) {
-    bannerUrl = await verifyLiveImageUrl(bannerUrl, {
-      fetchImpl: options.imageProbeImpl,
-      skipLiveProbe: skipProbe,
-    });
+    bannerUrl = await verifyLiveImageUrl(bannerUrl, probeOpts);
   }
+
+  let characterImageUrl = profile.characterImageUrl;
+  if (characterImageUrl && !isSafeDisplayImageUrl(characterImageUrl)) {
+    characterImageUrl = undefined;
+  } else if (characterImageUrl && characterImageUrl.startsWith('https://')) {
+    characterImageUrl = await verifyLiveImageUrl(characterImageUrl, probeOpts);
+  }
+
+  let petImageUrl = profile.petImageUrl;
+  if (petImageUrl && !isSafeDisplayImageUrl(petImageUrl)) {
+    petImageUrl = undefined;
+  } else if (petImageUrl && petImageUrl.startsWith('https://')) {
+    petImageUrl = await verifyLiveImageUrl(petImageUrl, probeOpts);
+  }
+
+  let petSkinImageUrl = profile.petSkinImageUrl;
+  if (petSkinImageUrl && !isSafeDisplayImageUrl(petSkinImageUrl)) {
+    petSkinImageUrl = undefined;
+  } else if (petSkinImageUrl && petSkinImageUrl.startsWith('https://')) {
+    petSkinImageUrl = await verifyLiveImageUrl(petSkinImageUrl, probeOpts);
+  }
+
+  // Deduplicate exact item IDs across checks so identical CDN URLs are resolved once
+  const resolvedByKey = new Map<string, Promise<string | undefined>>();
+  const resolveItemOnce = (
+    id: string,
+    kind: ReturnType<typeof classifyAssetKind>,
+    preferredUrl?: string
+  ): Promise<string | undefined> => {
+    const cacheKey = `${kind}:${id}:${preferredUrl || ''}`;
+    const existing = resolvedByKey.get(cacheKey);
+    if (existing) return existing;
+    const p = resolveVerifiedItemIconUrl(id, kind, {
+      preferredUrl: preferredUrl && isSafeDisplayImageUrl(preferredUrl) ? preferredUrl : undefined,
+      ...probeOpts,
+    });
+    resolvedByKey.set(cacheKey, p);
+    return p;
+  };
 
   const nextEquipped = Array.isArray(profile.equippedItems)
     ? await Promise.all(
         profile.equippedItems.map(async (item) => {
           const kind = classifyAssetKind(item.category, item.typeCode);
           if (!avatarUrl && kind === 'avatar' && item.id) {
-            avatarUrl = await resolveVerifiedItemIconUrl(item.id, 'avatar', {
-              preferredUrl: item.imageUrl || undefined,
-              fetchImpl: options.imageProbeImpl,
-              skipLiveProbe: skipProbe,
-            });
+            avatarUrl = await resolveItemOnce(item.id, 'avatar', item.imageUrl || undefined);
           }
           if (!bannerUrl && kind === 'banner' && item.id) {
-            bannerUrl = await resolveVerifiedItemIconUrl(item.id, 'banner', {
-              preferredUrl: item.imageUrl || undefined,
-              fetchImpl: options.imageProbeImpl,
-              skipLiveProbe: skipProbe,
-            });
+            bannerUrl = await resolveItemOnce(item.id, 'banner', item.imageUrl || undefined);
           }
           const validImg =
             item.imageUrl && isSafeDisplayImageUrl(item.imageUrl)
               ? item.imageUrl.startsWith('/')
                 ? item.imageUrl
-                : await verifyLiveImageUrl(item.imageUrl, {
-                    fetchImpl: options.imageProbeImpl,
-                    skipLiveProbe: skipProbe,
-                  })
-              : await resolveVerifiedItemIconUrl(item.id, kind, {
-                  fetchImpl: options.imageProbeImpl,
-                  skipLiveProbe: skipProbe,
-                });
+                : await verifyLiveImageUrl(item.imageUrl, probeOpts)
+              : await resolveItemOnce(item.id, kind);
           return {
             ...item,
             imageUrl: validImg || '',
@@ -1252,11 +1291,112 @@ export async function enrichPrimaryProfileImages(
       )
     : undefined;
 
+  const nextDecorations = Array.isArray(profile.decorations)
+    ? await Promise.all(
+        profile.decorations.map(async (deco) => {
+          const kind = classifyAssetKind(deco.category);
+          if (!avatarUrl && kind === 'avatar' && deco.id) {
+            avatarUrl = await resolveItemOnce(deco.id, 'avatar', deco.imageUrl || undefined);
+          }
+          if (!bannerUrl && kind === 'banner' && deco.id) {
+            bannerUrl = await resolveItemOnce(deco.id, 'banner', deco.imageUrl || undefined);
+          }
+          const validImg =
+            deco.imageUrl && isSafeDisplayImageUrl(deco.imageUrl)
+              ? deco.imageUrl.startsWith('/')
+                ? deco.imageUrl
+                : await verifyLiveImageUrl(deco.imageUrl, probeOpts)
+              : deco.id
+              ? await resolveItemOnce(deco.id, kind)
+              : undefined;
+          return {
+            ...deco,
+            imageUrl: validImg || undefined,
+          };
+        })
+      )
+    : undefined;
+
+  // Fallback check if bannerId/avatarId came on profile directly (from extra/raw metadata)
+  const profileRec = profile as unknown as Record<string, unknown>;
+  if (!bannerUrl) {
+    const rawBannerId =
+      (typeof profileRec.bannerId === 'string' || typeof profileRec.bannerId === 'number'
+        ? String(profileRec.bannerId).trim()
+        : '') ||
+      (typeof profileRec.equipped_banner_id === 'string' || typeof profileRec.equipped_banner_id === 'number'
+        ? String(profileRec.equipped_banner_id).trim()
+        : '');
+    if (/^\d{4,12}$/.test(rawBannerId)) {
+      bannerUrl = await resolveItemOnce(rawBannerId, 'banner');
+    }
+  }
+  if (!avatarUrl) {
+    const rawAvatarId =
+      (typeof profileRec.avatarId === 'string' || typeof profileRec.avatarId === 'number'
+        ? String(profileRec.avatarId).trim()
+        : '') ||
+      (typeof profileRec.equipped_avatar_id === 'string' || typeof profileRec.equipped_avatar_id === 'number'
+        ? String(profileRec.equipped_avatar_id).trim()
+        : '');
+    if (/^\d{4,12}$/.test(rawAvatarId)) {
+      avatarUrl = await resolveItemOnce(rawAvatarId, 'avatar');
+    }
+  }
+
+  if (!characterImageUrl && profile.characterId) {
+    characterImageUrl = await resolveItemOnce(profile.characterId, 'character');
+  }
+  if (!petImageUrl && profile.petId) {
+    petImageUrl = await resolveItemOnce(profile.petId, 'pet');
+  }
+  if (!petSkinImageUrl && profile.petSkinId) {
+    petSkinImageUrl = await resolveItemOnce(profile.petSkinId, 'pet');
+  }
+
+  const nextEmotes = Array.isArray(profile.emotes)
+    ? await Promise.all(
+        profile.emotes.map(async (item) => {
+          const validImg =
+            item.imageUrl && isSafeDisplayImageUrl(item.imageUrl)
+              ? item.imageUrl.startsWith('/')
+                ? item.imageUrl
+                : await verifyLiveImageUrl(item.imageUrl, probeOpts)
+              : item.id
+              ? await resolveItemOnce(item.id, 'emote')
+              : undefined;
+          return { ...item, imageUrl: validImg || '' };
+        })
+      )
+    : undefined;
+
+  const nextBadges = Array.isArray(profile.badges)
+    ? await Promise.all(
+        profile.badges.map(async (badge) => {
+          const validImg =
+            badge.imageUrl && isSafeDisplayImageUrl(badge.imageUrl)
+              ? badge.imageUrl.startsWith('/')
+                ? badge.imageUrl
+                : await verifyLiveImageUrl(badge.imageUrl, probeOpts)
+              : badge.id
+              ? await resolveItemOnce(badge.id, 'badge')
+              : undefined;
+          return { ...badge, imageUrl: validImg || undefined };
+        })
+      )
+    : undefined;
+
   return {
     ...profile,
     avatarUrl,
     bannerUrl,
+    characterImageUrl,
+    petImageUrl,
+    petSkinImageUrl,
     equippedItems: nextEquipped,
+    decorations: nextDecorations,
+    emotes: nextEmotes,
+    badges: nextBadges,
   };
 }
 

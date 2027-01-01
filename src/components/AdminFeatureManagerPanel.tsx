@@ -22,6 +22,7 @@ import type {
   FeatureFlagStatus,
 } from '../types/krypton';
 import { FeatureUnavailableModal } from './FeatureUnavailableModal';
+import { formatAlgiersDateTime } from '../lib/dateTime.ts';
 
 interface AdminFeatureManagerPanelProps {
   authToken?: string | null;
@@ -842,7 +843,7 @@ export const AdminFeatureManagerPanel: React.FC<AdminFeatureManagerPanelProps> =
                   <p className="mt-2 text-[10px] text-slate-500">
                     آخر تعديل بواسطة: {feature.updatedBy}
                     {feature.updatedAt
-                      ? ` • ${new Date(feature.updatedAt).toLocaleString('ar-EG')}`
+                      ? ` • ${formatAlgiersDateTime(feature.updatedAt, { includeTz: true })}`
                       : ''}
                   </p>
                 )}
@@ -885,8 +886,8 @@ export const AdminFeatureManagerPanel: React.FC<AdminFeatureManagerPanelProps> =
                         {prev} → {next}
                       </td>
                       <td className="px-3 py-2 text-slate-300">{log.actorEmail}</td>
-                      <td className="px-3 py-2 font-mono text-slate-400">
-                        {new Date(log.createdAt).toLocaleString('ar-EG')}
+                      <td className="px-3 py-2 font-mono text-slate-400" dir="ltr">
+                        {formatAlgiersDateTime(log.createdAt, { includeTz: true })}
                       </td>
                     </tr>
                   );

@@ -1,6 +1,7 @@
 import { CheckCircle2, Globe, Loader2, RefreshCw, XCircle } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
+import { formatAlgiersDateTime } from '../lib/dateTime.ts';
 
 interface AdminBioSourceItem {
   id: 'pal-stu' | 'freefirestylecode' | 'github-ffbio';
@@ -124,12 +125,7 @@ export function AdminStudioBiosPanel({
             <p className="text-[11px] text-[#94A3B8]">
               {cachedCount} عنصر في الذاكرة المؤقتة
               {fetchedAt
-                ? ` · آخر تحديث: ${new Date(fetchedAt).toLocaleString('ar-EG', {
-                    month: 'short',
-                    day: 'numeric',
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })}`
+                ? ` · آخر تحديث: ${formatAlgiersDateTime(fetchedAt, { includeTz: true })}`
                 : ''}
             </p>
           </div>

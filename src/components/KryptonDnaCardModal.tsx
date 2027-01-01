@@ -21,6 +21,7 @@ import type {
   PubgAccountProfile,
 } from '../types/krypton';
 import { apiUrl, getAuthHeaders, getStoredAuthToken, readJsonSafe } from '../lib/api.ts';
+import { getTodayAlgiersDateKey } from '../lib/dateTime.ts';
 import {
   getNetworkOfflineMessage,
   getServiceUnavailableMessage,
@@ -748,7 +749,7 @@ async function drawFreeFireDnaCanvas(
   ctx.fillStyle = 'rgba(226, 232, 240, 0.55)';
   ctx.font = '600 13px monospace';
   ctx.fillText(
-    `VERIFIED BY KRYPTON FF ENGINE • ${new Date().toISOString().slice(0, 10)}`,
+    `VERIFIED BY KRYPTON FF ENGINE • ${getTodayAlgiersDateKey()}`,
     64,
     784
   );
@@ -945,7 +946,7 @@ async function drawPubgDnaCanvas(
   ctx.fillStyle = 'rgba(226, 232, 240, 0.55)';
   ctx.font = '600 13px monospace';
   ctx.fillText(
-    `VERIFIED BY KRYPTON PLATFORM • ${new Date().toISOString().slice(0, 10)}`,
+    `VERIFIED BY KRYPTON PLATFORM • ${getTodayAlgiersDateKey()}`,
     64,
     784
   );

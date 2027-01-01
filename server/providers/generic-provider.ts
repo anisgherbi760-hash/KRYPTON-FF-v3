@@ -10,6 +10,7 @@ import type {
   ProviderDiagnosticsResult,
 } from '../../src/types/krypton.ts';
 import { decryptSecret } from '../crypto.ts';
+import { normalizeTimestampToUtcIso } from '../dateTime.ts';
 import {
   assertSafeExternalHttpsUrl,
   validateExternalHttpsUrlSyntax,
@@ -197,23 +198,7 @@ function asNumberOrUndefined(val: unknown): number | undefined {
 }
 
 function parseTimestampIso(val: unknown): string | undefined {
-  if (typeof val === 'string' && val.trim()) {
-    const trimmed = val.trim();
-    if (/^\d{9,13}$/.test(trimmed)) {
-      const num = Number(trimmed);
-      const ms = trimmed.length >= 12 ? num : num * 1000;
-      const d = new Date(ms);
-      return Number.isNaN(d.getTime()) ? undefined : d.toISOString();
-    }
-    const d = new Date(trimmed);
-    return Number.isNaN(d.getTime()) ? undefined : d.toISOString();
-  }
-  if (typeof val === 'number' && Number.isFinite(val) && val > 1_000_000_000) {
-    const ms = val > 10_000_000_000 ? val : val * 1000;
-    const d = new Date(ms);
-    return Number.isNaN(d.getTime()) ? undefined : d.toISOString();
-  }
-  return undefined;
+  return normalizeTimestampToUtcIso(val);
 }
 
 function resolveProviderSecret(config: StoredApiProviderConfig): string | null {
@@ -955,11 +940,33 @@ function mapJsonToProfile(
     }
   };
 
+  const basicInfoObj =
+    rootRecord.basicInfo && typeof rootRecord.basicInfo === 'object'
+      ? (rootRecord.basicInfo as Record<string, unknown>)
+      : null;
+  const mediaInfoObj =
+    rootRecord.mediaInfo && typeof rootRecord.mediaInfo === 'object'
+      ? (rootRecord.mediaInfo as Record<string, unknown>)
+      : null;
+  const imagesObj =
+    rootRecord.images && typeof rootRecord.images === 'object'
+      ? (rootRecord.images as Record<string, unknown>)
+      : null;
+
   const avId = asCleanOptionalField(
-    eqObj?.avatar_id ?? rootRecord.equipped_avatar_id ?? eqRawInfo?.EquippedAvatarId
+    eqObj?.avatar_id ??
+      rootRecord.equipped_avatar_id ??
+      rootRecord.avatar_id ??
+      eqRawInfo?.EquippedAvatarId ??
+      basicInfoObj?.headPic
   );
   const bnId = asCleanOptionalField(
-    eqObj?.banner_id ?? rootRecord.equipped_banner_id ?? eqRawInfo?.EquippedBannerId
+    eqObj?.banner_id ??
+      rootRecord.equipped_banner_id ??
+      rootRecord.banner_id ??
+      rootRecord.bannerId ??
+      eqRawInfo?.EquippedBannerId ??
+      basicInfoObj?.bannerId
   );
   if (avId) {
     addEqItem(avId, 'أفاتار / Avatar', `Avatar #${avId}`);
@@ -970,7 +977,7 @@ function mapJsonToProfile(
     addDeco(bnId, 'بانر / Banner', `Banner #${bnId}`);
   }
 
-  const pinId = asCleanOptionalField(rootRecord.pin_id);
+  const pinId = asCleanOptionalField(rootRecord.pin_id ?? eqRawInfo?.EquippedPinId);
   if (pinId) addDeco(pinId, 'دبوس / Pin', `Pin #${pinId}`);
 
   const badgeId = asCleanOptionalField(rootRecord.badge_id);
@@ -1000,22 +1007,93 @@ function mapJsonToProfile(
     addEqItem(w, 'سكن سلاح / Weapon Skin', `Weapon #${w}`);
   }
   for (const o of parseIdList(
-    eqObj?.outfits ?? rootRecord.equipped_outfit ?? eqRawInfo?.EquippedOutfit
+    eqObj?.outfits ?? rootRecord.equipped_outfit ?? eqRawInfo?.EquippedOutfit ?? rootRecord.equipped_bundle ?? rootRecord.bundles
   )) {
     addEqItem(o, 'أزياء / Outfit', `Outfit #${o}`);
   }
+  for (const v of parseIdList(
+    eqObj?.vehicles ?? rootRecord.equipped_vehicle ?? rootRecord.vehicle_id ?? rootRecord.vehicles ?? eqRawInfo?.EquippedVehicle
+  )) {
+    addEqItem(v, 'مركبة / Vehicle', `Vehicle #${v}`);
+  }
+
+  const emoteMap = new Map<string, FreeFireEquippedItem>();
+  for (const em of parseIdList(
+    eqObj?.emotes ?? rootRecord.equipped_emotes ?? rootRecord.emotes ?? rootRecord.equipped_emote_id ?? eqRawInfo?.EquippedEmote
+  )) {
+    if (!emoteMap.has(em)) {
+      emoteMap.set(em, {
+        id: em,
+        category: 'تعبيرات / Emote',
+        name: `Emote #${em}`,
+        imageUrl: '',
+        source: sourceTag,
+      });
+    }
+  }
+  const emotes = Array.from(emoteMap.values());
 
   const equippedItems = Array.from(itemMap.values());
   const decorations = Array.from(decoMap.values());
   const badges = Array.from(badgeMap.values());
 
-  // Validate any mapped avatar/banner URLs so broken or unsafe URLs are never passed to UI
-  const mappedOrRawBanner = bannerUrl ?? asCleanOptionalField(rootRecord.banner_image);
+  // Validate any mapped or raw avatar/banner URLs so broken or unsafe URLs are never passed to UI
+  const mappedOrRawAvatar =
+    avatarUrl ??
+    asCleanOptionalField(
+      rootRecord.avatar_image ??
+        rootRecord.avatarUrl ??
+        rootRecord.avatar_url ??
+        rootRecord.avatarImage ??
+        rootRecord.equipped_avatar_url ??
+        mediaInfoObj?.avatarUrl ??
+        imagesObj?.avatar ??
+        findAllFieldValue('avatar_image') ??
+        findAllFieldValue('avatar_url')
+    );
+  const mappedOrRawBanner =
+    bannerUrl ??
+    asCleanOptionalField(
+      rootRecord.banner_image ??
+        rootRecord.bannerUrl ??
+        rootRecord.banner_url ??
+        rootRecord.bannerImage ??
+        rootRecord.banner ??
+        rootRecord.equipped_banner_url ??
+        mediaInfoObj?.bannerUrl ??
+        imagesObj?.banner ??
+        basicInfoObj?.bannerUrl ??
+        findAllFieldValue('banner_image') ??
+        findAllFieldValue('banner_url') ??
+        findAllFieldValue('banner')
+    );
+  const rawPetImageUrl = asCleanOptionalField(
+    petObj?.image_url ?? petObj?.imageUrl ?? rootRecord.pet_image ?? rootRecord.petImageUrl
+  );
+  const rawPetSkinImageUrl = asCleanOptionalField(
+    petObj?.skin_image_url ?? rootRecord.pet_skin_image ?? rootRecord.petSkinImageUrl
+  );
+  const rawCharacterImageUrl = asCleanOptionalField(
+    rootRecord.character_image ?? rootRecord.characterImageUrl
+  );
+
   const safeAvatarUrl =
-    avatarUrl && isSafeDisplayImageUrl(avatarUrl) ? avatarUrl : undefined;
+    mappedOrRawAvatar && isSafeDisplayImageUrl(mappedOrRawAvatar)
+      ? mappedOrRawAvatar
+      : undefined;
   const safeBannerUrl =
     mappedOrRawBanner && isSafeDisplayImageUrl(mappedOrRawBanner)
       ? mappedOrRawBanner
+      : undefined;
+  const safePetImageUrl =
+    rawPetImageUrl && isSafeDisplayImageUrl(rawPetImageUrl) ? rawPetImageUrl : undefined;
+  const safePetSkinImageUrl =
+    rawPetSkinImageUrl && isSafeDisplayImageUrl(rawPetSkinImageUrl)
+      ? rawPetSkinImageUrl
+      : undefined;
+  const safeCharacterImageUrl =
+    rawCharacterImageUrl && isSafeDisplayImageUrl(rawCharacterImageUrl)
+      ? rawCharacterImageUrl
       : undefined;
   const safePrimeBannerUrl =
     rawPrimeBanner && isSafeDisplayImageUrl(rawPrimeBanner)
@@ -1146,6 +1224,7 @@ function mapJsonToProfile(
     creditScore,
     characterId,
     characterName,
+    characterImageUrl: safeCharacterImageUrl,
     equippedSkills,
     petName,
     petLevel,
@@ -1153,7 +1232,10 @@ function mapJsonToProfile(
     petId,
     petSkinId,
     petSkillId,
+    petImageUrl: safePetImageUrl,
+    petSkinImageUrl: safePetSkinImageUrl,
     equippedItems: equippedItems.length > 0 ? equippedItems : undefined,
+    emotes: emotes.length > 0 ? emotes : undefined,
     badges: badges.length > 0 ? badges : undefined,
     decorations: decorations.length > 0 ? decorations : undefined,
     valuation,

@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
+import { formatAlgiersTime } from '../lib/dateTime.ts';
 import type { SupportedLanguage } from '../lib/i18n.ts';
 import type {
   AdminOverviewData,
@@ -420,7 +421,7 @@ export function AdminAiAssistantPanel({
                 )}
               </div>
               <div className="flex items-center gap-2 text-[10px] text-[#94A3B8] mt-1 px-1 font-mono-tabular">
-                <span>{new Date(m.createdAt).toLocaleTimeString()}</span>
+                <span>{formatAlgiersTime(m.createdAt, { includeTz: true })}</span>
                 {m.role === 'assistant' && m.providerUsed && (
                   <span className="text-[#00E5FF]/80">
                     · {formatProviderBadge(m)}

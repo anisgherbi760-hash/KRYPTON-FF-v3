@@ -91,7 +91,9 @@ import {
   validateCustomProviderEndpoint,
 } from './providers/generic-provider.ts';
 import {
+  buildCandidateCdnUrlsForItemId,
   clearImageValidationCache,
+  isSafeDisplayImageUrl,
   type ImageProbeFn,
 } from './providers/image-validator.ts';
 import {
@@ -3042,29 +3044,74 @@ async function applySmartSupplementaryEnrichment(
   return enriched;
 }
 
+function hydratePartialMediaUrls(profile: FreeFireAccountProfile): FreeFireAccountProfile {
+  let bannerUrl =
+    profile.bannerUrl && isSafeDisplayImageUrl(profile.bannerUrl)
+      ? profile.bannerUrl
+      : undefined;
+  let avatarUrl =
+    profile.avatarUrl && isSafeDisplayImageUrl(profile.avatarUrl)
+      ? profile.avatarUrl
+      : undefined;
+
+  const pRec = profile as unknown as Record<string, unknown>;
+  if (!bannerUrl) {
+    const rawBnId =
+      (typeof pRec.bannerId === 'string' || typeof pRec.bannerId === 'number'
+        ? String(pRec.bannerId).trim()
+        : '') ||
+      (profile.equippedItems || []).find((it) => /banner|بانر/i.test(it.category))?.id ||
+      (profile.decorations || []).find((d) => /banner|بانر/i.test(d.category))?.id ||
+      '';
+    if (/^\d{4,12}$/.test(rawBnId)) {
+      bannerUrl = buildCandidateCdnUrlsForItemId(rawBnId, 'banner')[0];
+    }
+  }
+  if (!avatarUrl) {
+    const rawAvId =
+      (typeof pRec.avatarId === 'string' || typeof pRec.avatarId === 'number'
+        ? String(pRec.avatarId).trim()
+        : '') ||
+      (profile.equippedItems || []).find((it) => /avatar|أفاتار/i.test(it.category))?.id ||
+      (profile.decorations || []).find((d) => /avatar|أفاتار/i.test(d.category))?.id ||
+      '';
+    if (/^\d{4,12}$/.test(rawAvId)) {
+      avatarUrl = buildCandidateCdnUrlsForItemId(rawAvId, 'avatar')[0];
+    }
+  }
+
+  return {
+    ...profile,
+    bannerUrl,
+    avatarUrl,
+  };
+}
+
 function hydrateProfileTimestamps(profile: FreeFireAccountProfile): FreeFireAccountProfile {
   let next = profile;
   const createdTs = profile.accountCreatedAt ? parseExactTimestamp(profile.accountCreatedAt) : undefined;
   const loginTs = profile.lastLogin ? parseExactTimestamp(profile.lastLogin) : undefined;
 
-  if (createdTs && (!profile.accountCreatedDate || !profile.accountCreatedTime)) {
+  if (createdTs) {
     next = {
       ...next,
-      accountCreatedAt: next.accountCreatedAt || createdTs.iso,
+      accountCreatedAt: createdTs.iso,
       accountCreatedDate: next.accountCreatedDate || createdTs.date,
-      accountCreatedTime: next.accountCreatedTime || createdTs.time,
+      accountCreatedTime: createdTs.time ? next.accountCreatedTime || createdTs.time : undefined,
       accountCreatedTimezone: next.accountCreatedTimezone || createdTs.timezone,
+      accountCreatedYear: next.accountCreatedYear ?? new Date(createdTs.iso).getUTCFullYear(),
     };
   }
-  if (loginTs && (!profile.lastLoginDate || !profile.lastLoginTime)) {
+  if (loginTs) {
     next = {
       ...next,
-      lastLogin: next.lastLogin || loginTs.iso,
+      lastLogin: loginTs.iso,
       lastLoginDate: next.lastLoginDate || loginTs.date,
-      lastLoginTime: next.lastLoginTime || loginTs.time,
+      lastLoginTime: loginTs.time ? next.lastLoginTime || loginTs.time : undefined,
       lastLoginTimezone: next.lastLoginTimezone || loginTs.timezone,
     };
   }
+  // Compute accountAge exclusively from accountCreatedAt — NEVER from checkedAt
   if (next.accountCreatedAt && !next.accountAge) {
     const computedAge = computeExactAccountAge(next.accountCreatedAt);
     if (computedAge) {
@@ -3231,12 +3278,14 @@ export async function lookupFreeFireAccount(
       windowTimeoutMs: effectiveWindowMs,
       onPartialResult: options.onPartialResult
         ? (partialProfile, meta, isInitial) => {
-            const hydratedPartial = hydrateProfileTimestamps({
-              ...(partialProfile as FreeFireAccountProfile),
-              uid: cleanUid,
-              dataSource: 'live-api',
-              checkedAt: new Date().toISOString(),
-            });
+            const hydratedPartial = hydratePartialMediaUrls(
+              hydrateProfileTimestamps({
+                ...(partialProfile as FreeFireAccountProfile),
+                uid: cleanUid,
+                dataSource: 'live-api',
+                checkedAt: new Date().toISOString(),
+              })
+            );
             options.onPartialResult?.({
               profile: hydratedPartial,
               isInitial,
@@ -3594,10 +3643,66 @@ export async function fetchActiveProviderImage(params: {
   }
 
   const maxTimeout = Math.max(4000, ...enabled.map((p) => Number(p.timeoutMs) || 6000));
-  return fetchNftokenImage(
+  const nftokenImg = await fetchNftokenImage(
     { kind: params.kind, uid: params.uid, region: params.region },
     maxTimeout
   );
+  if (nftokenImg.ok) {
+    return nftokenImg;
+  }
+
+  // Fallback: check cached lookup profile for a real verified HTTPS banner/avatar or item ID CDN
+  const regionUpper = (params.region?.trim().toUpperCase() || 'AUTO') as ApiRegionCode;
+  const candidateRegions: ApiRegionCode[] = Array.from(
+    new Set([regionUpper, 'AUTO', 'IND', 'BD'] as ApiRegionCode[])
+  );
+  const candidateUrls: string[] = [];
+  for (const regKey of candidateRegions) {
+    const cached = getCachedLookupResult(params.uid, regKey);
+    if (!cached?.profile) continue;
+    const p = cached.profile;
+    const directUrl = params.kind === 'banner' ? p.bannerUrl : p.avatarUrl;
+    if (directUrl && /^https:\/\//i.test(directUrl) && isSafeDisplayImageUrl(directUrl)) {
+      candidateUrls.push(directUrl);
+    }
+    const itemMatch =
+      (p.equippedItems || []).find((it) =>
+        params.kind === 'banner' ? /banner|بانر/i.test(it.category) : /avatar|أفاتار/i.test(it.category)
+      )?.id ||
+      (p.decorations || []).find((d) =>
+        params.kind === 'banner' ? /banner|بانر/i.test(d.category) : /avatar|أفاتار/i.test(d.category)
+      )?.id;
+    if (itemMatch && /^\d{4,12}$/.test(itemMatch)) {
+      candidateUrls.push(...buildCandidateCdnUrlsForItemId(itemMatch, params.kind));
+    }
+  }
+
+  for (const url of Array.from(new Set(candidateUrls))) {
+    try {
+      const safe = await assertSafeExternalHttpsUrl(url);
+      if (!safe.valid) continue;
+      const upstreamRes = await fetch(url, {
+        method: 'GET',
+        redirect: 'follow',
+        signal: AbortSignal.timeout(Math.min(maxTimeout, 4000)),
+      });
+      if (!upstreamRes.ok) continue;
+      const ct = (upstreamRes.headers.get('content-type') || '').toLowerCase();
+      if (!ct.startsWith('image/')) continue;
+      const buf = Buffer.from(await upstreamRes.arrayBuffer());
+      if (buf.byteLength === 0 || buf.byteLength > 2 * 1024 * 1024) continue;
+      return {
+        ok: true as const,
+        buffer: buf,
+        contentType: ct.split(';')[0] || 'image/png',
+        cacheControl: 'public, max-age=1800',
+      };
+    } catch {
+      continue;
+    }
+  }
+
+  return nftokenImg;
 }
 
 export async function testActiveProviderConnection(

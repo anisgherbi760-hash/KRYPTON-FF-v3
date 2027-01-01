@@ -42,6 +42,7 @@ import {
 } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
+import { formatAlgiersDate, formatAlgiersDateTime, formatAlgiersTime } from '../lib/dateTime.ts';
 import { useI18n } from '../lib/i18n.ts';
 import type {
   AdminAuditLog,
@@ -1919,7 +1920,7 @@ export function AdminDashboardPage({
                           </div>
                         </div>
                         <span className="font-mono-tabular text-[11px] text-[#00E5FF] shrink-0">
-                          {u.createdAt.slice(0, 10)}
+                          {formatAlgiersDate(u.createdAt)}
                         </span>
                       </div>
                     ))}
@@ -1972,7 +1973,7 @@ export function AdminDashboardPage({
                           {log.action}
                         </div>
                         <div className="text-[11px] text-[#94A3B8] truncate">
-                          {log.actorEmail} · {log.createdAt.slice(0, 16).replace('T', ' ')}
+                          {log.actorEmail} · {formatAlgiersDateTime(log.createdAt, { includeSeconds: false, includeTz: true })}
                         </div>
                       </div>
                     ))}
@@ -2316,16 +2317,17 @@ export function AdminDashboardPage({
                           <div>
                             <div className="text-[#94A3B8]">Member Since</div>
                             <div className="text-[#E2E8F0]">
-                              {userDetail.user.createdAt.slice(0, 10)}
+                              {formatAlgiersDate(userDetail.user.createdAt)}
                             </div>
                           </div>
                           <div>
-                            <div className="text-[#94A3B8]">Last Login (UTC)</div>
+                            <div className="text-[#94A3B8]">Last Login (DZ)</div>
                             <div>
                               {userDetail.user.lastLoginAt
-                                ? userDetail.user.lastLoginAt
-                                    .slice(0, 16)
-                                    .replace('T', ' ')
+                                ? formatAlgiersDateTime(userDetail.user.lastLoginAt, {
+                                    includeSeconds: false,
+                                    includeTz: true,
+                                  })
                                 : 'Never'}
                             </div>
                           </div>
@@ -2357,7 +2359,7 @@ export function AdminDashboardPage({
                         {userDetail.recentActivity && userDetail.recentActivity.length > 0 && (
                           <div className="space-y-2">
                             <h5 className="font-bold text-[#F8FAFC]">
-                              Recent Account Activity (UTC) ({userDetail.recentActivity.length})
+                              Recent Account Activity (DZ) ({userDetail.recentActivity.length})
                             </h5>
                             <div className="space-y-1.5 max-h-36 overflow-y-auto">
                               {userDetail.recentActivity.slice(0, 20).map((act) => (
@@ -2369,7 +2371,7 @@ export function AdminDashboardPage({
                                     {act.action} · {act.detail || act.status}
                                   </span>
                                   <span className="text-[#94A3B8]">
-                                    {act.createdAtUtc.slice(0, 19).replace('T', ' ')} UTC · {act.ipMasked}
+                                    {formatAlgiersDateTime(act.createdAtUtc, { includeTz: true })} · {act.ipMasked}
                                   </span>
                                 </div>
                               ))}
@@ -2610,7 +2612,7 @@ export function AdminDashboardPage({
                         <span className="text-[#94A3B8] block">Created:</span>
                         <strong className="text-[#F8FAFC]">
                           {uidCheckProfile.accountCreatedAt
-                            ? uidCheckProfile.accountCreatedAt.slice(0, 10)
+                            ? formatAlgiersDate(uidCheckProfile.accountCreatedAt)
                             : 'غير متاح'}
                         </strong>
                       </div>
@@ -2685,7 +2687,7 @@ export function AdminDashboardPage({
                               </span>
                             </td>
                             <td className="py-2 px-3 text-[#94A3B8]">
-                              {c.checkedAt.slice(0, 19).replace('T', ' ')}
+                              {formatAlgiersDateTime(c.checkedAt, { includeTz: true })}
                             </td>
                           </tr>
                         ))}
@@ -2908,7 +2910,7 @@ export function AdminDashboardPage({
                           {card.userEmail || card.userId}
                         </div>
                         <div className="text-[10px] text-[#64748B]">
-                          {card.createdAt.slice(0, 16).replace('T', ' ')}
+                          {formatAlgiersDateTime(card.createdAt, { includeSeconds: false, includeTz: true })}
                         </div>
                       </div>
                     ))}
@@ -2957,7 +2959,7 @@ export function AdminDashboardPage({
                               FREE
                             </td>
                             <td className="px-4 py-2.5 text-[#94A3B8]">
-                              {card.createdAt.slice(0, 16).replace('T', ' ')}
+                              {formatAlgiersDateTime(card.createdAt, { includeSeconds: false, includeTz: true })}
                             </td>
                           </tr>
                         ))}
@@ -4437,7 +4439,7 @@ export function AdminDashboardPage({
                             <div className="flex items-center justify-between gap-2">
                               <span className="font-bold text-[#00E5FF] break-all">{l.action}</span>
                               <span className="text-[10px] text-[#64748B] shrink-0">
-                                {l.createdAt.slice(0, 19).replace('T', ' ')}
+                                {formatAlgiersDateTime(l.createdAt, { includeTz: true })}
                               </span>
                             </div>
                             <div className="text-[#F8FAFC] break-all">
@@ -4465,7 +4467,7 @@ export function AdminDashboardPage({
                             {pagedLogs.map((l) => (
                               <tr key={l.id} className="hover:bg-white/[0.02]">
                                 <td className="px-4 py-2.5 text-[#94A3B8] whitespace-nowrap">
-                                  {l.createdAt.slice(0, 19).replace('T', ' ')}
+                                  {formatAlgiersDateTime(l.createdAt, { includeTz: true })}
                                 </td>
                                 <td className="px-4 py-2.5 text-[#F8FAFC]">
                                   {l.actorEmail} ({l.actorRole})
@@ -4585,7 +4587,7 @@ export function AdminDashboardPage({
                             </span>
                           </div>
                           <div className="text-[11px] text-[#94A3B8]">
-                            {entry.path || '/api/freefire/check-account'} · {entry.timestamp.slice(0, 19).replace('T', ' ')}
+                            {entry.path || '/api/freefire/check-account'} · {formatAlgiersDateTime(entry.timestamp, { includeTz: true })}
                           </div>
                           <div className="text-red-200 break-words">{entry.errorMessage}</div>
                           <div className="flex items-center justify-between pt-1">
@@ -4636,7 +4638,7 @@ export function AdminDashboardPage({
                           {errorLogs.map((entry) => (
                             <tr key={entry.id} className="hover:bg-white/[0.02]">
                               <td className="px-4 py-2.5 text-[#94A3B8] whitespace-nowrap">
-                                {entry.timestamp.slice(0, 19).replace('T', ' ')}
+                                {formatAlgiersDateTime(entry.timestamp, { includeTz: true })}
                               </td>
                               <td className="px-4 py-2.5 text-[#00E5FF]">
                                 {entry.path || '/api/freefire/check-account'}
@@ -4753,7 +4755,7 @@ export function AdminDashboardPage({
                     </div>
                     <p className="text-[#94A3B8] mt-1">
                       {securityOverview?.lastScan
-                        ? `Last self-scan: ${securityOverview.lastScan.scannedAt.slice(0, 19).replace('T', ' ')} UTC`
+                        ? `Last self-scan: ${formatAlgiersDateTime(securityOverview.lastScan.scannedAt, { includeTz: true })}`
                         : 'Loading security posture telemetry...'}
                     </p>
                   </div>
@@ -5216,7 +5218,7 @@ export function AdminDashboardPage({
                     <table className="w-full text-left">
                       <thead className="bg-[#080B16] text-[#94A3B8] border-b border-white/10">
                         <tr>
-                          <th className="px-3 py-2">Time (UTC)</th>
+                          <th className="px-3 py-2">Time (DZ)</th>
                           <th className="px-3 py-2">Email</th>
                           <th className="px-3 py-2">Result</th>
                           <th className="px-3 py-2">Device (Reported)</th>
@@ -5228,7 +5230,7 @@ export function AdminDashboardPage({
                         {(securityOverview?.recentLogins || []).map((l) => (
                           <tr key={l.id}>
                             <td className="px-3 py-2 text-[#94A3B8] font-mono-tabular whitespace-nowrap">
-                              {l.createdAt.slice(11, 19)}
+                              {formatAlgiersTime(l.createdAt, { includeTz: true })}
                             </td>
                             <td className="px-3 py-2 text-[#F8FAFC]">{l.email}</td>
                             <td className="px-3 py-2 whitespace-nowrap">
@@ -5274,8 +5276,8 @@ export function AdminDashboardPage({
                       <tbody className="divide-y divide-white/5">
                         {(securityOverview?.recentEvents || []).map((ev) => (
                           <tr key={ev.id}>
-                            <td className="px-3 py-2 text-[#94A3B8] font-mono-tabular">
-                              {ev.createdAt.slice(11, 19)}
+                            <td className="px-3 py-2 text-[#94A3B8] font-mono-tabular whitespace-nowrap">
+                              {formatAlgiersTime(ev.createdAt, { includeTz: true })}
                             </td>
                             <td className="px-3 py-2">
                               <span

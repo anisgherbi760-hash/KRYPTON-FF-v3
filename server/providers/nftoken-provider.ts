@@ -10,6 +10,7 @@ import type {
   ProviderDiagnosticsResult,
 } from '../../src/types/krypton.ts';
 import type { StoredApiProviderConfig } from '../store.ts';
+import { normalizeTimestampToUtcIso } from '../dateTime.ts';
 import {
   classifyProviderHealthStatus,
   runDeduplicatedLookup,
@@ -292,16 +293,7 @@ function buildNftokenHeaders(accept = 'application/json'): Record<string, string
 }
 
 function parseUnixTimestampToIso(value: unknown): string | undefined {
-  const num =
-    typeof value === 'string' && /^\d{9,12}$/.test(value.trim())
-      ? Number(value.trim())
-      : typeof value === 'number'
-      ? value
-      : NaN;
-  if (!Number.isFinite(num) || num < 1_300_000_000 || num > 4_000_000_000) {
-    return undefined;
-  }
-  return new Date(num * 1000).toISOString();
+  return normalizeTimestampToUtcIso(value);
 }
 
 function parsePositiveId(value: unknown): string | null {

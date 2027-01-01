@@ -1,4 +1,6 @@
 import { CheckCircle2, GitCompare, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { apiUrl } from '../lib/api.ts';
+import { isImageUrlFailed, markImageUrlFailed } from '../lib/imageCache.ts';
 import type { ApiRegionCode, FreeFireAccountProfile } from '../types/krypton.ts';
 
 export interface CompareSlot {
@@ -348,9 +350,14 @@ export function AccountComparisonModal({
         <div className="space-y-5">
           <div className={`grid grid-cols-1 gap-3 ${slots.length >= 3 ? 'sm:grid-cols-2 lg:grid-cols-4' : 'sm:grid-cols-2'}`}>
             {slots.map((slot, idx) => {
+              const candidateBanner = slot.profile?.bannerUrl
+                ? slot.profile.bannerUrl.startsWith('/api/')
+                  ? apiUrl(slot.profile.bannerUrl)
+                  : slot.profile.bannerUrl
+                : null;
               const bannerSrc =
-                slot.profile?.bannerUrl && !slot.bannerFailed
-                  ? slot.profile.bannerUrl
+                candidateBanner && !slot.bannerFailed && !isImageUrlFailed(candidateBanner)
+                  ? candidateBanner
                   : DEFAULT_BANNER_WEBP;
               return (
                 <div
@@ -362,6 +369,14 @@ export function AccountComparisonModal({
                       src={bannerSrc}
                       alt={slot.profile?.nickname || slot.uid}
                       loading="lazy"
+                      decoding="async"
+                      referrerPolicy="no-referrer"
+                      onError={(e) => {
+                        if (candidateBanner && bannerSrc === candidateBanner) {
+                          markImageUrlFailed(candidateBanner);
+                          e.currentTarget.src = DEFAULT_BANNER_WEBP;
+                        }
+                      }}
                       className="h-full w-full object-cover opacity-80"
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-[#0E1326] via-[#0E1326]/40 to-transparent" />

@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
+import { formatAlgiersDateTime } from '../lib/dateTime.ts';
 import {
   buildDeveloperRequestUrl,
   CODEGEN_LANGUAGES,
@@ -146,18 +147,12 @@ function formatDateTime(iso: string | null | undefined, lang: SupportedLanguage)
   if (!iso) {
     return lang === 'ar' ? 'لا يوجد' : lang === 'fr' ? 'Aucun' : 'Never';
   }
-  try {
-    const locale = lang === 'ar' ? 'ar-EG' : lang === 'fr' ? 'fr-FR' : 'en-US';
-    return new Date(iso).toLocaleString(locale, {
-      year: 'numeric',
-      month: 'short',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-  } catch {
-    return iso;
-  }
+  const formatted = formatAlgiersDateTime(iso, {
+    includeSeconds: false,
+    includeTz: true,
+    fallback: '',
+  });
+  return formatted || iso;
 }
 
 function getStorageLabel(mode: string | undefined, isAr: boolean): string {

@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
+import { formatAlgiersDateTime } from '../lib/dateTime.ts';
 import {
   DeveloperApiKeysManager,
   type CreateApiKeyPayload,
@@ -1126,7 +1127,7 @@ export function AdminApiGatewayPanel({
                     return (
                       <tr key={log.id} className="hover:bg-white/[0.02]">
                         <td className="py-2 px-3 text-[11px] text-[#94A3B8]">
-                          {log.timestamp.slice(0, 19).replace('T', ' ')}
+                          {formatAlgiersDateTime(log.timestamp, { includeTz: true })}
                         </td>
                         <td className="py-2 px-3 text-[#00E5FF]">{log.keyPrefix}•••</td>
                         <td className="py-2 px-3 text-[#F8FAFC]">

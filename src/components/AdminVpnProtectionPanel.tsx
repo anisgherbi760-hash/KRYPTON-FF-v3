@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
+import { formatAlgiersDateTime } from '../lib/dateTime.ts';
 import type {
   VpnCheckResult,
   VpnDetectionProvider,
@@ -822,7 +823,7 @@ export function AdminVpnProtectionPanel({ authToken }: AdminVpnProtectionPanelPr
           <table className="w-full text-left text-xs">
             <thead className="bg-[#0E1326] text-[#94A3B8] border-b border-white/10">
               <tr>
-                <th className="px-4 py-2.5">Time (UTC)</th>
+                <th className="px-4 py-2.5">Time (DZ)</th>
                 <th className="px-4 py-2.5">Masked IP</th>
                 <th className="px-4 py-2.5">Reason</th>
                 <th className="px-4 py-2.5">Provider / Origin</th>
@@ -841,7 +842,7 @@ export function AdminVpnProtectionPanel({ authToken }: AdminVpnProtectionPanelPr
                 overview!.recentLogs.map((log) => (
                   <tr key={log.id} className="hover:bg-white/[0.02]">
                     <td className="px-4 py-2.5 font-mono-tabular text-[#94A3B8] whitespace-nowrap">
-                      {log.createdAt.slice(0, 19).replace('T', ' ')}
+                      {formatAlgiersDateTime(log.createdAt)}
                     </td>
                     <td className="px-4 py-2.5 font-mono-tabular text-[#F8FAFC] whitespace-nowrap">
                       {log.ipMasked}
