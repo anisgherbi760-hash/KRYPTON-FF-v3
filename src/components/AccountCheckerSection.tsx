@@ -701,6 +701,13 @@ export function AccountCheckerSection({
         },
         signal: controller.signal,
         onProgress: setProgress,
+        onPartial: (partialProfile) => {
+          setProfile((prev) =>
+            prev && prev.uid === partialProfile.uid
+              ? { ...prev, ...partialProfile }
+              : partialProfile
+          );
+        },
       });
 
       if (result.aborted) return;

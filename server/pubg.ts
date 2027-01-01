@@ -19,6 +19,15 @@ import {
 } from './crypto.ts';
 import type { FetchLike } from './providers/nftoken-provider.ts';
 import {
+  canAttemptProviderCircuit,
+  consumeProviderRateLimit,
+  recordProviderCircuitOutcome,
+  runDeduplicatedLookup,
+} from './providers/adapter.ts';
+import {
+  aggregatePubgProviders,
+} from './provider-aggregation.service.ts';
+import {
   assertSafePubgProviderUrl,
   clearPubgProviderCache,
   lookupPubgProviderAccount,
@@ -138,6 +147,7 @@ async function persistPubgLookupTelemetry(
   providerId: string,
   outcome: {
     ok: boolean;
+    matched?: boolean;
     status?: number;
     httpStatus?: number;
     contentType?: string;
@@ -171,7 +181,8 @@ export async function getPubgProvidersOverview(): Promise<PubgProvidersOverview>
   const enc = getProviderEncryptionStatus();
   return {
     game: 'pubg',
-    activeProviderId: reg.activeProviderId,
+    aggregationMode: 'parallel_aggregate',
+    activeProviderId: null,
     providers: reg.providers.map((p) => toPublicPubgProviderConfig(p)),
     changeLogs: (reg.changeLogs || []).slice(0, 100),
     encryptionConfigured: enc.encryptionConfigured,
@@ -181,13 +192,13 @@ export async function getPubgProvidersOverview(): Promise<PubgProvidersOverview>
 
 export async function resolveActivePubgProviderConfig(): Promise<StoredPubgProviderConfig | null> {
   const reg = await loadPubgRegistry();
-  if (!reg.activeProviderId) return null;
-  return reg.providers.find((p) => p.id === reg.activeProviderId) || null;
+  const enabled = reg.providers.filter((p) => isPubgConfigValidAndEnabled(p));
+  return enabled[0] || reg.providers[0] || null;
 }
 
 export async function isPubgApiConfiguredAsync(): Promise<boolean> {
-  const cfg = await resolveActivePubgProviderConfig();
-  return isPubgConfigValidAndEnabled(cfg);
+  const reg = await loadPubgRegistry();
+  return reg.providers.some((p) => isPubgConfigValidAndEnabled(p));
 }
 
 function applyMutationToPubgProvider(
@@ -808,6 +819,7 @@ function recordPubgTelemetryOnRegistry(
   providerId: string,
   res: {
     ok: boolean;
+    matched?: boolean;
     status?: number;
     httpStatus?: number;
     contentType?: string;
@@ -828,6 +840,7 @@ function recordPubgTelemetryOnRegistry(
 
   reg.providers[idx] = {
     ...prov,
+    lastStatus: res.ok ? 'ok' : prov.lastStatus,
     lastError: res.ok ? null : res.error || prov.lastError,
     lastHttpStatus: res.httpStatus ?? (res.ok ? 200 : res.status ?? null),
     lastContentType: res.contentType ?? prov.lastContentType ?? null,
@@ -838,6 +851,10 @@ function recordPubgTelemetryOnRegistry(
     errorsTotal: res.ok ? prov.errorsTotal ?? 0 : (prov.errorsTotal ?? 0) + 1,
     successCount: res.ok ? (prov.successCount ?? 0) + 1 : prov.successCount ?? 0,
     failedCount: res.ok ? prov.failedCount ?? 0 : (prov.failedCount ?? 0) + 1,
+    matchedCount:
+      res.ok && res.matched
+        ? (prov.matchedCount ?? 0) + 1
+        : prov.matchedCount ?? 0,
     lastLatencyMs: latency,
     avgLatencyMs: avg,
     lastSuccessAt: res.ok ? now : prov.lastSuccessAt ?? null,
@@ -850,7 +867,15 @@ export async function lookupPubgAccount(
   options: {
     fetchImpl?: FetchLike;
     bypassCache?: boolean;
+    timeoutMs?: number;
+    windowTimeoutMs?: number;
     onProgress?: (stage: 'fetching' | 'processing') => void;
+    onPartialResult?: (event: {
+      profile: PubgAccountProfile;
+      isInitial: boolean;
+      confidenceScore: number;
+      confidenceLevel: 'high' | 'medium' | 'low';
+    }) => void;
   } = {}
 ): Promise<
   | {
@@ -860,6 +885,9 @@ export async function lookupPubgAccount(
       httpStatus: number;
       contentType: string;
       latencyMs: number;
+      confidenceScore?: number;
+      confidenceLevel?: 'high' | 'medium' | 'low';
+      providersMatched?: string[];
     }
   | {
       ok: false;
@@ -873,16 +901,17 @@ export async function lookupPubgAccount(
       latencyMs?: number;
     }
 > {
-  const reg = (await loadPubgRegistry()) as {
-    activeProviderId: string | null;
-    providers: StoredPubgProviderConfig[];
-    changeLogs: any[];
-  };
-  const activeCfg = (reg.activeProviderId
-    ? reg.providers.find((p) => p.id === reg.activeProviderId) || null
-    : null) as StoredPubgProviderConfig | null;
+  const cleanUid = String(uid || '').trim();
+  const reg = await loadPubgRegistry();
+  const useLiveGuards = !options.fetchImpl;
 
-  if (!activeCfg) {
+  const eligible = reg.providers.filter((p) => {
+    if (!isPubgConfigValidAndEnabled(p)) return false;
+    if (useLiveGuards && !canAttemptProviderCircuit(`pubg:${p.id}`).allowed) return false;
+    return true;
+  });
+
+  if (eligible.length === 0) {
     return {
       ok: false,
       status: 503,
@@ -893,56 +922,208 @@ export async function lookupPubgAccount(
       latencyMs: 0,
       error:
         'لا يوجد مزود PUBG API مُفعّل حالياً في لوحة الإدارة. أضف مزوداً واختبر اتصاله في قسم PUBG API PROVIDERS.',
-      diagnosticDetail: 'No active PUBG API provider configured.',
+      diagnosticDetail: 'No eligible PUBG API providers configured or all circuits open.',
     };
   }
 
-  if (!isPubgConfigValidAndEnabled(activeCfg)) {
+  const runPubgParallel = async () => {
+    options.onProgress?.('fetching');
+    const startedAt = Date.now();
+    const outcomes = new Map<
+      string,
+      { ok: boolean; cached?: boolean; status?: number; httpStatus?: number; contentType?: string; latencyMs: number; error?: string; diagnosticDetail?: string }
+    >();
+
+    const agg = await aggregatePubgProviders({
+      uid: cleanUid,
+      region,
+      providers: eligible,
+      timeoutMs: options.timeoutMs,
+      windowTimeoutMs: options.windowTimeoutMs ?? (options.fetchImpl ? 10_000 : 12_000),
+      onPartialResult: options.onPartialResult
+        ? (partialProfile, meta, isInitial) => {
+            options.onPartialResult?.({
+              profile: partialProfile,
+              isInitial,
+              confidenceScore: meta.confidenceScore,
+              confidenceLevel: meta.confidenceLevel,
+            });
+          }
+        : undefined,
+      executeOne: async (prov) => {
+        if (useLiveGuards) {
+          const rl = consumeProviderRateLimit(`pubg:${prov.id}`, prov.rateLimitPerMinute || 30);
+          if (!rl.allowed) {
+            outcomes.set(prov.id, {
+              ok: false,
+              status: 429,
+              httpStatus: 429,
+              latencyMs: 1,
+              error: 'Rate limit exceeded for PUBG provider.',
+            });
+            return {
+              ok: false,
+              status: 429,
+              httpStatus: 429,
+              latencyMs: 1,
+              error: 'Rate limit exceeded for PUBG provider.',
+            };
+          }
+        }
+
+        const t0 = Date.now();
+        const res = await lookupPubgProviderAccount(cleanUid, region, prov, {
+          fetchImpl: options.fetchImpl,
+          bypassCache: options.bypassCache,
+        });
+        const lat = res.latencyMs ?? Math.max(1, Date.now() - t0);
+        if (useLiveGuards) {
+          recordProviderCircuitOutcome(`pubg:${prov.id}`, {
+            ok: res.ok,
+            httpStatus: res.ok ? res.httpStatus : (res.httpStatus ?? res.status),
+            errorCode: res.ok ? undefined : res.status === 504 ? 'TIMEOUT' : 'PROVIDER_UNAVAILABLE',
+            reason: res.ok ? undefined : res.error,
+          });
+        }
+        if (res.ok) {
+          outcomes.set(prov.id, {
+            ok: true,
+            cached: Boolean(res.profile.cached),
+            status: res.httpStatus,
+            httpStatus: res.httpStatus,
+            contentType: res.contentType,
+            latencyMs: lat,
+          });
+          return {
+            ok: true,
+            profile: res.profile,
+            httpStatus: res.httpStatus,
+            latencyMs: lat,
+          };
+        }
+        outcomes.set(prov.id, {
+          ok: false,
+          status: res.status,
+          httpStatus: res.httpStatus,
+          contentType: res.contentType,
+          latencyMs: lat,
+          error: res.error,
+          diagnosticDetail: res.diagnosticDetail,
+        });
+        return {
+          ok: false,
+          status: res.status,
+          httpStatus: res.httpStatus ?? res.status,
+          latencyMs: lat,
+          error: res.error,
+          diagnosticDetail: res.diagnosticDetail,
+        };
+      },
+    });
+
+    options.onProgress?.('processing');
+    const matchedIds = new Set(agg.meta.matchedProviderIds || []);
+    const succeededIds = new Set(agg.meta.providersSucceeded.map((s) => s.providerId));
+
+    for (const prov of eligible) {
+      const o = outcomes.get(prov.id);
+      if (!o) continue;
+      await persistPubgLookupTelemetry(reg, prov.id, {
+        ...o,
+        ok: o.ok && succeededIds.has(prov.id),
+        matched: matchedIds.has(prov.id),
+      }).catch(() => {});
+    }
+
+    const totalLatency = Math.max(1, Date.now() - startedAt);
+    if (!agg.ok || !agg.profile) {
+      const firstFail = agg.meta.providersFailed[0];
+      return {
+        ok: false as const,
+        status: agg.status ?? 503,
+        providerId: firstFail?.providerId ?? null,
+        providerName: firstFail?.providerName ?? null,
+        httpStatus: firstFail?.httpStatus ?? agg.status ?? 503,
+        contentType: 'application/json',
+        diagnosticDetail: agg.meta.providersFailed.map((f) => `${f.providerName}:${f.errorCode}`).join(', '),
+        latencyMs: totalLatency,
+        error: agg.error || 'تعذر الحصول على بيانات حساب PUBG حالياً.',
+      };
+    }
+
+    const firstSuccess = agg.meta.providersSucceeded[0];
+    const allCached =
+      succeededIds.size > 0 &&
+      Array.from(succeededIds).every((id) => outcomes.get(id)?.cached === true);
     return {
-      ok: false,
-      status: 503,
-      providerId: activeCfg!.id,
-      providerName: activeCfg!.name,
-      httpStatus: 503,
+      ok: true as const,
+      profile: {
+        ...agg.profile,
+        cached: allCached,
+      },
+      providerId: firstSuccess?.providerId || eligible[0].id,
+      httpStatus: 200,
       contentType: 'application/json',
-      latencyMs: 0,
-      error: `مزود PUBG Mobile (${activeCfg!.name}) معطّل حالياً من الإدارة.`,
-      diagnosticDetail: `PUBG provider ${activeCfg!.id} is disabled or invalid.`,
+      latencyMs: totalLatency,
+      confidenceScore: agg.meta.confidenceScore,
+      confidenceLevel: agg.meta.confidenceLevel,
+      providersMatched: Array.from(matchedIds),
     };
-  }
+  };
 
-  options.onProgress?.('fetching');
-  const startedAt = Date.now();
-  const res = await lookupPubgProviderAccount(uid, region, activeCfg, options);
-  const latencyMs = res.latencyMs ?? Math.max(1, Date.now() - startedAt);
+  return runDeduplicatedLookup(
+    `pubg-parallel:${cleanUid}:${region}`,
+    !options.fetchImpl && !options.bypassCache && !options.onPartialResult,
+    runPubgParallel
+  );
+}
 
-  options.onProgress?.('processing');
-  await persistPubgLookupTelemetry(reg, activeCfg.id, {
-    ...res,
-    latencyMs,
-  }).catch(() => {});
+export async function testAllPubgProviders(options: {
+  testUid?: string;
+  region?: PubgRegionCode;
+  fetchImpl?: FetchLike;
+  actorEmail?: string;
+} = {}): Promise<{
+  ok: true;
+  results: Array<{
+    providerId: string;
+    providerName: string;
+    test: PubgProviderDiagnosticsResult;
+  }>;
+  overview: PubgProvidersOverview;
+}> {
+  const reg = await loadPubgRegistry();
+  const candidates = reg.providers.filter((p) => p.enabled !== false && p.status === 'active');
+  const settled = await Promise.allSettled(
+    candidates.map(async (prov) => {
+      const res = await testPubgProviderById(prov.id, {
+        testUid: options.testUid,
+        region: options.region,
+        fetchImpl: options.fetchImpl,
+        actorEmail: options.actorEmail,
+      });
+      return {
+        providerId: prov.id,
+        providerName: prov.name,
+        test: res.test,
+      };
+    })
+  );
 
-  if (!res.ok) {
-    return {
-      ok: false,
-      status: res.status,
-      providerId: activeCfg.id,
-      providerName: activeCfg.name,
-      httpStatus: res.httpStatus,
-      contentType: res.contentType,
-      diagnosticDetail: res.diagnosticDetail,
-      latencyMs,
-      error: res.error,
-    };
-  }
+  const results = settled
+    .filter(
+      (s): s is PromiseFulfilledResult<{
+        providerId: string;
+        providerName: string;
+        test: PubgProviderDiagnosticsResult;
+      }> => s.status === 'fulfilled'
+    )
+    .map((s) => s.value);
 
   return {
     ok: true,
-    profile: res.profile,
-    providerId: activeCfg.id,
-    httpStatus: res.httpStatus,
-    contentType: res.contentType,
-    latencyMs,
+    results,
+    overview: await getPubgProvidersOverview(),
   };
 }
 

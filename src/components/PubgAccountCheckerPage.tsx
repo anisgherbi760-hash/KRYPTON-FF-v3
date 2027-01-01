@@ -167,6 +167,22 @@ export function PubgAccountCheckerPage({
         },
         signal: controller.signal,
         onProgress: setProgress,
+        onPartial: (partialProfile) => {
+          setProfile((prev) =>
+            prev && prev.uid === partialProfile.uid
+              ? {
+                  ...prev,
+                  ...partialProfile,
+                  clan: partialProfile.clan
+                    ? { ...(prev.clan || {}), ...partialProfile.clan }
+                    : prev.clan,
+                  statistics: partialProfile.statistics
+                    ? { ...(prev.statistics || {}), ...partialProfile.statistics }
+                    : prev.statistics,
+                }
+              : partialProfile
+          );
+        },
       });
 
       if (result.aborted) return;

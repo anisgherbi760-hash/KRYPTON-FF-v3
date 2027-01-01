@@ -4,8 +4,10 @@ import type {
   FreeFireAccountProfile,
   ProviderFieldConflict,
   ProviderFieldSource,
+  PubgAccountProfile,
+  PubgRegionCode,
 } from '../src/types/krypton.ts';
-import type { StoredApiProviderConfig } from './store.ts';
+import type { StoredApiProviderConfig, StoredPubgProviderConfig } from './store.ts';
 import { sanitizeProviderErrorText } from './providers/adapter.ts';
 
 export const SUPPORTED_FREEFIRE_REGIONS: readonly ApiRegionCode[] = [
@@ -404,6 +406,46 @@ export function normalizeProviderResponse(
     out.booyahPassBadges = obj.booyahPassBadges;
   }
 
+  // Preserve all remaining authentic player fields losslessly (exclude internal provider metadata)
+  const excludedMetaKeys = new Set([
+    'providerName',
+    'providerId',
+    'providerSource',
+    'providerStatus',
+    'providerDiagnostics',
+    'rawProviderResponse',
+    'fieldSources',
+    'sources',
+    'source',
+    'primarySource',
+    'usedFallback',
+    'basicInfo',
+    'clanBasicInfo',
+    'socialInfo',
+    'petInfo',
+    'guildInfo',
+    'mediaInfo',
+    'player',
+    'data',
+    'profile',
+    'raw',
+    'items',
+    'secretApiKeyLeak',
+    'apiKey',
+    'token',
+    'secret',
+  ]);
+  const outRec = out as Record<string, unknown>;
+  for (const [key, v] of Object.entries(obj)) {
+    if (outRec[key] !== undefined || excludedMetaKeys.has(key)) continue;
+    if (/secret|apikey|api_key|password|authorization/i.test(key)) continue;
+    if (typeof v === 'boolean') {
+      outRec[key] = v;
+    } else if (isMeaningfulValue(v)) {
+      outRec[key] = v;
+    }
+  }
+
   return out;
 }
 
@@ -419,6 +461,18 @@ export function validateProviderData(
     return { valid: false, reason: 'Empty payload object' };
   }
 
+  if (expectedUid && candidate.uid && String(candidate.uid).trim() !== expectedUid) {
+    return { valid: false, reason: `UID mismatch (expected ${expectedUid}, got ${candidate.uid})` };
+  }
+
+  if (typeof candidate.level === 'number' && (candidate.level < 0 || candidate.level > 200)) {
+    return { valid: false, reason: `Implausible player level (${candidate.level})` };
+  }
+
+  if (typeof candidate.likes === 'number' && candidate.likes < 0) {
+    return { valid: false, reason: `Implausible negative likes (${candidate.likes})` };
+  }
+
   const nickIsUidStub =
     Boolean(expectedUid) &&
     typeof candidate.nickname === 'string' &&
@@ -426,39 +480,70 @@ export function validateProviderData(
     !(typeof candidate.level === 'number' && candidate.level > 0) &&
     !(typeof candidate.likes === 'number' && candidate.likes > 0) &&
     !isMeaningfulValue(candidate.brRank) &&
-    !isMeaningfulValue(candidate.guildName);
+    !isMeaningfulValue(candidate.guildName) &&
+    !isMeaningfulValue(candidate.avatarUrl) &&
+    !isMeaningfulValue(candidate.accountCreatedAt);
 
   if (nickIsUidStub) {
     return { valid: false, reason: 'Fabricated UID stub without real player metadata' };
   }
 
-  const hasIdentity =
+  // Accept full OR partial valid responses containing at least one genuine player field.
+  const hasAnyValidField =
     isMeaningfulValue(candidate.nickname) ||
     (typeof candidate.level === 'number' && candidate.level > 0) ||
     (typeof candidate.likes === 'number' && candidate.likes > 0) ||
+    (typeof candidate.exp === 'number' && candidate.exp > 0) ||
+    isMeaningfulValue(candidate.region) ||
     isMeaningfulValue(candidate.brRank) ||
     isMeaningfulValue(candidate.csRank) ||
+    (typeof candidate.brPoints === 'number' && candidate.brPoints > 0) ||
+    (typeof candidate.csStars === 'number' && candidate.csStars > 0) ||
     isMeaningfulValue(candidate.signature) ||
+    isMeaningfulValue(candidate.avatarUrl) ||
+    isMeaningfulValue(candidate.bannerUrl) ||
     isMeaningfulValue(candidate.accountCreatedAt) ||
-    isMeaningfulValue(candidate.guildName);
+    isMeaningfulValue(candidate.lastLogin) ||
+    isMeaningfulValue(candidate.guildName) ||
+    isMeaningfulValue(candidate.guildId) ||
+    isMeaningfulValue(candidate.characterName) ||
+    isMeaningfulValue(candidate.petName) ||
+    (typeof candidate.creditScore === 'number' && candidate.creditScore > 0) ||
+    (typeof candidate.primeLevel === 'number' && candidate.primeLevel >= 0) ||
+    (Array.isArray(candidate.badges) && candidate.badges.length > 0) ||
+    (Array.isArray(candidate.equippedItems) && candidate.equippedItems.length > 0) ||
+    (Array.isArray(candidate.emotes) && candidate.emotes.length > 0) ||
+    (Array.isArray(candidate.decorations) && candidate.decorations.length > 0) ||
+    (candidate.brStats && typeof candidate.brStats === 'object') ||
+    (candidate.extraFields &&
+      typeof candidate.extraFields === 'object' &&
+      Object.keys(candidate.extraFields).length > 0);
 
-  if (!hasIdentity) {
+  if (!hasAnyValidField) {
     return { valid: false, reason: 'No meaningful player fields returned' };
-  }
-
-  if (expectedUid && candidate.uid && candidate.uid !== expectedUid) {
-    return { valid: false, reason: `UID mismatch (expected ${expectedUid}, got ${candidate.uid})` };
   }
 
   return { valid: true };
 }
 
+function serializeConflictKey(val: unknown): string {
+  if (val === null || val === undefined) return '';
+  if (typeof val === 'string') return val.trim().toLowerCase();
+  if (typeof val === 'number' || typeof val === 'boolean') return String(val);
+  try {
+    return JSON.stringify(val);
+  } catch {
+    return String(val);
+  }
+}
+
 /**
- * Resolves conflicts between two meaningful values for the same field using a deterministic policy:
- * 1. Prefer strictly non-zero positive numbers over 0.
- * 2. Prefer higher reliabilityWeight when weights differ significantly.
- * 3. Prefer fresher fetchedAt timestamp.
- * 4. Prefer richer (longer) non-placeholder strings on ties.
+ * Resolves conflicts between meaningful values for the same field using an equal-peer deterministic policy:
+ * 1. Majority consensus across distinct providers (e.g., 2 providers agree vs 1 outlier).
+ * 2. Strictly positive numeric values beat 0 (0 is often an upstream missing default).
+ * 3. Higher live health reliabilityWeight (computed strictly from runtime health, never Primary/Fallback).
+ * 4. Fresher fetchedAt timestamp.
+ * 5. Richer (longer) non-placeholder strings on ties.
  */
 export function resolveFieldConflicts(
   field: string,
@@ -478,20 +563,37 @@ export function resolveFieldConflicts(
     return { chosen: meaningful[0], conflict: null };
   }
 
+  const voteCounts = new Map<string, number>();
+  for (const entry of meaningful) {
+    const k = serializeConflictKey(entry.value);
+    voteCounts.set(k, (voteCounts.get(k) ?? 0) + 1);
+  }
+
   const sorted = [...meaningful].sort((a, b) => {
-    // 1. Positive numeric value beats 0
+    const keyA = serializeConflictKey(a.value);
+    const keyB = serializeConflictKey(b.value);
+    const countA = voteCounts.get(keyA) ?? 0;
+    const countB = voteCounts.get(keyB) ?? 0;
+
+    // 1. Majority consensus wins when more providers agree on a value
+    if (countA !== countB) return countB - countA;
+
+    // 2. Positive numeric value beats 0
     if (typeof a.value === 'number' && typeof b.value === 'number') {
       if ((a.value > 0) !== (b.value > 0)) return a.value > 0 ? -1 : 1;
     }
-    // 2. Reliability weight
+
+    // 3. Live reliability weight (never hardcoded primary/fallback)
     if (a.reliabilityWeight !== b.reliabilityWeight) {
       return b.reliabilityWeight - a.reliabilityWeight;
     }
-    // 3. Freshness timestamp
+
+    // 4. Freshness timestamp
     const tA = Date.parse(a.fetchedAt) || 0;
     const tB = Date.parse(b.fetchedAt) || 0;
     if (tA !== tB) return tB - tA;
-    // 4. Richer string length
+
+    // 5. Richer string length
     if (typeof a.value === 'string' && typeof b.value === 'string') {
       return b.value.length - a.value.length;
     }
@@ -499,31 +601,42 @@ export function resolveFieldConflicts(
   });
 
   const winner = sorted[0];
-  const distinctValues = new Set(
-    meaningful.map((e) => (typeof e.value === 'object' ? JSON.stringify(e.value) : String(e.value)))
-  );
+  const winnerKey = serializeConflictKey(winner.value);
+  const winnerVotes = voteCounts.get(winnerKey) ?? 1;
+  const distinctValues = new Set(meaningful.map((e) => serializeConflictKey(e.value)));
 
   if (distinctValues.size <= 1) {
     return { chosen: winner, conflict: null };
   }
 
-  const discarded = sorted.slice(1).map((e) => ({
-    providerId: e.providerId,
-    providerName: e.providerName,
-    value:
-      typeof e.value === 'string' ||
-      typeof e.value === 'number' ||
-      typeof e.value === 'boolean' ||
-      e.value === null
-        ? e.value
-        : JSON.stringify(e.value).slice(0, 120),
-  }));
+  const discarded = meaningful
+    .filter((e) => serializeConflictKey(e.value) !== winnerKey)
+    .map((e) => ({
+      providerId: e.providerId,
+      providerName: e.providerName,
+      value:
+        typeof e.value === 'string' ||
+        typeof e.value === 'number' ||
+        typeof e.value === 'boolean' ||
+        e.value === null
+          ? e.value
+          : JSON.stringify(e.value).slice(0, 120),
+    }));
+
+  const maxOtherVotes = Math.max(
+    0,
+    ...[...voteCounts.entries()]
+      .filter(([k]) => k !== winnerKey)
+      .map(([, c]) => c)
+  );
 
   const reason =
-    typeof winner.value === 'number' && sorted.some((e) => e.value === 0)
+    winnerVotes > maxOtherVotes && winnerVotes >= 2
+      ? `Majority consensus (${winnerVotes}/${meaningful.length} providers agreed)`
+      : typeof winner.value === 'number' && sorted.some((e) => e.value === 0)
       ? 'Preferred non-zero numeric value'
-      : winner.reliabilityWeight > sorted[1].reliabilityWeight
-      ? `Preferred higher reliability weight (${winner.reliabilityWeight})`
+      : winner.reliabilityWeight > (sorted.find((e) => serializeConflictKey(e.value) !== winnerKey)?.reliabilityWeight ?? 0)
+      ? `Preferred higher runtime reliability (${winner.reliabilityWeight})`
       : 'Preferred freshest valid response';
 
   return {
@@ -587,9 +700,92 @@ export function calculateDataConfidence(
   return { score, level };
 }
 
+function mergeArrayByKey(entries: Array<{ value: unknown }>, keyFn: (item: Record<string, unknown>) => string): unknown[] {
+  const result: unknown[] = [];
+  const seen = new Set<string>();
+  for (const e of entries) {
+    if (!Array.isArray(e.value)) continue;
+    for (const item of e.value) {
+      if (item && typeof item === 'object') {
+        const rec = item as Record<string, unknown>;
+        const k = keyFn(rec);
+        if (k && seen.has(k)) {
+          // Enrich existing object with missing image/name fields without duplicating
+          const existing = result.find(
+            (r) => r && typeof r === 'object' && keyFn(r as Record<string, unknown>) === k
+          ) as Record<string, unknown> | undefined;
+          if (existing) {
+            for (const [fk, fv] of Object.entries(rec)) {
+              if (!isMeaningfulValue(existing[fk]) && isMeaningfulValue(fv)) {
+                existing[fk] = fv;
+              }
+            }
+          }
+          continue;
+        }
+        if (k) seen.add(k);
+        result.push({ ...rec });
+      } else if (isMeaningfulValue(item)) {
+        const sk = serializeConflictKey(item);
+        if (!seen.has(sk)) {
+          seen.add(sk);
+          result.push(item);
+        }
+      }
+    }
+  }
+  return result;
+}
+
+function mergeShallowObjectFields(entries: Array<{ value: unknown }>): Record<string, unknown> {
+  const combined: Record<string, unknown> = {};
+  for (const e of entries) {
+    if (!e.value || typeof e.value !== 'object' || Array.isArray(e.value)) continue;
+    for (const [k, v] of Object.entries(e.value as Record<string, unknown>)) {
+      if (!isMeaningfulValue(combined[k]) && isMeaningfulValue(v)) {
+        combined[k] = v;
+      } else if (typeof combined[k] === 'number' && combined[k] === 0 && typeof v === 'number' && v > 0) {
+        combined[k] = v;
+      }
+    }
+  }
+  return combined;
+}
+
+function computeMatchedProviderIds(
+  candidates: Array<{ providerId: string; profile: Record<string, unknown> }>,
+  merged: Record<string, unknown>
+): string[] {
+  const coreKeys = ['nickname', 'level', 'region', 'rank', 'rankingPoints', 'likes', 'brRank', 'csRank'];
+  const matched: string[] = [];
+  for (const c of candidates) {
+    const compared = coreKeys.filter((k) => isMeaningfulValue(c.profile[k]) && isMeaningfulValue(merged[k]));
+    if (compared.length === 0) {
+      // Partial provider contributed unique valid fields that exist in final profile
+      const contributed = Object.keys(c.profile).some(
+        (k) =>
+          k !== 'uid' &&
+          k !== 'dataSource' &&
+          isMeaningfulValue(c.profile[k]) &&
+          serializeConflictKey(c.profile[k]) === serializeConflictKey(merged[k])
+      );
+      if (contributed) matched.push(c.providerId);
+      continue;
+    }
+    const exactMatches = compared.filter(
+      (k) => serializeConflictKey(c.profile[k]) === serializeConflictKey(merged[k])
+    ).length;
+    if (exactMatches >= Math.ceil(compared.length / 2)) {
+      matched.push(c.providerId);
+    }
+  }
+  return matched;
+}
+
 /**
  * Merges multiple validated provider results into one unified FreeFireAccountProfile
  * without overwriting valid data with empty values or fabricating missing fields.
+ * Equal-peer: ZERO hardcoded priority for any provider.
  */
 export function mergeProviderResults(
   expectedUid: string,
@@ -631,6 +827,9 @@ export function mergeProviderResults(
   const conflictsResolved: ProviderFieldConflict[] = [];
 
   for (const key of allKeys) {
+    // Never treat providerName as a conflicted player data field
+    if (key === 'providerName' || key === 'providerStatus' || key === 'providerDiagnostics') continue;
+
     const entries = candidates
       .filter((c) => key in c.profile)
       .map((c) => ({
@@ -645,18 +844,9 @@ export function mergeProviderResults(
 
     if (entries.length === 0) continue;
 
-    // Merge extraFields maps cleanly across providers without losing unique scalar keys
+    // Combine extraFields maps cleanly across all providers
     if (key === 'extraFields') {
-      const combinedExtra: Record<string, string | number | boolean> = {};
-      for (const e of entries) {
-        if (e.value && typeof e.value === 'object' && !Array.isArray(e.value)) {
-          for (const [ek, ev] of Object.entries(e.value as Record<string, string | number | boolean>)) {
-            if (!(ek in combinedExtra) && isMeaningfulValue(ev)) {
-              combinedExtra[ek] = ev;
-            }
-          }
-        }
-      }
+      const combinedExtra = mergeShallowObjectFields(entries);
       if (Object.keys(combinedExtra).length > 0) {
         merged[key] = combinedExtra;
         fieldAssignments[key] = {
@@ -669,7 +859,39 @@ export function mergeProviderResults(
       continue;
     }
 
-    // Deduplicate arrays (badges/equippedItems) gently by preserving the richest merged set
+    // Combine array fields (badges, equippedItems, emotes, decorations) without duplicates
+    if (key === 'badges' || key === 'equippedItems' || key === 'emotes' || key === 'decorations') {
+      const combinedArr = mergeArrayByKey(entries, (rec) => {
+        const rawId = rec.id ?? rec.itemId ?? rec.badgeId ?? rec.name ?? '';
+        return String(rawId).trim().toLowerCase();
+      });
+      if (combinedArr.length > 0) {
+        merged[key] = combinedArr;
+        fieldAssignments[key] = {
+          providerId: entries[0].providerId,
+          providerName: entries[0].providerName,
+          fetchedAt: entries[0].fetchedAt,
+          latencyMs: entries[0].latencyMs,
+        };
+      }
+      continue;
+    }
+
+    // Combine nested object stats (brStats, passes, accountAge) cleanly
+    if (key === 'brStats' || key === 'passes' || key === 'accountAge') {
+      const combinedObj = mergeShallowObjectFields(entries);
+      if (Object.keys(combinedObj).length > 0) {
+        merged[key] = combinedObj;
+        fieldAssignments[key] = {
+          providerId: entries[0].providerId,
+          providerName: entries[0].providerName,
+          fetchedAt: entries[0].fetchedAt,
+          latencyMs: entries[0].latencyMs,
+        };
+      }
+      continue;
+    }
+
     const { chosen, conflict } = resolveFieldConflicts(key, entries);
     merged[key] = chosen.value;
     fieldAssignments[key] = {
@@ -681,6 +903,14 @@ export function mergeProviderResults(
     if (conflict) conflictsResolved.push(conflict);
   }
 
+  const matchedProviderIds = computeMatchedProviderIds(
+    candidates.map((c) => ({
+      providerId: c.providerId,
+      profile: c.profile as Record<string, unknown>,
+    })),
+    merged
+  );
+
   const confidence = calculateDataConfidence(
     merged as Partial<FreeFireAccountProfile>,
     candidates.length,
@@ -688,8 +918,12 @@ export function mergeProviderResults(
     conflictsResolved.length
   );
 
+  merged.confidenceScore = confidence.score;
+  merged.confidenceLevel = confidence.level;
+  merged.providersMatchedCount = matchedProviderIds.length;
+
   const meta: AggregatedLookupMeta = {
-    aggregationMode: 'aggregate',
+    aggregationMode: 'parallel_aggregate',
     requestedRegion,
     providersAttempted: candidates.length + failures.length,
     providersSucceeded: candidates.map((c) => ({
@@ -703,6 +937,7 @@ export function mergeProviderResults(
       ...f,
       error: sanitizeProviderErrorText(f.error),
     })),
+    matchedProviderIds,
     fieldSources: trackDataSources(fieldAssignments),
     conflictsResolved,
     confidenceScore: confidence.score,
@@ -716,17 +951,79 @@ export function mergeProviderResults(
   };
 }
 
+function withPerProviderTimeout<T>(
+  work: (signal: AbortSignal) => Promise<T>,
+  timeoutMs: number,
+  parentSignal?: AbortSignal
+): Promise<T> {
+  const controller = new AbortController();
+  const onParentAbort = () => controller.abort();
+  if (parentSignal) {
+    if (parentSignal.aborted) {
+      controller.abort();
+    } else {
+      parentSignal.addEventListener('abort', onParentAbort, { once: true });
+    }
+  }
+  const timer = setTimeout(() => {
+    controller.abort();
+  }, Math.max(200, timeoutMs));
+
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    controller.signal.addEventListener(
+      'abort',
+      () => {
+        const err = new Error(`Provider request aborted or timed out after ${timeoutMs}ms`);
+        err.name = 'AbortError';
+        reject(err);
+      },
+      { once: true }
+    );
+  });
+
+  return Promise.race([work(controller.signal), timeoutPromise]).finally(() => {
+    clearTimeout(timer);
+    if (parentSignal) parentSignal.removeEventListener('abort', onParentAbort);
+  });
+}
+
+function computeEqualPeerReliabilityWeight(provider: {
+  lastStatus?: string;
+  successCount?: number;
+  failedCount?: number;
+}): number {
+  const ok = Number(provider.successCount ?? 0);
+  const fail = Number(provider.failedCount ?? 0);
+  const total = ok + fail;
+  if (total >= 3) {
+    const ratio = ok / total;
+    return Number((1 + ratio).toFixed(2));
+  }
+  return provider.lastStatus === 'ok' ? 1.5 : 1;
+}
+
 /**
- * Executes multiple provider lookup callbacks in parallel with Promise.allSettled
- * and returns a single aggregated result even when some providers fail or time out.
+ * Executes ALL enabled & compatible providers concurrently via Promise.allSettled.
+ * - ZERO primary/backup priority: every enabled compatible provider is an equal peer.
+ * - Emits `onPartialResult` IMMEDIATELY as soon as the first valid response arrives,
+ *   then re-emits progressively as remaining providers complete in parallel.
+ * - Applies independent per-provider AbortController timeouts and an aggregation window timeout.
  */
 export async function aggregateFreeFireProviders(params: {
   uid: string;
   region: ApiRegionCode;
   providers: StoredApiProviderConfig[];
+  timeoutMs?: number;
+  windowTimeoutMs?: number;
+  onPartialResult?: (
+    profile: Partial<FreeFireAccountProfile>,
+    meta: AggregatedLookupMeta,
+    isInitial: boolean
+  ) => void;
   executeOne: (
     provider: StoredApiProviderConfig,
-    regionToSend: ApiRegionCode | null
+    regionToSend: ApiRegionCode | null,
+    signal: AbortSignal
   ) => Promise<
     | {
         ok: true;
@@ -750,11 +1047,21 @@ export async function aggregateFreeFireProviders(params: {
 }> {
   const enabledProviders = params.providers.filter((p) => p.enabled !== false && p.status === 'active');
   const failures: AggregatedLookupMeta['providersFailed'] = [];
-  const tasks: Array<{
-    provider: StoredApiProviderConfig;
-    regionSent: string;
-    promise: Promise<Awaited<ReturnType<typeof params.executeOne>>>;
-  }> = [];
+  const successes: RawProviderResultEnvelope[] = [];
+  let emittedInitial = false;
+  let lastEmittedFingerprint = '';
+
+  const windowController = new AbortController();
+  const windowTimeoutMs =
+    params.windowTimeoutMs && params.windowTimeoutMs > 0
+      ? params.windowTimeoutMs
+      : 0;
+  const windowTimer =
+    windowTimeoutMs > 0
+      ? setTimeout(() => windowController.abort(), windowTimeoutMs)
+      : null;
+
+  const taskPromises: Array<Promise<void>> = [];
 
   for (const prov of enabledProviders) {
     const regionRes = resolveProviderRegionForRequest(params.region, prov);
@@ -770,57 +1077,94 @@ export async function aggregateFreeFireProviders(params: {
       });
       continue;
     }
+
     const regionSent = regionRes.regionToSend || 'AUTO_OMITTED';
-    tasks.push({
-      provider: prov,
-      regionSent,
-      promise: params.executeOne(prov, regionRes.regionToSend),
-    });
+    const perProviderTimeout =
+      params.timeoutMs ?? (Number(prov.timeoutMs) > 0 ? Number(prov.timeoutMs) : 8000);
+    const taskStartedAt = Date.now();
+
+    const taskPromise = withPerProviderTimeout(
+      (sig) => params.executeOne(prov, regionRes.regionToSend, sig),
+      perProviderTimeout,
+      windowController.signal
+    )
+      .then((val) => {
+        if (val.ok) {
+          const normalized = normalizeProviderResponse(val.data);
+          const validCheck = validateProviderData(normalized, params.uid);
+          if (!validCheck.valid) {
+            failures.push({
+              providerId: prov.id,
+              providerName: prov.name,
+              regionSent,
+              errorCode: 'INVALID_RESPONSE',
+              httpStatus: val.httpStatus,
+              latencyMs: val.latencyMs ?? Math.max(1, Date.now() - taskStartedAt),
+              error: validCheck.reason || 'Response failed content validation',
+            });
+            return;
+          }
+
+          successes.push({
+            providerId: prov.id,
+            providerName: prov.name,
+            regionSent,
+            httpStatus: val.httpStatus,
+            latencyMs: val.latencyMs ?? Math.max(1, Date.now() - taskStartedAt),
+            fetchedAt: new Date().toISOString(),
+            reliabilityWeight: computeEqualPeerReliabilityWeight(prov),
+            data: val.data,
+          });
+
+          if (params.onPartialResult) {
+            const partialMerged = mergeProviderResults(params.uid, params.region, successes, failures);
+            const fp = JSON.stringify({
+              p: partialMerged.profile,
+              c: partialMerged.meta.confidenceScore,
+            });
+            if (!emittedInitial || fp !== lastEmittedFingerprint) {
+              const isInitial = !emittedInitial;
+              emittedInitial = true;
+              lastEmittedFingerprint = fp;
+              params.onPartialResult(
+                { ...partialMerged.profile, isPartial: successes.length < taskPromises.length },
+                partialMerged.meta,
+                isInitial
+              );
+            }
+          }
+        } else {
+          failures.push({
+            providerId: prov.id,
+            providerName: prov.name,
+            regionSent,
+            errorCode: val.errorCode,
+            httpStatus: val.httpStatus,
+            latencyMs: val.latencyMs ?? Math.max(1, Date.now() - taskStartedAt),
+            error: sanitizeProviderErrorText(val.error),
+          });
+        }
+      })
+      .catch((err: unknown) => {
+        const isAbort = (err as { name?: string })?.name === 'AbortError';
+        failures.push({
+          providerId: prov.id,
+          providerName: prov.name,
+          regionSent,
+          errorCode: isAbort ? 'TIMEOUT' : 'NETWORK_ERROR',
+          httpStatus: isAbort ? 504 : 0,
+          latencyMs: Math.max(1, Date.now() - taskStartedAt),
+          error: sanitizeProviderErrorText(
+            err instanceof Error ? err.message : String(err)
+          ),
+        });
+      });
+
+    taskPromises.push(taskPromise);
   }
 
-  const settled = await Promise.allSettled(tasks.map((t) => t.promise));
-  const successes: RawProviderResultEnvelope[] = [];
-
-  settled.forEach((outcome, i) => {
-    const meta = tasks[i];
-    if (outcome.status === 'fulfilled') {
-      const val = outcome.value;
-      if (val.ok) {
-        successes.push({
-          providerId: meta.provider.id,
-          providerName: meta.provider.name,
-          regionSent: meta.regionSent,
-          httpStatus: val.httpStatus,
-          latencyMs: val.latencyMs,
-          fetchedAt: new Date().toISOString(),
-          reliabilityWeight: meta.provider.lastStatus === 'ok' ? 2 : 1,
-          data: val.data,
-        });
-      } else {
-        failures.push({
-          providerId: meta.provider.id,
-          providerName: meta.provider.name,
-          regionSent: meta.regionSent,
-          errorCode: val.errorCode,
-          httpStatus: val.httpStatus,
-          latencyMs: val.latencyMs,
-          error: sanitizeProviderErrorText(val.error),
-        });
-      }
-    } else {
-      failures.push({
-        providerId: meta.provider.id,
-        providerName: meta.provider.name,
-        regionSent: meta.regionSent,
-        errorCode: 'NETWORK_ERROR',
-        httpStatus: 0,
-        latencyMs: 0,
-        error: sanitizeProviderErrorText(
-          outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason)
-        ),
-      });
-    }
-  });
+  await Promise.allSettled(taskPromises);
+  if (windowTimer) clearTimeout(windowTimer);
 
   if (successes.length === 0) {
     return {
@@ -831,11 +1175,12 @@ export async function aggregateFreeFireProviders(params: {
           ? `All ${failures.length} compatible provider(s) failed to return valid account data.`
           : 'No enabled API providers are available for this region.',
       meta: {
-        aggregationMode: 'aggregate',
+        aggregationMode: 'parallel_aggregate',
         requestedRegion: params.region,
         providersAttempted: failures.length,
         providersSucceeded: [],
         providersFailed: failures,
+        matchedProviderIds: [],
         fieldSources: {},
         conflictsResolved: [],
         confidenceScore: 0,
@@ -848,7 +1193,420 @@ export async function aggregateFreeFireProviders(params: {
   const merged = mergeProviderResults(params.uid, params.region, successes, failures);
   return {
     ok: true,
-    profile: merged.profile,
+    profile: { ...merged.profile, isPartial: false },
     meta: merged.meta,
+  };
+}
+
+// ==================================================
+// PUBG PARALLEL SMART AGGREGATOR (ISOLATED FROM FF)
+// ==================================================
+
+export interface RawPubgProviderResultEnvelope {
+  providerId: string;
+  providerName: string;
+  regionSent: string;
+  httpStatus: number;
+  latencyMs: number;
+  fetchedAt: string;
+  reliabilityWeight?: number;
+  data: Partial<PubgAccountProfile>;
+}
+
+export function validatePubgProviderData(
+  candidate: Partial<PubgAccountProfile>,
+  expectedUid?: string
+): { valid: boolean; reason?: string } {
+  if (!candidate || typeof candidate !== 'object') {
+    return { valid: false, reason: 'Empty PUBG payload object' };
+  }
+  const returnedId = candidate.uid || candidate.playerId;
+  if (expectedUid && returnedId && String(returnedId).trim() !== expectedUid) {
+    return { valid: false, reason: `PUBG UID mismatch (expected ${expectedUid}, got ${returnedId})` };
+  }
+  if (typeof candidate.level === 'number' && (candidate.level < 0 || candidate.level > 200)) {
+    return { valid: false, reason: `Implausible PUBG level (${candidate.level})` };
+  }
+  const nickIsUidStub =
+    Boolean(expectedUid) &&
+    typeof candidate.nickname === 'string' &&
+    candidate.nickname.trim() === expectedUid &&
+    !(typeof candidate.level === 'number' && candidate.level > 0) &&
+    !isMeaningfulValue(candidate.rank) &&
+    !candidate.clan &&
+    !candidate.statistics;
+  if (nickIsUidStub) {
+    return { valid: false, reason: 'Fabricated PUBG UID stub without player metadata' };
+  }
+  const hasAny =
+    isMeaningfulValue(candidate.nickname) ||
+    (typeof candidate.level === 'number' && candidate.level > 0) ||
+    isMeaningfulValue(candidate.rank) ||
+    (typeof candidate.rankingPoints === 'number' && candidate.rankingPoints > 0) ||
+    isMeaningfulValue(candidate.region) ||
+    isMeaningfulValue(candidate.avatarUrl) ||
+    (candidate.clan && Object.values(candidate.clan).some(isMeaningfulValue)) ||
+    (candidate.statistics && Object.values(candidate.statistics).some(isMeaningfulValue));
+
+  if (!hasAny) {
+    return { valid: false, reason: 'No meaningful PUBG player fields returned' };
+  }
+  return { valid: true };
+}
+
+function calculatePubgConfidence(
+  merged: Partial<PubgAccountProfile>,
+  succeededCount: number,
+  attemptedCount: number,
+  conflictsCount: number
+): { score: number; level: 'high' | 'medium' | 'low' } {
+  const checks = [
+    isMeaningfulValue(merged.nickname),
+    isMeaningfulValue(merged.level),
+    isMeaningfulValue(merged.rank),
+    isMeaningfulValue(merged.rankingPoints),
+    isMeaningfulValue(merged.region),
+    isMeaningfulValue(merged.avatarUrl),
+    Boolean(merged.clan && Object.values(merged.clan).some(isMeaningfulValue)),
+    Boolean(merged.statistics && Object.values(merged.statistics).some(isMeaningfulValue)),
+  ];
+  const completeness = (checks.filter(Boolean).length / checks.length) * 60;
+  const corroboration = succeededCount >= 2 ? 25 : succeededCount === 1 ? 15 : 0;
+  const availability = (attemptedCount > 0 ? succeededCount / attemptedCount : 0) * 15;
+  const penalty = Math.min(12, conflictsCount * 3);
+  const score = Math.max(0, Math.min(100, Math.round(completeness + corroboration + availability - penalty)));
+  const level = score >= 75 ? 'high' : score >= 45 ? 'medium' : 'low';
+  return { score, level };
+}
+
+export function mergePubgProviderResults(
+  expectedUid: string,
+  requestedRegion: PubgRegionCode,
+  envelopes: RawPubgProviderResultEnvelope[],
+  failures: AggregatedLookupMeta['providersFailed'] = []
+): {
+  profile: PubgAccountProfile;
+  meta: AggregatedLookupMeta;
+} {
+  const validEnvelopes: RawPubgProviderResultEnvelope[] = [];
+  for (const env of envelopes) {
+    const check = validatePubgProviderData(env.data, expectedUid);
+    if (!check.valid) continue;
+    validEnvelopes.push({
+      ...env,
+      reliabilityWeight: env.reliabilityWeight ?? 1,
+      fetchedAt: env.fetchedAt || new Date().toISOString(),
+    });
+  }
+
+  const merged: Record<string, unknown> = {
+    game: 'pubg',
+    uid: expectedUid,
+    playerId: expectedUid,
+    cached: false,
+    dataSource: 'live-api',
+    checkedAt: new Date().toISOString(),
+  };
+  const fieldAssignments: Record<string, ProviderFieldSource> = {};
+  const conflictsResolved: ProviderFieldConflict[] = [];
+
+  const scalarKeys: Array<keyof PubgAccountProfile> = [
+    'nickname',
+    'level',
+    'rank',
+    'rankingPoints',
+    'region',
+    'avatarUrl',
+  ];
+
+  for (const key of scalarKeys) {
+    const entries = validEnvelopes
+      .map((env) => ({
+        providerId: env.providerId,
+        providerName: env.providerName,
+        value: env.data[key],
+        fetchedAt: env.fetchedAt,
+        reliabilityWeight: env.reliabilityWeight ?? 1,
+        latencyMs: env.latencyMs,
+      }))
+      .filter((e) => isMeaningfulValue(e.value));
+    if (entries.length === 0) continue;
+    const { chosen, conflict } = resolveFieldConflicts(key, entries);
+    merged[key] = chosen.value;
+    fieldAssignments[key] = {
+      providerId: chosen.providerId,
+      providerName: chosen.providerName,
+      fetchedAt: chosen.fetchedAt,
+      latencyMs: entries.find((e) => e.providerId === chosen.providerId)?.latencyMs,
+    };
+    if (conflict) conflictsResolved.push(conflict);
+  }
+
+  // Merge clan & statistics field-by-field across all responding PUBG providers
+  for (const objKey of ['clan', 'statistics'] as const) {
+    const entries = validEnvelopes
+      .filter((env) => env.data[objKey] && typeof env.data[objKey] === 'object')
+      .map((env) => ({
+        providerId: env.providerId,
+        providerName: env.providerName,
+        value: env.data[objKey],
+        fetchedAt: env.fetchedAt,
+        latencyMs: env.latencyMs,
+      }));
+    if (entries.length > 0) {
+      const combined = mergeShallowObjectFields(entries);
+      if (Object.keys(combined).length > 0) {
+        merged[objKey] = combined;
+        fieldAssignments[objKey] = {
+          providerId: entries[0].providerId,
+          providerName: entries[0].providerName,
+          fetchedAt: entries[0].fetchedAt,
+          latencyMs: entries[0].latencyMs,
+        };
+      }
+    }
+  }
+
+  const matchedProviderIds = computeMatchedProviderIds(
+    validEnvelopes.map((e) => ({
+      providerId: e.providerId,
+      profile: e.data as Record<string, unknown>,
+    })),
+    merged
+  );
+
+  const confidence = calculatePubgConfidence(
+    merged as Partial<PubgAccountProfile>,
+    validEnvelopes.length,
+    validEnvelopes.length + failures.length,
+    conflictsResolved.length
+  );
+
+  merged.providerName =
+    validEnvelopes.length > 1
+      ? `Aggregated (${validEnvelopes.length})`
+      : validEnvelopes[0]?.providerName || 'PUBG API';
+  merged.confidenceScore = confidence.score;
+  merged.confidenceLevel = confidence.level;
+  merged.providersMatchedCount = matchedProviderIds.length;
+  merged.fieldSources = trackDataSources(fieldAssignments);
+
+  return {
+    profile: merged as unknown as PubgAccountProfile,
+    meta: {
+      aggregationMode: 'parallel_aggregate',
+      requestedRegion,
+      providersAttempted: validEnvelopes.length + failures.length,
+      providersSucceeded: validEnvelopes.map((e) => ({
+        providerId: e.providerId,
+        providerName: e.providerName,
+        regionSent: e.regionSent,
+        latencyMs: e.latencyMs,
+        httpStatus: e.httpStatus,
+      })),
+      providersFailed: failures.map((f) => ({
+        ...f,
+        error: sanitizeProviderErrorText(f.error),
+      })),
+      matchedProviderIds,
+      fieldSources: trackDataSources(fieldAssignments),
+      conflictsResolved,
+      confidenceScore: confidence.score,
+      confidenceLevel: confidence.level,
+      aggregatedAt: new Date().toISOString(),
+    },
+  };
+}
+
+export async function aggregatePubgProviders(params: {
+  uid: string;
+  region: PubgRegionCode;
+  providers: StoredPubgProviderConfig[];
+  timeoutMs?: number;
+  windowTimeoutMs?: number;
+  onPartialResult?: (
+    profile: PubgAccountProfile,
+    meta: AggregatedLookupMeta,
+    isInitial: boolean
+  ) => void;
+  executeOne: (
+    provider: StoredPubgProviderConfig,
+    signal: AbortSignal
+  ) => Promise<
+    | {
+        ok: true;
+        profile: PubgAccountProfile;
+        httpStatus: number;
+        latencyMs: number;
+      }
+    | {
+        ok: false;
+        status: number;
+        httpStatus: number;
+        latencyMs: number;
+        error: string;
+        diagnosticDetail?: string;
+      }
+  >;
+}): Promise<{
+  ok: boolean;
+  profile: PubgAccountProfile | null;
+  meta: AggregatedLookupMeta;
+  error?: string;
+  status?: number;
+}> {
+  const enabledProviders = params.providers.filter(
+    (p) => p.enabled !== false && p.status === 'active'
+  );
+  const failures: AggregatedLookupMeta['providersFailed'] = [];
+  const successes: RawPubgProviderResultEnvelope[] = [];
+  let emittedInitial = false;
+  let lastFp = '';
+
+  const windowController = new AbortController();
+  const windowTimer =
+    params.windowTimeoutMs && params.windowTimeoutMs > 0
+      ? setTimeout(() => windowController.abort(), params.windowTimeoutMs)
+      : null;
+
+  const taskPromises: Array<Promise<void>> = [];
+
+  for (const prov of enabledProviders) {
+    const regions = prov.supportedRegions || ['AUTO'];
+    const supportsRegion =
+      params.region === 'AUTO' ||
+      regions.includes('AUTO') ||
+      regions.includes('GLOBAL') ||
+      regions.includes(params.region);
+    if (!supportsRegion) {
+      failures.push({
+        providerId: prov.id,
+        providerName: prov.name,
+        regionSent: params.region,
+        errorCode: 'REGION_UNSUPPORTED',
+        httpStatus: 0,
+        latencyMs: 0,
+        error: `PUBG provider does not support region ${params.region}`,
+      });
+      continue;
+    }
+
+    const perTimeout = params.timeoutMs ?? (Number(prov.timeoutMs) > 0 ? Number(prov.timeoutMs) : 8000);
+    const startedAt = Date.now();
+
+    const p = withPerProviderTimeout(
+      (sig) => params.executeOne(prov, sig),
+      perTimeout,
+      windowController.signal
+    )
+      .then((res) => {
+        if (res.ok) {
+          const check = validatePubgProviderData(res.profile, params.uid);
+          if (!check.valid) {
+            failures.push({
+              providerId: prov.id,
+              providerName: prov.name,
+              regionSent: params.region,
+              errorCode: 'INVALID_RESPONSE',
+              httpStatus: res.httpStatus,
+              latencyMs: res.latencyMs ?? Math.max(1, Date.now() - startedAt),
+              error: check.reason || 'PUBG response failed validation',
+            });
+            return;
+          }
+          successes.push({
+            providerId: prov.id,
+            providerName: prov.name,
+            regionSent: params.region,
+            httpStatus: res.httpStatus,
+            latencyMs: res.latencyMs ?? Math.max(1, Date.now() - startedAt),
+            fetchedAt: new Date().toISOString(),
+            reliabilityWeight: computeEqualPeerReliabilityWeight(prov),
+            data: res.profile,
+          });
+          if (params.onPartialResult) {
+            const partial = mergePubgProviderResults(params.uid, params.region, successes, failures);
+            const fp = JSON.stringify({
+              p: partial.profile,
+              c: partial.meta.confidenceScore,
+            });
+            if (!emittedInitial || fp !== lastFp) {
+              const isInitial = !emittedInitial;
+              emittedInitial = true;
+              lastFp = fp;
+              params.onPartialResult(
+                { ...partial.profile, isPartial: successes.length < taskPromises.length },
+                partial.meta,
+                isInitial
+              );
+            }
+          }
+        } else {
+          failures.push({
+            providerId: prov.id,
+            providerName: prov.name,
+            regionSent: params.region,
+            errorCode: res.status === 404 ? 'ACCOUNT_NOT_FOUND' : res.status === 504 ? 'TIMEOUT' : 'PROVIDER_UNAVAILABLE',
+            httpStatus: res.httpStatus || res.status,
+            latencyMs: res.latencyMs ?? Math.max(1, Date.now() - startedAt),
+            error: sanitizeProviderErrorText(res.error),
+          });
+        }
+      })
+      .catch((err: unknown) => {
+        const isAbort = (err as { name?: string })?.name === 'AbortError';
+        failures.push({
+          providerId: prov.id,
+          providerName: prov.name,
+          regionSent: params.region,
+          errorCode: isAbort ? 'TIMEOUT' : 'NETWORK_ERROR',
+          httpStatus: isAbort ? 504 : 0,
+          latencyMs: Math.max(1, Date.now() - startedAt),
+          error: sanitizeProviderErrorText(err instanceof Error ? err.message : String(err)),
+        });
+      });
+
+    taskPromises.push(p);
+  }
+
+  await Promise.allSettled(taskPromises);
+  if (windowTimer) clearTimeout(windowTimer);
+
+  if (successes.length === 0) {
+    const all404 = failures.length > 0 && failures.every((f) => f.errorCode === 'ACCOUNT_NOT_FOUND');
+    const allTimeout = failures.length > 0 && failures.every((f) => f.errorCode === 'TIMEOUT');
+    const all429 = failures.length > 0 && failures.every((f) => f.httpStatus === 429);
+    return {
+      ok: false,
+      profile: null,
+      status: all404 ? 404 : all429 ? 429 : allTimeout ? 504 : 503,
+      error: all404
+        ? 'لم يتم العثور على حساب PUBG Mobile بهذا المعرّف.'
+        : all429
+        ? 'تم تجاوز حد الطلبات المؤقت لمزود PUBG. يرجى الانتظار قليلاً.'
+        : failures.length > 0
+        ? `تعذر الحصول على بيانات PUBG من جميع المزودين المتاحين (${failures.length}).`
+        : 'لا يوجد مزود PUBG API مُفعّل حالياً في لوحة الإدارة.',
+      meta: {
+        aggregationMode: 'parallel_aggregate',
+        requestedRegion: params.region,
+        providersAttempted: failures.length,
+        providersSucceeded: [],
+        providersFailed: failures,
+        matchedProviderIds: [],
+        fieldSources: {},
+        conflictsResolved: [],
+        confidenceScore: 0,
+        confidenceLevel: 'low',
+        aggregatedAt: new Date().toISOString(),
+      },
+    };
+  }
+
+  const final = mergePubgProviderResults(params.uid, params.region, successes, failures);
+  return {
+    ok: true,
+    profile: { ...final.profile, isPartial: false },
+    meta: final.meta,
   };
 }

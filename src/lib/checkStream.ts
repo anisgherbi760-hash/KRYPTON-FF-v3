@@ -19,13 +19,14 @@ export interface CheckProgressState {
   percent: number;
 }
 
-interface StreamAccountCheckOptions {
+interface StreamAccountCheckOptions<TProfile = unknown> {
   endpoint: string;
   body: Record<string, unknown>;
   headers?: Record<string, string>;
   signal?: AbortSignal;
   timeoutMs?: number;
   onProgress: (state: CheckProgressState) => void;
+  onPartial?: (profile: TProfile, meta?: { isInitial?: boolean; confidenceScore?: number }) => void;
 }
 
 interface StreamAccountCheckResult<TProfile> {
@@ -48,6 +49,14 @@ type NdjsonEvent<TProfile> =
       type: 'progress';
       stage?: AccountCheckStage;
       percent?: number;
+    }
+  | {
+      type: 'partial';
+      stage?: AccountCheckStage;
+      percent?: number;
+      isInitial?: boolean;
+      confidenceScore?: number;
+      profile: TProfile;
     }
   | {
       type: 'result';
@@ -73,7 +82,8 @@ export async function streamAccountCheck<TProfile>({
   signal,
   timeoutMs = 35000,
   onProgress,
-}: StreamAccountCheckOptions): Promise<StreamAccountCheckResult<TProfile>> {
+  onPartial,
+}: StreamAccountCheckOptions<TProfile>): Promise<StreamAccountCheckResult<TProfile>> {
   let currentStage: AccountCheckStage = 'connecting';
   let currentPercent = 12;
   let finished = false;
@@ -231,6 +241,15 @@ export async function streamAccountCheck<TProfile>({
         const rawPercent = typeof event.percent === 'number' ? event.percent : currentPercent;
         const clamped = Math.min(95, Math.max(currentPercent, rawPercent));
         publish(nextStage, clamped);
+      } else if (event.type === 'partial' && event.profile) {
+        const rawPercent = typeof event.percent === 'number' ? event.percent : Math.max(currentPercent, 72);
+        publish('processing', Math.min(95, Math.max(currentPercent, rawPercent)));
+        if (onPartial && !(signal?.aborted && !timedOut)) {
+          onPartial(event.profile, {
+            isInitial: event.isInitial,
+            confidenceScore: event.confidenceScore,
+          });
+        }
       } else if (event.type === 'result' && event.profile) {
         cleanup();
         publish('completed', 100);

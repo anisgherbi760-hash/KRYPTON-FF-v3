@@ -672,7 +672,7 @@ export async function buildAdminSystemStatusReport(
     ]);
 
   const activeProvider =
-    apiManager.providers.find((p) => p.id === apiManager.activeProviderId) ||
+    apiManager.providers.find((p) => p.enabled && p.status === 'active') ||
     apiManager.providers[0];
 
   const shouldLiveProbe = Boolean(options?.live);

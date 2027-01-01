@@ -1,4 +1,4 @@
-import type { ApiRegionCode } from '../../src/types/krypton.ts';
+import type { ApiRegionCode, FreeFireAccountProfile } from '../../src/types/krypton.ts';
 import type { ImageProbeFn } from './image-validator.ts';
 import type { FetchLike } from './nftoken-provider.ts';
 import { getLookupEngineMetrics } from './intelligent-engine.ts';
@@ -16,7 +16,14 @@ export interface UnifiedLookupOptions {
   imageProbeImpl?: ImageProbeFn;
   skipImageLiveProbe?: boolean;
   onProgress?: (stage: 'fetching' | 'processing') => void;
+  onPartialResult?: (event: {
+    profile: FreeFireAccountProfile;
+    isInitial: boolean;
+    confidenceScore: number;
+    confidenceLevel: 'high' | 'medium' | 'low';
+  }) => void;
   timeoutMs?: number;
+  windowTimeoutMs?: number;
   retryCount?: number;
   bypassCache?: boolean;
   useCache?: boolean;

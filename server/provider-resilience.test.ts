@@ -344,19 +344,13 @@ test('Priority order, circuit reset, failure log filtering, and RBAC routes work
   });
   assert.ok(deniedFailures.status === 401 || deniedFailures.status === 403);
 
-  // Super Admin updates priority order via API
-  const okPriority = await fetch(`${appBaseUrl}/api/admin/api-manager/priority`, {
+  // Legacy fixed-priority route is permanently retired (410 Gone)
+  const retiredPriority = await fetch(`${appBaseUrl}/api/admin/api-manager/priority`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${superAdminToken}` },
     body: JSON.stringify({ orderedIds: [secondId, firstId] }),
   });
-  assert.equal(okPriority.status, 200);
-  const prioJson = (await okPriority.json()) as { ok: boolean; manager: { providers: Array<{ id: string; priority?: number }> } };
-  assert.equal(prioJson.ok, true);
-  assert.equal(prioJson.manager.providers[0].id, secondId);
-  assert.equal(prioJson.manager.providers[0].priority, 1);
-
-  // Restore original order directly via helper
+  assert.equal(retiredPriority.status, 410);
   const restored = await updateProviderPriorityOrder([firstId, secondId], 'superadmin@krypton-resilience.test');
   assert.equal(restored.ok, true);
 

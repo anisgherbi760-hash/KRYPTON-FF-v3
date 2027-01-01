@@ -64,6 +64,7 @@ import {
   recordEngineDedupHit,
   recordEngineFailover,
   recordEngineTimeout,
+  selectEligibleParallelProviders,
   selectOrderedProviders,
   setCachedLookupResult,
   setEngineCacheTtlSeconds,
@@ -478,8 +479,9 @@ export async function getApiManagerOverview(): Promise<ApiManagerOverview> {
     (a, b) => (a.priority ?? 999) - (b.priority ?? 999)
   );
   return {
-    activeProviderId: reg.activeProviderId,
-    fallbackProviderId: reg.fallbackProviderId,
+    aggregationMode: 'parallel_aggregate',
+    activeProviderId: null,
+    fallbackProviderId: null,
     providers: orderedProviders.map((p) => enrichPublicProviderRuntime(p)),
     supplementaryMobileVerso: getDefaultMobileVersoConfig(reg.supplementaryMobileVerso),
     supplementaryNexff: {
@@ -505,11 +507,8 @@ export async function getApiManagerOverview(): Promise<ApiManagerOverview> {
 
 export async function resolveActiveProviderConfig(): Promise<StoredApiProviderConfig> {
   const reg = await loadRegistry();
-  return (
-    reg.providers.find((p) => p.id === reg.activeProviderId) ||
-    reg.providers[0] ||
-    getEnvProviderConfig()
-  );
+  const enabled = reg.providers.filter((p) => isConfigValidAndEnabled(p));
+  return enabled[0] || reg.providers[0] || getEnvProviderConfig();
 }
 
 export function isFreeFireApiConfigured(): boolean {
@@ -518,16 +517,15 @@ export function isFreeFireApiConfigured(): boolean {
     db.apiProvidersRegistry,
     db.apiProvider
   );
-  const active =
-    reg.providers.find((p) => p.id === reg.activeProviderId) ||
-    reg.providers[0] ||
-    getEnvProviderConfig();
-  return isConfigValidAndEnabled(active);
+  if (reg.providers.some((p) => isConfigValidAndEnabled(p))) {
+    return true;
+  }
+  return isConfigValidAndEnabled(getEnvProviderConfig());
 }
 
 export async function isFreeFireApiConfiguredAsync(): Promise<boolean> {
-  const cfg = await resolveActiveProviderConfig();
-  return isConfigValidAndEnabled(cfg);
+  const reg = await loadRegistry();
+  return reg.providers.some((p) => isConfigValidAndEnabled(p));
 }
 
 export async function getAvailableCheckerRegions(): Promise<ApiRegionCode[]> {
@@ -2435,6 +2433,7 @@ function recordProviderTelemetryOnRegistry(
   providerId: string,
   res: {
     ok: boolean;
+    matched?: boolean;
     status?: number;
     httpStatus?: number;
     contentType?: string;
@@ -2457,34 +2456,19 @@ function recordProviderTelemetryOnRegistry(
 
   const consecutiveFailures = res.ok ? 0 : (prov.consecutiveFailures ?? 0) + 1;
   const httpSt = res.httpStatus ?? (res.ok ? 200 : res.status ?? null);
-  const isCloudflareBlock = httpSt === 403 || httpSt === 401 || httpSt === 429;
-  const shouldAutoDisable = !res.ok && (isCloudflareBlock || consecutiveFailures >= 3);
-  const nextStatus = shouldAutoDisable ? 'disabled' : prov.status;
-  const nextEnabled = shouldAutoDisable ? false : prov.enabled;
-  const autoDisabledAt = shouldAutoDisable ? (prov.autoDisabledAt || now) : null;
-  const autoDisabledReason = shouldAutoDisable
-    ? (isCloudflareBlock ? `Auto-disabled after HTTP ${httpSt} Cloudflare block` : `Auto-disabled after ${consecutiveFailures} consecutive upstream failures`)
-    : null;
 
-  if (shouldAutoDisable && prov.status === 'active') {
+  // Never permanently disable a provider on a single timeout, 429, or transient outage!
+  // Failure isolation and automatic recovery are managed by the per-provider Circuit Breaker
+  // (closed -> open -> half_open). Admin retains explicit manual Enable/Disable control.
+  if (!res.ok && consecutiveFailures === 3 && prov.status === 'active') {
     appendProviderAlert(reg, {
       providerId: prov.id,
       providerName: prov.name,
-      severity: 'critical',
+      severity: 'warning',
       kind: 'outage',
-      message: `تم تعطيل المزود "${prov.name}" تلقائياً بسبب الأخطاء المتكررة أو حظر الشبكة (HTTP ${httpSt}).`,
+      message: `تم رصد أخطاء متكررة للمزود "${prov.name}" (HTTP ${httpSt ?? 'ERR'}). سيعزله قاطع الدائرة مؤقتاً ثم يعيد محاولته تلقائياً.`,
       httpStatus: httpSt,
       latencyMs: latency,
-    });
-    appendChangeLog(reg, {
-      action: 'PROVIDER_DISABLED',
-      providerId: prov.id,
-      providerName: prov.name,
-      actorEmail: 'system-auto-disable',
-      details: autoDisabledReason || 'Auto-disabled due to persistent failures.',
-      httpStatus: httpSt,
-      latencyMs: latency,
-      ok: false,
     });
   }
 
@@ -2494,7 +2478,7 @@ function recordProviderTelemetryOnRegistry(
 
   const classified = classifyProviderHealthStatus({
     ok: res.ok,
-    disabled: nextStatus === 'disabled' || !nextEnabled,
+    disabled: prov.status === 'disabled' || !prov.enabled,
     httpStatus: httpSt,
     latencyMs: latency,
     error: res.error,
@@ -2509,12 +2493,12 @@ function recordProviderTelemetryOnRegistry(
 
   reg.providers[idx] = {
     ...prov,
-    status: nextStatus,
-    enabled: nextEnabled,
+    status: prov.status,
+    enabled: prov.enabled,
     consecutiveFailures,
     timeoutCount: (prov.timeoutCount ?? 0) + (httpSt === 504 || res.errorCode === 'TIMEOUT' ? 1 : 0),
-    autoDisabledAt,
-    autoDisabledReason,
+    autoDisabledAt: res.ok ? null : prov.autoDisabledAt ?? null,
+    autoDisabledReason: res.ok ? null : prov.autoDisabledReason ?? null,
     lastStatus: nextLastStatus,
     healthStatus: res.ok
       ? classified.healthStatus
@@ -2535,6 +2519,10 @@ function recordProviderTelemetryOnRegistry(
     failedCount: res.ok
       ? prov.failedCount ?? 0
       : (prov.failedCount ?? 0) + 1,
+    matchedCount:
+      res.ok && res.matched
+        ? (prov.matchedCount ?? 0) + 1
+        : prov.matchedCount ?? 0,
     lastLatencyMs: latency,
     avgLatencyMs: avg,
     lastSuccessAt: res.ok ? now : prov.lastSuccessAt ?? null,
@@ -3094,7 +3082,14 @@ export async function lookupFreeFireAccount(
     imageProbeImpl?: ImageProbeFn;
     skipImageLiveProbe?: boolean;
     onProgress?: (stage: 'fetching' | 'processing') => void;
+    onPartialResult?: (event: {
+      profile: FreeFireAccountProfile;
+      isInitial: boolean;
+      confidenceScore: number;
+      confidenceLevel: 'high' | 'medium' | 'low';
+    }) => void;
     timeoutMs?: number;
+    windowTimeoutMs?: number;
     retryCount?: number;
     bypassCache?: boolean;
     useCache?: boolean;
@@ -3129,10 +3124,6 @@ export async function lookupFreeFireAccount(
   const cleanUid = String(uid || '').trim();
   const cleanRegion = String(region || 'AUTO').trim().toUpperCase() as ApiRegionCode;
   const reg = await loadRegistry();
-  const activeCfg =
-    reg.providers.find((p) => p.id === reg.activeProviderId) ||
-    reg.providers[0] ||
-    getEnvProviderConfig();
 
   const startedAt = Date.now();
   const allAttempts: ProviderAttemptDiagnostic[] = [];
@@ -3142,8 +3133,7 @@ export async function lookupFreeFireAccount(
       requestedUid: cleanUid,
       requestedRegion: cleanRegion,
       providerStatus: 'invalid_uid',
-      activeProviderId: activeCfg.id,
-      activeProviderName: activeCfg.name,
+      aggregationMode: 'parallel_aggregate',
       usedFallback: false,
       errorCode: 'INVALID_UID',
       totalAttempts: 0,
@@ -3165,21 +3155,21 @@ export async function lookupFreeFireAccount(
   }
 
   const useLiveGuards = !options.fetchImpl;
-  const { ordered: orderedProviders, activeSkippedReason } = selectOrderedProviders(
+  const { eligible: eligibleProviders, skipped } = selectEligibleParallelProviders(
     reg,
     cleanRegion,
     { useLiveGuards }
   );
 
-  if (orderedProviders.length === 0) {
+  if (eligibleProviders.length === 0) {
     const diagnostics: LookupProviderDiagnostics = {
       requestedUid: cleanUid,
       requestedRegion: cleanRegion,
       providerStatus: 'disabled',
-      activeProviderId: activeCfg.id,
-      activeProviderName: activeCfg.name,
+      aggregationMode: 'parallel_aggregate',
       usedFallback: false,
       errorCode: 'PROVIDER_UNAVAILABLE',
+      providersAttempted: 0,
       totalAttempts: 0,
       totalLatencyMs: 0,
       attempts: [],
@@ -3190,11 +3180,11 @@ export async function lookupFreeFireAccount(
       httpStatus: 503,
       contentType: 'none',
       latencyMs: 0,
-      error: `خدمة فحص حسابات Free Fire (${activeCfg.name}) موقوفة حالياً من الإدارة.`,
+      error: 'خدمة فحص حسابات Free Fire غير متاحة حالياً. يرجى المحاولة لاحقاً.',
       errorCode: 'PROVIDER_UNAVAILABLE',
       providerStatus: 'disabled',
       providerDiagnostics: diagnostics,
-      diagnosticDetail: `All Free Fire providers are disabled or invalid (${activeSkippedReason || 'NONE_ENABLED'}).`,
+      diagnosticDetail: `No eligible Free Fire providers (${skipped.map((s) => `${s.providerId}:${s.reason}`).join(', ') || 'NONE_ENABLED'}).`,
     };
   }
 
@@ -3214,189 +3204,243 @@ export async function lookupFreeFireAccount(
 
   const runLookupFlow = async () => {
     const telemetryHooks: Array<(target: StoredApiProvidersRegistry) => void> = [];
+    const perProviderResults = new Map<
+      string,
+      {
+        ok: boolean;
+        httpStatus?: number;
+        contentType?: string;
+        latencyMs: number;
+        error?: string;
+        diagnosticDetail?: string;
+        errorCode?: LookupErrorCode;
+        upstreamOutage?: boolean;
+      }
+    >();
+
     options.onProgress?.('fetching');
 
-    const failureRecords: Array<{
-      provider: StoredApiProviderConfig;
-      res: Extract<
-        Awaited<ReturnType<typeof executeSingleProviderLookup>>,
-        { ok: false }
-      >;
-    }> = [];
+    const effectiveWindowMs =
+      options.windowTimeoutMs ?? (options.fetchImpl ? 10_000 : 12_000);
 
-    for (let i = 0; i < orderedProviders.length; i += 1) {
-      const candidateCfg = orderedProviders[i];
-      const exec = await executeProviderWithRetries(
-        cleanUid,
-        cleanRegion,
-        candidateCfg,
-        {
+    const aggResult = await aggregateFreeFireProviders({
+      uid: cleanUid,
+      region: cleanRegion,
+      providers: eligibleProviders,
+      timeoutMs: options.timeoutMs,
+      windowTimeoutMs: effectiveWindowMs,
+      onPartialResult: options.onPartialResult
+        ? (partialProfile, meta, isInitial) => {
+            const hydratedPartial = hydrateProfileTimestamps({
+              ...(partialProfile as FreeFireAccountProfile),
+              uid: cleanUid,
+              dataSource: 'live-api',
+              checkedAt: new Date().toISOString(),
+            });
+            options.onPartialResult?.({
+              profile: hydratedPartial,
+              isInitial,
+              confidenceScore: meta.confidenceScore,
+              confidenceLevel: meta.confidenceLevel,
+            });
+          }
+        : undefined,
+      executeOne: async (prov, regionToSend) => {
+        const effectiveRegion = (regionToSend || 'AUTO') as ApiRegionCode;
+        const exec = await executeProviderWithRetries(cleanUid, effectiveRegion, prov, {
           fetchImpl: options.fetchImpl,
           bypassCache: options.bypassCache,
           timeoutMs: options.timeoutMs,
-          retryCount: options.retryCount,
+          retryCount: options.retryCount ?? 1,
+        });
+        allAttempts.push(...exec.attempts);
+        const r = exec.result;
+        const latencyMs = r.latencyMs ?? Math.max(1, Date.now() - startedAt);
+        perProviderResults.set(prov.id, {
+          ok: r.ok,
+          httpStatus: r.httpStatus ?? (r.ok ? 200 : r.status),
+          contentType: r.contentType,
+          latencyMs,
+          error: r.ok ? undefined : r.error,
+          diagnosticDetail: r.ok ? undefined : r.diagnosticDetail,
+          errorCode: r.ok ? undefined : r.errorCode,
+          upstreamOutage: r.ok ? false : r.upstreamOutage,
+        });
+
+        if (r.ok) {
+          return {
+            ok: true,
+            data: r.profile,
+            httpStatus: r.httpStatus ?? 200,
+            latencyMs,
+          };
         }
-      );
-      allAttempts.push(...exec.attempts);
-      const res = exec.result;
-      const attemptLatency = res.latencyMs ?? Math.max(1, Date.now() - startedAt);
-      telemetryHooks.push((target) =>
-        recordProviderTelemetryOnRegistry(target, candidateCfg.id, {
-          ...res,
-          latencyMs: attemptLatency,
-        })
-      );
-
-      if (res.ok) {
-        options.onProgress?.('processing');
-        const servedByNonActive = candidateCfg.id !== activeCfg.id;
-        const primaryHadFailure = failureRecords.length > 0 || Boolean(activeSkippedReason);
-        const usedFallback = servedByNonActive && primaryHadFailure;
-        const primaryLabel: 'auraffx' | 'primary' | 'fallback' = usedFallback
-          ? 'fallback'
-          : candidateCfg.id === AURAFFX_FF_PROVIDER_ID
-          ? 'auraffx'
-          : 'primary';
-
-        const enriched = await applySmartSupplementaryEnrichment(
-          res.profile,
-          reg,
-          cleanUid,
-          cleanRegion,
-          primaryLabel,
-          { ...options, telemetryHooks }
-        );
-        const hydratedProfile = hydrateProfileTimestamps(enriched);
-
-        if (usedFallback) {
-          recordEngineFailover();
-          const primaryFailure = failureRecords[0];
-          const primaryFailureLatency = primaryFailure?.res.latencyMs ?? 0;
-          if (primaryFailure) {
-            const primaryClass = classifyProviderHealthStatus({
-              ok: false,
-              httpStatus: primaryFailure.res.httpStatus ?? primaryFailure.res.status,
-              latencyMs: primaryFailureLatency,
-              errorCode: primaryFailure.res.errorCode,
-              error: primaryFailure.res.error,
-              contentType: primaryFailure.res.contentType,
-            });
-            telemetryHooks.push((target) =>
-              appendFailureLog(target, {
-                path: options.requestPath || '/api/freefire/check-account',
-                providerId: primaryFailure.provider.id,
-                providerName: primaryFailure.provider.name,
-                httpStatus: primaryFailure.res.httpStatus ?? primaryFailure.res.status,
-                errorCode: primaryFailure.res.errorCode,
-                healthStatus: primaryClass.healthStatus,
-                errorMessage: primaryFailure.res.error,
-                latencyMs: primaryFailureLatency,
-                failureCount: Math.max(
-                  1,
-                  getProviderCircuitSnapshot(primaryFailure.provider.id).consecutiveFailures ||
-                    (primaryFailure.provider.failedCount ?? 0) + 1
-                ),
-                usedFallback: true,
-                fallbackProviderId: candidateCfg.id,
-                fallbackProviderName: candidateCfg.name,
-                region: cleanRegion,
-                uidMasked: maskUidForLog(cleanUid),
-                source: 'lookup',
-              })
-            );
-          }
-          telemetryHooks.push((target) =>
-            appendChangeLog(target, {
-              action: 'PROVIDER_FAILOVER_USED',
-              providerId: candidateCfg.id,
-              providerName: candidateCfg.name,
-              actorEmail: 'system-failover',
-              details: primaryFailure
-                ? `Primary "${primaryFailure.provider.name}" failed (${primaryFailure.res.errorCode} · HTTP ${primaryFailure.res.status}); served via Fallback "${candidateCfg.name}" with region "${cleanRegion}".`
-                : `Primary "${activeCfg.name}" skipped (${activeSkippedReason}); intelligently routed to "${candidateCfg.name}" (${cleanRegion}).`,
-              httpStatus: res.httpStatus,
-              latencyMs: res.latencyMs,
-              ok: true,
-            })
-          );
-        }
-
-        await persistLookupTelemetryHooks(reg, telemetryHooks).catch(() => {});
-
-        const statusVal: ProviderStatusType = usedFallback ? 'degraded' : 'ok';
-        const diagnostics: LookupProviderDiagnostics = {
-          requestedUid: cleanUid,
-          requestedRegion: cleanRegion,
-          providerStatus: statusVal,
-          activeProviderId: activeCfg.id,
-          activeProviderName: activeCfg.name,
-          servedByProviderId: candidateCfg.id,
-          servedByProviderName: candidateCfg.name,
-          usedFallback,
-          totalAttempts: allAttempts.length,
-          totalLatencyMs: Math.max(1, Date.now() - startedAt),
-          attempts: allAttempts,
+        return {
+          ok: false,
+          errorCode: r.errorCode,
+          httpStatus: r.httpStatus ?? r.status,
+          latencyMs,
+          error: r.error,
         };
-
-        const finalPayload = {
-          ...res,
-          usedFallback,
-          cached: false,
-          providerStatus: statusVal,
-          providerDiagnostics: diagnostics,
-          profile: {
-            ...hydratedProfile,
-            providerName: usedFallback ? `${candidateCfg.name} (Fallback)` : candidateCfg.name,
-            providerStatus: statusVal,
-            providerDiagnostics: diagnostics,
-          },
-        };
-
-        if (shouldUseCache) {
-          setCachedLookupResult(
-            cleanUid,
-            cleanRegion,
-            finalPayload,
-            candidateCfg.cacheTtlSeconds ?? 180
-          );
-        }
-
-        return finalPayload;
-      }
-
-      failureRecords.push({ provider: candidateCfg, res });
-      if (!isFailoverEligibleFailure(res)) {
-        break;
-      }
-    }
+      },
+    });
 
     options.onProgress?.('processing');
-    for (const fr of failureRecords) {
-      if (fr.res.errorCode === 'INVALID_UID' || fr.res.errorCode === 'ACCOUNT_NOT_FOUND') continue;
+
+    const matchedIds = new Set(aggResult.meta.matchedProviderIds || []);
+    const succeededIds = new Set(aggResult.meta.providersSucceeded.map((s) => s.providerId));
+
+    // Record telemetry & matchedCount for every attempted provider
+    for (const prov of eligibleProviders) {
+      const outcome = perProviderResults.get(prov.id);
+      if (!outcome) continue;
+      const isValidAndSucceeded = succeededIds.has(prov.id);
+      const isMatched = matchedIds.has(prov.id);
+      telemetryHooks.push((target) =>
+        recordProviderTelemetryOnRegistry(target, prov.id, {
+          ok: outcome.ok && isValidAndSucceeded,
+          matched: isMatched,
+          httpStatus: outcome.httpStatus,
+          contentType: outcome.contentType,
+          latencyMs: outcome.latencyMs,
+          error: outcome.error ?? (!isValidAndSucceeded && outcome.ok ? 'Response failed content validation' : undefined),
+          diagnosticDetail: outcome.diagnosticDetail,
+          errorCode: outcome.errorCode,
+          upstreamOutage: outcome.upstreamOutage,
+        })
+      );
+    }
+
+    if (aggResult.ok && aggResult.profile) {
+      let mergedProfile: FreeFireAccountProfile = {
+        ...(aggResult.profile as FreeFireAccountProfile),
+        uid: cleanUid,
+        dataSource: 'live-api',
+        checkedAt: new Date().toISOString(),
+        confidenceScore: aggResult.meta.confidenceScore,
+        confidenceLevel: aggResult.meta.confidenceLevel,
+        providersMatchedCount: matchedIds.size,
+      };
+
+      // Run optional supplementary enrichment only when fields are still missing
+      mergedProfile = await applySmartSupplementaryEnrichment(
+        mergedProfile,
+        reg,
+        cleanUid,
+        cleanRegion,
+        'primary',
+        { ...options, telemetryHooks }
+      );
+      const hydratedProfile = hydrateProfileTimestamps(mergedProfile);
+
+      // Log failed sibling providers without penalizing the unified result
+      for (const fail of aggResult.meta.providersFailed) {
+        if (fail.errorCode === 'INVALID_UID' || fail.errorCode === 'ACCOUNT_NOT_FOUND' || fail.errorCode === 'REGION_UNSUPPORTED') continue;
+        const prov = eligibleProviders.find((p) => p.id === fail.providerId);
+        if (!prov) continue;
+        const fClass = classifyProviderHealthStatus({
+          ok: false,
+          httpStatus: fail.httpStatus || 500,
+          latencyMs: fail.latencyMs,
+          error: fail.error,
+        });
+        telemetryHooks.push((target) =>
+          appendFailureLog(target, {
+            path: options.requestPath || '/api/freefire/check-account',
+            providerId: prov.id,
+            providerName: prov.name,
+            httpStatus: fail.httpStatus || 500,
+            errorCode: (fail.errorCode as LookupErrorCode) || 'PROVIDER_UNAVAILABLE',
+            healthStatus: fClass.healthStatus,
+            errorMessage: fail.error,
+            latencyMs: fail.latencyMs,
+            failureCount: Math.max(1, getProviderCircuitSnapshot(prov.id).consecutiveFailures || (prov.failedCount ?? 0) + 1),
+            usedFallback: false,
+            region: cleanRegion,
+            uidMasked: maskUidForLog(cleanUid),
+            source: 'lookup',
+          })
+        );
+      }
+
+      await persistLookupTelemetryHooks(reg, telemetryHooks).catch(() => {});
+
+      const statusVal: ProviderStatusType =
+        aggResult.meta.providersFailed.length > 0 && aggResult.meta.providersSucceeded.length > 0
+          ? 'ok'
+          : 'ok';
+      const firstWinner = aggResult.meta.providersSucceeded[0];
+      const diagnostics: LookupProviderDiagnostics = {
+        requestedUid: cleanUid,
+        requestedRegion: cleanRegion,
+        providerStatus: statusVal,
+        aggregationMode: 'parallel_aggregate',
+        servedByProviderId: firstWinner?.providerId,
+        servedByProviderName: firstWinner?.providerName,
+        providersAttempted: aggResult.meta.providersAttempted,
+        providersSucceeded: aggResult.meta.providersSucceeded.map((s) => s.providerId),
+        providersMatched: Array.from(matchedIds),
+        confidenceScore: aggResult.meta.confidenceScore,
+        confidenceLevel: aggResult.meta.confidenceLevel,
+        usedFallback: false,
+        totalAttempts: allAttempts.length,
+        totalLatencyMs: Math.max(1, Date.now() - startedAt),
+        attempts: allAttempts,
+      };
+
+      const finalPayload = {
+        ok: true as const,
+        httpStatus: 200,
+        contentType: 'application/json',
+        latencyMs: Math.max(1, Date.now() - startedAt),
+        usedFallback: false,
+        cached: false,
+        providerStatus: statusVal,
+        providerDiagnostics: diagnostics,
+        profile: {
+          ...hydratedProfile,
+          providerName:
+            aggResult.meta.providersSucceeded.length > 1
+              ? `Aggregated (${aggResult.meta.providersSucceeded.length})`
+              : firstWinner?.providerName || hydratedProfile.providerName,
+          providerStatus: statusVal,
+          providerDiagnostics: diagnostics,
+        },
+      };
+
+      if (shouldUseCache) {
+        const minTtl = Math.min(
+          ...eligibleProviders.map((p) => Number(p.cacheTtlSeconds) || 180)
+        );
+        setCachedLookupResult(cleanUid, cleanRegion, finalPayload, minTtl || 180);
+      }
+
+      return finalPayload;
+    }
+
+    // All parallel providers failed or returned invalid data
+    for (const fail of aggResult.meta.providersFailed) {
+      if (fail.errorCode === 'INVALID_UID' || fail.errorCode === 'ACCOUNT_NOT_FOUND') continue;
+      const prov = eligibleProviders.find((p) => p.id === fail.providerId);
+      if (!prov) continue;
       const fClass = classifyProviderHealthStatus({
         ok: false,
-        httpStatus: fr.res.httpStatus ?? fr.res.status,
-        latencyMs: fr.res.latencyMs ?? 0,
-        errorCode: fr.res.errorCode,
-        error: fr.res.error,
-        contentType: fr.res.contentType,
+        httpStatus: fail.httpStatus || 503,
+        latencyMs: fail.latencyMs,
+        error: fail.error,
       });
       telemetryHooks.push((target) =>
         appendFailureLog(target, {
           path: options.requestPath || '/api/freefire/check-account',
-          providerId: fr.provider.id,
-          providerName: fr.provider.name,
-          httpStatus: fr.res.httpStatus ?? fr.res.status,
-          errorCode: fr.res.errorCode,
+          providerId: prov.id,
+          providerName: prov.name,
+          httpStatus: fail.httpStatus || 503,
+          errorCode: (fail.errorCode as LookupErrorCode) || 'PROVIDER_UNAVAILABLE',
           healthStatus: fClass.healthStatus,
-          errorMessage: fr.res.error,
-          latencyMs: fr.res.latencyMs ?? 0,
-          failureCount: Math.max(
-            1,
-            getProviderCircuitSnapshot(fr.provider.id).consecutiveFailures ||
-              (fr.provider.failedCount ?? 0) + 1
-          ),
-          usedFallback: failureRecords.length > 1,
+          errorMessage: fail.error,
+          latencyMs: fail.latencyMs,
+          failureCount: Math.max(1, getProviderCircuitSnapshot(prov.id).consecutiveFailures || (prov.failedCount ?? 0) + 1),
+          usedFallback: false,
           region: cleanRegion,
           uidMasked: maskUidForLog(cleanUid),
           source: 'lookup',
@@ -3405,67 +3449,31 @@ export async function lookupFreeFireAccount(
     }
     await persistLookupTelemetryHooks(reg, telemetryHooks).catch(() => {});
 
-    const firstRes = failureRecords[0].res;
-    const notFoundHit = failureRecords.find(
-      (f) => f.res.errorCode === 'ACCOUNT_NOT_FOUND'
-    );
-    const outageHit = failureRecords.find(
-      (f) => f.res.errorCode === 'PROVIDER_UNAVAILABLE'
-    );
-    const timeoutHit = failureRecords.find(
-      (f) => f.res.errorCode === 'TIMEOUT'
-    );
-    const regionHit = failureRecords.find(
-      (f) => f.res.errorCode === 'REGION_UNSUPPORTED'
-    );
-    const invalidHit = failureRecords.find(
-      (f) => f.res.errorCode === 'INVALID_UID'
-    );
+    const fails = aggResult.meta.providersFailed;
+    const allNotFound =
+      fails.length > 0 && fails.every((f) => f.errorCode === 'ACCOUNT_NOT_FOUND');
+    const allTimeout =
+      fails.length > 0 &&
+      fails.every((f) => f.errorCode === 'TIMEOUT' || f.errorCode === 'REGION_UNSUPPORTED');
+    const allRegionUnsupported =
+      fails.length > 0 && fails.every((f) => f.errorCode === 'REGION_UNSUPPORTED');
 
-    let finalErrorCode: LookupErrorCode = firstRes.errorCode;
-    let finalStatus = firstRes.status;
-    let finalMessage = firstRes.error;
-    let finalDetail = firstRes.diagnosticDetail;
+    let finalErrorCode: LookupErrorCode = 'PROVIDER_UNAVAILABLE';
+    let finalStatus = 503;
+    let finalMessage = 'تعذر الحصول على بيانات الحساب حالياً، يرجى المحاولة لاحقاً.';
 
-    if (invalidHit) {
-      finalErrorCode = 'INVALID_UID';
-      finalStatus = 400;
-      finalMessage = invalidHit.res.error;
-      finalDetail = invalidHit.res.diagnosticDetail;
-    } else if (notFoundHit) {
+    if (allNotFound) {
       finalErrorCode = 'ACCOUNT_NOT_FOUND';
       finalStatus = 404;
-      finalMessage = notFoundHit.res.error;
-      finalDetail = notFoundHit.res.diagnosticDetail;
-    } else if (
-      timeoutHit &&
-      !outageHit &&
-      failureRecords.every(
-        (f) =>
-          f.res.errorCode === 'TIMEOUT' ||
-          f.res.errorCode === 'REGION_UNSUPPORTED'
-      )
-    ) {
+      finalMessage = 'لم يتم العثور على حساب Free Fire مطابق لهذا المعرّف (UID).';
+    } else if (allTimeout) {
       finalErrorCode = 'TIMEOUT';
       finalStatus = 504;
-      finalMessage =
-        failureRecords.length > 1
-          ? `انتهت مهلة الاتصال بجميع مزوّدي الفحص (${failureRecords.map((f) => f.provider.name).join('، ')}) أثناء فحص المنطقة ${cleanRegion}.`
-          : timeoutHit.res.error;
-      finalDetail = timeoutHit.res.diagnosticDetail;
-    } else if (outageHit || timeoutHit) {
-      finalErrorCode = 'PROVIDER_UNAVAILABLE';
-      finalStatus = 503;
-      finalMessage =
-        failureRecords.length > 1
-          ? `جميع مزوّدي الفحص (${failureRecords.map((f) => f.provider.name).join(' → ')}) غير متاحين حالياً أو متعطلون مؤقتاً للمنطقة ${cleanRegion}. لم يتم اعتبار الحساب غير موجود.`
-          : outageHit?.res.error || timeoutHit!.res.error;
-      finalDetail = outageHit?.res.diagnosticDetail || timeoutHit?.res.diagnosticDetail;
-    } else if (regionHit) {
+      finalMessage = 'انتهت مهلة الاتصال بمزودي الفحص حالياً. يرجى المحاولة لاحقاً.';
+    } else if (allRegionUnsupported) {
       finalErrorCode = 'REGION_UNSUPPORTED';
       finalStatus = 400;
-      finalMessage = `المنطقة (${cleanRegion}) غير مدعومة حالياً من المزوّدات المتاحة (${failureRecords.map((f) => f.provider.name).join('، ')}).`;
-      finalDetail = regionHit.res.diagnosticDetail;
+      finalMessage = `المنطقة (${cleanRegion}) غير مدعومة حالياً.`;
     }
 
     const finalProviderStatus = mapErrorCodeToProviderStatus(finalErrorCode);
@@ -3473,9 +3481,13 @@ export async function lookupFreeFireAccount(
       requestedUid: cleanUid,
       requestedRegion: cleanRegion,
       providerStatus: finalProviderStatus,
-      activeProviderId: activeCfg.id,
-      activeProviderName: activeCfg.name,
-      usedFallback: failureRecords.length > 1,
+      aggregationMode: 'parallel_aggregate',
+      providersAttempted: aggResult.meta.providersAttempted,
+      providersSucceeded: [],
+      providersMatched: [],
+      confidenceScore: 0,
+      confidenceLevel: 'low',
+      usedFallback: false,
       errorCode: finalErrorCode,
       totalAttempts: allAttempts.length,
       totalLatencyMs: Math.max(1, Date.now() - startedAt),
@@ -3486,26 +3498,77 @@ export async function lookupFreeFireAccount(
       ok: false as const,
       status: finalStatus,
       httpStatus: finalStatus,
-      contentType: firstRes.contentType,
+      contentType: 'application/json',
       latencyMs: Math.max(1, Date.now() - startedAt),
       error: finalMessage,
       errorCode: finalErrorCode,
       providerStatus: finalProviderStatus,
       providerDiagnostics: diagnostics,
-      diagnosticDetail: sanitizeProviderErrorText(finalDetail),
+      diagnosticDetail: sanitizeProviderErrorText(
+        fails.map((f) => `${f.providerName}:${f.errorCode}`).join(', ') || aggResult.error
+      ),
     };
   };
 
-  const dedupKey = `ff-lookup:${cleanUid}:${cleanRegion}:${activeCfg.id}`;
+  const dedupKey = `ff-parallel:${cleanUid}:${cleanRegion}`;
   if (shouldUseCache && isLookupInFlight(dedupKey)) {
     recordEngineDedupHit();
   }
 
   return runDeduplicatedLookup(
     dedupKey,
-    shouldUseCache,
+    shouldUseCache && !options.onPartialResult,
     runLookupFlow
   );
+}
+
+export async function testAllApiProviders(options: {
+  testUid?: string;
+  region?: ApiRegionCode;
+  fetchImpl?: FetchLike;
+  actorEmail?: string;
+} = {}): Promise<{
+  ok: true;
+  results: Array<{
+    providerId: string;
+    providerName: string;
+    test: ProviderDiagnosticsResult;
+  }>;
+  overview: ApiManagerOverview;
+}> {
+  const reg = await loadRegistry();
+  const candidates = reg.providers.filter((p) => p.enabled !== false && p.status === 'active');
+  const settled = await Promise.allSettled(
+    candidates.map(async (prov) => {
+      const res = await testApiProviderById(prov.id, {
+        testUid: options.testUid,
+        region: options.region,
+        fetchImpl: options.fetchImpl,
+        actorEmail: options.actorEmail,
+      });
+      return {
+        providerId: prov.id,
+        providerName: prov.name,
+        test: res.test,
+      };
+    })
+  );
+
+  const results = settled
+    .filter(
+      (s): s is PromiseFulfilledResult<{
+        providerId: string;
+        providerName: string;
+        test: ProviderDiagnosticsResult;
+      }> => s.status === 'fulfilled'
+    )
+    .map((s) => s.value);
+
+  return {
+    ok: true,
+    results,
+    overview: await getApiManagerOverview(),
+  };
 }
 
 export async function fetchActiveProviderImage(params: {
@@ -3513,8 +3576,9 @@ export async function fetchActiveProviderImage(params: {
   uid?: string;
   region?: string;
 }) {
-  const cfg = await resolveActiveProviderConfig();
-  if (!isConfigValidAndEnabled(cfg)) {
+  const reg = await loadRegistry();
+  const enabled = reg.providers.filter((p) => isConfigValidAndEnabled(p));
+  if (enabled.length === 0) {
     return {
       ok: false as const,
       status: 503,
@@ -3529,9 +3593,10 @@ export async function fetchActiveProviderImage(params: {
     };
   }
 
+  const maxTimeout = Math.max(4000, ...enabled.map((p) => Number(p.timeoutMs) || 6000));
   return fetchNftokenImage(
     { kind: params.kind, uid: params.uid, region: params.region },
-    cfg.timeoutMs
+    maxTimeout
   );
 }
 

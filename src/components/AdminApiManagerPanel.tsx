@@ -1,8 +1,6 @@
 import {
   Activity,
   AlertTriangle,
-  ArrowDown,
-  ArrowUp,
   CheckCircle2,
   Copy,
   Edit3,
@@ -333,7 +331,7 @@ export function AdminApiManagerPanel({
   const [nexffTestRegion, setNexffTestRegion] = useState<ApiRegionCode>('ME');
   const [confirmRemoveNexff, setConfirmRemoveNexff] = useState(false);
 
-  // Optional Supplementary Provider State (Priority 2 — defaults loaded from protected Admin API)
+  // Optional Supplementary Provider State (defaults loaded from protected Admin API)
   const [mvDraft, setMvDraft] = useState<{
     baseUrl: string;
     playerPathTemplate: string;
@@ -515,7 +513,7 @@ export function AdminApiManagerPanel({
       setSelectedTestProviderId((prev) =>
         prev && parsed.data!.manager!.providers.some((p) => p.id === prev)
           ? prev
-          : parsed.data!.manager!.activeProviderId
+          : parsed.data!.manager!.providers[0]?.id || ''
       );
     } finally {
       setLoading(false);
@@ -525,33 +523,6 @@ export function AdminApiManagerPanel({
   useEffect(() => {
     void loadManager();
   }, [loadManager]);
-
-  const activeProvider = useMemo(
-    () =>
-      manager?.providers.find((p) => p.id === manager.activeProviderId) ||
-      manager?.providers[0] ||
-      null,
-    [manager]
-  );
-
-  const fallbackProvider = useMemo(
-    () =>
-      manager?.fallbackProviderId
-        ? manager.providers.find((p) => p.id === manager.fallbackProviderId) || null
-        : null,
-    [manager]
-  );
-
-  const eligibleFallbacks = useMemo(
-    () =>
-      (manager?.providers || []).filter(
-        (p) =>
-          p.id !== manager?.activeProviderId &&
-          p.status === 'active' &&
-          p.lastStatus === 'ok'
-      ),
-    [manager]
-  );
 
   const buildPayloadFromDraft = (draft: ProviderFormDraft) => {
     const headers = parseRecordJson(draft.headersJson, 'Headers');
@@ -759,34 +730,6 @@ export function AdminApiManagerPanel({
     }
   };
 
-  const handleActivateProvider = async (p: ApiProviderPublicConfig) => {
-    onError(null);
-    setBusyAction(`activate:${p.id}`);
-    try {
-      const res = await fetch(
-        apiUrl(`/api/admin/api-manager/providers/${encodeURIComponent(p.id)}/activate`),
-        {
-          method: 'POST',
-          cache: 'no-store',
-          headers: getAuthHeaders(authToken),
-          credentials: 'include',
-        }
-      );
-      const parsed = await readJsonSafe<{ manager?: ApiManagerOverview; error?: string }>(res);
-      if (!parsed.ok || !parsed.data?.manager) {
-        onError(parsed.error || 'تعذّر تفعيل المزود.');
-        return;
-      }
-      setManager(parsed.data.manager);
-      onProviderChanged();
-      onNotice(`تم التبديل الفوري إلى المزود الأساسي: ${p.name}.`);
-    } catch (err) {
-      onError(err instanceof Error ? err.message : 'تعذّر الاتصال بالخادم لتفعيل المزود.');
-    } finally {
-      setBusyAction(null);
-    }
-  };
-
   const handleToggleStatus = async (p: ApiProviderPublicConfig) => {
     const nextStatus: ApiProviderStatus = p.status === 'active' ? 'disabled' : 'active';
     onError(null);
@@ -837,7 +780,6 @@ export function AdminApiManagerPanel({
       );
       const parsed = await readJsonSafe<{
         manager?: ApiManagerOverview;
-        clearedFallback?: boolean;
         error?: string;
       }>(res);
       if (!res.ok || !parsed.ok || !parsed.data?.manager) {
@@ -853,11 +795,7 @@ export function AdminApiManagerPanel({
       setDeleteModalError(null);
       setManager(parsed.data.manager);
       onProviderChanged();
-      reportNotice(
-        parsed.data.clearedFallback
-          ? `تم حذف المزود الاحتياطي (${name}) من قاعدة البيانات بنجاح وتم تفريغ خانة الاحتياطي تلقائياً.`
-          : `تم حذف المزود (${name}) من قاعدة البيانات بنجاح.`
-      );
+      reportNotice(`تم حذف المزود (${name}) من قاعدة البيانات بنجاح.`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'تعذّر الاتصال بالخادم لحذف المزود.';
       setDeleteModalError(msg);
@@ -946,36 +884,6 @@ export function AdminApiManagerPanel({
     }
   };
 
-  const handleSetFallback = async (fallbackProviderId: string | null) => {
-    onError(null);
-    setBusyAction('fallback');
-    try {
-      const res = await fetch(apiUrl('/api/admin/api-manager/fallback'), {
-        method: 'PUT',
-        cache: 'no-store',
-        headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
-        credentials: 'include',
-        body: JSON.stringify({ fallbackProviderId }),
-      });
-      const parsed = await readJsonSafe<{ manager?: ApiManagerOverview; error?: string }>(res);
-      if (!parsed.ok || !parsed.data?.manager) {
-        onError(parsed.error || 'تعذّر تعيين المزود الاحتياطي.');
-        return;
-      }
-      setManager(parsed.data.manager);
-      onProviderChanged();
-      onNotice(
-        fallbackProviderId
-          ? 'تم تعيين المزود الاحتياطي (Fallback) التلقائي بنجاح.'
-          : 'تم إلغاء المزود الاحتياطي.'
-      );
-    } catch (err) {
-      onError(err instanceof Error ? err.message : 'تعذّر الاتصال بالخادم لتعيين الاحتياطي.');
-    } finally {
-      setBusyAction(null);
-    }
-  };
-
   const handleResetDefault = async () => {
     setConfirmResetDefault(false);
     setBusyAction('reset');
@@ -997,40 +905,6 @@ export function AdminApiManagerPanel({
       onNotice('تمت إعادة تعيين نظام المزودات إلى الإعداد الافتراضي بنجاح.');
     } catch (err) {
       onError(err instanceof Error ? err.message : 'تعذّر الاتصال بالخادم لإعادة التعيين.');
-    } finally {
-      setBusyAction(null);
-    }
-  };
-
-  const handleMovePriority = async (providerId: string, direction: 'up' | 'down') => {
-    if (!manager) return;
-    const list = [...manager.providers];
-    const idx = list.findIndex((p) => p.id === providerId);
-    if (idx === -1) return;
-    const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
-    if (swapIdx < 0 || swapIdx >= list.length) return;
-    const temp = list[idx];
-    list[idx] = list[swapIdx];
-    list[swapIdx] = temp;
-    const orderedIds = list.map((p) => p.id);
-
-    onError(null);
-    setBusyAction(`priority:${providerId}`);
-    try {
-      const res = await fetch(apiUrl('/api/admin/api-manager/priority'), {
-        method: 'PUT',
-        cache: 'no-store',
-        headers: getAuthHeaders(authToken, { 'Content-Type': 'application/json' }),
-        credentials: 'include',
-        body: JSON.stringify({ orderedIds }),
-      });
-      const parsed = await readJsonSafe<{ manager?: ApiManagerOverview; error?: string }>(res);
-      if (!parsed.ok || !parsed.data?.manager) {
-        onError(parsed.error || 'تعذّر تحديث ترتيب أولويات المزودين.');
-        return;
-      }
-      setManager(parsed.data.manager);
-      onNotice('تم تحديث ترتيب أولوية المزودين بنجاح.');
     } finally {
       setBusyAction(null);
     }
@@ -1241,7 +1115,7 @@ export function AdminApiManagerPanel({
       }
       setManager(parsed.data.manager);
       onProviderChanged();
-      onNotice('تمت إزالة مزود NexFF بالكامل دون التأثير على AuraFFX أو سجلات قاعدة البيانات.');
+      onNotice('تمت إزالة مزود NexFF بالكامل دون التأثير على بقية المزودين المفعّلين أو سجلات قاعدة البيانات.');
     } finally {
       setBusyAction(null);
     }
@@ -1274,7 +1148,7 @@ export function AdminApiManagerPanel({
     }
   };
 
-  // Optional MobileVerso Supplementary Actions (Priority 2)
+  // Optional MobileVerso Supplementary Actions
   const supplementaryMv: MobileVersoSupplementaryConfig | null =
     manager?.supplementaryMobileVerso || null;
 
@@ -1329,7 +1203,7 @@ export function AdminApiManagerPanel({
       onNotice(
         enabled
           ? 'تم تفعيل مزود MobileVerso الإضافي.'
-          : 'تم تعطيل MobileVerso — يظل AuraFFX يعمل بشكل مستقل.'
+          : 'تم تعطيل MobileVerso — تستمر بقية المزودين المفعّلين بالعمل بشكل مستقل.'
       );
     } finally {
       setBusyAction(null);
@@ -1422,7 +1296,7 @@ export function AdminApiManagerPanel({
       }
       setManager(parsed.data.manager);
       onProviderChanged();
-      onNotice('تمت إزالة MobileVerso بالكامل دون التأثير على AuraFFX أو قاعدة البيانات.');
+      onNotice('تمت إزالة MobileVerso بالكامل دون التأثير على بقية المزودين أو قاعدة البيانات.');
     } finally {
       setBusyAction(null);
     }
@@ -1457,7 +1331,7 @@ export function AdminApiManagerPanel({
 
   const handleRunAccountTest = async (e: React.FormEvent) => {
     e.preventDefault();
-    const targetId = selectedTestProviderId || activeProvider?.id;
+    const targetId = selectedTestProviderId || manager?.providers[0]?.id;
     if (!targetId) return;
     const cleanUid = accountTestUid.trim();
     if (!/^\d{6,12}$/.test(cleanUid)) {
@@ -1591,61 +1465,42 @@ export function AdminApiManagerPanel({
             </span>
           </div>
           <p className="text-[11px] text-[#94A3B8]">
-            إدارة مستقلة لمزودي فحص حسابات Free Fire (UID) والمزود الأساسي والاحتياطي والمكملين (MobileVerso / NexFF) — منفصل تماماً عن مزودي PUBG Mobile.
+            إدارة مستقلة لمزودي فحص حسابات Free Fire (UID) بنظام التجميع المتوازي الذكي (Parallel Smart Aggregation) — جميع المزودين المفعّلين متساوون بدون مزود أساسي أو احتياطي ثابت، ومنفصل تماماً عن مزودي PUBG Mobile.
           </p>
         </div>
         <span className="text-[11px] font-mono-tabular text-[#CBD5E1]">
-          Registry: Free Fire UID
+          Mode: Parallel Equal-Peer
         </span>
       </div>
 
-      {/* Top Runtime Overview Strip */}
+      {/* Top Runtime Overview Strip (Equal-Peer Parallel Smart Aggregation) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 font-mono-tabular">
         <div className="rounded-xl border border-white/10 bg-[#0E1326] p-4 space-y-1">
           <div className="text-[#94A3B8] flex items-center justify-between">
-            <span>Active Primary Provider</span>
+            <span>Aggregation Engine</span>
             <Zap className="h-3.5 w-3.5 text-[#00E5FF]" />
           </div>
           <div className="font-bold text-sm text-[#F8FAFC] truncate">
-            {activeProvider?.name || 'Loading...'}
+            Parallel Smart Aggregation
           </div>
-          <div className="text-[11px] text-[#E2E8F0] truncate">
-            {activeProvider ? `${activeProvider.httpMethod} ${activeProvider.baseUrl}${activeProvider.endpoint || ''}` : '—'}
+          <div className="text-[11px] text-[#00E5FF]">
+            {(manager?.providers || []).filter((p) => p.enabled && p.status === 'active').length} Enabled Peers
           </div>
           <div className="text-[10px] text-[#94A3B8] pt-0.5">
-            {activeProvider?.lastStatus === 'ok'
-              ? `Online · HTTP ${activeProvider.lastHttpStatus ?? 200} · ${activeProvider.lastLatencyMs ?? 0}ms`
-              : activeProvider?.lastStatus === 'error'
-              ? `Error · HTTP ${activeProvider.lastHttpStatus ?? 'ERR'}`
-              : 'Untested'}
+            Promise.allSettled · No fixed Primary / Backup
           </div>
         </div>
 
-        <div className="rounded-xl border border-white/10 bg-[#0E1326] p-4 space-y-1.5">
+        <div className="rounded-xl border border-white/10 bg-[#0E1326] p-4 space-y-1">
           <div className="text-[#94A3B8] flex items-center justify-between">
-            <span>Automatic Fallback Provider</span>
-            <Activity className="h-3.5 w-3.5 text-[#E2E8F0]" />
+            <span>Matched Results</span>
+            <Activity className="h-3.5 w-3.5 text-emerald-300" />
           </div>
-          <select
-            aria-label="Fallback Provider Selector"
-            disabled={busyAction === 'fallback'}
-            value={manager?.fallbackProviderId || ''}
-            onChange={(e) => void handleSetFallback(e.target.value || null)}
-            className="w-full rounded-lg border border-white/10 bg-[#080B16] px-2.5 py-1.5 text-xs text-[#F8FAFC]"
-          >
-            <option value="">None (No automatic failover)</option>
-            {eligibleFallbacks.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} ({p.lastLatencyMs ?? '?'}ms)
-              </option>
-            ))}
-          </select>
+          <div className="font-bold text-xl text-emerald-300">
+            {(manager?.providers || []).reduce((acc, p) => acc + (p.matchedCount || 0), 0)}
+          </div>
           <div className="text-[10px] text-[#94A3B8]">
-            {fallbackProvider
-              ? `Ready: ${fallbackProvider.name}`
-              : eligibleFallbacks.length === 0
-              ? 'Add & test a 2nd provider to enable failover.'
-              : 'Failover triggers automatically on upstream outage.'}
+            Verified consensus & field-merged lookups across peers
           </div>
         </div>
 
@@ -1658,7 +1513,7 @@ export function AdminApiManagerPanel({
           <div className="text-[11px] text-[#00E5FF]">
             {manager?.encryptionConfigured
               ? 'PROVIDER_ENCRYPTION_SECRET Active'
-              : 'Session Key Fallback Active'}
+              : 'Session Key Active'}
           </div>
           <div className="text-[10px] text-[#94A3B8]">
             Secrets stay strictly on server · Never exposed to browser
@@ -1675,19 +1530,15 @@ export function AdminApiManagerPanel({
           </div>
           <div className="text-[11px]">
             <span className="text-[#00E5FF]">
-              {activeProvider?.successCount ?? 0} OK
+              {(manager?.providers || []).reduce((acc, p) => acc + (p.successCount || 0), 0)} OK
             </span>
             {' · '}
             <span className="text-red-400">
-              {activeProvider?.failedCount ?? 0} Failed
-            </span>
-            {' · '}
-            <span className="text-[#94A3B8]">
-              Avg {activeProvider?.avgLatencyMs ?? 0}ms
+              {(manager?.providers || []).reduce((acc, p) => acc + (p.failedCount || 0), 0)} Failed
             </span>
           </div>
           <div className="text-[10px] text-[#94A3B8]">
-            Hot-swap active without Vercel redeploy
+            Circuit breaker isolation with automatic recovery
           </div>
         </div>
       </div>
@@ -2010,7 +1861,7 @@ export function AdminApiManagerPanel({
         </span>
       </div>
 
-      {/* Supplementary Providers Section: Priority 2 MobileVerso · Priority 3 NexFF */}
+      {/* Supplementary Providers Section: MobileVerso · NexFF */}
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
           <div className="flex items-center gap-2">
@@ -2019,15 +1870,15 @@ export function AdminApiManagerPanel({
               Supplementary Providers
             </h4>
             <span className="text-[11px] font-mono-tabular text-[#94A3B8]">
-              · Priority Order: 1. {activeProvider?.name || 'Primary Provider'} → 2. MobileVerso → 3. NexFF
+              · Parallel Enrichment Peers: MobileVerso · NexFF
             </span>
           </div>
           <span className="text-[11px] text-[#94A3B8]">
-            فشل أي مزوّد إضافي لا يؤثر إطلاقاً على المزوّد الأساسي النشط
+            فشل أي مزوّد إضافي لا يؤثر إطلاقاً على التجميع المتوازي
           </span>
         </div>
 
-        {/* Priority 2: MobileVerso Supplementary Provider */}
+        {/* MobileVerso Supplementary Provider */}
         {supplementaryMv && (
           <div
             data-testid="mobileverso-supplementary-panel"
@@ -2040,7 +1891,7 @@ export function AdminApiManagerPanel({
                     {supplementaryMv.name}
                   </h5>
                   <span className="text-[11px] font-mono-tabular text-[#00E5FF]">
-                    · Priority 2 (Profile · Images · BR/CS Stats)
+                    · Enrichment Peer (Profile · Images · BR/CS Stats)
                   </span>
                 </div>
                 <p className="text-[11px] text-[#94A3B8]">
@@ -2201,7 +2052,7 @@ export function AdminApiManagerPanel({
 
             {supplementaryMv.lastError && supplementaryMv.installed && (
               <div className="rounded-lg border border-amber-400/30 bg-amber-500/10 px-3 py-2 text-[11px] font-mono-tabular text-amber-100 break-words">
-                Last MobileVerso Error (Non-blocking — AuraFFX unaffected): {supplementaryMv.lastError}
+                Last MobileVerso Error (Non-blocking — parallel peers unaffected): {supplementaryMv.lastError}
               </div>
             )}
 
@@ -2285,13 +2136,13 @@ export function AdminApiManagerPanel({
             ) : (
               <div className="rounded-lg border border-white/10 bg-[#080B16] p-3 text-[11px] text-[#94A3B8]">
                 تمت إزالة مزود MobileVerso بالكامل. يستمر فحص الحسابات عبر{' '}
-                <strong className="text-[#F8FAFC]">{activeProvider?.name || 'AuraFFX'}</strong> دون أي فقدان للبيانات.
+                <strong className="text-[#F8FAFC]">التجميع المتوازي للمزودين المفعّلين</strong> دون أي فقدان للبيانات.
               </div>
             )}
           </div>
         )}
 
-      {/* Priority 3: Optional & Removable NexFF Supplementary Enrichment Engine */}
+      {/* Optional & Removable NexFF Supplementary Enrichment Engine */}
       {supplementaryNexff && (
         <div
           data-testid="nexff-supplementary-panel"
@@ -2304,11 +2155,11 @@ export function AdminApiManagerPanel({
                   {supplementaryNexff.name}
                 </h5>
                 <span className="text-[11px] font-mono-tabular text-[#94A3B8]">
-                  · Priority 3 (Optional · Never Primary)
+                  · Enrichment Peer (Optional)
                 </span>
               </div>
               <p className="text-[11px] text-[#94A3B8]">
-                يعمل بالتكامل مع <strong className="text-[#F8FAFC]">{activeProvider?.name || 'AuraFFX'}</strong> لإثراء أسماء الأزياء والأسلحة والأيقونات الموثقة عند نقصها فقط. حالة Health OK لا تُعدّ دليلاً على نجاح Lookup.
+                يعمل بالتوازي مع <strong className="text-[#F8FAFC]">بقية المزودين المفعّلين</strong> لإثراء أسماء الأزياء والأسلحة والأيقونات الموثقة عند نقصها فقط. حالة Health OK لا تُعدّ دليلاً على نجاح Lookup.
               </p>
             </div>
 
@@ -2449,7 +2300,7 @@ export function AdminApiManagerPanel({
 
           {supplementaryNexff.lastError && supplementaryNexff.installed && (
             <div className="rounded-lg border border-red-400/30 bg-red-500/10 px-3 py-2 text-[11px] font-mono-tabular text-red-200 break-words">
-              Last NexFF Diagnostic (Non-blocking — AuraFFX unaffected): {supplementaryNexff.lastError}
+              Last NexFF Diagnostic (Non-blocking — parallel peers unaffected): {supplementaryNexff.lastError}
             </div>
           )}
 
@@ -2558,7 +2409,7 @@ export function AdminApiManagerPanel({
           ) : (
             <div className="rounded-lg border border-white/10 bg-[#080B16] p-3 text-[11px] text-[#94A3B8]">
               تمت إزالة مزوّد NexFF الإضافي بالكامل. يستمر فحص حسابات Free Fire عبر{' '}
-              <strong className="text-[#F8FAFC]">{activeProvider?.name || 'AuraFFX'}</strong> مع الحفاظ الكامل على جميع سجلات قاعدة البيانات.
+              <strong className="text-[#F8FAFC]">التجميع المتوازي للمزودين المفعّلين</strong> مع الحفاظ الكامل على جميع سجلات قاعدة البيانات.
             </div>
           )}
         </div>
@@ -3156,7 +3007,7 @@ export function AdminApiManagerPanel({
           onChange={(e) => setProviderSort(e.target.value as 'priority' | 'latency' | 'name')}
           className="rounded-lg border border-white/10 bg-[#080B16] px-2.5 py-1.5 text-xs text-[#F8FAFC] focus:border-[#00E5FF] focus:outline-none"
         >
-          <option value="priority">Sort: Priority</option>
+          <option value="priority">Sort: Default</option>
           <option value="latency">Sort: Latency</option>
           <option value="name">Sort: Name</option>
         </select>
@@ -3217,13 +3068,7 @@ export function AdminApiManagerPanel({
             );
           }
 
-          return visibleProviders.map((prov, index, allProvs) => {
-          const isActive = prov.id === manager?.activeProviderId;
-          const isFallback = prov.id === manager?.fallbackProviderId;
-          const canActivate =
-            !isActive && prov.status === 'active' && prov.lastStatus === 'ok';
-          const canSetFallback =
-            !isActive && !isFallback && prov.status === 'active' && prov.lastStatus === 'ok';
+          return visibleProviders.map((prov) => {
           const badge = resolveHealthBadge(prov);
           const isCircuitOpen =
             prov.circuitState === 'open' || prov.circuitState === 'half_open';
@@ -3234,20 +3079,11 @@ export function AdminApiManagerPanel({
           return (
             <div
               key={prov.id}
-              className={`rounded-xl border p-4 space-y-3 transition-colors ${
-                isActive
-                  ? 'border-[#00E5FF]/45 bg-[#0E1326]'
-                  : isFallback
-                  ? 'border-[#E2E8F0]/35 bg-[#0E1326]'
-                  : 'border-white/10 bg-[#0E1326]'
-              }`}
+              className="rounded-xl border border-white/10 bg-[#0E1326] p-4 space-y-3 transition-colors"
             >
               <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                 <div className="space-y-1.5 min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2 font-mono-tabular">
-                    <span className="rounded border border-white/15 bg-[#080B16] px-1.5 py-0.5 text-[10px] font-bold text-[#94A3B8]">
-                      #{prov.priority ?? index + 1}
-                    </span>
                     <span className="font-display text-sm font-bold text-[#F8FAFC]">
                       {prov.name}
                     </span>
@@ -3266,16 +3102,9 @@ export function AdminApiManagerPanel({
                     >
                       {badge.label}
                     </span>
-                    {isActive && (
-                      <span className="rounded bg-[#00E5FF]/15 px-2 py-0.5 text-[10px] font-bold text-[#00E5FF]">
-                        PRIMARY
-                      </span>
-                    )}
-                    {isFallback && (
-                      <span className="rounded bg-[#E2E8F0]/15 px-2 py-0.5 text-[10px] font-bold text-[#E2E8F0]">
-                        FALLBACK
-                      </span>
-                    )}
+                    <span className="rounded border border-cyan-400/30 bg-cyan-500/10 px-2 py-0.5 text-[10px] font-bold text-cyan-200">
+                      EQUAL PEER
+                    </span>
                     {isCircuitOpen && (
                       <span className="rounded border border-amber-400/45 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-200">
                         {prov.circuitState === 'open' ? 'CIRCUIT OPEN' : 'HALF-OPEN'}
@@ -3334,6 +3163,9 @@ export function AdminApiManagerPanel({
                     <span className="text-red-300">
                       Failed: <strong>{prov.failedCount ?? 0}</strong>
                     </span>
+                    <span className="text-cyan-300">
+                      Matched: <strong>{prov.matchedCount ?? 0}</strong>
+                    </span>
                     <span className="text-[#00E5FF]">
                       Success Rate: <strong>
                         {typeof prov.successRate === 'number'
@@ -3347,10 +3179,11 @@ export function AdminApiManagerPanel({
                       <span className="text-[#94A3B8]">HTTP: {prov.lastHttpStatus}</span>
                     ) : null}
                     <span className="text-[#64748B]">
-                      Last Check:{' '}
+                      Last Test:{' '}
                       {prov.lastTestedAt
                         ? prov.lastTestedAt.slice(0, 19).replace('T', ' ')
                         : 'Never'}
+                      {' '}({prov.lastStatus})
                     </span>
                     <span className="text-emerald-300/90">
                       Last Success:{' '}
@@ -3381,41 +3214,8 @@ export function AdminApiManagerPanel({
                   )}
                 </div>
 
-                {/* Action Controls */}
+                {/* Action Controls (Equal-Peer: zero Primary/Fallback/Priority controls) */}
                 <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                  <div className="inline-flex items-center rounded-lg border border-white/10 bg-[#080B16] overflow-hidden">
-                    <button
-                      type="button"
-                      disabled={
-                        isFilteredOrCustomSort ||
-                        index === 0 ||
-                        busyAction === `priority:${prov.id}` ||
-                        Boolean(testingAllProgress)
-                      }
-                      onClick={() => void handleMovePriority(prov.id, 'up')}
-                      title={isFilteredOrCustomSort ? 'Clear filter & sort by Priority to reorder' : 'Move priority up'}
-                      aria-label={`Move ${prov.name} priority up`}
-                      className="px-2 py-1.5 text-[#94A3B8] hover:text-[#00E5FF] disabled:opacity-30 cursor-pointer"
-                    >
-                      <ArrowUp className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={
-                        isFilteredOrCustomSort ||
-                        index === allProvs.length - 1 ||
-                        busyAction === `priority:${prov.id}` ||
-                        Boolean(testingAllProgress)
-                      }
-                      onClick={() => void handleMovePriority(prov.id, 'down')}
-                      title={isFilteredOrCustomSort ? 'Clear filter & sort by Priority to reorder' : 'Move priority down'}
-                      aria-label={`Move ${prov.name} priority down`}
-                      className="px-2 py-1.5 text-[#94A3B8] hover:text-[#00E5FF] disabled:opacity-30 border-s border-white/10 cursor-pointer"
-                    >
-                      <ArrowDown className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-
                   <button
                     type="button"
                     disabled={busyAction === `test:${prov.id}` || Boolean(testingAllProgress)}
@@ -3466,52 +3266,17 @@ export function AdminApiManagerPanel({
                     <span>Duplicate</span>
                   </button>
 
-                  {!isActive && (
-                    <button
-                      type="button"
-                      disabled={!canActivate || busyAction === `activate:${prov.id}`}
-                      title={
-                        canActivate
-                          ? 'Set this provider as Primary immediately'
-                          : 'Run & pass Test Provider while enabled first'
-                      }
-                      onClick={() => void handleActivateProvider(prov)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-[#00E5FF] px-3 py-1.5 font-bold text-[#080B16] hover:bg-[#38EEFF] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap shrink-0"
-                    >
-                      <Zap className="h-3 w-3" />
-                      <span>Set as Primary</span>
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    disabled={busyAction === `status:${prov.id}`}
+                    onClick={() => void handleToggleStatus(prov)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-white/10 px-2.5 py-1.5 text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <Power className="h-3 w-3" />
+                    <span>{prov.status === 'active' ? 'Disable' : 'Enable'}</span>
+                  </button>
 
-                  {!isActive && (
-                    <button
-                      type="button"
-                      disabled={!canSetFallback || busyAction === 'fallback'}
-                      title={
-                        canSetFallback
-                          ? 'Set as automatic Fallback Provider'
-                          : 'Test Provider must pass before assigning fallback'
-                      }
-                      onClick={() => void handleSetFallback(prov.id)}
-                      className="rounded-lg border border-[#E2E8F0]/35 px-2.5 py-1.5 text-[#E2E8F0] hover:bg-[#E2E8F0]/10 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap shrink-0"
-                    >
-                      Set Fallback
-                    </button>
-                  )}
-
-                  {!isActive && (
-                    <button
-                      type="button"
-                      disabled={busyAction === `status:${prov.id}`}
-                      onClick={() => void handleToggleStatus(prov)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-white/10 px-2.5 py-1.5 text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer whitespace-nowrap shrink-0"
-                    >
-                      <Power className="h-3 w-3" />
-                      <span>{prov.status === 'active' ? 'Disable' : 'Enable'}</span>
-                    </button>
-                  )}
-
-                  {!isActive && (manager?.providers.length || 0) > 1 && (
+                  {(manager?.providers.length || 0) > 1 && (
                     <button
                       type="button"
                       disabled={busyAction === `delete:${prov.id}`}
@@ -3557,7 +3322,7 @@ export function AdminApiManagerPanel({
           >
             {(manager?.providers || []).map((p) => (
               <option key={p.id} value={p.id}>
-                {p.name} {p.id === manager?.activeProviderId ? '(Active)' : ''}
+                {p.name}
               </option>
             ))}
           </select>
@@ -3959,12 +3724,6 @@ export function AdminApiManagerPanel({
                   Are you sure you want to permanently delete{' '}
                   <strong className="text-white">{confirmDeleteTarget.name}</strong> from the
                   database?
-                  {manager?.fallbackProviderId === confirmDeleteTarget.id && (
-                    <span className="mt-2 block text-amber-300">
-                      This provider is currently assigned as the Fallback Provider. Deleting it
-                      will clear the fallback slot automatically.
-                    </span>
-                  )}
                 </p>
               </div>
             </div>

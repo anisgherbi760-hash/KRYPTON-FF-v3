@@ -247,6 +247,10 @@ export interface FreeFireAccountProfile {
   cachedAt?: string;
   dataSource: 'live-api';
   checkedAt: string;
+  confidenceScore?: number;
+  confidenceLevel?: 'high' | 'medium' | 'low';
+  providersMatchedCount?: number;
+  isPartial?: boolean;
 }
 
 export type LookupErrorCode =
@@ -287,10 +291,16 @@ export interface LookupProviderDiagnostics {
   requestedUid: string;
   requestedRegion: string;
   providerStatus: ProviderStatusType;
-  activeProviderId: string;
-  activeProviderName: string;
+  aggregationMode?: 'parallel_aggregate' | 'aggregate' | 'failover';
+  activeProviderId?: string;
+  activeProviderName?: string;
   servedByProviderId?: string;
   servedByProviderName?: string;
+  providersAttempted?: number;
+  providersSucceeded?: string[];
+  providersMatched?: string[];
+  confidenceScore?: number;
+  confidenceLevel?: 'high' | 'medium' | 'low';
   usedFallback: boolean;
   errorCode?: LookupErrorCode;
   totalAttempts: number;
@@ -504,6 +514,7 @@ export interface ApiProviderPublicConfig {
   errorsTotal?: number;
   successCount?: number;
   failedCount?: number;
+  matchedCount?: number;
   lastLatencyMs?: number | null;
   avgLatencyMs?: number;
   capabilities: string[];
@@ -657,8 +668,9 @@ export interface ApiProviderChangeLogEntry {
 }
 
 export interface ApiManagerOverview {
-  activeProviderId: string;
-  fallbackProviderId: string | null;
+  aggregationMode?: 'parallel_aggregate';
+  activeProviderId?: string | null;
+  fallbackProviderId?: string | null;
   providers: ApiProviderPublicConfig[];
   supplementaryMobileVerso: MobileVersoSupplementaryConfig;
   supplementaryNexff: NexffSupplementaryConfig;
@@ -1014,7 +1026,7 @@ export interface ProviderFieldConflict {
 }
 
 export interface AggregatedLookupMeta {
-  aggregationMode: 'aggregate' | 'failover';
+  aggregationMode: 'parallel_aggregate' | 'aggregate' | 'failover';
   requestedRegion: string;
   providersAttempted: number;
   providersSucceeded: Array<{
@@ -1033,6 +1045,7 @@ export interface AggregatedLookupMeta {
     latencyMs: number;
     error: string;
   }>;
+  matchedProviderIds?: string[];
   fieldSources: Record<string, ProviderFieldSource>;
   conflictsResolved: ProviderFieldConflict[];
   confidenceScore: number;
@@ -1957,6 +1970,11 @@ export interface PubgAccountProfile {
   cached: boolean;
   dataSource: 'live-api';
   checkedAt: string;
+  confidenceScore?: number;
+  confidenceLevel?: 'high' | 'medium' | 'low';
+  providersMatchedCount?: number;
+  isPartial?: boolean;
+  fieldSources?: Record<string, ProviderFieldSource>;
 }
 
 export interface PubgResponseMapping {
@@ -2025,6 +2043,7 @@ export interface PubgApiProviderPublicConfig {
   errorsTotal?: number;
   successCount?: number;
   failedCount?: number;
+  matchedCount?: number;
   lastLatencyMs?: number | null;
   avgLatencyMs?: number;
   createdAt?: string;
@@ -2069,7 +2088,8 @@ export interface PubgProviderChangeLogEntry {
 
 export interface PubgProvidersOverview {
   game: 'pubg';
-  activeProviderId: string | null;
+  aggregationMode?: 'parallel_aggregate';
+  activeProviderId?: string | null;
   providers: PubgApiProviderPublicConfig[];
   changeLogs: PubgProviderChangeLogEntry[];
   encryptionConfigured: boolean;

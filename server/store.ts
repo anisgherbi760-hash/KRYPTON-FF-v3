@@ -89,7 +89,7 @@ export interface StoredApiProvidersRegistry {
   monitoring?: ProviderMonitoringConfig;
   alerts?: ProviderAlertEntry[];
   registryInitialized?: boolean;
-  aggregationMode?: 'aggregate' | 'failover';
+  aggregationMode?: 'parallel_aggregate' | 'aggregate' | 'failover';
 }
 
 export interface StoredAiIntegrationProvider {
@@ -129,6 +129,7 @@ export interface StoredPubgProviderConfig extends PubgApiProviderPublicConfig {
 
 export interface StoredPubgProvidersRegistry {
   activeProviderId: string | null;
+  aggregationMode?: 'parallel_aggregate';
   providers: StoredPubgProviderConfig[];
   changeLogs: PubgProviderChangeLogEntry[];
 }
@@ -1123,6 +1124,7 @@ export function getEnvProviderConfig(): StoredApiProviderConfig {
     errorsTotal: 0,
     successCount: 0,
     failedCount: 0,
+    matchedCount: 0,
     lastLatencyMs: null,
     avgLatencyMs: 0,
     capabilities: ['playerInfo', 'bannerImage', 'avatarImage', 'keyless'],
@@ -1403,6 +1405,7 @@ export function normalizeStoredProviderConfig(
     errorsTotal: Number(raw?.errorsTotal ?? 0) || 0,
     successCount: Number(raw?.successCount ?? 0) || 0,
     failedCount: Number(raw?.failedCount ?? 0) || 0,
+    matchedCount: Number(raw?.matchedCount ?? 0) || 0,
     lastLatencyMs:
       typeof raw?.lastLatencyMs === 'number' ? raw.lastLatencyMs : null,
     avgLatencyMs: Number(raw?.avgLatencyMs ?? 0) || 0,
@@ -1592,6 +1595,7 @@ export function normalizeStoredProvidersRegistry(
     monitoring,
     alerts,
     registryInitialized: true,
+    aggregationMode: 'parallel_aggregate',
   };
 }
 
@@ -1644,6 +1648,7 @@ export function toPublicProviderConfig(
     lastSuccessAt: rest.lastSuccessAt ?? null,
     successCount,
     failedCount,
+    matchedCount: Number(rest.matchedCount ?? 0) || 0,
     successRate,
   };
 }
@@ -1862,6 +1867,7 @@ export function normalizeStoredPubgProviderConfig(
     errorsTotal: Number(raw?.errorsTotal ?? 0) || 0,
     successCount: Number(raw?.successCount ?? 0) || 0,
     failedCount: Number(raw?.failedCount ?? 0) || 0,
+    matchedCount: Number(raw?.matchedCount ?? 0) || 0,
     lastLatencyMs: typeof raw?.lastLatencyMs === 'number' ? raw.lastLatencyMs : null,
     avgLatencyMs: Number(raw?.avgLatencyMs ?? 0) || 0,
     createdAt: raw?.createdAt ?? now,
@@ -1873,6 +1879,7 @@ export function createDefaultPubgProvidersRegistry(): StoredPubgProvidersRegistr
   // Never pre-seed fake/mock PUBG API providers. Admin configures & tests real PUBG API providers.
   return {
     activeProviderId: null,
+    aggregationMode: 'parallel_aggregate',
     providers: [],
     changeLogs: [],
   };
@@ -1905,6 +1912,7 @@ export function normalizeStoredPubgProvidersRegistry(
 
   return {
     activeProviderId,
+    aggregationMode: 'parallel_aggregate',
     providers,
     changeLogs,
   };
@@ -1935,6 +1943,7 @@ export function toPublicPubgProviderConfig(
     lastSuccessAt: rest.lastSuccessAt ?? null,
     successCount: Number(rest.successCount ?? 0),
     failedCount: Number(rest.failedCount ?? 0),
+    matchedCount: Number(rest.matchedCount ?? 0) || 0,
   };
 }
 

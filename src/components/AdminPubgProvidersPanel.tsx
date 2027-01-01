@@ -15,7 +15,7 @@ import {
   XCircle,
   Zap,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { apiUrl, getAuthHeaders, readJsonSafe } from '../lib/api.ts';
 import type {
   ApiAuthType,
@@ -273,9 +273,7 @@ export function AdminPubgProvidersPanel({
       setSelectedTestProviderId((prev) =>
         prev && parsed.data!.manager!.providers.some((p) => p.id === prev)
           ? prev
-          : parsed.data!.manager!.activeProviderId ||
-            parsed.data!.manager!.providers[0]?.id ||
-            ''
+          : parsed.data!.manager!.providers[0]?.id || ''
       );
     } finally {
       setLoading(false);
@@ -285,12 +283,6 @@ export function AdminPubgProvidersPanel({
   useEffect(() => {
     void loadManager();
   }, [loadManager]);
-
-  const activeProvider = useMemo(
-    () =>
-      manager?.providers.find((p) => p.id === manager.activeProviderId) || null,
-    [manager]
-  );
 
   const buildPayloadFromDraft = (draft: PubgProviderDraft) => {
     const headers = parseRecordJson(draft.headersJson, 'Headers');
@@ -431,30 +423,34 @@ export function AdminPubgProvidersPanel({
     }
   };
 
-  const handleActivateProvider = async (p: PubgApiProviderPublicConfig) => {
+  const handleTestAllProviders = async () => {
     onError(null);
-    setBusyAction(`activate:${p.id}`);
+    setBusyAction('test-all');
     try {
-      const res = await fetch(
-        apiUrl(`/api/admin/pubg-providers/${encodeURIComponent(p.id)}/activate`),
-        {
-          method: 'POST',
-          cache: 'no-store',
-          headers: getAuthHeaders(authToken),
-          credentials: 'include',
-        }
-      );
+      const res = await fetch(apiUrl('/api/admin/pubg-providers/test-all'), {
+        method: 'POST',
+        cache: 'no-store',
+        headers: {
+          'Content-Type': 'application/json',
+          ...getAuthHeaders(authToken),
+        },
+        credentials: 'include',
+        body: JSON.stringify({}),
+      });
       const parsed = await readJsonSafe<{
+        results?: Array<{ providerId: string; providerName: string; test: PubgProviderDiagnosticsResult }>;
         manager?: PubgProvidersOverview;
         error?: string;
       }>(res);
       if (!parsed.ok || !parsed.data?.manager) {
-        onError(parsed.error || 'تعذّر تفعيل مزود PUBG.');
+        onError(parsed.error || 'تعذّر اختبار جميع مزودي PUBG.');
         return;
       }
       setManager(parsed.data.manager);
       onProviderChanged();
-      onNotice(`تم تفعيل مزود PUBG Mobile الأساسي: ${p.name}.`);
+      const passed = (parsed.data.results || []).filter((r) => r.test.ok).length;
+      const total = (parsed.data.results || []).length;
+      onNotice(`اكتمل اختبار جميع مزودي PUBG: ${passed}/${total} متصل بنجاح.`);
     } finally {
       setBusyAction(null);
     }
@@ -535,7 +531,7 @@ export function AdminPubgProvidersPanel({
 
   const handleRunAccountTest = async (e: React.FormEvent) => {
     e.preventDefault();
-    const targetId = selectedTestProviderId || activeProvider?.id;
+    const targetId = selectedTestProviderId || manager?.providers[0]?.id;
     if (!targetId) {
       setAccountTestError('أضف مزود PUBG أولاً لتشغيل اختبار الفحص.');
       return;
@@ -652,11 +648,25 @@ export function AdminPubgProvidersPanel({
             </span>
           </div>
           <p className="text-[11px] text-[#94A3B8]">
-            إدارة مزودي API لفحص حسابات PUBG Mobile (/pubg). تُشفَّر مفاتيح API على الخادم ولا تُرسل للمتصفح، ولا يتم تفعيل أي مزود قبل نجاح اختبار الاتصال.
+            إدارة مزودي API لفحص حسابات PUBG Mobile (/pubg) بنظام التجميع المتوازي الذكي (Parallel Smart Aggregation) — جميع المزودين المفعّلين متساوون بدون مزود أساسي ثابت.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void handleTestAllProviders()}
+            disabled={busyAction === 'test-all' || (manager?.providers || []).filter((p) => p.enabled && p.status === 'active').length === 0}
+            className="min-h-[38px] rounded-lg border border-cyan-400/40 bg-cyan-500/10 px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:border-cyan-400 disabled:opacity-45 inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            {busyAction === 'test-all' ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Zap className="h-3.5 w-3.5" />
+            )}
+            <span>Test All Providers</span>
+          </button>
+
           <button
             type="button"
             onClick={() => void loadManager()}
@@ -678,27 +688,25 @@ export function AdminPubgProvidersPanel({
         </div>
       </div>
 
-      {/* Active Provider Summary Cards */}
+      {/* Parallel Aggregation Summary Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
         <div className="rounded-xl border border-white/10 bg-[#0E1326] p-4 space-y-1">
-          <div className="text-[11px] text-[#94A3B8]">Active PUBG Provider</div>
+          <div className="text-[11px] text-[#94A3B8]">Aggregation Mode</div>
           <div className="font-display text-sm font-bold text-[#F8FAFC]">
-            {activeProvider ? activeProvider.name : 'Not Configured'}
+            Parallel Equal-Peer
           </div>
-          <div className="text-[11px] font-mono-tabular text-[#94A3B8] truncate">
-            {activeProvider
-              ? `${activeProvider.httpMethod} ${activeProvider.baseUrl}${activeProvider.endpoint}`
-              : 'Configure, test & activate a provider below'}
+          <div className="text-[11px] font-mono-tabular text-amber-300">
+            {(manager?.providers || []).filter((p) => p.enabled && p.status === 'active').length} Enabled Peers · No Primary
           </div>
         </div>
 
         <div className="rounded-xl border border-white/10 bg-[#0E1326] p-4 space-y-1">
-          <div className="text-[11px] text-[#94A3B8]">Configured Providers</div>
-          <div className="font-mono-tabular text-xl font-bold text-amber-300">
-            {manager?.providers.length ?? 0}
+          <div className="text-[11px] text-[#94A3B8]">Matched Results</div>
+          <div className="font-mono-tabular text-xl font-bold text-emerald-300">
+            {(manager?.providers || []).reduce((acc, p) => acc + (p.matchedCount || 0), 0)}
           </div>
           <div className="text-[11px] text-[#94A3B8]">
-            Stored under isolated key pubg_api_providers_registry
+            {manager?.providers.length ?? 0} total providers · Isolated registry
           </div>
         </div>
 
@@ -1187,21 +1195,16 @@ export function AdminPubgProvidersPanel({
               No PUBG API Providers Configured
             </div>
             <p className="text-xs text-[#94A3B8] max-w-md mx-auto">
-              Add a PUBG Mobile API provider, run Test Connection to verify JSON response mapping, and then click Activate.
+              Add one or more PUBG Mobile API providers and enable them — all enabled providers run in parallel automatically.
             </p>
           </div>
         ) : (
           (manager?.providers || []).map((p) => {
-            const isActive = manager?.activeProviderId === p.id;
             const isBusy = busyAction?.endsWith(`:${p.id}`) ?? false;
             return (
               <div
                 key={p.id}
-                className={`rounded-xl border p-4 space-y-3 ${
-                  isActive
-                    ? 'border-amber-400/60 bg-[#0D141C]'
-                    : 'border-white/10 bg-[#0E1326]'
-                }`}
+                className="rounded-xl border border-white/10 bg-[#0E1326] p-4 space-y-3"
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="space-y-1 min-w-0">
@@ -1209,11 +1212,9 @@ export function AdminPubgProvidersPanel({
                       <span className="font-display text-sm font-bold text-[#F8FAFC]">
                         {p.name}
                       </span>
-                      {isActive && (
-                        <span className="rounded-md bg-amber-400 px-2 py-0.5 text-[10px] font-extrabold text-[#080B16]">
-                          ACTIVE
-                        </span>
-                      )}
+                      <span className="rounded-md border border-cyan-400/30 bg-cyan-500/10 px-2 py-0.5 text-[10px] font-bold text-cyan-200">
+                        EQUAL PEER
+                      </span>
                       <span
                         className={`rounded-md px-2 py-0.5 text-[10px] font-semibold ${
                           p.status === 'active'
@@ -1249,10 +1250,18 @@ export function AdminPubgProvidersPanel({
                           ••••{p.apiKeyLast4 || '****'}
                         </span>
                       )}
+                      <span>Latency: <strong className="text-[#E2E8F0]">{p.lastLatencyMs ?? '—'}ms</strong> (Avg {p.avgLatencyMs ?? 0}ms)</span>
+                      <span className="text-emerald-300">OK: <strong>{p.successCount ?? 0}</strong></span>
+                      <span className="text-red-300">Failed: <strong>{p.failedCount ?? 0}</strong></span>
+                      <span className="text-cyan-300">Matched: <strong>{p.matchedCount ?? 0}</strong></span>
+                      <span>
+                        Last Success:{' '}
+                        {p.lastSuccessAt
+                          ? p.lastSuccessAt.slice(0, 19).replace('T', ' ')
+                          : 'Never'}
+                      </span>
                       <span>Timeout: {p.timeoutMs}ms</span>
-                      <span>Cache: {p.cacheTtlSeconds}s</span>
                       <span>Rate: {p.rateLimitPerMinute}/m</span>
-                      <span>Req: {p.requestsTotal}</span>
                     </div>
                   </div>
 
@@ -1266,22 +1275,6 @@ export function AdminPubgProvidersPanel({
                       <Zap className="h-3.5 w-3.5" />
                       <span>Test Connection</span>
                     </button>
-
-                    {!isActive && (
-                      <button
-                        type="button"
-                        disabled={isBusy || p.status === 'disabled' || p.lastStatus !== 'ok'}
-                        title={
-                          p.lastStatus !== 'ok'
-                            ? 'Run passing Test Connection before activating'
-                            : 'Activate as primary PUBG API provider'
-                        }
-                        onClick={() => void handleActivateProvider(p)}
-                        className="min-h-[36px] rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-bold text-[#080B16] hover:bg-amber-300 disabled:opacity-45 cursor-pointer"
-                      >
-                        Activate
-                      </button>
-                    )}
 
                     <button
                       type="button"

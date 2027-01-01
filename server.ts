@@ -159,7 +159,6 @@ import {
 } from './server/firebaseAuth.ts';
 import {
   acknowledgeProviderAlertById,
-  activateApiProviderById,
   clearProviderFailureLogs,
   createApiProvider,
   deleteApiProviderById,
@@ -181,11 +180,11 @@ import {
   runProviderDiscovery,
   runProviderMonitoringSweep,
   setApiProviderStatusById,
-  setFallbackProviderById,
   setMobileVersoSupplementaryStatus,
   setNexffSupplementaryStatus,
   startProviderMonitoringScheduler,
   testActiveProviderConnection,
+  testAllApiProviders,
   testApiProviderById,
   testMobileVersoSupplementaryConnection,
   testMobileVersoSupplementaryImages,
@@ -195,7 +194,6 @@ import {
   updateMobileVersoSupplementaryConfig,
   updateNexffSupplementaryConfig,
   updateProviderMonitoringConfig,
-  updateProviderPriorityOrder,
 } from './server/freefire.ts';
 import { unifiedFreeFireLookupService } from './server/providers/unified-lookup.service.ts';
 import {
@@ -224,7 +222,6 @@ import {
   updateLikesProviderConfig,
 } from './server/freefire-likes.ts';
 import {
-  activatePubgProviderById,
   adminTestPubgAccountLookup,
   createPubgProvider,
   deletePubgProviderById,
@@ -233,6 +230,7 @@ import {
   lookupPubgAccount,
   resolveActivePubgProviderConfig,
   setPubgProviderStatusById,
+  testAllPubgProviders,
   testPubgProviderById,
   updatePubgProviderById,
 } from './server/pubg.ts';
@@ -2821,6 +2819,23 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
           percent: stage === 'fetching' ? 55 : 85,
         });
       },
+      onPartialResult: wantsProgressStream
+        ? (ev) => {
+            emitEvent({
+              type: 'partial',
+              stage: 'processing',
+              percent: ev.isInitial ? 72 : 88,
+              isInitial: ev.isInitial,
+              profile: sanitizeProfileForClient(ev.profile, isAdminReq),
+              ...(isAdminReq
+                ? {
+                    confidenceScore: ev.confidenceScore,
+                    confidenceLevel: ev.confidenceLevel,
+                  }
+                : {}),
+            });
+          }
+        : undefined,
     });
 
     const logEntry: AccountCheckLog = {
@@ -3035,6 +3050,23 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
           percent: stage === 'fetching' ? 55 : 85,
         });
       },
+      onPartialResult: wantsProgressStream
+        ? (ev) => {
+            emitEvent({
+              type: 'partial',
+              stage: 'processing',
+              percent: ev.isInitial ? 72 : 88,
+              isInitial: ev.isInitial,
+              profile: sanitizeProfileForClient(ev.profile, isAdminReq),
+              ...(isAdminReq
+                ? {
+                    confidenceScore: ev.confidenceScore,
+                    confidenceLevel: ev.confidenceLevel,
+                  }
+                : {}),
+            });
+          }
+        : undefined,
     });
 
     const logEntry: PubgCheckLog = {
@@ -7619,12 +7651,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
     const ffProviders = (apiManager?.providers || []).map((p) => ({
       name: p.name,
-      role:
-        p.id === apiManager?.activeProviderId
-          ? ('primary' as const)
-          : p.id === apiManager?.fallbackProviderId
-          ? ('fallback' as const)
-          : ('standby' as const),
+      role: p.enabled && p.status === 'active' ? ('primary' as const) : ('standby' as const),
       status: p.status,
       healthStatus: p.healthStatus,
       lastHttpStatus: p.lastHttpStatus,
@@ -7634,10 +7661,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
     const pubgProviders = (pubgManager?.providers || []).map((p) => ({
       name: p.name,
-      role:
-        p.id === pubgManager?.activeProviderId
-          ? ('primary' as const)
-          : ('standby' as const),
+      role: p.enabled && p.status === 'active' ? ('primary' as const) : ('standby' as const),
       status: p.status,
       lastHttpStatus: p.lastHttpStatus,
       lastLatencyMs: p.lastLatencyMs,
@@ -7948,6 +7972,27 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     res.json(agg);
   });
 
+  app.post('/api/admin/api-manager/test-all', requireSuperAdmin, async (req, res) => {
+    const actor = req.userRecord?.email ?? 'super_admin';
+    const testUid =
+      typeof req.body?.testUid === 'string' && /^\d{6,12}$/.test(req.body.testUid.trim())
+        ? req.body.testUid.trim()
+        : undefined;
+    const regionParse = ApiRegionEnum.safeParse(
+      typeof req.body?.region === 'string' ? req.body.region.trim().toUpperCase() : undefined
+    );
+    const bulk = await testAllApiProviders({
+      testUid,
+      region: regionParse.success ? regionParse.data : undefined,
+      actorEmail: actor,
+    });
+    res.json({
+      ok: true,
+      results: bulk.results,
+      manager: bulk.overview,
+    });
+  });
+
   app.post('/api/admin/api-manager/providers/:id/test', requireSuperAdmin, async (req, res) => {
     const id = String(req.params.id || '').trim();
     const actor = req.userRecord?.email ?? 'super_admin';
@@ -8001,33 +8046,11 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     });
   });
 
-  app.post('/api/admin/api-manager/providers/:id/activate', requireSuperAdmin, async (req, res) => {
-    const id = String(req.params.id || '').trim();
-    const actor = req.userRecord?.email ?? 'super_admin';
-    const activated = await activateApiProviderById(id, actor);
-    if (!activated.ok) {
-      res.status(400).json({ error: activated.error });
-      return;
-    }
-
-    await recordAuditLog({
-      actorUserId: req.userRecord?.id ?? null,
-      actorEmail: actor,
-      actorRole: 'super_admin',
-      action: 'API_PROVIDER_ACTIVATED',
-      targetType: 'api_provider',
-      targetId: activated.activeProvider.id,
-      details: {
-        name: activated.activeProvider.name,
-        baseUrl: activated.activeProvider.baseUrl,
-      },
-      ipAddress: getClientIp(req),
-    });
-
-    res.json({
-      ok: true,
-      activeProvider: activated.activeProvider,
-      manager: activated.overview,
+  app.post('/api/admin/api-manager/providers/:id/activate', requireSuperAdmin, async (_req, res) => {
+    res.status(410).json({
+      error:
+        'تم إلغاء مفهوم المزود الأساسي (Primary Provider) نهائياً. جميع مزودي Free Fire المفعّلين يعملون بالتوازي كأنداد متساوين.',
+      code: 'PRIMARY_PROVIDER_REMOVED',
     });
   });
 
@@ -8062,58 +8085,20 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     });
   });
 
-  app.put('/api/admin/api-manager/fallback', requireSuperAdmin, async (req, res) => {
-    const rawFallback = req.body?.fallbackProviderId;
-    const fallbackId =
-      typeof rawFallback === 'string' && rawFallback.trim() ? rawFallback.trim() : null;
-    const actor = req.userRecord?.email ?? 'super_admin';
-    const updated = await setFallbackProviderById(fallbackId, actor);
-    if (!updated.ok) {
-      res.status(400).json({ error: updated.error });
-      return;
-    }
-
-    await recordAuditLog({
-      actorUserId: req.userRecord?.id ?? null,
-      actorEmail: actor,
-      actorRole: 'super_admin',
-      action: 'API_PROVIDER_FALLBACK_SET',
-      targetType: 'api_provider',
-      targetId: fallbackId || 'none',
-      ipAddress: getClientIp(req),
+  app.put('/api/admin/api-manager/fallback', requireSuperAdmin, async (_req, res) => {
+    res.status(410).json({
+      error:
+        'تم إلغاء مفهوم المزود الاحتياطي (Backup/Fallback Provider) نهائياً. جميع المزودين المفعّلين يُستعلم منهم بالتوازي.',
+      code: 'FALLBACK_PROVIDER_REMOVED',
     });
-
-    res.json({ ok: true, manager: updated.overview });
   });
 
-  app.put('/api/admin/api-manager/priority', requireSuperAdmin, async (req, res) => {
-    const schema = z.object({
-      orderedIds: z.array(z.string().trim().min(1).max(120)).min(1).max(50),
+  app.put('/api/admin/api-manager/priority', requireSuperAdmin, async (_req, res) => {
+    res.status(410).json({
+      error:
+        'تم إلغاء ترتيب الأولوية الثابت للمزودين. جميع المزودين المفعّلين يعملون كأنداد متساوين.',
+      code: 'FIXED_PRIORITY_REMOVED',
     });
-    const parsed = schema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: 'قائمة ترتيب أولويات المزودين غير صالحة.' });
-      return;
-    }
-    const actor = req.userRecord?.email ?? 'super_admin';
-    const updated = await updateProviderPriorityOrder(parsed.data.orderedIds, actor);
-    if (!updated.ok) {
-      res.status(400).json({ error: updated.error });
-      return;
-    }
-
-    await recordAuditLog({
-      actorUserId: req.userRecord?.id ?? null,
-      actorEmail: actor,
-      actorRole: 'super_admin',
-      action: 'API_PROVIDER_PRIORITY_UPDATED',
-      targetType: 'api_provider',
-      targetId: 'priority-order',
-      details: { orderedIds: parsed.data.orderedIds },
-      ipAddress: getClientIp(req),
-    });
-
-    res.json({ ok: true, manager: updated.overview });
   });
 
   app.post('/api/admin/api-manager/providers/:id/reset-circuit', requireSuperAdmin, async (req, res) => {
@@ -9133,33 +9118,32 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     });
   });
 
-  app.post('/api/admin/pubg-providers/:id/activate', requireSuperAdmin, async (req, res) => {
-    const id = String(req.params.id || '').trim();
+  app.post('/api/admin/pubg-providers/test-all', requireSuperAdmin, async (req, res) => {
     const actor = req.userRecord?.email ?? 'super_admin';
-    const activated = await activatePubgProviderById(id, actor);
-    if (!activated.ok) {
-      res.status(400).json({ error: activated.error });
-      return;
-    }
-
-    await recordAuditLog({
-      actorUserId: req.userRecord?.id ?? null,
+    const testUid =
+      typeof req.body?.testUid === 'string' && /^\d{5,15}$/.test(req.body.testUid.trim())
+        ? req.body.testUid.trim()
+        : undefined;
+    const regionParse = PubgRegionEnum.safeParse(
+      typeof req.body?.region === 'string' ? req.body.region.trim().toUpperCase() : undefined
+    );
+    const bulk = await testAllPubgProviders({
+      testUid,
+      region: regionParse.success ? regionParse.data : undefined,
       actorEmail: actor,
-      actorRole: 'super_admin',
-      action: 'PUBG_API_PROVIDER_ACTIVATED',
-      targetType: 'pubg_api_provider',
-      targetId: activated.activeProvider.id,
-      details: {
-        name: activated.activeProvider.name,
-        baseUrl: activated.activeProvider.baseUrl,
-      },
-      ipAddress: getClientIp(req),
     });
-
     res.json({
       ok: true,
-      activeProvider: activated.activeProvider,
-      manager: activated.overview,
+      results: bulk.results,
+      manager: bulk.overview,
+    });
+  });
+
+  app.post('/api/admin/pubg-providers/:id/activate', requireSuperAdmin, async (_req, res) => {
+    res.status(410).json({
+      error:
+        'تم إلغاء مفهوم المزود الأساسي (Primary Provider) لمزودي PUBG نهائياً. جميع المزودين المفعّلين يعملون بالتوازي كأنداد متساوين.',
+      code: 'PUBG_PRIMARY_PROVIDER_REMOVED',
     });
   });
 

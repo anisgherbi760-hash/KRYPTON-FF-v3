@@ -373,7 +373,7 @@ export function isProviderUrlValidAndEnabled(cfg: StoredApiProviderConfig): bool
 export function computeProviderDispatchScore(
   cfg: StoredApiProviderConfig,
   region: ApiRegionCode,
-  options: { isActive?: boolean; isFallback?: boolean; useLiveGuards?: boolean } = {}
+  options: { useLiveGuards?: boolean } = {}
 ): number {
   const circuit = getProviderCircuitSnapshot(cfg.id);
   let score = 0;
@@ -409,21 +409,68 @@ export function computeProviderDispatchScore(
     score += Math.max(0, 45 - Math.round(cfg.avgLatencyMs / 100));
   }
 
-  if (options.isActive) score += 80;
-  if (options.isFallback) score += 45;
-
-  const prio = typeof cfg.priority === 'number' ? cfg.priority : 99;
-  score -= prio * 5;
-
+  // Equal-peer policy: ZERO bonus for Primary/Fallback/priority order.
   return score;
 }
 
 /**
- * Selects enabled compatible providers in intelligent dispatch order:
- * - If activeProvider is enabled, non-open circuit, and NOT marked `error`, it keeps slot #1
- *   (respecting admin primary selection and deterministic failover tests).
- * - If activeProvider is disabled, marked `error`, or circuit `open`, healthy compatible providers
- *   automatically take priority so lookups do not stall on broken primary APIs.
+ * Selects ALL enabled, valid, circuit-eligible providers as EQUAL PEERS for parallel aggregation.
+ * ZERO Primary / Backup / Fallback / priority slot assignment.
+ */
+export function selectEligibleParallelProviders(
+  reg: StoredApiProvidersRegistry,
+  region: ApiRegionCode,
+  options: { useLiveGuards?: boolean } = {}
+): {
+  eligible: StoredApiProviderConfig[];
+  skipped: Array<{ providerId: string; providerName: string; reason: string }>;
+} {
+  const useLiveGuards = options.useLiveGuards ?? true;
+  const eligible: StoredApiProviderConfig[] = [];
+  const skipped: Array<{ providerId: string; providerName: string; reason: string }> = [];
+
+  for (const prov of reg.providers) {
+    if (prov.status === 'disabled' || !prov.enabled) {
+      skipped.push({ providerId: prov.id, providerName: prov.name, reason: 'DISABLED' });
+      continue;
+    }
+    if (!isProviderUrlValidAndEnabled(prov)) {
+      skipped.push({ providerId: prov.id, providerName: prov.name, reason: 'INVALID_OR_UNCONFIGURED' });
+      continue;
+    }
+    if (useLiveGuards) {
+      const snap = getProviderCircuitSnapshot(prov.id);
+      if (snap.circuitState === 'open') {
+        skipped.push({ providerId: prov.id, providerName: prov.name, reason: 'CIRCUIT_OPEN' });
+        continue;
+      }
+    }
+    eligible.push(prov);
+  }
+
+  // Check region compatibility neutrally (never drop AUTO providers)
+  const regionCompatible = eligible.filter((p) => {
+    const regions = p.supportedRegions || ['AUTO'];
+    return region === 'AUTO' || regions.includes('AUTO') || regions.includes(region);
+  });
+
+  if (regionCompatible.length > 0) {
+    const incompatibleIds = new Set(eligible.map((p) => p.id));
+    for (const c of regionCompatible) incompatibleIds.delete(c.id);
+    for (const p of eligible) {
+      if (incompatibleIds.has(p.id)) {
+        skipped.push({ providerId: p.id, providerName: p.name, reason: 'REGION_UNSUPPORTED' });
+      }
+    }
+    return { eligible: regionCompatible, skipped };
+  }
+
+  return { eligible, skipped };
+}
+
+/**
+ * Equal-peer wrapper retained for compatibility with diagnostics/tests.
+ * Returns all eligible providers sorted strictly by live runtime health & latency — NEVER Primary/Fallback.
  */
 export function selectOrderedProviders(
   reg: StoredApiProvidersRegistry,
@@ -433,85 +480,18 @@ export function selectOrderedProviders(
   ordered: StoredApiProviderConfig[];
   activeSkippedReason?: string;
 } {
-  const useLiveGuards = options.useLiveGuards ?? true;
-  const enabledList = reg.providers.filter(isProviderUrlValidAndEnabled);
-  if (enabledList.length === 0) {
-    return { ordered: [], activeSkippedReason: 'ALL_DISABLED' };
+  const { eligible, skipped } = selectEligibleParallelProviders(reg, region, options);
+  if (eligible.length === 0) {
+    return { ordered: [], activeSkippedReason: skipped.length > 0 ? skipped[0].reason : 'ALL_DISABLED' };
   }
 
-  const activeCfg = enabledList.find((p) => p.id === reg.activeProviderId) || null;
-  const activeCircuit = activeCfg ? getProviderCircuitSnapshot(activeCfg.id) : null;
-  const activeIsHealthyOrUntested = Boolean(
-    activeCfg &&
-      activeCfg.lastStatus !== 'error' &&
-      (!useLiveGuards || activeCircuit?.circuitState !== 'open')
-  );
-
-  const scoredRest = enabledList
-    .filter((p) => p.id !== activeCfg?.id)
-    .filter((p) => {
-      if (!useLiveGuards) return true;
-      const snap = getProviderCircuitSnapshot(p.id);
-      if (snap.circuitState === 'open') return false;
-      if (p.lastStatus === 'error' && snap.circuitState !== 'half_open') {
-        // Keep failed providers at the back only as a last resort if circuit is still closed
-        return true;
-      }
-      return true;
-    })
+  const ordered = [...eligible]
     .map((p) => ({
       provider: p,
-      score: computeProviderDispatchScore(p, region, {
-        isFallback: p.id === reg.fallbackProviderId,
-        useLiveGuards,
-      }),
+      score: computeProviderDispatchScore(p, region, { useLiveGuards: options.useLiveGuards ?? true }),
     }))
     .sort((a, b) => b.score - a.score)
     .map((item) => item.provider);
 
-  if (activeIsHealthyOrUntested && activeCfg) {
-    const ordered: StoredApiProviderConfig[] = [activeCfg];
-    const seen = new Set<string>([activeCfg.id]);
-
-    // Explicit healthy fallback provider goes immediately after active primary
-    if (reg.fallbackProviderId) {
-      const explicitFb = enabledList.find(
-        (p) => p.id === reg.fallbackProviderId && !seen.has(p.id)
-      );
-      if (explicitFb) {
-        const fbCircuit = getProviderCircuitSnapshot(explicitFb.id);
-        const fbEligible =
-          explicitFb.lastStatus !== 'error' ||
-          !useLiveGuards ||
-          fbCircuit.circuitState === 'half_open';
-        if (fbEligible && (!useLiveGuards || fbCircuit.circuitState !== 'open')) {
-          seen.add(explicitFb.id);
-          ordered.push(explicitFb);
-        }
-      }
-    }
-
-    for (const candidate of scoredRest) {
-      if (!seen.has(candidate.id)) {
-        seen.add(candidate.id);
-        ordered.push(candidate);
-      }
-    }
-
-    return { ordered };
-  }
-
-  // Primary is disabled, marked `error`, or circuit-`open` -> route healthy providers first!
-  const reason = !activeCfg
-    ? 'ACTIVE_DISABLED'
-    : activeCircuit?.circuitState === 'open'
-    ? 'ACTIVE_CIRCUIT_OPEN'
-    : 'ACTIVE_DOWN';
-
-  const ordered = [...scoredRest];
-  if (activeCfg && (!useLiveGuards || activeCircuit?.circuitState !== 'open')) {
-    ordered.push(activeCfg);
-  }
-
-  return { ordered, activeSkippedReason: reason };
+  return { ordered };
 }
