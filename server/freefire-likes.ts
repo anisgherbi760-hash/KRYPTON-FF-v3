@@ -573,7 +573,7 @@ function isLikelyHtmlPayload(text: string, contentType: string): boolean {
   return head.startsWith('<!doctype html') || head.startsWith('<html');
 }
 
-function buildLikesRequest(
+export function buildLikesRequest(
   cfg: StoredLikesProviderConfig,
   params: { uid: string; count: FreeFireLikesCount; region: string }
 ): {
@@ -583,9 +583,27 @@ function buildLikesRequest(
   body?: string;
   secretUsed: string | null;
 } {
-  const base = cfg.baseUrl.trim().replace(/\/+$/, '');
-  const ep = cfg.endpoint.startsWith('/') ? cfg.endpoint : `/${cfg.endpoint}`;
-  const targetUrl = new URL(`${base}${ep}`);
+  // Join base URL and endpoint by path semantics instead of raw string
+  // concatenation. Admins may enter either a host-only base URL with a full
+  // endpoint, or a base URL that already includes the endpoint path.
+  const targetUrl = new URL(cfg.baseUrl.trim());
+  const basePath = targetUrl.pathname.replace(/\/+$/, '');
+  const endpointPath = (cfg.endpoint || '').trim();
+  const normalizedEndpoint = endpointPath
+    ? (endpointPath.startsWith('/') ? endpointPath : `/${endpointPath}`)
+    : '';
+  let joinedPath: string;
+  if (!normalizedEndpoint || normalizedEndpoint === '/') {
+    joinedPath = basePath || '/';
+  } else if (
+    basePath &&
+    (normalizedEndpoint === basePath || normalizedEndpoint.startsWith(`${basePath}/`))
+  ) {
+    joinedPath = normalizedEndpoint;
+  } else {
+    joinedPath = `${basePath}/${normalizedEndpoint.replace(/^\/+/, '')}`;
+  }
+  targetUrl.pathname = joinedPath.replace(/\/{2,}/g, '/');
 
   const uidParam = cfg.requestParams.uidParam?.trim() || 'uid';
   const countParam = cfg.requestParams.countParam?.trim() || 'count';
