@@ -202,15 +202,56 @@ function canUseGatewayPgTables(): boolean {
   return isSupabaseConfigured() && Boolean(getSupabaseAdmin()) && Date.now() >= pgTablesUnavailableUntil;
 }
 
+export class GatewayPersistenceError extends Error {
+  readonly status: number;
+  readonly code: 'GATEWAY_DB_UNAVAILABLE' | 'GATEWAY_SCHEMA_OUTDATED';
+  constructor(
+    message: string,
+    code: 'GATEWAY_DB_UNAVAILABLE' | 'GATEWAY_SCHEMA_OUTDATED' = 'GATEWAY_DB_UNAVAILABLE',
+    status = 503
+  ) {
+    super(message);
+    this.name = 'GatewayPersistenceError';
+    this.code = code;
+    this.status = status;
+  }
+}
+
+function isMissingRateLimitWindowColumnError(
+  error: { code?: string | null; message?: string | null } | null | undefined
+): boolean {
+  if (!error) return false;
+  const code = String(error.code || '').toUpperCase();
+  const msg = String(error.message || '').toLowerCase();
+  return (
+    (code === 'PGRST204' || code === '42703') &&
+    msg.includes('rate_limit_window')
+  );
+}
+
+function isMissingFunctionSignatureError(
+  error: { code?: string | null; message?: string | null } | null | undefined
+): boolean {
+  if (!error) return false;
+  const code = String(error.code || '').toUpperCase();
+  const msg = String(error.message || '').toLowerCase();
+  return (
+    code === '42883' ||
+    code === 'PGRST202' ||
+    msg.includes('could not find the function') ||
+    (msg.includes('function') && msg.includes('does not exist'))
+  );
+}
+
 function isMissingPgRelationOrRpcError(error: { code?: string | null; message?: string | null } | null | undefined): boolean {
   if (!error) return false;
+  if (isMissingRateLimitWindowColumnError(error)) return false;
   const code = String(error.code || '').toUpperCase();
   const msg = String(error.message || '').toLowerCase();
   return (
     code === '42P01' ||
     code === '42883' ||
     code === 'PGRST202' ||
-    code === 'PGRST204' ||
     code === 'PGRST205' ||
     msg.includes('could not find the table') ||
     msg.includes('could not find the function') ||
@@ -223,6 +264,10 @@ function handlePgError(error: { code?: string | null; message?: string | null } 
   if (isMissingPgRelationOrRpcError(error)) {
     pgTablesUnavailableUntil = Date.now() + PG_UNAVAILABLE_RETRY_MS;
   }
+}
+
+function isStrictProductionServerless(): boolean {
+  return process.env.VERCEL === '1' || process.env.NODE_ENV === 'production';
 }
 
 function getApiKeyPepper(): string {
@@ -307,9 +352,9 @@ function loadStore(): GatewayStoreFile {
   return memoryStore;
 }
 
-function saveStore(): void {
+function saveStore(options?: { skipRemoteAppSetting?: boolean }): void {
   if (!memoryStore) return;
-  if (isSupabaseConfigured()) {
+  if (isSupabaseConfigured() && !options?.skipRemoteAppSetting && !canUseGatewayPgTables()) {
     void persistAppSettingToSupabase(SUPABASE_GATEWAY_KEY, memoryStore).catch(() => {});
   }
   if (!isWritableLocalFs()) return;
@@ -540,29 +585,38 @@ export async function listGatewayKeysByOwnerAsync(ownerUserId: string): Promise<
         .order('created_at', { ascending: false });
       if (!error && Array.isArray(data)) {
         const stored = (data as PgGatewayKeyRow[]).map(pgRowToStoredKey);
-        if (stored.length > 0) {
-          const nowMs = Date.now();
-          const usageMap = await listPgUsageMapForKeys(
-            stored.map((k) => k.id),
-            nowMs
-          );
-          return stored.map((k) => {
-            const u = usageMap.get(k.id);
-            if (!u) return toPublicGatewayKey(k, nowMs);
-            return toPublicGatewayKeyWithUsage(k, nowMs, {
-              used: u.minute_count,
-              resetAtIso:
-                u.minute_count > 0
-                  ? new Date(Date.parse(u.minute_window_start) + 60_000).toISOString()
-                  : null,
-              todayRequests: u.day_count,
-            });
+        if (stored.length === 0) {
+          return [];
+        }
+        const nowMs = Date.now();
+        const usageMap = await listPgUsageMapForKeys(
+          stored.map((k) => k.id),
+          nowMs
+        );
+        return stored.map((k) => {
+          const u = usageMap.get(k.id);
+          if (!u) return toPublicGatewayKey(k, nowMs);
+          return toPublicGatewayKeyWithUsage(k, nowMs, {
+            used: u.minute_count,
+            resetAtIso:
+              u.minute_count > 0
+                ? new Date(Date.parse(u.minute_window_start) + getWindowDurationMs(k.rateLimitWindow)).toISOString()
+                : null,
+            todayRequests: u.day_count,
           });
+        });
+      }
+      if (error) {
+        handlePgError(error);
+        if (isStrictProductionServerless()) {
+          throw new GatewayPersistenceError('Unable to load API keys from database.');
         }
       }
-      if (error) handlePgError(error);
-    } catch {
-      // fall through to local store
+    } catch (err) {
+      if (err instanceof GatewayPersistenceError) throw err;
+      if (isStrictProductionServerless()) {
+        throw new GatewayPersistenceError('Unable to reach database while loading API keys.');
+      }
     }
   }
   return listGatewayKeysByOwner(ownerUserId);
@@ -634,32 +688,89 @@ function buildNewStoredKeyRecord(input: {
   return { record, plaintextKey };
 }
 
-async function syncKeyInsertToPg(record: StoredGatewayKey): Promise<void> {
-  if (!canUseGatewayPgTables()) return;
-  if (record.ownerUserId && !isUuid(record.ownerUserId)) return;
+async function syncKeyInsertToPg(
+  record: StoredGatewayKey,
+  options?: { strict?: boolean }
+): Promise<boolean> {
+  if (!canUseGatewayPgTables()) {
+    if (options?.strict && isSupabaseConfigured() && isStrictProductionServerless()) {
+      throw new GatewayPersistenceError(
+        'API key database tables are temporarily unavailable. Please verify Supabase schema migrations.'
+      );
+    }
+    return false;
+  }
+  if (record.ownerUserId && !isUuid(record.ownerUserId)) {
+    if (options?.strict) {
+      throw new GatewayPersistenceError('Invalid user identifier format for API key persistence.');
+    }
+    return false;
+  }
   const client = getSupabaseAdmin();
-  if (!client) return;
+  if (!client) {
+    if (options?.strict && isSupabaseConfigured()) {
+      throw new GatewayPersistenceError('Supabase client is not initialized.');
+    }
+    return false;
+  }
+  const rowPayload: Record<string, unknown> = {
+    id: record.id,
+    user_id: record.ownerUserId && isUuid(record.ownerUserId) ? record.ownerUserId : null,
+    name: record.name,
+    description: record.description || '',
+    key_prefix: record.keyPrefix,
+    key_hash: record.keyHash,
+    scopes: record.scopes,
+    rate_limit_per_minute: record.rateLimit,
+    rate_limit_window: record.rateLimitWindow,
+    enabled: record.enabled,
+    expires_at: record.expiresAt ?? null,
+    revoked_at: record.revokedAt,
+    created_by: record.createdBy,
+    created_at: record.createdAt,
+    updated_at: record.createdAt,
+  };
   try {
-    const { error } = await client.from('developer_api_keys').insert({
-      id: record.id,
-      user_id: record.ownerUserId && isUuid(record.ownerUserId) ? record.ownerUserId : null,
-      name: record.name,
-      description: record.description || '',
-      key_prefix: record.keyPrefix,
-      key_hash: record.keyHash,
-      scopes: record.scopes,
-      rate_limit_per_minute: record.rateLimit,
-      rate_limit_window: record.rateLimitWindow,
-      enabled: record.enabled,
-      expires_at: record.expiresAt ?? null,
-      revoked_at: record.revokedAt,
-      created_by: record.createdBy,
-      created_at: record.createdAt,
-      updated_at: record.createdAt,
-    });
-    if (error) handlePgError(error);
-  } catch {
-    // non-fatal mirror fallback
+    let { error } = await client.from('developer_api_keys').insert(rowPayload);
+    if (error && isMissingRateLimitWindowColumnError(error)) {
+      if (record.rateLimitWindow !== 'minute') {
+        throw new GatewayPersistenceError(
+          'Database schema requires migration 20270101_developer_api_gateway_hardening.sql to support hour/day rate-limit windows.',
+          'GATEWAY_SCHEMA_OUTDATED',
+          503
+        );
+      }
+      console.warn(
+        '[Gateway] Column rate_limit_window missing on developer_api_keys; retrying minute-window insert without it. Apply supabase/migrations/20270101_developer_api_gateway_hardening.sql.'
+      );
+      delete rowPayload.rate_limit_window;
+      const retryRes = await client.from('developer_api_keys').insert(rowPayload);
+      error = retryRes.error;
+    }
+    if (error) {
+      handlePgError(error);
+      if (options?.strict) {
+        const msg = String(error.message || 'Database insert failed.');
+        if (error.code === '23514' && record.rateLimit === 0) {
+          throw new GatewayPersistenceError(
+            'Database schema requires migration 20270101_developer_api_gateway_hardening.sql to allow unlimited keys (rateLimit = 0).',
+            'GATEWAY_SCHEMA_OUTDATED',
+            503
+          );
+        }
+        throw new GatewayPersistenceError(`Failed to save API key to database: ${msg}`);
+      }
+      return false;
+    }
+    return true;
+  } catch (err) {
+    if (err instanceof GatewayPersistenceError) throw err;
+    if (options?.strict) {
+      throw new GatewayPersistenceError(
+        err instanceof Error ? `Failed to save API key to database: ${err.message}` : 'Failed to save API key to database.'
+      );
+    }
+    return false;
   }
 }
 
@@ -675,11 +786,17 @@ async function syncKeyUpdateToPg(
     rateLimitPerMinute: number;
     expiresAt: string | null;
     revokedAt: string | null;
-  }>
-): Promise<void> {
-  if (!canUseGatewayPgTables() || !isUuid(id)) return;
+  }>,
+  options?: { strict?: boolean }
+): Promise<PgGatewayKeyRow | null> {
+  if (!canUseGatewayPgTables() || !isUuid(id)) {
+    if (options?.strict && isSupabaseConfigured() && isStrictProductionServerless() && isUuid(id)) {
+      throw new GatewayPersistenceError('API key database tables are temporarily unavailable.');
+    }
+    return null;
+  }
   const client = getSupabaseAdmin();
-  if (!client) return;
+  if (!client) return null;
   const payload: Record<string, unknown> = { updated_at: new Date().toISOString() };
   if (patch.name !== undefined) payload.name = patch.name;
   if (patch.description !== undefined) payload.description = patch.description;
@@ -692,23 +809,92 @@ async function syncKeyUpdateToPg(
   if (patch.revokedAt !== undefined) payload.revoked_at = patch.revokedAt;
 
   try {
-    const { error } = await client.from('developer_api_keys').update(payload).eq('id', id);
-    if (error) handlePgError(error);
-  } catch {
-    // non-fatal mirror
+    let { data, error } = await client
+      .from('developer_api_keys')
+      .update(payload)
+      .eq('id', id)
+      .select('*')
+      .maybeSingle();
+    if (error && isMissingRateLimitWindowColumnError(error)) {
+      if (patch.rateLimitWindow && patch.rateLimitWindow !== 'minute') {
+        throw new GatewayPersistenceError(
+          'Database schema requires migration 20270101_developer_api_gateway_hardening.sql to update rate-limit window.',
+          'GATEWAY_SCHEMA_OUTDATED',
+          503
+        );
+      }
+      delete payload.rate_limit_window;
+      const retryRes = await client
+        .from('developer_api_keys')
+        .update(payload)
+        .eq('id', id)
+        .select('*')
+        .maybeSingle();
+      data = retryRes.data;
+      error = retryRes.error;
+    }
+    if (error) {
+      handlePgError(error);
+      if (options?.strict) {
+        if (error.code === '23514' && payload.rate_limit_per_minute === 0) {
+          throw new GatewayPersistenceError(
+            'Database schema requires migration 20270101_developer_api_gateway_hardening.sql to allow unlimited keys (rateLimit = 0).',
+            'GATEWAY_SCHEMA_OUTDATED',
+            503
+          );
+        }
+        throw new GatewayPersistenceError(`Failed to update API key in database: ${error.message}`);
+      }
+      return null;
+    }
+    return (data as PgGatewayKeyRow | null) ?? null;
+  } catch (err) {
+    if (err instanceof GatewayPersistenceError) throw err;
+    if (options?.strict) {
+      throw new GatewayPersistenceError('Failed to update API key in database.');
+    }
+    return null;
   }
 }
 
-async function syncKeyDeleteToPg(id: string): Promise<void> {
-  if (!canUseGatewayPgTables() || !isUuid(id)) return;
-  const client = getSupabaseAdmin();
-  if (!client) return;
-  try {
-    const { error } = await client.from('developer_api_keys').delete().eq('id', id);
-    if (error) handlePgError(error);
-  } catch {
-    // non-fatal mirror
+async function syncKeyDeleteToPg(id: string, options?: { strict?: boolean }): Promise<boolean> {
+  if (!canUseGatewayPgTables() || !isUuid(id)) {
+    if (options?.strict && isSupabaseConfigured() && isStrictProductionServerless() && isUuid(id)) {
+      throw new GatewayPersistenceError('API key database tables are temporarily unavailable.');
+    }
+    return false;
   }
+  const client = getSupabaseAdmin();
+  if (!client) return false;
+  try {
+    const { data, error } = await client
+      .from('developer_api_keys')
+      .delete()
+      .eq('id', id)
+      .select('id');
+    if (error) {
+      handlePgError(error);
+      if (options?.strict) {
+        throw new GatewayPersistenceError(`Failed to delete API key from database: ${error.message}`);
+      }
+      return false;
+    }
+    return Array.isArray(data) && data.length > 0;
+  } catch (err) {
+    if (err instanceof GatewayPersistenceError) throw err;
+    if (options?.strict) {
+      throw new GatewayPersistenceError('Failed to delete API key from database.');
+    }
+    return false;
+  }
+}
+
+function upsertLocalStoreKey(record: StoredGatewayKey): void {
+  const store = loadStore();
+  const idx = store.keys.findIndex((k) => k.id === record.id);
+  if (idx >= 0) store.keys[idx] = record;
+  else store.keys.unshift(record);
+  saveStore({ skipRemoteAppSetting: true });
 }
 
 export function createGatewayKey(input: {
@@ -742,10 +928,16 @@ export async function createGatewayKeyAsync(input: {
   ownerUserId?: string | null;
 }): Promise<{ key: PublicGatewayKey; plaintextKey: string }> {
   const { record, plaintextKey } = buildNewStoredKeyRecord(input);
+  if (canUseGatewayPgTables() || (isSupabaseConfigured() && isStrictProductionServerless())) {
+    const inserted = await syncKeyInsertToPg(record, { strict: true });
+    if (inserted) {
+      upsertLocalStoreKey(record);
+      return { key: toPublicGatewayKey(record), plaintextKey };
+    }
+  }
   const store = loadStore();
   store.keys.unshift(record);
   saveStore();
-  await syncKeyInsertToPg(record);
   return { key: toPublicGatewayKey(record), plaintextKey };
 }
 
@@ -824,71 +1016,56 @@ export async function updateGatewayKeyAsync(
     expiresAt?: string | null;
   }
 ): Promise<PublicGatewayKey | null> {
-  const updated = updateGatewayKey(id, patch);
-  if (updated) {
-    await syncKeyUpdateToPg(id, {
-      name: updated.name,
-      description: updated.description,
-      enabled: updated.enabled,
-      scopes: updated.scopes,
-      rateLimit: updated.rateLimit,
-      rateLimitWindow: updated.rateLimitWindow,
-      rateLimitPerMinute: updated.rateLimitPerMinute,
-      expiresAt: updated.expiresAt ?? null,
-    });
-    return updated;
-  }
-
   if (canUseGatewayPgTables() && isUuid(id)) {
     const client = getSupabaseAdmin()!;
-    try {
-      const { data: existing, error: fetchErr } = await client
-        .from('developer_api_keys')
-        .select('*')
-        .eq('id', id)
-        .maybeSingle();
-      if (fetchErr) {
-        handlePgError(fetchErr);
-        return null;
+    const { data: existing, error: fetchErr } = await client
+      .from('developer_api_keys')
+      .select('*')
+      .eq('id', id)
+      .maybeSingle();
+    if (fetchErr) {
+      handlePgError(fetchErr);
+      if (isStrictProductionServerless()) {
+        throw new GatewayPersistenceError('Failed to fetch API key from database.');
       }
-      if (!existing || existing.revoked_at) return null;
-
-      const pgPatch: Record<string, unknown> = { updated_at: new Date().toISOString() };
-      if (typeof patch.name === 'string' && patch.name.trim()) pgPatch.name = patch.name.trim().slice(0, 80);
-      if (typeof patch.description === 'string') pgPatch.description = patch.description.trim().slice(0, 200);
-      if (typeof patch.enabled === 'boolean') pgPatch.enabled = patch.enabled;
-      if (patch.expiresAt !== undefined) pgPatch.expires_at = normalizeOptionalExpiresAt(patch.expiresAt);
-      if (Array.isArray(patch.scopes)) {
-        const validScopes = Array.from(
-          new Set(patch.scopes.filter((s): s is GatewayScope => ALL_GATEWAY_SCOPES.includes(s)))
-        );
-        if (validScopes.length > 0) pgPatch.scopes = validScopes;
-      }
-      const rawLimit = patch.rateLimit !== undefined ? patch.rateLimit : patch.rateLimitPerMinute;
-      if (typeof rawLimit === 'number' && Number.isFinite(rawLimit)) {
-        pgPatch.rate_limit_per_minute = Math.max(0, Math.min(100000, Math.round(rawLimit)));
-      }
-      if (patch.rateLimitWindow === 'minute' || patch.rateLimitWindow === 'hour' || patch.rateLimitWindow === 'day') {
-        pgPatch.rate_limit_window = patch.rateLimitWindow;
-      }
-      const { data: updatedRow, error: updErr } = await client
-        .from('developer_api_keys')
-        .update(pgPatch)
-        .eq('id', id)
-        .select('*')
-        .maybeSingle();
-      if (updErr) {
-        handlePgError(updErr);
-        return null;
-      }
-      if (updatedRow) {
-        return toPublicGatewayKey(pgRowToStoredKey(updatedRow as PgGatewayKeyRow));
-      }
-    } catch {
-      // fall through
+      return updateGatewayKey(id, patch);
     }
+    if (!existing || existing.revoked_at) return null;
+
+    const cleanPatch: {
+      name?: string;
+      description?: string;
+      enabled?: boolean;
+      scopes?: GatewayScope[];
+      rateLimit?: number;
+      rateLimitWindow?: GatewayRateLimitWindow;
+      expiresAt?: string | null;
+    } = {};
+    if (typeof patch.name === 'string' && patch.name.trim()) cleanPatch.name = patch.name.trim().slice(0, 80);
+    if (typeof patch.description === 'string') cleanPatch.description = patch.description.trim().slice(0, 200);
+    if (typeof patch.enabled === 'boolean') cleanPatch.enabled = patch.enabled;
+    if (patch.expiresAt !== undefined) cleanPatch.expiresAt = normalizeOptionalExpiresAt(patch.expiresAt);
+    if (Array.isArray(patch.scopes)) {
+      const validScopes = Array.from(
+        new Set(patch.scopes.filter((s): s is GatewayScope => ALL_GATEWAY_SCOPES.includes(s)))
+      );
+      if (validScopes.length > 0) cleanPatch.scopes = validScopes;
+    }
+    const rawLimit = patch.rateLimit !== undefined ? patch.rateLimit : patch.rateLimitPerMinute;
+    if (typeof rawLimit === 'number' && Number.isFinite(rawLimit)) {
+      cleanPatch.rateLimit = Math.max(0, Math.min(100000, Math.round(rawLimit)));
+    }
+    if (patch.rateLimitWindow === 'minute' || patch.rateLimitWindow === 'hour' || patch.rateLimitWindow === 'day') {
+      cleanPatch.rateLimitWindow = patch.rateLimitWindow;
+    }
+
+    const updatedRow = await syncKeyUpdateToPg(id, cleanPatch, { strict: true });
+    if (!updatedRow) return null;
+    const stored = pgRowToStoredKey(updatedRow);
+    upsertLocalStoreKey(stored);
+    return toPublicGatewayKey(stored);
   }
-  return null;
+  return updateGatewayKey(id, patch);
 }
 
 export function revokeGatewayKey(id: string): PublicGatewayKey | null {
@@ -904,33 +1081,20 @@ export function revokeGatewayKey(id: string): PublicGatewayKey | null {
 }
 
 export async function revokeGatewayKeyAsync(id: string): Promise<PublicGatewayKey | null> {
-  const revoked = revokeGatewayKey(id);
-  if (revoked) {
-    await syncKeyUpdateToPg(id, { enabled: false, revokedAt: revoked.revokedAt ?? new Date().toISOString() });
-    return revoked;
-  }
   if (canUseGatewayPgTables() && isUuid(id)) {
-    const client = getSupabaseAdmin()!;
     const nowIso = new Date().toISOString();
-    try {
-      const { data, error } = await client
-        .from('developer_api_keys')
-        .update({ enabled: false, revoked_at: nowIso, updated_at: nowIso })
-        .eq('id', id)
-        .select('*')
-        .maybeSingle();
-      if (error) {
-        handlePgError(error);
-        return null;
-      }
-      if (data) {
-        return toPublicGatewayKey(pgRowToStoredKey(data as PgGatewayKeyRow));
-      }
-    } catch {
-      // ignore
-    }
+    const updatedRow = await syncKeyUpdateToPg(
+      id,
+      { enabled: false, revokedAt: nowIso },
+      { strict: true }
+    );
+    if (!updatedRow) return null;
+    rateWindows.delete(id);
+    const stored = pgRowToStoredKey(updatedRow);
+    upsertLocalStoreKey(stored);
+    return toPublicGatewayKey(stored);
   }
-  return null;
+  return revokeGatewayKey(id);
 }
 
 export function deleteGatewayKey(id: string): boolean {
@@ -945,27 +1109,20 @@ export function deleteGatewayKey(id: string): boolean {
 }
 
 export async function deleteGatewayKeyAsync(id: string): Promise<boolean> {
-  const localDeleted = deleteGatewayKey(id);
-  await syncKeyDeleteToPg(id);
-  if (localDeleted) return true;
   if (canUseGatewayPgTables() && isUuid(id)) {
-    const client = getSupabaseAdmin()!;
-    try {
-      const { data, error } = await client
-        .from('developer_api_keys')
-        .delete()
-        .eq('id', id)
-        .select('id');
-      if (error) {
-        handlePgError(error);
-        return false;
+    const deleted = await syncKeyDeleteToPg(id, { strict: true });
+    if (deleted) {
+      const store = loadStore();
+      const idx = store.keys.findIndex((k) => k.id === id);
+      if (idx !== -1) {
+        store.keys.splice(idx, 1);
+        saveStore({ skipRemoteAppSetting: true });
       }
-      return Array.isArray(data) && data.length > 0;
-    } catch {
-      return false;
+      rateWindows.delete(id);
     }
+    return deleted;
   }
-  return false;
+  return deleteGatewayKey(id);
 }
 
 export type GatewayAuthResult =
@@ -984,7 +1141,8 @@ export type GatewayAuthResult =
         | 'API_KEY_REVOKED'
         | 'API_KEY_EXPIRED'
         | 'INSUFFICIENT_SCOPE'
-        | 'RATE_LIMIT_EXCEEDED';
+        | 'RATE_LIMIT_EXCEEDED'
+        | 'GATEWAY_DB_UNAVAILABLE';
       error: string;
       retryAfterSec?: number;
       rateLimit?: { limit: number; remaining: number; resetAtMs: number };
@@ -1193,7 +1351,23 @@ export async function authenticateGatewayKeyAsync(
 
       if (error) {
         handlePgError(error);
-      } else if (data) {
+        if (isStrictProductionServerless()) {
+          return {
+            ok: false,
+            status: 503,
+            errorCode: 'GATEWAY_DB_UNAVAILABLE',
+            error: 'API key verification database is temporarily unavailable.',
+          };
+        }
+      } else if (!data) {
+        // Authoritative PG confirmed key does not exist — never resurrect stale local keys
+        return {
+          ok: false,
+          status: 401,
+          errorCode: 'API_KEY_INVALID',
+          error: 'Invalid API key.',
+        };
+      } else {
         const match = pgRowToStoredKey(data as PgGatewayKeyRow);
         const validationErr = validateMatchedGatewayKey(match, requiredScope, nowMs);
         if (validationErr) return validationErr;
@@ -1201,7 +1375,40 @@ export async function authenticateGatewayKeyAsync(
         const effectiveLimit =
           match.rateLimit !== undefined ? match.rateLimit : match.rateLimitPerMinute;
         const effectiveWindow = match.rateLimitWindow || 'minute';
-        if (effectiveLimit <= 0 || effectiveWindow !== 'minute' || effectiveLimit > 600) {
+
+        // Prefer 4-argument atomic PostgreSQL quota RPC (minute/hour/day + unlimited = 0)
+        let rpcRes = await client.rpc('krypton_consume_developer_api_quota', {
+          p_key_id: match.id,
+          p_user_id: match.ownerUserId && isUuid(match.ownerUserId) ? match.ownerUserId : null,
+          p_limit: effectiveLimit,
+          p_window: effectiveWindow,
+        });
+
+        if (rpcRes.error && isMissingFunctionSignatureError(rpcRes.error)) {
+          if (effectiveLimit > 0 && effectiveWindow === 'minute' && effectiveLimit <= 600) {
+            rpcRes = await client.rpc('krypton_consume_developer_api_quota', {
+              p_key_id: match.id,
+              p_user_id: match.ownerUserId && isUuid(match.ownerUserId) ? match.ownerUserId : null,
+              p_limit: effectiveLimit,
+            });
+          } else {
+            const quota = consumeLocalQuotaAtomic(match, nowMs);
+            if (!quota.ok) {
+              return {
+                ok: false,
+                status: 429,
+                errorCode: 'RATE_LIMIT_EXCEEDED',
+                error: `Rate limit exceeded (${effectiveLimit} req/${effectiveWindow}). Retry in ${quota.retryAfterSec}s.`,
+                retryAfterSec: quota.retryAfterSec,
+                rateLimit: quota.rateLimit,
+              };
+            }
+            return { ok: true, key: match, rateLimit: quota.rateLimit };
+          }
+        }
+
+        if (rpcRes.error) {
+          handlePgError(rpcRes.error);
           const quota = consumeLocalQuotaAtomic(match, nowMs);
           if (!quota.ok) {
             return {
@@ -1213,42 +1420,29 @@ export async function authenticateGatewayKeyAsync(
               rateLimit: quota.rateLimit,
             };
           }
-          return {
-            ok: true,
-            key: match,
-            rateLimit: quota.rateLimit,
-          };
+          return { ok: true, key: match, rateLimit: quota.rateLimit };
         }
 
-        const { data: rpcData, error: rpcErr } = await client.rpc(
-          'krypton_consume_developer_api_quota',
-          {
-            p_key_id: match.id,
-            p_user_id: match.ownerUserId && isUuid(match.ownerUserId) ? match.ownerUserId : null,
-            p_limit: match.rateLimitPerMinute,
-          }
-        );
-
-        if (rpcErr) {
-          handlePgError(rpcErr);
-        } else if (rpcData && typeof rpcData === 'object') {
-          const q = rpcData as {
+        if (rpcRes.data && typeof rpcRes.data === 'object') {
+          const q = rpcRes.data as {
             allowed?: boolean;
             limit?: number;
             remaining?: number;
             reset_at?: string;
             retry_after_seconds?: number;
           };
-          const limit = Number(q.limit || match.rateLimitPerMinute);
-          const remaining = Math.max(0, Number(q.remaining ?? 0));
-          const resetAtMs = q.reset_at ? Date.parse(q.reset_at) : nowMs + 60_000;
+          const limit = q.limit !== undefined ? Number(q.limit) : effectiveLimit;
+          const remaining = Math.max(0, Number(q.remaining ?? (limit === 0 ? 999999 : 0)));
+          const resetAtMs = q.reset_at
+            ? Date.parse(q.reset_at)
+            : nowMs + getWindowDurationMs(effectiveWindow);
           if (!q.allowed) {
             const retryAfterSec = Math.max(1, Number(q.retry_after_seconds || 1));
             return {
               ok: false,
               status: 429,
               errorCode: 'RATE_LIMIT_EXCEEDED',
-              error: `Rate limit exceeded (${limit} req/min). Retry in ${retryAfterSec}s.`,
+              error: `Rate limit exceeded (${limit} req/${effectiveWindow}). Retry in ${retryAfterSec}s.`,
               retryAfterSec,
               rateLimit: { limit, remaining: 0, resetAtMs },
             };
@@ -1261,7 +1455,14 @@ export async function authenticateGatewayKeyAsync(
         }
       }
     } catch {
-      // Fall through safely to synchronous local store if PG unreachable
+      if (isStrictProductionServerless()) {
+        return {
+          ok: false,
+          status: 503,
+          errorCode: 'GATEWAY_DB_UNAVAILABLE',
+          error: 'API key verification database is temporarily unavailable.',
+        };
+      }
     }
   }
 
@@ -1321,28 +1522,29 @@ export async function recordGatewayRequestAsync(params: {
   latencyMs: number;
   errorCode?: string;
 }): Promise<void> {
-  recordGatewayRequest(params);
-
   if (canUseGatewayPgTables() && isUuid(params.keyId)) {
     const client = getSupabaseAdmin();
-    if (!client) return;
-    try {
-      const { error } = await client.rpc('krypton_record_developer_api_request', {
-        p_key_id: params.keyId,
-        p_user_id: params.ownerUserId && isUuid(params.ownerUserId) ? params.ownerUserId : null,
-        p_key_prefix: params.keyPrefix,
-        p_endpoint: params.endpoint,
-        p_method: params.method,
-        p_status: params.status,
-        p_success: params.success,
-        p_latency_ms: Math.max(0, Math.round(params.latencyMs)),
-        p_error_code: params.errorCode ?? null,
-      });
-      if (error) handlePgError(error);
-    } catch {
-      // non-fatal
+    if (client) {
+      try {
+        const { error } = await client.rpc('krypton_record_developer_api_request', {
+          p_key_id: params.keyId,
+          p_user_id: params.ownerUserId && isUuid(params.ownerUserId) ? params.ownerUserId : null,
+          p_key_prefix: params.keyPrefix,
+          p_endpoint: params.endpoint,
+          p_method: params.method,
+          p_status: params.status,
+          p_success: params.success,
+          p_latency_ms: Math.max(0, Math.round(params.latencyMs)),
+          p_error_code: params.errorCode ?? null,
+        });
+        if (error) handlePgError(error);
+      } catch {
+        // non-fatal telemetry failure must not break API response
+      }
+      return;
     }
   }
+  recordGatewayRequest(params);
 }
 
 export function getGatewayDocumentation() {
@@ -1484,7 +1686,7 @@ export async function getGatewayAnalyticsAsync() {
         .select('*')
         .order('created_at', { ascending: false })
         .limit(60);
-      if (!logsErr && Array.isArray(logsData) && keys.length > 0) {
+      if (!logsErr && Array.isArray(logsData)) {
         const recentLogs = (logsData as PgGatewayLogRow[]).map(pgLogToGatewayLog);
         const totalRequests = keys.reduce((acc, k) => acc + k.totalRequests, 0);
         const totalSuccess = keys.reduce((acc, k) => acc + k.successCount, 0);
@@ -1515,8 +1717,8 @@ export async function getGatewayAnalyticsAsync() {
         };
       }
       if (logsErr) handlePgError(logsErr);
-    } catch {
-      // fall through
+    } catch (err) {
+      if (err instanceof GatewayPersistenceError) throw err;
     }
   }
   return getGatewayAnalytics();
@@ -1864,7 +2066,7 @@ export function getGatewayOpenApiSpec(
         get: {
           tags: ['System'],
           summary: 'API Gateway Health Check',
-          description: 'Requires scope: stats:read. Validates your API key and returns live gateway latency.',
+          description: 'Requires scope: stats (alias: stats:read). Validates your API key and returns live gateway latency.',
           responses: {
             '200': {
               description: 'Gateway healthy',
@@ -1890,7 +2092,7 @@ export function getGatewayOpenApiSpec(
               content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
             },
             '403': {
-              description: 'Key disabled, expired, revoked, or missing stats:read scope',
+              description: 'Key disabled, expired, revoked, or missing stats scope',
               content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
             },
             '429': {
@@ -1905,7 +2107,7 @@ export function getGatewayOpenApiSpec(
         get: {
           tags: ['Free Fire'],
           summary: 'Lookup Free Fire Account',
-          description: 'Requires scope: freefire:read. Returns sanitized public Free Fire player profile data.',
+          description: 'Requires scope: lookup (alias: freefire:read). Returns sanitized public Free Fire player profile data.',
           parameters: [
             {
               name: 'uid',
@@ -1976,8 +2178,8 @@ export function getGatewayOpenApiSpec(
             ? 'Lookup PUBG Mobile Account'
             : 'Lookup PUBG Mobile Account (Provider Currently Unavailable)',
           description: pubgAvailable
-            ? 'Requires scope: pubg:read. Returns PUBG Mobile player stats.'
-            : 'Requires scope: pubg:read. No active PUBG provider is currently configured on this server; requests return HTTP 503 PROVIDER_UNAVAILABLE.',
+            ? 'Requires scope: pubg (alias: pubg:read). Returns PUBG Mobile player stats.'
+            : 'Requires scope: pubg (alias: pubg:read). No active PUBG provider is currently configured on this server; requests return HTTP 503 PROVIDER_UNAVAILABLE.',
           parameters: [
             {
               name: 'uid',
@@ -2169,14 +2371,14 @@ export async function getDeveloperPortalDataAsync(ownerUserId: string) {
         .eq('user_id', ownerUserId)
         .order('created_at', { ascending: false })
         .limit(150);
-      if (!logsErr && Array.isArray(logsData) && (keys.length > 0 || logsData.length > 0)) {
+      if (!logsErr && Array.isArray(logsData)) {
         const logs = (logsData as PgGatewayLogRow[]).map(pgLogToGatewayLog);
         const weightedLatency = keys.reduce((acc, k) => acc + k.avgLatencyMs * k.totalRequests, 0);
         return buildPortalSummaryPayload(keys, logs, weightedLatency);
       }
       if (logsErr) handlePgError(logsErr);
-    } catch {
-      // fall through to local store
+    } catch (err) {
+      if (err instanceof GatewayPersistenceError) throw err;
     }
   }
   return getDeveloperPortalData(ownerUserId);

@@ -9,35 +9,36 @@ import { fileURLToPath } from 'url';
 import { z } from 'zod';
 import {
   ALL_GATEWAY_SCOPES,
+  GatewayPersistenceError,
   PRODUCTION_API_BASE_URL,
   USER_MAX_GATEWAY_KEYS,
   USER_MAX_RATE_LIMIT_PER_MIN,
-  authenticateGatewayKey,
-  createGatewayKey,
-  createUserGatewayKey,
-  deleteGatewayKey,
-  deleteUserGatewayKey,
-  getDeveloperPortalData,
+  authenticateGatewayKeyAsync,
+  createGatewayKeyAsync,
+  createUserGatewayKeyAsync,
+  deleteGatewayKeyAsync,
+  deleteUserGatewayKeyAsync,
   getDeveloperPortalDataAsync,
-  getGatewayAnalytics,
+  getGatewayAnalyticsAsync,
   getGatewayDocumentation,
   getGatewayOpenApiSpec,
   getGatewayPostmanCollection,
   getGatewayStorageInfo,
   hydrateGatewayStoreFromSupabase,
-  listGatewayKeys,
-  listGatewayKeysByOwner,
-  recordGatewayRequest,
-  regenerateUserGatewayKey,
-  revokeGatewayKey,
-  revokeUserGatewayKey,
-  updateGatewayKey,
-  updateUserGatewayKey,
+  listGatewayKeysAsync,
+  listGatewayKeysByOwnerAsync,
+  recordGatewayRequestAsync,
+  regenerateUserGatewayKeyAsync,
+  revokeGatewayKeyAsync,
+  revokeUserGatewayKeyAsync,
+  updateGatewayKeyAsync,
+  updateUserGatewayKeyAsync,
   type GatewayScope,
   type GatewayRateLimitWindow,
 } from './server/gateway.ts';
 import {
   DEV_GATE_COOKIE,
+  DeveloperGatePersistenceError,
   checkGlobalPublicApiIpRateLimit,
   generateNewDeveloperGateCode,
   getDeveloperGateAccessDecision,
@@ -45,6 +46,7 @@ import {
   getDeveloperGatePublicStatus,
   getPublicApiAccessPolicy,
   hydrateDeveloperGateFromSupabase,
+  refreshDeveloperGateFromSupabase,
   revokeAllDeveloperGateSessions,
   revokeDeveloperGateCode,
   setCustomDeveloperGateCode,
@@ -1173,7 +1175,10 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         res.setHeader('Access-Control-Allow-Origin', origin);
         res.setHeader('Access-Control-Allow-Credentials', 'true');
         res.setHeader('Vary', 'Origin');
-        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, X-API-Key');
+        res.setHeader(
+          'Access-Control-Allow-Headers',
+          'Content-Type, Authorization, X-Requested-With, X-API-Key, X-Developer-Gate-Token'
+        );
         res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
       }
     }
@@ -10974,11 +10979,24 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     return null;
   };
 
-  const authorizePublicGatewayRequest = (
+  const formatKeyConfigZodError = (err: z.ZodError, fallbackMessage: string) => ({
+    error: fallbackMessage,
+    errorCode: 'INVALID_API_KEY_CONFIG',
+    issues: err.issues.map((issue) => ({
+      path: issue.path.join('.') || 'body',
+      message: issue.message,
+    })),
+    details: err.format(),
+  });
+
+  const authorizePublicGatewayRequest = async (
     req: Request,
     res: Response,
     requiredScope: GatewayScope
-  ): { ok: true; keyId: string; keyPrefix: string } | { ok: false } => {
+  ): Promise<
+    | { ok: true; keyId: string; keyPrefix: string; ownerUserId: string | null }
+    | { ok: false }
+  > => {
     const globalLimit = checkGlobalPublicApiIpRateLimit(getClientIp(req));
     res.setHeader('X-RateLimit-Limit', String(globalLimit.limit));
     res.setHeader('X-RateLimit-Remaining', String(globalLimit.remaining));
@@ -10998,10 +11016,10 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     const suppliedKey = extractGatewayApiKey(req);
     const policy = getPublicApiAccessPolicy();
     if (policy.mode === 'open' && !suppliedKey) {
-      return { ok: true, keyId: 'public', keyPrefix: 'public_open' };
+      return { ok: true, keyId: 'public', keyPrefix: 'public_open', ownerUserId: null };
     }
 
-    const auth = authenticateGatewayKey(suppliedKey, requiredScope);
+    const auth = await authenticateGatewayKeyAsync(suppliedKey, requiredScope);
     if (!auth.ok) {
       if (auth.retryAfterSec) {
         res.setHeader('Retry-After', String(auth.retryAfterSec));
@@ -11013,17 +11031,23 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     res.setHeader('X-RateLimit-Limit', String(auth.rateLimit.limit));
     res.setHeader('X-RateLimit-Remaining', String(auth.rateLimit.remaining));
     res.setHeader('X-RateLimit-Reset', String(Math.ceil(auth.rateLimit.resetAtMs / 1000)));
-    return { ok: true, keyId: auth.key.id, keyPrefix: auth.key.keyPrefix };
+    return {
+      ok: true,
+      keyId: auth.key.id,
+      keyPrefix: auth.key.keyPrefix,
+      ownerUserId: auth.key.ownerUserId ?? null,
+    };
   };
 
-  app.get('/api/v1/health', (req, res) => {
+  app.get('/api/v1/health', async (req, res) => {
     const started = Date.now();
-    const auth = authorizePublicGatewayRequest(req, res, 'stats:read');
+    const auth = await authorizePublicGatewayRequest(req, res, 'stats:read');
     if (!auth.ok) return;
     const latencyMs = Date.now() - started;
-    recordGatewayRequest({
+    await recordGatewayRequestAsync({
       keyId: auth.keyId,
       keyPrefix: auth.keyPrefix,
+      ownerUserId: auth.ownerUserId,
       endpoint: '/api/v1/health',
       method: 'GET',
       status: 200,
@@ -11041,16 +11065,17 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
   app.get('/api/v1/freefire/account', async (req, res) => {
     const started = Date.now();
-    const auth = authorizePublicGatewayRequest(req, res, 'freefire:read');
+    const auth = await authorizePublicGatewayRequest(req, res, 'freefire:read');
     if (!auth.ok) return;
 
     const uid = typeof req.query.uid === 'string' ? req.query.uid.trim() : '';
     const regionRaw = typeof req.query.region === 'string' ? req.query.region.trim().toUpperCase() : 'AUTO';
     if (!/^\d{6,12}$/.test(uid)) {
       const latencyMs = Date.now() - started;
-      recordGatewayRequest({
+      await recordGatewayRequestAsync({
         keyId: auth.keyId,
         keyPrefix: auth.keyPrefix,
+        ownerUserId: auth.ownerUserId,
         endpoint: '/api/v1/freefire/account',
         method: 'GET',
         status: 400,
@@ -11069,9 +11094,10 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     const regionParsed = AccountCheckSchema.safeParse({ uid, region: regionRaw });
     if (!regionParsed.success) {
       const latencyMs = Date.now() - started;
-      recordGatewayRequest({
+      await recordGatewayRequestAsync({
         keyId: auth.keyId,
         keyPrefix: auth.keyPrefix,
+        ownerUserId: auth.ownerUserId,
         endpoint: '/api/v1/freefire/account',
         method: 'GET',
         status: 400,
@@ -11092,9 +11118,10 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     });
     const latencyMs = Date.now() - started;
     if (!result.ok) {
-      recordGatewayRequest({
+      await recordGatewayRequestAsync({
         keyId: auth.keyId,
         keyPrefix: auth.keyPrefix,
+        ownerUserId: auth.ownerUserId,
         endpoint: '/api/v1/freefire/account',
         method: 'GET',
         status: result.status,
@@ -11111,9 +11138,10 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       return;
     }
 
-    recordGatewayRequest({
+    await recordGatewayRequestAsync({
       keyId: auth.keyId,
       keyPrefix: auth.keyPrefix,
+      ownerUserId: auth.ownerUserId,
       endpoint: '/api/v1/freefire/account',
       method: 'GET',
       status: 200,
@@ -11133,7 +11161,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
   app.get('/api/v1/pubg/account', async (req, res) => {
     const started = Date.now();
-    const auth = authorizePublicGatewayRequest(req, res, 'pubg:read');
+    const auth = await authorizePublicGatewayRequest(req, res, 'pubg:read');
     if (!auth.ok) return;
 
     const uid = typeof req.query.uid === 'string' ? req.query.uid.trim() : '';
@@ -11143,9 +11171,10 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         : 'GLOBAL';
     if (!uid || uid.length < 2 || uid.length > 32) {
       const latencyMs = Date.now() - started;
-      recordGatewayRequest({
+      await recordGatewayRequestAsync({
         keyId: auth.keyId,
         keyPrefix: auth.keyPrefix,
+        ownerUserId: auth.ownerUserId,
         endpoint: '/api/v1/pubg/account',
         method: 'GET',
         status: 400,
@@ -11164,9 +11193,10 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     const result = await lookupPubgAccount(uid, regionRaw as PubgRegionCode);
     const latencyMs = Date.now() - started;
     if (!result.ok) {
-      recordGatewayRequest({
+      await recordGatewayRequestAsync({
         keyId: auth.keyId,
         keyPrefix: auth.keyPrefix,
+        ownerUserId: auth.ownerUserId,
         endpoint: '/api/v1/pubg/account',
         method: 'GET',
         status: result.status,
@@ -11183,9 +11213,10 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       return;
     }
 
-    recordGatewayRequest({
+    await recordGatewayRequestAsync({
       keyId: auth.keyId,
       keyPrefix: auth.keyPrefix,
+      ownerUserId: auth.ownerUserId,
       endpoint: '/api/v1/pubg/account',
       method: 'GET',
       status: 200,
@@ -11204,12 +11235,28 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   });
 
   // Developer API Lab Management (RBAC: developer_api_lab permission)
-  app.get('/api/admin/gateway', requirePermission('developer_api_lab'), (_req, res) => {
-    res.json(getGatewayAnalytics());
+  app.get('/api/admin/gateway', requirePermission('developer_api_lab'), async (_req, res) => {
+    try {
+      res.json(await getGatewayAnalyticsAsync());
+    } catch (err) {
+      if (err instanceof GatewayPersistenceError) {
+        res.status(err.status).json({ errorCode: err.code, error: err.message });
+        return;
+      }
+      res.status(500).json({ error: 'Unable to load API gateway analytics.' });
+    }
   });
 
-  app.get('/api/admin/gateway/keys', requirePermission('developer_api_lab'), (_req, res) => {
-    res.json({ keys: listGatewayKeys() });
+  app.get('/api/admin/gateway/keys', requirePermission('developer_api_lab'), async (_req, res) => {
+    try {
+      res.json({ keys: await listGatewayKeysAsync() });
+    } catch (err) {
+      if (err instanceof GatewayPersistenceError) {
+        res.status(err.status).json({ errorCode: err.code, error: err.message });
+        return;
+      }
+      res.status(500).json({ error: 'Unable to load API keys.' });
+    }
   });
 
   const CreateGatewayKeySchema = z.object({
@@ -11223,15 +11270,15 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   });
 
   app.post('/api/admin/gateway/keys', requirePermission('developer_api_lab'), async (req, res) => {
-    const parsed = CreateGatewayKeySchema.safeParse(req.body);
+    const parsed = CreateGatewayKeySchema.safeParse(req.body ?? {});
     if (!parsed.success) {
-      res.status(400).json({ error: 'Invalid API key configuration.' });
+      res.status(400).json(formatKeyConfigZodError(parsed.error, 'Invalid API key configuration.'));
       return;
     }
-    let created: ReturnType<typeof createGatewayKey>;
+    let created: Awaited<ReturnType<typeof createGatewayKeyAsync>>;
     try {
       const effectiveLimit = parsed.data.rateLimit !== undefined ? parsed.data.rateLimit : parsed.data.rateLimitPerMinute;
-      created = createGatewayKey({
+      created = await createGatewayKeyAsync({
         name: parsed.data.name,
         description: parsed.data.description,
         scopes: parsed.data.scopes as GatewayScope[],
@@ -11242,6 +11289,10 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         createdBy: req.userRecord?.email ?? req.userRecord?.id ?? null,
       });
     } catch (err) {
+      if (err instanceof GatewayPersistenceError) {
+        res.status(err.status).json({ errorCode: err.code, error: err.message });
+        return;
+      }
       res.status(400).json({
         error: err instanceof Error ? err.message : 'Invalid API key configuration.',
       });
@@ -11284,16 +11335,16 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   });
 
   app.patch('/api/admin/gateway/keys/:id', requirePermission('developer_api_lab'), async (req, res) => {
-    const parsed = UpdateGatewayKeySchema.safeParse(req.body);
+    const parsed = UpdateGatewayKeySchema.safeParse(req.body ?? {});
     if (!parsed.success) {
-      res.status(400).json({ error: 'Invalid update payload.' });
+      res.status(400).json(formatKeyConfigZodError(parsed.error, 'Invalid update payload.'));
       return;
     }
-    let updated: ReturnType<typeof updateGatewayKey>;
+    let updated: Awaited<ReturnType<typeof updateGatewayKeyAsync>>;
     try {
       const effectiveLimit =
         parsed.data.rateLimit !== undefined ? parsed.data.rateLimit : parsed.data.rateLimitPerMinute;
-      updated = updateGatewayKey(req.params.id, {
+      updated = await updateGatewayKeyAsync(req.params.id, {
         ...parsed.data,
         rateLimit: effectiveLimit,
         rateLimitPerMinute: effectiveLimit,
@@ -11301,6 +11352,10 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         scopes: parsed.data.scopes as GatewayScope[] | undefined,
       });
     } catch (err) {
+      if (err instanceof GatewayPersistenceError) {
+        res.status(err.status).json({ errorCode: err.code, error: err.message });
+        return;
+      }
       res.status(400).json({
         error: err instanceof Error ? err.message : 'Invalid update payload.',
       });
@@ -11329,7 +11384,17 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   });
 
   app.post('/api/admin/gateway/keys/:id/revoke', requirePermission('developer_api_lab'), async (req, res) => {
-    const revoked = revokeGatewayKey(req.params.id);
+    let revoked: Awaited<ReturnType<typeof revokeGatewayKeyAsync>>;
+    try {
+      revoked = await revokeGatewayKeyAsync(req.params.id);
+    } catch (err) {
+      if (err instanceof GatewayPersistenceError) {
+        res.status(err.status).json({ errorCode: err.code, error: err.message });
+        return;
+      }
+      res.status(500).json({ error: 'Unable to revoke API key.' });
+      return;
+    }
     if (!revoked) {
       res.status(404).json({ error: 'API key not found.' });
       return;
@@ -11347,8 +11412,19 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   });
 
   app.delete('/api/admin/gateway/keys/:id', requirePermission('developer_api_lab'), async (req, res) => {
-    const target = listGatewayKeys().find((k) => k.id === req.params.id);
-    const removed = deleteGatewayKey(req.params.id);
+    let target: Awaited<ReturnType<typeof listGatewayKeysAsync>>[number] | undefined;
+    let removed = false;
+    try {
+      target = (await listGatewayKeysAsync()).find((k) => k.id === req.params.id);
+      removed = await deleteGatewayKeyAsync(req.params.id);
+    } catch (err) {
+      if (err instanceof GatewayPersistenceError) {
+        res.status(err.status).json({ errorCode: err.code, error: err.message });
+        return;
+      }
+      res.status(500).json({ error: 'Unable to delete API key.' });
+      return;
+    }
     if (!removed) {
       res.status(404).json({ error: 'API key not found.' });
       return;
@@ -11500,37 +11576,41 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   };
 
   const requireDeveloperGate = (req: Request, res: Response, next: NextFunction): void => {
-    const decision = getDeveloperGateAccessDecision();
-    if (decision === 'open') {
+    void (async () => {
+      await refreshDeveloperGateFromSupabase();
+      const decision = getDeveloperGateAccessDecision();
+      if (decision === 'open') {
+        next();
+        return;
+      }
+      if (decision === 'locked_closed') {
+        res.setHeader('Cache-Control', 'no-store');
+        res.status(403).json({
+          ok: false,
+          errorCode: 'DEV_GATE_DISABLED_LOCKED',
+          gateRequired: true,
+          lockedClosed: true,
+          error: 'Developer Portal is locked closed while the access gate is disabled.',
+        });
+        return;
+      }
+      const token = extractDeveloperGateToken(req);
+      if (!verifyDeveloperGateToken(token)) {
+        res.setHeader('Cache-Control', 'no-store');
+        res.status(403).json({
+          ok: false,
+          errorCode: 'DEV_GATE_REQUIRED',
+          gateRequired: true,
+          error: 'Developer Portal access code authentication is required.',
+        });
+        return;
+      }
       next();
-      return;
-    }
-    if (decision === 'locked_closed') {
-      res.setHeader('Cache-Control', 'no-store');
-      res.status(403).json({
-        ok: false,
-        errorCode: 'DEV_GATE_DISABLED_LOCKED',
-        gateRequired: true,
-        lockedClosed: true,
-        error: 'Developer Portal is locked closed while the access gate is disabled.',
-      });
-      return;
-    }
-    const token = extractDeveloperGateToken(req);
-    if (!verifyDeveloperGateToken(token)) {
-      res.setHeader('Cache-Control', 'no-store');
-      res.status(403).json({
-        ok: false,
-        errorCode: 'DEV_GATE_REQUIRED',
-        gateRequired: true,
-        error: 'Developer Portal access code authentication is required.',
-      });
-      return;
-    }
-    next();
+    })().catch(next);
   };
 
-  app.get('/api/developer/gate/status', (req, res) => {
+  app.get('/api/developer/gate/status', async (req, res) => {
+    await refreshDeveloperGateFromSupabase();
     const status = getDeveloperGatePublicStatus();
     const decision = getDeveloperGateAccessDecision();
     const token = extractDeveloperGateToken(req);
@@ -11562,6 +11642,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       res.status(400).json({ ok: false, errorCode: 'DEV_GATE_INVALID_CODE', error: 'Please enter a Developer Access Code.' });
       return;
     }
+    await refreshDeveloperGateFromSupabase();
     const result = await verifyDeveloperGateCodeAttempt(parsed.data.code, {
       ip: getClientIp(req),
       userId: req.userRecord?.id ?? null,
@@ -11607,7 +11688,8 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
   });
 
   // Super Admin ONLY: Developer Portal Security Management
-  app.get('/api/admin/security/developer-portal', requireSuperAdmin, (_req, res) => {
+  app.get('/api/admin/security/developer-portal', requireSuperAdmin, async (_req, res) => {
+    await refreshDeveloperGateFromSupabase();
     res.setHeader('Cache-Control', 'no-store');
     res.json({ ok: true, security: getDeveloperGateAdminOverview() });
   });
@@ -11660,6 +11742,10 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       }).catch(() => {});
       res.json({ ok: true, security });
     } catch (err) {
+      if (err instanceof DeveloperGatePersistenceError) {
+        res.status(err.status).json({ errorCode: err.code, error: err.message });
+        return;
+      }
       res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to update settings.' });
     }
   });
@@ -11700,6 +11786,10 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         note: 'Displayed once only. All previous developer portal sessions have been revoked.',
       });
     } catch (err) {
+      if (err instanceof DeveloperGatePersistenceError) {
+        res.status(err.status).json({ errorCode: err.code, error: err.message });
+        return;
+      }
       res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to generate access code.' });
     }
   });
@@ -11740,13 +11830,27 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       res.setHeader('Cache-Control', 'no-store');
       res.json({ ok: true, security });
     } catch (err) {
+      if (err instanceof DeveloperGatePersistenceError) {
+        res.status(err.status).json({ errorCode: err.code, error: err.message });
+        return;
+      }
       res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to update access code.' });
     }
   });
 
   app.post('/api/admin/security/developer-portal/code/revoke', requireSuperAdmin, async (req, res) => {
     const actor = req.userRecord?.email || req.userRecord?.id || 'super_admin';
-    const security = await revokeDeveloperGateCode(actor);
+    let security: Awaited<ReturnType<typeof revokeDeveloperGateCode>>;
+    try {
+      security = await revokeDeveloperGateCode(actor);
+    } catch (err) {
+      if (err instanceof DeveloperGatePersistenceError) {
+        res.status(err.status).json({ errorCode: err.code, error: err.message });
+        return;
+      }
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Unable to revoke access code.' });
+      return;
+    }
     await recordAuditLog({
       actorUserId: req.userRecord?.id ?? null,
       actorEmail: actor,
@@ -11762,7 +11866,17 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
   app.post('/api/admin/security/developer-portal/sessions/revoke', requireSuperAdmin, async (req, res) => {
     const actor = req.userRecord?.email || req.userRecord?.id || 'super_admin';
-    const security = await revokeAllDeveloperGateSessions(actor);
+    let security: Awaited<ReturnType<typeof revokeAllDeveloperGateSessions>>;
+    try {
+      security = await revokeAllDeveloperGateSessions(actor);
+    } catch (err) {
+      if (err instanceof DeveloperGatePersistenceError) {
+        res.status(err.status).json({ errorCode: err.code, error: err.message });
+        return;
+      }
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Unable to revoke developer portal sessions.' });
+      return;
+    }
     await recordAuditLog({
       actorUserId: req.userRecord?.id ?? null,
       actorEmail: actor,
@@ -11787,7 +11901,7 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
 
   // Live API Tester (Gate-protected — forwards caller's X-API-Key or Bearer token to /api/v1/*)
   app.post('/api/developer/test', requireDeveloperGate, developerPortalLimiter, async (req, res) => {
-    const parsed = DeveloperPlaygroundTestSchema.safeParse(req.body);
+    const parsed = DeveloperPlaygroundTestSchema.safeParse(req.body ?? {});
     if (!parsed.success) {
       res.status(400).json({ error: 'Invalid API test payload.' });
       return;
@@ -12033,16 +12147,16 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       res.status(401).json({ error: 'Authentication required.' });
       return;
     }
-    const parsed = CreateDeveloperKeySchema.safeParse(req.body);
+    const parsed = CreateDeveloperKeySchema.safeParse(req.body ?? {});
     if (!parsed.success) {
-      res.status(400).json({ error: 'Invalid API key configuration.', details: parsed.error.format() });
+      res.status(400).json(formatKeyConfigZodError(parsed.error, 'Invalid API key configuration.'));
       return;
     }
     const effectiveLimit =
       parsed.data.rateLimit !== undefined ? parsed.data.rateLimit : parsed.data.rateLimitPerMinute;
-    let created: ReturnType<typeof createUserGatewayKey>;
+    let created: Awaited<ReturnType<typeof createUserGatewayKeyAsync>>;
     try {
-      created = createUserGatewayKey(req.userRecord.id, {
+      created = await createUserGatewayKeyAsync(req.userRecord.id, {
         name: parsed.data.name,
         description: parsed.data.description,
         scopes: parsed.data.scopes as GatewayScope[],
@@ -12053,6 +12167,10 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         createdBy: req.userRecord.email || req.userRecord.id,
       });
     } catch (err) {
+      if (err instanceof GatewayPersistenceError) {
+        res.status(err.status).json({ errorCode: err.code, error: err.message });
+        return;
+      }
       res.status(400).json({
         error: err instanceof Error ? err.message : 'Unable to create API key.',
       });
@@ -12098,16 +12216,16 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       res.status(401).json({ error: 'Authentication required.' });
       return;
     }
-    const parsed = UpdateDeveloperKeySchema.safeParse(req.body);
+    const parsed = UpdateDeveloperKeySchema.safeParse(req.body ?? {});
     if (!parsed.success) {
-      res.status(400).json({ error: 'Invalid API key update payload.' });
+      res.status(400).json(formatKeyConfigZodError(parsed.error, 'Invalid API key update payload.'));
       return;
     }
-    let updated: ReturnType<typeof updateUserGatewayKey>;
+    let updated: Awaited<ReturnType<typeof updateUserGatewayKeyAsync>>;
     try {
       const effectiveLimit =
         parsed.data.rateLimit !== undefined ? parsed.data.rateLimit : parsed.data.rateLimitPerMinute;
-      updated = updateUserGatewayKey(req.params.id, req.userRecord.id, {
+      updated = await updateUserGatewayKeyAsync(req.params.id, req.userRecord.id, {
         ...parsed.data,
         rateLimit: effectiveLimit,
         rateLimitPerMinute: effectiveLimit,
@@ -12115,6 +12233,10 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
         scopes: parsed.data.scopes as GatewayScope[] | undefined,
       });
     } catch (err) {
+      if (err instanceof GatewayPersistenceError) {
+        res.status(err.status).json({ errorCode: err.code, error: err.message });
+        return;
+      }
       res.status(400).json({
         error: err instanceof Error ? err.message : 'Invalid update payload.',
       });
@@ -12147,7 +12269,17 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       res.status(401).json({ error: 'Authentication required.' });
       return;
     }
-    const revoked = revokeUserGatewayKey(req.params.id, req.userRecord.id);
+    let revoked: Awaited<ReturnType<typeof revokeUserGatewayKeyAsync>>;
+    try {
+      revoked = await revokeUserGatewayKeyAsync(req.params.id, req.userRecord.id);
+    } catch (err) {
+      if (err instanceof GatewayPersistenceError) {
+        res.status(err.status).json({ errorCode: err.code, error: err.message });
+        return;
+      }
+      res.status(500).json({ error: 'Unable to revoke API key.' });
+      return;
+    }
     if (!revoked) {
       res.status(404).json({ error: 'API key not found.' });
       return;
@@ -12175,15 +12307,19 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     }
     const parsed = RegenerateDeveloperKeySchema.safeParse(req.body ?? {});
     if (!parsed.success) {
-      res.status(400).json({ error: 'Invalid regeneration options.' });
+      res.status(400).json(formatKeyConfigZodError(parsed.error, 'Invalid regeneration options.'));
       return;
     }
-    let regenerated: ReturnType<typeof regenerateUserGatewayKey>;
+    let regenerated: Awaited<ReturnType<typeof regenerateUserGatewayKeyAsync>>;
     try {
-      regenerated = regenerateUserGatewayKey(req.params.id, req.userRecord.id, {
+      regenerated = await regenerateUserGatewayKeyAsync(req.params.id, req.userRecord.id, {
         expiresAt: parsed.data.expiresAt,
       });
     } catch (err) {
+      if (err instanceof GatewayPersistenceError) {
+        res.status(err.status).json({ errorCode: err.code, error: err.message });
+        return;
+      }
       res.status(400).json({
         error: err instanceof Error ? err.message : 'Unable to regenerate API key.',
       });
@@ -12219,12 +12355,23 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       res.status(401).json({ error: 'Authentication required.' });
       return;
     }
-    const ownedTarget = listGatewayKeysByOwner(req.userRecord.id).find((k) => k.id === req.params.id);
-    if (!ownedTarget) {
-      res.status(404).json({ error: 'API key not found.' });
+    let ownedTarget: Awaited<ReturnType<typeof listGatewayKeysByOwnerAsync>>[number] | undefined;
+    let removed = false;
+    try {
+      ownedTarget = (await listGatewayKeysByOwnerAsync(req.userRecord.id)).find((k) => k.id === req.params.id);
+      if (!ownedTarget) {
+        res.status(404).json({ error: 'API key not found.' });
+        return;
+      }
+      removed = await deleteUserGatewayKeyAsync(req.params.id, req.userRecord.id);
+    } catch (err) {
+      if (err instanceof GatewayPersistenceError) {
+        res.status(err.status).json({ errorCode: err.code, error: err.message });
+        return;
+      }
+      res.status(500).json({ error: 'Unable to delete API key.' });
       return;
     }
-    const removed = deleteUserGatewayKey(req.params.id, req.userRecord.id);
     if (!removed) {
       res.status(404).json({ error: 'API key not found.' });
       return;

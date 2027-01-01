@@ -675,6 +675,7 @@ create table if not exists public.developer_api_keys (
 );
 
 create index if not exists idx_dev_api_keys_user_id on public.developer_api_keys(user_id, created_at desc);
+create index if not exists idx_dev_api_keys_user_active on public.developer_api_keys(user_id, revoked_at);
 create index if not exists idx_dev_api_keys_hash on public.developer_api_keys(key_hash);
 
 create table if not exists public.developer_api_usage (
@@ -729,10 +730,13 @@ create policy "developer_api_logs_service_role_all" on public.developer_api_logs
 drop policy if exists "developer_api_logs_select_own" on public.developer_api_logs;
 create policy "developer_api_logs_select_own" on public.developer_api_logs for select to authenticated using (auth.uid() = user_id);
 
+drop function if exists public.krypton_consume_developer_api_quota(uuid, uuid, integer);
+
 create or replace function public.krypton_consume_developer_api_quota(
   p_key_id uuid,
   p_user_id uuid default null,
-  p_limit integer default 30
+  p_limit integer default 30,
+  p_window text default 'minute'
 )
 returns jsonb
 language plpgsql
@@ -742,11 +746,21 @@ as $$
 declare
   v_now timestamptz := clock_timestamp();
   v_day text := to_char(v_now at time zone 'UTC', 'YYYY-MM-DD');
+  v_window text := case
+    when lower(coalesce(p_window, 'minute')) in ('minute', 'hour', 'day')
+      then lower(coalesce(p_window, 'minute'))
+    else 'minute'
+  end;
+  v_interval interval := case
+    when v_window = 'day' then interval '24 hours'
+    when v_window = 'hour' then interval '1 hour'
+    else interval '60 seconds'
+  end;
   v_unlimited boolean := (p_limit is not null and p_limit <= 0);
   v_limit integer := case when v_unlimited then 0 else greatest(coalesce(p_limit, 30), 1) end;
   v_row public.developer_api_usage%rowtype;
-  v_min_start timestamptz;
-  v_min_count integer;
+  v_win_start timestamptz;
+  v_win_count integer;
   v_day_count integer;
   v_reset_at timestamptz;
   v_retry_after integer;
@@ -768,22 +782,22 @@ begin
     v_day_count := coalesce(v_row.day_count, 0);
   end if;
 
-  if v_row.minute_window_start <= (v_now - interval '60 seconds') then
-    v_min_start := v_now;
-    v_min_count := 0;
+  if v_row.minute_window_start <= (v_now - v_interval) then
+    v_win_start := v_now;
+    v_win_count := 0;
   else
-    v_min_start := v_row.minute_window_start;
-    v_min_count := coalesce(v_row.minute_count, 0);
+    v_win_start := v_row.minute_window_start;
+    v_win_count := coalesce(v_row.minute_count, 0);
   end if;
 
-  v_reset_at := v_min_start + interval '60 seconds';
+  v_reset_at := v_win_start + v_interval;
 
-  if not v_unlimited and v_min_count >= v_limit then
+  if not v_unlimited and v_win_count >= v_limit then
     v_retry_after := greatest(1, ceil(extract(epoch from (v_reset_at - v_now)))::integer);
     update public.developer_api_usage
     set
-      minute_window_start = v_min_start,
-      minute_count = v_min_count,
+      minute_window_start = v_win_start,
+      minute_count = v_win_count,
       day_key = v_day,
       day_count = v_day_count,
       updated_at = v_now
@@ -792,7 +806,8 @@ begin
     return jsonb_build_object(
       'allowed', false,
       'limit', v_limit,
-      'used', v_min_count,
+      'window', v_window,
+      'used', v_win_count,
       'remaining', 0,
       'reset_at', v_reset_at,
       'retry_after_seconds', v_retry_after,
@@ -801,14 +816,14 @@ begin
     );
   end if;
 
-  v_min_count := v_min_count + 1;
+  v_win_count := v_win_count + 1;
   v_day_count := v_day_count + 1;
 
   update public.developer_api_usage
   set
     user_id = coalesce(p_user_id, user_id),
-    minute_window_start = v_min_start,
-    minute_count = v_min_count,
+    minute_window_start = v_win_start,
+    minute_count = v_win_count,
     day_key = v_day,
     day_count = v_day_count,
     updated_at = v_now
@@ -817,8 +832,9 @@ begin
   return jsonb_build_object(
     'allowed', true,
     'limit', v_limit,
-    'used', v_min_count,
-    'remaining', case when v_unlimited then 999999 else greatest(0, v_limit - v_min_count) end,
+    'window', v_window,
+    'used', v_win_count,
+    'remaining', case when v_unlimited then 999999 else greatest(0, v_limit - v_win_count) end,
     'reset_at', v_reset_at,
     'retry_after_seconds', 0,
     'day_key', v_day,
@@ -827,8 +843,8 @@ begin
 end;
 $$;
 
-revoke all on function public.krypton_consume_developer_api_quota(uuid, uuid, integer) from public, anon, authenticated;
-grant execute on function public.krypton_consume_developer_api_quota(uuid, uuid, integer) to service_role;
+revoke all on function public.krypton_consume_developer_api_quota(uuid, uuid, integer, text) from public, anon, authenticated;
+grant execute on function public.krypton_consume_developer_api_quota(uuid, uuid, integer, text) to service_role;
 
 create or replace function public.krypton_record_developer_api_request(
   p_key_id uuid,

@@ -465,7 +465,9 @@ export function DevelopersPage({
     setNotice(null);
     const res = await fetch(apiUrl('/api/developer/keys'), {
       method: 'POST',
-      headers: getDeveloperGateHeaders(getAuthHeaders(authToken)),
+      headers: getDeveloperGateHeaders(
+        getAuthHeaders(authToken, { 'Content-Type': 'application/json' })
+      ),
       credentials: 'include',
       body: JSON.stringify(payload),
     });
@@ -474,10 +476,18 @@ export function DevelopersPage({
       plaintextKey?: string;
       error?: string;
       errorCode?: string;
+      issues?: Array<{ path?: string; message?: string }>;
     }>(res);
     if (forceLockIfGateError(res.status, data?.errorCode)) return null;
-    if (!res.ok) {
-      throw new Error(data?.error || (isAr ? 'تعذر إنشاء مفتاح API.' : 'Unable to create API key.'));
+    if (!res.ok || !data?.plaintextKey) {
+      const issueDetail = Array.isArray(data?.issues) && data.issues.length > 0
+        ? data.issues
+            .map((i) => (i.path ? `${i.path}: ${i.message || 'invalid'}` : i.message || ''))
+            .filter(Boolean)
+            .join(' | ')
+        : '';
+      const baseError = data?.error || (isAr ? 'تعذر إنشاء مفتاح API.' : 'Unable to create API key.');
+      throw new Error(issueDetail && !baseError.includes(issueDetail) ? `${baseError} (${issueDetail})` : baseError);
     }
     setNotice(
       isAr
@@ -485,14 +495,16 @@ export function DevelopersPage({
         : 'API key created. Copy it now — it will not be shown again.'
     );
     await loadDocsAndOverview();
-    return { plaintextKey: data?.plaintextKey };
+    return { plaintextKey: data.plaintextKey };
   };
 
   const handleToggleKey = async (key: GatewayKeyRow) => {
     setError(null);
     const res = await fetch(apiUrl(`/api/developer/keys/${encodeURIComponent(key.id)}`), {
       method: 'PATCH',
-      headers: getDeveloperGateHeaders(getAuthHeaders(authToken)),
+      headers: getDeveloperGateHeaders(
+        getAuthHeaders(authToken, { 'Content-Type': 'application/json' })
+      ),
       credentials: 'include',
       body: JSON.stringify({ enabled: !key.enabled }),
     });
@@ -1167,7 +1179,7 @@ export function DevelopersPage({
                     </div>
                     <div className="rounded-lg border border-[#00FF87]/15 bg-[#030604] p-3">
                       <div className="text-[10px] text-[#6AA885]">SCOPES</div>
-                      <div className="mt-1 text-[#FF8C33]">freefire · pubg · stats</div>
+                      <div className="mt-1 text-[#FF8C33]">lookup · stats · pubg</div>
                     </div>
                   </div>
                 </div>
@@ -1188,7 +1200,8 @@ export function DevelopersPage({
                   </p>
                   <div className="font-mono text-[11px] text-[#CBD5E1] space-y-1">
                     <div>
-                      <span className="text-[#6AA885]">Scope:</span> <span className="text-[#FF8C33]">freefire:read</span>
+                      <span className="text-[#6AA885]">Scope:</span> <span className="text-[#FF8C33]">lookup</span>{' '}
+                      <span className="text-[#6AA885]">(alias: freefire:read)</span>
                     </div>
                     <div>
                       <span className="text-[#6AA885]">Query:</span> <code>uid</code> (required, 6–12 digits), <code>region</code> (optional, default <code>AUTO</code>)
@@ -1220,7 +1233,8 @@ export function DevelopersPage({
                   )}
                   <div className="font-mono text-[11px] text-[#CBD5E1] space-y-1">
                     <div>
-                      <span className="text-[#6AA885]">Scope:</span> <span className="text-[#FF8C33]">pubg:read</span>
+                      <span className="text-[#6AA885]">Scope:</span> <span className="text-[#FF8C33]">pubg</span>{' '}
+                      <span className="text-[#6AA885]">(alias: pubg:read)</span>
                     </div>
                     <div>
                       <span className="text-[#6AA885]">Query:</span> <code>uid</code> (required, 2–32 chars), <code>region</code> (optional, default <code>GLOBAL</code>)
@@ -1238,7 +1252,8 @@ export function DevelopersPage({
                     {renderStatusBadge('operational')}
                   </div>
                   <div className="font-mono text-[11px] text-[#CBD5E1]">
-                    <span className="text-[#6AA885]">Scope:</span> <span className="text-[#FF8C33]">stats:read</span> ·{' '}
+                    <span className="text-[#6AA885]">Scope:</span> <span className="text-[#FF8C33]">stats</span>{' '}
+                    <span className="text-[#6AA885]">(alias: stats:read)</span> ·{' '}
                     {isAr ? 'التحقق من حالة البوابة وحدود المفتاح.' : 'Verify gateway availability and key rate-limit headers.'}
                   </div>
                 </div>

@@ -14,6 +14,33 @@ const DEV_GATE_SETTING_KEY = 'developer_portal_security';
 const DEV_GATE_FILE = path.join(process.cwd(), 'data', 'developer-gate.json');
 const MAX_ATTEMPT_LOGS = 150;
 const MAX_LOCKOUT_ENTRIES = 500;
+const REMOTE_REFRESH_TTL_MS = 5_000;
+
+export class DeveloperGatePersistenceError extends Error {
+  readonly status = 503;
+  readonly code = 'DEV_GATE_DB_UNAVAILABLE';
+  constructor(message: string) {
+    super(message);
+    this.name = 'DeveloperGatePersistenceError';
+  }
+}
+
+export function isRemotePersistSuccessful(result: unknown): { ok: boolean; error?: string } {
+  if (typeof result === 'boolean') {
+    return { ok: result };
+  }
+  if (result && typeof result === 'object' && 'ok' in result) {
+    const obj = result as { ok?: unknown; error?: unknown };
+    return {
+      ok: obj.ok === true,
+      error: typeof obj.error === 'string' && obj.error.trim() ? obj.error.trim() : undefined,
+    };
+  }
+  return { ok: false, error: 'Unexpected persistence response.' };
+}
+
+let lastRemoteSyncAt = 0;
+let remoteRefreshInFlight: Promise<void> | null = null;
 
 export type DeveloperGateUsageMode = 'multi' | 'single';
 export type DeveloperGateDisabledBehavior = 'locked' | 'open';
@@ -277,27 +304,43 @@ function getConfig(): StoredDeveloperGateConfig {
 
 async function persistConfig(
   cfg: StoredDeveloperGateConfig,
-  opts?: { requireRemote?: boolean }
+  opts?: { requireRemote?: boolean; previousSnapshot?: StoredDeveloperGateConfig | null }
 ): Promise<void> {
   cfg.updatedAt = new Date().toISOString();
-  cachedConfig = cfg;
   if (testMemoryOnlyMode) {
+    cachedConfig = cfg;
     return Promise.resolve();
   }
+  if (opts?.requireRemote && isSupabaseConfigured()) {
+    const savedRaw = await persistAppSettingToSupabase(DEV_GATE_SETTING_KEY, cfg);
+    const saved = isRemotePersistSuccessful(savedRaw);
+    if (!saved.ok) {
+      if (opts.previousSnapshot) {
+        cachedConfig = opts.previousSnapshot;
+      }
+      throw new DeveloperGatePersistenceError(
+        saved.error
+          ? `Failed to persist developer gate configuration to authoritative database: ${saved.error}`
+          : 'Failed to persist developer gate configuration to authoritative database.'
+      );
+    }
+    cachedConfig = cfg;
+    lastRemoteSyncAt = Date.now();
+    writeLocalFile(cfg);
+    return;
+  }
+  cachedConfig = cfg;
   writeLocalFile(cfg);
   if (!isSupabaseConfigured()) {
     return Promise.resolve();
   }
-  if (opts?.requireRemote) {
-    const success = await persistAppSettingToSupabase(DEV_GATE_SETTING_KEY, cfg);
-    if (!success) {
-      throw new Error('Failed to persist developer gate configuration to authoritative database.');
-    }
-    return;
-  }
   persistChain = persistChain
     .then(async () => {
-      await persistAppSettingToSupabase(DEV_GATE_SETTING_KEY, cfg);
+      const savedRaw = await persistAppSettingToSupabase(DEV_GATE_SETTING_KEY, cfg);
+      const saved = isRemotePersistSuccessful(savedRaw);
+      if (saved.ok) {
+        lastRemoteSyncAt = Date.now();
+      }
     })
     .catch(() => {
       // Keep local/memory authoritative if background write temporarily fails
@@ -315,21 +358,41 @@ export async function hydrateDeveloperGateFromSupabase(): Promise<void> {
     const remote = await getAppSettingFromSupabase<unknown>(DEV_GATE_SETTING_KEY, null);
     if (remote && typeof remote === 'object') {
       const sanitized = sanitizeStoredConfig(remote);
-      // Safety preservation: never overwrite an active local/cached codeHash with null
-      if (!sanitized.codeHash && cachedConfig?.codeHash) {
+      // Safety preservation: only preserve active local codeHash if remote has never been revoked
+      if (!sanitized.codeHash && !sanitized.revokedAt && cachedConfig?.codeHash) {
         sanitized.codeHash = cachedConfig.codeHash;
         sanitized.codeSetAt = cachedConfig.codeSetAt;
         sanitized.codeUpdatedBy = cachedConfig.codeUpdatedBy;
         sanitized.sessionVersion = Math.max(sanitized.sessionVersion, cachedConfig.sessionVersion);
       }
       cachedConfig = sanitized;
+      lastRemoteSyncAt = Date.now();
       writeLocalFile(sanitized);
     } else {
       getConfig();
+      lastRemoteSyncAt = Date.now();
     }
   } catch {
     getConfig();
   }
+}
+
+export async function refreshDeveloperGateFromSupabase(
+  maxAgeMs: number = REMOTE_REFRESH_TTL_MS
+): Promise<void> {
+  if (testMemoryOnlyMode || !isSupabaseConfigured()) return;
+  if (Date.now() - lastRemoteSyncAt < maxAgeMs && cachedConfig) return;
+  if (remoteRefreshInFlight) {
+    return remoteRefreshInFlight;
+  }
+  remoteRefreshInFlight = hydrateDeveloperGateFromSupabase().finally(() => {
+    remoteRefreshInFlight = null;
+  });
+  return remoteRefreshInFlight;
+}
+
+function cloneConfig(cfg: StoredDeveloperGateConfig): StoredDeveloperGateConfig {
+  return JSON.parse(JSON.stringify(cfg)) as StoredDeveloperGateConfig;
 }
 
 /**
@@ -338,6 +401,8 @@ export async function hydrateDeveloperGateFromSupabase(): Promise<void> {
  */
 export function resetDeveloperGateForTests(overrides?: Partial<StoredDeveloperGateConfig>): void {
   testMemoryOnlyMode = true;
+  lastRemoteSyncAt = 0;
+  remoteRefreshInFlight = null;
   globalIpHits.clear();
   cachedConfig = {
     ...createDefaultConfig(),
@@ -622,7 +687,8 @@ export async function generateNewDeveloperGateCode(
   },
   actor: string
 ): Promise<{ accessCode: string; overview: DeveloperGateAdminOverview }> {
-  const cfg = getConfig();
+  const previousSnapshot = cloneConfig(getConfig());
+  const cfg = cloneConfig(previousSnapshot);
   const accessCode = buildStrongAccessCode();
   const normalizedExp = normalizeExpiresAt(opts.expiresAt);
   cfg.codeHash = hashPassword(accessCode);
@@ -639,7 +705,7 @@ export async function generateNewDeveloperGateCode(
     cfg.expiresAt = normalizedExp;
   }
   cfg.sessionVersion += 1;
-  await persistConfig(cfg, { requireRemote: true });
+  await persistConfig(cfg, { requireRemote: true, previousSnapshot });
   return {
     accessCode,
     overview: getDeveloperGateAdminOverview(),
@@ -658,7 +724,8 @@ export async function setCustomDeveloperGateCode(
   if (clean.length < 6 || clean.length > 128) {
     throw new Error('Access code must be between 6 and 128 characters.');
   }
-  const cfg = getConfig();
+  const previousSnapshot = cloneConfig(getConfig());
+  const cfg = cloneConfig(previousSnapshot);
   const normalizedExp = normalizeExpiresAt(opts.expiresAt);
   cfg.codeHash = hashPassword(clean);
   cfg.codeSetAt = new Date().toISOString();
@@ -674,28 +741,30 @@ export async function setCustomDeveloperGateCode(
     cfg.expiresAt = normalizedExp;
   }
   cfg.sessionVersion += 1;
-  await persistConfig(cfg, { requireRemote: true });
+  await persistConfig(cfg, { requireRemote: true, previousSnapshot });
   return getDeveloperGateAdminOverview();
 }
 
 export async function revokeDeveloperGateCode(actor: string): Promise<DeveloperGateAdminOverview> {
-  const cfg = getConfig();
+  const previousSnapshot = cloneConfig(getConfig());
+  const cfg = cloneConfig(previousSnapshot);
   cfg.codeHash = null;
   cfg.revokedAt = new Date().toISOString();
   cfg.codeUpdatedBy = actor;
   cfg.singleUseConsumedAt = null;
   cfg.sessionVersion += 1;
-  await persistConfig(cfg, { requireRemote: true });
+  await persistConfig(cfg, { requireRemote: true, previousSnapshot });
   return getDeveloperGateAdminOverview();
 }
 
 export async function revokeAllDeveloperGateSessions(
   actor: string
 ): Promise<DeveloperGateAdminOverview> {
-  const cfg = getConfig();
+  const previousSnapshot = cloneConfig(getConfig());
+  const cfg = cloneConfig(previousSnapshot);
   cfg.sessionVersion += 1;
   cfg.codeUpdatedBy = actor;
-  await persistConfig(cfg);
+  await persistConfig(cfg, { requireRemote: true, previousSnapshot });
   return getDeveloperGateAdminOverview();
 }
 

@@ -175,12 +175,22 @@ export function DeveloperApiKeysManager({
       return;
     }
 
+    const numericLimit = Number(rateLimit);
+    if (!Number.isFinite(numericLimit) || numericLimit < 0 || numericLimit > 100000) {
+      setLocalError(
+        isAr
+          ? 'يجب أن يكون حد الطلبات عدداً بين 0 (غير محدود) و 100000.'
+          : 'Rate limit must be a number between 0 (unlimited) and 100,000.'
+      );
+      return;
+    }
+
     setCreating(true);
     setLocalError(null);
     onClearExternalRevealedKey?.();
 
     try {
-      const parsedLimit = Math.max(0, Math.floor(Number(rateLimit) || 0));
+      const parsedLimit = Math.floor(numericLimit);
       const result = await onCreate({
         name: cleanName,
         scopes: selectedScopes,

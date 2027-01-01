@@ -15,6 +15,7 @@ process.env.SUPABASE_SERVICE_ROLE_KEY = '';
 process.env.SUPABASE_ANON_KEY = '';
 
 const {
+  GatewayPersistenceError,
   authenticateGatewayKey,
   createGatewayKey,
   getGatewayAnalytics,
@@ -754,5 +755,134 @@ test('API Gateway: supports canonical scopes, unlimited rateLimit=0, and hour/da
   }
   // Succeeds again after 1 hour passes
   assert.equal(authenticateGatewayKey(hourlyKey.plaintextKey, 'lookup', 4_700_000).ok, true);
+});
+
+test('API Gateway: reports INVALID_API_KEY_CONFIG with Zod v4 issues when Content-Type is missing and exposes GatewayPersistenceError(503)', async () => {
+  resetGatewayStoreForTests();
+  resetDeveloperGateForTests({ enabled: false, disabledBehavior: 'open' });
+  const db = getDb();
+  const now = new Date().toISOString();
+  const userId = 'gw-header-check-user';
+  db.users = [
+    {
+      id: userId,
+      username: 'gw_header_user',
+      fullName: 'GW Header User',
+      email: 'header@krypton-gw.test',
+      phone: '0559990001',
+      role: 'user',
+      status: 'active',
+      passwordHash: 'hash',
+      emailVerified: true,
+      verificationToken: null,
+      verificationExpiresAt: null,
+      resetToken: null,
+      resetExpiresAt: null,
+      authProvider: 'local',
+      tokenVersion: 1,
+      createdAt: now,
+    },
+  ];
+  saveDb();
+
+  const token = signAuthToken(
+    { sub: userId, role: 'user', email: 'header@krypton-gw.test', tokenVersion: 1 },
+    3600
+  );
+
+  const app = await createApp({ enableFrontend: false });
+  const server: http.Server = app.listen(0, '127.0.0.1');
+  await new Promise<void>((resolve) => server.once('listening', resolve));
+  const addr = server.address();
+  const baseUrl = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`;
+
+  try {
+    // 1. Reproduce missing Content-Type header (express.json ignores body -> {})
+    const noContentTypeRes = await fetch(`${baseUrl}/api/developer/keys`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'text/plain;charset=UTF-8',
+      },
+      body: JSON.stringify({
+        name: 'Should Fail Without JSON Content-Type',
+        scopes: ['lookup'],
+        rateLimit: 10,
+      }),
+    });
+    assert.equal(noContentTypeRes.status, 400);
+    const noCtBody = (await noContentTypeRes.json()) as {
+      errorCode?: string;
+      error?: string;
+      issues?: Array<{ path: string; message: string }>;
+    };
+    assert.equal(noCtBody.errorCode, 'INVALID_API_KEY_CONFIG');
+    assert.ok(Array.isArray(noCtBody.issues) && noCtBody.issues.length >= 1);
+
+    // 2. Sending Content-Type: application/json succeeds with 201 and plaintextKey
+    const okRes = await fetch(`${baseUrl}/api/developer/keys`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        name: 'Header Check Key',
+        scopes: ['lookup', 'stats'],
+        rateLimit: 0,
+        rateLimitWindow: 'day',
+      }),
+    });
+    assert.equal(okRes.status, 201);
+    const okBody = (await okRes.json()) as {
+      plaintextKey?: string;
+      key?: { id: string; rateLimit: number; rateLimitWindow: string };
+    };
+    assert.ok(okBody.plaintextKey?.startsWith('kff_live_'));
+    assert.equal(okBody.key?.rateLimit, 0);
+    assert.equal(okBody.key?.rateLimitWindow, 'day');
+
+    // 3. Invalid update payload returns INVALID_API_KEY_CONFIG + issues
+    const badPatchRes = await fetch(`${baseUrl}/api/developer/keys/${okBody.key!.id}`, {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ rateLimit: -5 }),
+    });
+    assert.equal(badPatchRes.status, 400);
+    const badPatchBody = (await badPatchRes.json()) as {
+      errorCode?: string;
+      issues?: Array<{ path: string; message: string }>;
+    };
+    assert.equal(badPatchBody.errorCode, 'INVALID_API_KEY_CONFIG');
+    assert.ok(Array.isArray(badPatchBody.issues) && badPatchBody.issues.length >= 1);
+
+    // 4. CORS preflight allows X-Developer-Gate-Token on same-origin
+    const optionsRes = await fetch(`${baseUrl}/api/developer/keys`, {
+      method: 'OPTIONS',
+      headers: {
+        Origin: baseUrl,
+        'Access-Control-Request-Method': 'POST',
+        'Access-Control-Request-Headers': 'Content-Type, Authorization, X-Developer-Gate-Token',
+      },
+    });
+    assert.equal(optionsRes.status, 204);
+    assert.match(
+      optionsRes.headers.get('access-control-allow-headers') || '',
+      /X-Developer-Gate-Token/i
+    );
+
+    // 5. GatewayPersistenceError defaults
+    const dbErr = new GatewayPersistenceError('DB unavailable');
+    assert.equal(dbErr.status, 503);
+    assert.equal(dbErr.code, 'GATEWAY_DB_UNAVAILABLE');
+    const schemaErr = new GatewayPersistenceError('Schema outdated', 'GATEWAY_SCHEMA_OUTDATED');
+    assert.equal(schemaErr.status, 503);
+    assert.equal(schemaErr.code, 'GATEWAY_SCHEMA_OUTDATED');
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
 });
 

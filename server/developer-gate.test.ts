@@ -15,7 +15,9 @@ const { createApp } = await import('../server.ts');
 const { signAuthToken } = await import('./auth.ts');
 const {
   DEV_GATE_COOKIE,
+  DeveloperGatePersistenceError,
   getDeveloperGateAdminOverview,
+  isRemotePersistSuccessful,
   resetDeveloperGateForTests,
 } = await import('./developer-gate.ts');
 const { resetGatewayStoreForTests } = await import('./gateway.ts');
@@ -631,5 +633,21 @@ describe('Developer Portal Security Gate & Unified Gateway Flow', () => {
         'Live data/developer-gate.json must remain disabledBehavior: locked'
       );
     }
+  });
+
+  it('15. accurately evaluates { ok: false } remote persistence results and DeveloperGatePersistenceError', () => {
+    const failObj = isRemotePersistSuccessful({ ok: false, error: 'boom' });
+    assert.equal(failObj.ok, false);
+    assert.equal(failObj.error, 'boom');
+
+    const okObj = isRemotePersistSuccessful({ ok: true });
+    assert.equal(okObj.ok, true);
+
+    assert.equal(isRemotePersistSuccessful(false).ok, false);
+    assert.equal(isRemotePersistSuccessful(true).ok, true);
+
+    const err = new DeveloperGatePersistenceError('DB down');
+    assert.equal(err.status, 503);
+    assert.equal(err.code, 'DEV_GATE_DB_UNAVAILABLE');
   });
 });

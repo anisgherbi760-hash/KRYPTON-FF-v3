@@ -478,15 +478,27 @@ export function AdminApiGatewayPanel({ authToken, lang }: AdminApiGatewayPanelPr
       },
       body: JSON.stringify(payload),
     });
-    const parsed = await readJsonSafe<{ plaintextKey?: string; error?: string }>(res);
+    const parsed = await readJsonSafe<{
+      plaintextKey?: string;
+      error?: string;
+      issues?: Array<{ path?: string; message?: string }>;
+    }>(res);
     if (!res.ok || !parsed.data?.plaintextKey) {
-      throw new Error(parsed.data?.error || 'Could not create API key.');
+      const issueDetail = Array.isArray(parsed.data?.issues) && parsed.data.issues.length > 0
+        ? parsed.data.issues
+            .map((i) => (i.path ? `${i.path}: ${i.message || 'invalid'}` : i.message || ''))
+            .filter(Boolean)
+            .join(' | ')
+        : '';
+      const baseError = parsed.data?.error || 'Could not create API key.';
+      throw new Error(issueDetail && !baseError.includes(issueDetail) ? `${baseError} (${issueDetail})` : baseError);
     }
     await loadGateway();
     return { plaintextKey: parsed.data.plaintextKey };
   };
 
   const handleToggleEnabled = async (key: GatewayKeyRow) => {
+    setError(null);
     const res = await fetch(apiUrl(`/api/admin/gateway/keys/${encodeURIComponent(key.id)}`), {
       method: 'PATCH',
       credentials: 'include',
@@ -496,10 +508,16 @@ export function AdminApiGatewayPanel({ authToken, lang }: AdminApiGatewayPanelPr
       },
       body: JSON.stringify({ enabled: !key.enabled }),
     });
-    if (res.ok) await loadGateway();
+    if (!res.ok) {
+      const parsed = await readJsonSafe<{ error?: string }>(res);
+      setError(parsed.data?.error || 'Could not update API key.');
+      return;
+    }
+    await loadGateway();
   };
 
   const handleRevoke = async (keyId: string) => {
+    setError(null);
     const res = await fetch(
       apiUrl(`/api/admin/gateway/keys/${encodeURIComponent(keyId)}/revoke`),
       {
@@ -508,16 +526,27 @@ export function AdminApiGatewayPanel({ authToken, lang }: AdminApiGatewayPanelPr
         headers: getAuthHeaders(authToken),
       }
     );
-    if (res.ok) await loadGateway();
+    if (!res.ok) {
+      const parsed = await readJsonSafe<{ error?: string }>(res);
+      setError(parsed.data?.error || 'Could not revoke API key.');
+      return;
+    }
+    await loadGateway();
   };
 
   const handleDelete = async (key: GatewayKeyRow) => {
+    setError(null);
     const res = await fetch(apiUrl(`/api/admin/gateway/keys/${encodeURIComponent(key.id)}`), {
       method: 'DELETE',
       credentials: 'include',
       headers: getAuthHeaders(authToken),
     });
-    if (res.ok) await loadGateway();
+    if (!res.ok) {
+      const parsed = await readJsonSafe<{ error?: string }>(res);
+      setError(parsed.data?.error || 'Could not delete API key.');
+      return;
+    }
+    await loadGateway();
   };
 
   const handleRunTest = async (e: React.FormEvent) => {
