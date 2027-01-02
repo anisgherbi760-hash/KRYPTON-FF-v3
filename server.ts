@@ -122,6 +122,7 @@ import {
   verifyAndAutoConfigureCredential,
 } from './server/credentials.service.ts';
 import { sanitizeProviderErrorText } from './server/providers/adapter.ts';
+import { sanitizeProfileForClient } from './server/profile-sanitizer.ts';
 import { aiStylizeAvatar } from './server/avatarStylizer.ts';
 import {
   activatePendingAdminInviteForVerifiedUser,
@@ -2069,37 +2070,6 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       featureFlags,
     });
   });
-
-  function sanitizeProfileForClient<T extends object>(
-    profile: T | undefined,
-    isAdmin: boolean
-  ): T | undefined {
-    if (!profile || isAdmin) return profile;
-    const cloned = { ...profile } as Record<string, unknown>;
-    delete cloned.providerName;
-    delete cloned.providerId;
-    delete cloned.providerSource;
-    delete cloned.source;
-    delete cloned.primarySource;
-    delete cloned.sources;
-    delete cloned.usedFallback;
-    delete cloned.supplementarySourcesUsed;
-    delete cloned.supplementaryEnriched;
-    delete cloned.fieldSources;
-    delete cloned.providerDiagnostics;
-    delete cloned.rawProviderResponse;
-    for (const key of ['equippedItems', 'emotes', 'arrivalAnimations']) {
-      if (Array.isArray(cloned[key])) {
-        cloned[key] = (cloned[key] as Array<Record<string, unknown>>).map((item) => {
-          if (!item || typeof item !== 'object') return item;
-          const rest = { ...item };
-          delete rest.source;
-          return rest;
-        });
-      }
-    }
-    return cloned as T;
-  }
 
   function sanitizeDiagnosticsForClient(
     diag: LookupProviderDiagnostics | undefined,
