@@ -768,7 +768,6 @@ function mapJsonToProfile(
     };
   }
 
-  const nicknameValue = nickname;
   const resolvedUid =
     asNonEmptyString(extractJsonByPath(rootObj, mapping.uidPath)) || uid;
   const levelNum = asNumberOrUndefined(
