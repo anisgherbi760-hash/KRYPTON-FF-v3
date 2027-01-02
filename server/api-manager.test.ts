@@ -992,6 +992,10 @@ test('10. NexFF optional enrichment enhances missing item names/decorations with
   await resetActiveProviderConfig();
   await setNexffSupplementaryStatus(true, 'superadmin@krypton-ff.test');
 
+  const { getDefaultNexffConfig } = await import('./providers/nexff-provider.ts');
+  assert.equal(getDefaultNexffConfig().endpoint, '/api/info');
+  assert.equal(getDefaultNexffConfig({ endpoint: '/api/freefire/get' }).endpoint, '/api/info');
+
   const res = await lookupFreeFireAccount('608823917', 'ME', {
     bypassCache: true,
     retryCount: 0,
@@ -1031,11 +1035,17 @@ test('10. NexFF optional enrichment enhances missing item names/decorations with
           { status: 200, headers: { 'content-type': 'application/json' } }
         );
       }
-      if (u.hostname === 'nexff.vercel.app' && u.pathname === '/api/freefire/get') {
+      if (u.hostname === 'nexff.vercel.app' && u.pathname === '/api/info') {
         assert.equal(u.searchParams.get('region'), 'ME');
         return new Response(
           JSON.stringify({
             data: {
+              player: {
+                nickname: 'NexFFNestedPlayer',
+                level: 1,
+                likes: 0,
+                region: 'ME',
+              },
               bannerUrl: 'https://gameskinbo.com/api/banner/dead.png',
               items: {
                 '203000202': {
