@@ -3121,6 +3121,170 @@ function hydrateProfileTimestamps(profile: FreeFireAccountProfile): FreeFireAcco
   return next;
 }
 
+async function tryNexffAccountFallback(
+  uid: string,
+  region: ApiRegionCode,
+  reg: StoredApiProvidersRegistry,
+  options: {
+    fetchImpl?: FetchLike;
+    imageProbeImpl?: ImageProbeFn;
+    bypassCache?: boolean;
+    timeoutMs?: number;
+  } = {}
+): Promise<
+  | { ok: true; profile: FreeFireAccountProfile; httpStatus: number; contentType: string; latencyMs: number }
+  | { ok: false; httpStatus: number; error: string; detail: string; latencyMs: number }
+  | null
+> {
+  const cfg = getDefaultNexffConfig(reg.supplementaryNexff);
+  if (!cfg.installed || !cfg.enabled) return null;
+
+  const started = Date.now();
+  const effectiveRegion =
+    region && region !== 'AUTO' ? region : 'ME';
+  const result = await fetchNexffSupplementaryData(uid, effectiveRegion, {
+    ...cfg,
+    timeoutMs: Math.min(
+      Math.max(1500, options.timeoutMs ?? cfg.timeoutMs ?? 5500),
+      cfg.timeoutMs || 5500,
+      8000
+    ),
+  }, {
+    fetchImpl: options.fetchImpl,
+    imageProbeImpl: options.imageProbeImpl,
+    bypassCache: options.bypassCache,
+    needsMedia: true,
+    skipImageLiveProbe: Boolean(options.fetchImpl && !options.imageProbeImpl),
+  });
+
+  if (!result.ok) {
+    const failure = {
+      ok: false as const,
+      httpStatus: result.status,
+      error: result.error,
+      detail: result.detail,
+      latencyMs: result.latencyMs || Math.max(1, Date.now() - started),
+    };
+    recordNexffTelemetryOnRegistry(reg, {
+      ok: false,
+      httpStatus: failure.httpStatus,
+      contentType: result.contentType,
+      latencyMs: failure.latencyMs,
+      error: failure.error,
+      detail: failure.detail,
+    });
+    return failure;
+  }
+
+  const d = result.data;
+  const returnedUid = String(d.uid || '').trim();
+  const nickname = String(d.nickname || d.characterName || '').trim();
+  const hasVerifiedIdentity = Boolean(
+    returnedUid === uid &&
+    (nickname ||
+      (typeof d.level === 'number' && d.level > 0) ||
+      (typeof d.likes === 'number' && d.likes >= 0) ||
+      d.brRank || d.csRank || d.guildName ||
+      (Array.isArray(d.equippedItems) && d.equippedItems.length > 0))
+  );
+
+  if (!hasVerifiedIdentity) {
+    const failure = {
+      ok: false as const,
+      httpStatus: 502,
+      error: 'NexFF لم يُرجع هوية حساب موثوقة مطابقة للـ UID المطلوب.',
+      detail: 'NexFF fallback payload failed UID and identity validation.',
+      latencyMs: d.latencyMs || Math.max(1, Date.now() - started),
+    };
+    recordNexffTelemetryOnRegistry(reg, {
+      ok: false,
+      httpStatus: failure.httpStatus,
+      contentType: d.contentType,
+      latencyMs: failure.latencyMs,
+      error: failure.error,
+      detail: failure.detail,
+    });
+    return failure;
+  }
+
+  const profile: FreeFireAccountProfile = {
+    uid,
+    nickname,
+    level: d.level ?? d.primeLevel ?? null,
+    exp: d.exp,
+    likes: d.likes ?? null,
+    region: (d.accountRegion || d.region || effectiveRegion) as ApiRegionCode,
+    accountRegion: d.accountRegion || d.region,
+    banStatus: 'Unknown',
+    dataSource: 'live-api',
+    checkedAt: new Date().toISOString(),
+    avatarUrl: d.avatarUrl,
+    bannerUrl: d.bannerUrl,
+    characterName: d.characterName,
+    characterId: d.characterId,
+    equippedSkills: d.equippedSkills,
+    petName: d.petName,
+    petLevel: d.petLevel,
+    petId: d.petId,
+    petExp: d.petExp,
+    petSkinId: d.petSkinId,
+    primeLevel: d.primeLevel,
+    primeBannerUrl: d.primeBannerUrl,
+    brRank: d.brRank,
+    brMaxRank: d.brMaxRank,
+    brPoints: d.brPoints,
+    csRank: d.csRank,
+    csMaxRank: d.csMaxRank,
+    csStars: d.csStars,
+    guildName: d.guildName,
+    guildId: d.guildId,
+    guildLevel: d.guildLevel,
+    guildMembers: d.guildMembers,
+    guildCapacity: d.guildCapacity,
+    guildCaptainId: d.guildCaptainId,
+    signature: d.signature,
+    gender: d.gender,
+    accountType: d.accountType,
+    veteranLabel: d.veteranLabel,
+    isDeleted: d.isDeleted,
+    accountCreatedAt: d.createdAt,
+    lastLogin: d.lastLoginAt,
+    releaseVersion: d.releaseVersion,
+    seasonId: d.seasonId,
+    creditScore: d.creditScore,
+    diamondsSpent: d.diamondsSpent,
+    hasBooyahPass: d.hasBooyahPass,
+    booyahPassBadges: d.booyahPassBadges,
+    passes: d.passes,
+    extraFields: d.extraFields,
+    equippedItems: d.equippedItems,
+    badges: d.badges,
+    decorations: d.decorations,
+    providerName: cfg.name,
+    providerStatus: 'ok',
+    fieldSources: {
+      ...(nickname ? { nickname: 'nexff' as const } : {}),
+      ...(d.level !== undefined || d.primeLevel !== undefined ? { level: 'nexff' as const } : {}),
+      ...(d.likes !== undefined ? { likes: 'nexff' as const } : {}),
+    },
+  };
+
+  recordNexffTelemetryOnRegistry(reg, {
+    ok: true,
+    httpStatus: d.httpStatus || 200,
+    contentType: d.contentType,
+    latencyMs: d.latencyMs || Math.max(1, Date.now() - started),
+  });
+
+  return {
+    ok: true,
+    profile: hydrateProfileTimestamps(hydratePartialMediaUrls(profile)),
+    httpStatus: d.httpStatus || 200,
+    contentType: d.contentType || 'application/json',
+    latencyMs: d.latencyMs || Math.max(1, Date.now() - started),
+  };
+}
+
 export async function lookupFreeFireAccount(
   uid: string,
   region: ApiRegionCode,
@@ -3209,6 +3373,47 @@ export async function lookupFreeFireAccount(
   );
 
   if (eligibleProviders.length === 0) {
+    const nexffFallback = await tryNexffAccountFallback(cleanUid, cleanRegion, reg, options);
+    if (nexffFallback?.ok) {
+      await persistRegistry(reg).catch(() => {});
+      const diagnostics: LookupProviderDiagnostics = {
+        requestedUid: cleanUid,
+        requestedRegion: cleanRegion,
+        providerStatus: 'ok',
+        aggregationMode: 'parallel_aggregate',
+        servedByProviderId: NEXFF_SUPPLEMENTARY_ID,
+        servedByProviderName: getDefaultNexffConfig(reg.supplementaryNexff).name,
+        providersAttempted: 1,
+        providersSucceeded: [NEXFF_SUPPLEMENTARY_ID],
+        providersMatched: [NEXFF_SUPPLEMENTARY_ID],
+        confidenceScore: 65,
+        confidenceLevel: 'medium',
+        usedFallback: true,
+        totalAttempts: 1,
+        totalLatencyMs: nexffFallback.latencyMs,
+        attempts: [],
+      };
+      return {
+        ok: true,
+        profile: {
+          ...nexffFallback.profile,
+          confidenceScore: 65,
+          confidenceLevel: 'medium',
+          providersMatchedCount: 1,
+          providerName: getDefaultNexffConfig(reg.supplementaryNexff).name,
+          providerStatus: 'ok',
+          providerDiagnostics: diagnostics,
+        },
+        httpStatus: nexffFallback.httpStatus,
+        contentType: nexffFallback.contentType,
+        latencyMs: nexffFallback.latencyMs,
+        usedFallback: true,
+        cached: false,
+        providerStatus: 'ok',
+        providerDiagnostics: diagnostics,
+      };
+    }
+    await persistRegistry(reg).catch(() => {});
     const diagnostics: LookupProviderDiagnostics = {
       requestedUid: cleanUid,
       requestedRegion: cleanRegion,
@@ -3216,22 +3421,22 @@ export async function lookupFreeFireAccount(
       aggregationMode: 'parallel_aggregate',
       usedFallback: false,
       errorCode: 'PROVIDER_UNAVAILABLE',
-      providersAttempted: 0,
-      totalAttempts: 0,
-      totalLatencyMs: 0,
+      providersAttempted: nexffFallback ? 1 : 0,
+      totalAttempts: nexffFallback ? 1 : 0,
+      totalLatencyMs: nexffFallback?.latencyMs ?? 0,
       attempts: [],
     };
     return {
       ok: false,
-      status: 503,
-      httpStatus: 503,
-      contentType: 'none',
-      latencyMs: 0,
-      error: 'خدمة فحص حسابات Free Fire غير متاحة حالياً. يرجى المحاولة لاحقاً.',
+      status: nexffFallback?.httpStatus || 503,
+      httpStatus: nexffFallback?.httpStatus || 503,
+      contentType: 'application/json',
+      latencyMs: nexffFallback?.latencyMs ?? 0,
+      error: nexffFallback?.error || 'خدمة فحص حسابات Free Fire غير متاحة حالياً. يرجى المحاولة لاحقاً.',
       errorCode: 'PROVIDER_UNAVAILABLE',
       providerStatus: 'disabled',
       providerDiagnostics: diagnostics,
-      diagnosticDetail: `No eligible Free Fire providers (${skipped.map((s) => `${s.providerId}:${s.reason}`).join(', ') || 'NONE_ENABLED'}).`,
+      diagnosticDetail: nexffFallback?.detail || `No eligible Free Fire providers (${skipped.map((s) => `${s.providerId}:${s.reason}`).join(', ') || 'NONE_ENABLED'}).`,
     };
   }
 
@@ -3466,6 +3671,49 @@ export async function lookupFreeFireAccount(
 
       return finalPayload;
     }
+
+    // NexFF is the last-resort account lookup provider when every regular provider fails.
+    const nexffFallback = await tryNexffAccountFallback(cleanUid, cleanRegion, reg, options);
+    if (nexffFallback?.ok) {
+      await persistRegistry(reg).catch(() => {});
+      const diagnostics: LookupProviderDiagnostics = {
+        requestedUid: cleanUid,
+        requestedRegion: cleanRegion,
+        providerStatus: 'ok',
+        aggregationMode: 'parallel_aggregate',
+        servedByProviderId: NEXFF_SUPPLEMENTARY_ID,
+        servedByProviderName: getDefaultNexffConfig(reg.supplementaryNexff).name,
+        providersAttempted: aggResult.meta.providersAttempted + 1,
+        providersSucceeded: [NEXFF_SUPPLEMENTARY_ID],
+        providersMatched: [NEXFF_SUPPLEMENTARY_ID],
+        confidenceScore: 65,
+        confidenceLevel: 'medium',
+        usedFallback: true,
+        totalAttempts: allAttempts.length + 1,
+        totalLatencyMs: Math.max(1, Date.now() - startedAt),
+        attempts: allAttempts,
+      };
+      return {
+        ok: true as const,
+        profile: {
+          ...nexffFallback.profile,
+          confidenceScore: 65,
+          confidenceLevel: 'medium',
+          providersMatchedCount: 1,
+          providerName: getDefaultNexffConfig(reg.supplementaryNexff).name,
+          providerStatus: 'ok',
+          providerDiagnostics: diagnostics,
+        },
+        httpStatus: nexffFallback.httpStatus,
+        contentType: nexffFallback.contentType,
+        latencyMs: Math.max(1, Date.now() - startedAt),
+        usedFallback: true,
+        cached: false,
+        providerStatus: 'ok',
+        providerDiagnostics: diagnostics,
+      };
+    }
+    await persistRegistry(reg).catch(() => {});
 
     // All parallel providers failed or returned invalid data
     for (const fail of aggResult.meta.providersFailed) {
