@@ -108,6 +108,7 @@ import {
   testMobileVersoConnection,
 } from './providers/mobileverso-provider.ts';
 import {
+  resolveNexffRegion,
   clearNexffCache,
   enrichPrimaryProfileImages,
   fetchNexffSupplementaryData,
