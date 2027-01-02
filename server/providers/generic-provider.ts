@@ -701,6 +701,7 @@ function mapJsonToProfile(
       profile: FreeFireAccountProfile;
       validatedFields: string[];
       sampleMappedFields: Record<string, string | number | null>;
+      nicknameResolvedPath: string;
     }
   | { ok: false; error: string; diagnosticDetail: string } {
   const mapping = config.responseMapping;
@@ -1358,6 +1359,7 @@ function mapJsonToProfile(
     ok: true,
     profile,
     validatedFields,
+    nicknameResolvedPath: nicknameResolvedPath || mapping.nicknamePath,
     sampleMappedFields: {
       uid: resolvedUid,
       nickname,
@@ -1720,7 +1722,7 @@ export async function testGenericProviderConnection(
     latencyMs: fetchRes.latencyMs,
     endpointTested: fetchRes.endpointTested,
     message: `تم الاتصال بنجاح بمزود ${config.name} والتحقق من صحة JSON (${fetchRes.latencyMs}ms).`,
-    diagnosticDetail: `Verified fields: ${mapped.validatedFields.join(', ')} · Nickname: ${mapped.profile.nickname} · Nickname path: ${nicknameResolvedPath || mapping.nicknamePath}`,
+    diagnosticDetail: `Verified fields: ${mapped.validatedFields.join(', ')} · Nickname: ${mapped.profile.nickname} · Nickname path: ${mapped.nicknameResolvedPath}`,
     capabilities,
     validatedFields: mapped.validatedFields,
     sampleMappedFields: mapped.sampleMappedFields,
