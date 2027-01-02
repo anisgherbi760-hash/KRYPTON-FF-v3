@@ -3395,14 +3395,14 @@ export async function lookupFreeFireAccount(
         attempts: [],
       };
       return {
-        ok: true,
+        ok: true as const,
         profile: {
           ...nexffFallback.profile,
           confidenceScore: 65,
           confidenceLevel: 'medium',
           providersMatchedCount: 1,
           providerName: getDefaultNexffConfig(reg.supplementaryNexff).name,
-          providerStatus: 'ok',
+          providerStatus: 'ok' as ProviderStatusType,
           providerDiagnostics: diagnostics,
         },
         httpStatus: nexffFallback.httpStatus,
