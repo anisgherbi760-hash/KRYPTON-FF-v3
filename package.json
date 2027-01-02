@@ -24,7 +24,7 @@
     "cap:build": "npm run build && npx cap sync android"
   },
   "engines": {
-    "node": "22.x"
+    "node": "24.x"
   },
   "dependencies": {
     "@capacitor/android": "7",
