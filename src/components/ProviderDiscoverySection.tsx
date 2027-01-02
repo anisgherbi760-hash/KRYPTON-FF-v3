@@ -177,7 +177,7 @@ export function ProviderDiscoverySection({
   const L = LABELS[lang] || LABELS.en;
 
   const cardCls = 'rounded-xl border border-white/10 bg-[#0E1326] p-5 space-y-4 text-[#F8FAFC]';
-  const inputCls = 'w-full rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 text-xs text-[#F8FAFC]';
+  const inputCls = 'w-full min-h-[44px] rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 text-sm leading-normal text-[#F8FAFC]';
   const mutedCls = 'text-[#94A3B8]';
 
   // Discovery form state
