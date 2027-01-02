@@ -14,7 +14,9 @@ import {
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiUrl, getAuthHeaders, getStoredAuthToken, readJsonSafe } from '../lib/api.ts';
 import { formatAlgiersTime } from '../lib/dateTime.ts';
+import { streamFreeFireLikesOrder, type CheckProgressState } from '../lib/checkStream.ts';
 import { useI18n } from '../lib/i18n.ts';
+import { AccountCheckProgressBar } from './AccountCheckProgressBar.tsx';
 import type {
   ApiRegionCode,
   AuthUser,
@@ -84,6 +86,7 @@ export function LikesPage({
   const [playerError, setPlayerError] = useState<string | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
+  const [submitProgress, setSubmitProgress] = useState<CheckProgressState>({ stage: 'idle', percent: 0 });
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [retryAfterSec, setRetryAfterSec] = useState<number | null>(null);
   const [orderResult, setOrderResult] = useState<FreeFireLikesOrderResult | null>(null);
@@ -223,57 +226,41 @@ export function LikesPage({
         : `likes-${Date.now()}-${cleanUid}-${count}`;
 
     try {
-      const res = await fetch(apiUrl('/api/likes/send'), {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...getAuthHeaders(getStoredAuthToken()),
-        },
-        credentials: 'include',
-        body: JSON.stringify({
+      const outcome = await streamFreeFireLikesOrder({
+        body: {
           uid: cleanUid,
           region,
           count,
           idempotencyKey,
-        }),
+          lang,
+        },
+        headers: getAuthHeaders(getStoredAuthToken()),
+        onProgress: setSubmitProgress,
       });
-      const parsed = await readJsonSafe<{
-        ok?: boolean;
-        order?: FreeFireLikesOrderResult;
-        error?: string;
-        retryAfterSec?: number;
-      }>(res);
 
-      if (res.status === 401) {
-        onRequireAuth('login', authNotice);
-        return;
-      }
+      if (outcome.aborted) return;
 
-      if (!res.ok || !parsed.data?.ok || !parsed.data.order) {
-        setSubmitError(
-          parsed.data?.error ||
-            (isAr
-              ? 'تعذر تنفيذ طلب الإعجابات حالياً، يرجى المحاولة لاحقاً.'
-              : isFr
-              ? 'Impossible de traiter la demande de Likes actuellement.'
-              : 'Unable to complete the Likes request right now.')
-        );
-        if (parsed.data?.retryAfterSec) {
-          setRetryAfterSec(parsed.data.retryAfterSec);
+      if (!outcome.ok || !outcome.result) {
+        if (outcome.status === 401) {
+          onRequireAuth('login', authNotice);
+          return;
         }
+        if (typeof outcome.retryAfterSec === 'number' && outcome.retryAfterSec > 0) {
+          setRetryAfterSec(outcome.retryAfterSec);
+        }
+        setSubmitError(
+          outcome.error ||
+            (isAr
+              ? `تعذر تنفيذ طلب الإعجابات (HTTP ${outcome.status}).`
+              : isFr
+              ? `Impossible de traiter la demande (HTTP ${outcome.status}).`
+              : `Unable to complete the Likes request (HTTP ${outcome.status}).`)
+        );
         return;
       }
 
-      setOrderResult(parsed.data.order);
-      setHistory((prev) => [parsed.data!.order!, ...prev].slice(0, 10));
-    } catch {
-      setSubmitError(
-        isAr
-          ? 'تعذر الاتصال بخدمة الإعجابات حالياً.'
-          : isFr
-          ? 'Impossible de contacter le service de Likes.'
-          : 'Unable to reach the Likes service right now.'
-      );
+      setOrderResult(outcome.result);
+      setHistory((prev) => [outcome.result!, ...prev].slice(0, 10));
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
@@ -527,14 +514,12 @@ export function LikesPage({
             </span>
           </button>
           {submitting && (
-            <div
-              className="h-1.5 w-full overflow-hidden rounded-full bg-white/10"
-              role="progressbar"
-              aria-label={isAr ? 'جاري إرسال طلب الإعجابات' : isFr ? 'Envoi des Likes en cours' : 'Sending Likes request'}
-              aria-valuetext={isAr ? 'قيد التنفيذ' : isFr ? 'En cours' : 'In progress'}
-            >
-              <div className="h-full w-1/3 animate-pulse rounded-full bg-[#00E5FF]" />
-            </div>
+            <AccountCheckProgressBar
+              game="likes"
+              stage={submitProgress.stage === 'idle' ? 'connecting' : submitProgress.stage}
+              percent={submitProgress.percent}
+              lang={lang}
+            />
           )}
         </form>
 
