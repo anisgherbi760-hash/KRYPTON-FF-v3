@@ -2664,7 +2664,7 @@ export function AdminApiManagerPanel({
                     ? 'مفتاح محفوظ مسبقاً — اتركه فارغاً للإبقاء عليه'
                     : 'أدخل مفتاح API للمزوّد'
                 }
-                className="w-full min-w-0 rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 font-mono-tabular text-[10px] sm:text-xs tracking-tight text-[#F8FAFC] disabled:opacity-50 min-h-[40px]"
+                className="w-full min-w-0 min-h-[44px] rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 font-mono-tabular text-base leading-normal tracking-normal text-[#F8FAFC] disabled:opacity-50"
               />
               <p className="mt-1 text-[10px] text-[#94A3B8]">
                 لا يُعاد عرض المفتاح المحفوظ. اترك الحقل فارغاً للإبقاء عليه، أو أدخل مفتاحاً جديداً لاستبداله.
