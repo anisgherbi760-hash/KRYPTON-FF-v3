@@ -141,8 +141,9 @@ export function classifyProviderHealthStatus(params: {
   }
 
   if (
+    params.errorCode === 'MAPPING_ERROR' ||
     ct.includes('text/html') ||
-    /invalid json|json schema mismatch|empty response|html|missing player name|nickname path|basicinfo|non-json|غير صالحة|استجابة فارغة|ليس json/i.test(
+    /invalid json|json schema mismatch|empty response|html|missing player name|nickname path|basicinfo|non-json|mapping error|غير صالحة|استجابة فارغة|ليس json/i.test(
       text
     )
   ) {
@@ -276,7 +277,8 @@ export function recordProviderCircuitOutcome(
   const nonTripError =
     outcome.errorCode === 'INVALID_UID' ||
     outcome.errorCode === 'ACCOUNT_NOT_FOUND' ||
-    outcome.errorCode === 'REGION_UNSUPPORTED';
+    outcome.errorCode === 'REGION_UNSUPPORTED' ||
+    outcome.errorCode === 'MAPPING_ERROR';
   if (nonTripError && outcome.httpStatus !== 401 && outcome.httpStatus !== 403 && outcome.httpStatus !== 429) {
     entry.halfOpenInFlight = false;
     return getProviderCircuitSnapshot(providerId, nowMs);
@@ -391,7 +393,8 @@ export function isNonRetryableProviderFailure(res: ProviderLookupFailure): boole
   if (
     res.errorCode === 'INVALID_UID' ||
     res.errorCode === 'ACCOUNT_NOT_FOUND' ||
-    res.errorCode === 'REGION_UNSUPPORTED'
+    res.errorCode === 'REGION_UNSUPPORTED' ||
+    res.errorCode === 'MAPPING_ERROR'
   ) {
     return true;
   }
@@ -416,6 +419,7 @@ export function isFailoverEligibleFailure(res: ProviderLookupFailure): boolean {
     res.errorCode === 'PROVIDER_UNAVAILABLE' ||
     res.errorCode === 'TIMEOUT' ||
     res.errorCode === 'REGION_UNSUPPORTED' ||
+    res.errorCode === 'MAPPING_ERROR' ||
     res.httpStatus === 401 ||
     res.httpStatus === 403 ||
     res.httpStatus === 429 ||
