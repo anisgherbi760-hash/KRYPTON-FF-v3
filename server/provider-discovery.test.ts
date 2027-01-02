@@ -33,6 +33,7 @@ const {
   updateProviderMonitoringConfig,
 } = await import('./freefire.ts');
 const { getDb, saveDb } = await import('./store.ts');
+const { testGenericProviderConnection } = await import('./providers/generic-provider.ts');
 
 let appServer: http.Server;
 let appBaseUrl = '';
@@ -527,4 +528,185 @@ test('Discovery reports missing configured credentials without sending a request
   assert.equal(res.httpStatus, 401);
   assert.equal(fetchCalled, false);
   assert.match(res.diagnosticDetail || '', /no API Key|API Key/i);
+});
+
+
+test('Generic Provider Test Provider resolves a real nested data.basicInfo.nickname envelope', async () => {
+  const config = {
+    id: 'nexff-mapping-test',
+    name: 'NexFF Mapping Test',
+    baseUrl: 'https://nexff.example.test',
+    endpoint: '/api/info',
+    status: 'active',
+    enabled: true,
+    httpMethod: 'GET',
+    authType: 'none',
+    headers: {},
+    requestParams: { uidParam: 'uid', regionParam: 'region' },
+    responseMapping: {
+      nicknamePath: 'basicInfo.nickname',
+      levelPath: 'basicInfo.level',
+    },
+    testUid: '608823917',
+    hasApiKey: false,
+    userAgent: 'KRYPTON-FF-Test/1.0',
+    supportedRegions: [],
+    timeoutMs: 3000,
+    cacheTtlSeconds: 0,
+    rateLimitPerMinute: 30,
+    lastStatus: 'untested',
+    lastError: null,
+    lastTestedAt: null,
+    capabilities: [],
+  } as any;
+
+  const result = await testGenericProviderConnection(config, {
+    testUid: '608823917',
+    region: 'ME',
+    fetchImpl: async () => new Response(JSON.stringify({
+      ok: true,
+      uid: '608823917',
+      region: 'ME',
+      source: 'nexff',
+      fetchedAt: '2027-01-02T08:00:00.000Z',
+      data: { basicInfo: { nickname: 'NexFF_Player', level: 72 } },
+    }), { status: 200, headers: { 'content-type': 'application/json' } }),
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.httpStatus, 200);
+  assert.equal(result.sampleMappedFields?.nickname, 'NexFF_Player');
+  assert.ok(result.validatedFields?.includes('nickname'));
+  assert.match(result.diagnosticDetail || '', /Nickname: NexFF_Player/);
+});
+
+test('Generic Provider mapping failure is not mislabeled as upstream HTTP 502 and includes path diagnostics', async () => {
+  const config = {
+    id: 'nexff-mapping-missing-test',
+    name: 'NexFF Mapping Test',
+    baseUrl: 'https://nexff.example.test',
+    endpoint: '/api/info',
+    status: 'active',
+    enabled: true,
+    httpMethod: 'GET',
+    authType: 'none',
+    headers: {},
+    requestParams: { uidParam: 'uid', regionParam: 'region' },
+    responseMapping: { nicknamePath: 'basicInfo.nickname' },
+    testUid: '608823917',
+    hasApiKey: false,
+    userAgent: 'KRYPTON-FF-Test/1.0',
+    supportedRegions: [],
+    timeoutMs: 3000,
+    cacheTtlSeconds: 0,
+    rateLimitPerMinute: 30,
+    lastStatus: 'untested',
+    lastError: null,
+    lastTestedAt: null,
+    capabilities: [],
+  } as any;
+
+  const result = await testGenericProviderConnection(config, {
+    testUid: '608823917',
+    region: 'ME',
+    fetchImpl: async () => new Response(JSON.stringify({
+      ok: true,
+      uid: '608823917',
+      region: 'ME',
+      source: 'nexff',
+      fetchedAt: '2027-01-02T08:00:00.000Z',
+      data: { basicInfo: { level: 72 } },
+    }), { status: 200, headers: { 'content-type': 'application/json' } }),
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.httpStatus, 200, 'HTTP status must remain the real upstream status');
+  assert.equal(result.healthStatus, 'invalid_response');
+  assert.match(result.statusLabel || '', /Mapping Error.*200/);
+  assert.match(result.diagnosticDetail || '', /MAPPING_ERROR/);
+  assert.match(result.diagnosticDetail || '', /data\.basicInfo\.nickname/);
+  assert.match(result.diagnosticDetail || '', /data keys: \[basicInfo\]/);
+});
+
+test('Generic Provider keeps actual upstream HTTP 502 separate from mapping errors', async () => {
+  const config = {
+    id: 'nexff-http-502-test',
+    name: 'NexFF HTTP Test',
+    baseUrl: 'https://nexff.example.test',
+    endpoint: '/api/info',
+    status: 'active',
+    enabled: true,
+    httpMethod: 'GET',
+    authType: 'none',
+    headers: {},
+    requestParams: { uidParam: 'uid', regionParam: 'region' },
+    responseMapping: { nicknamePath: 'basicInfo.nickname' },
+    testUid: '608823917',
+    hasApiKey: false,
+    userAgent: 'KRYPTON-FF-Test/1.0',
+    supportedRegions: [],
+    timeoutMs: 3000,
+    cacheTtlSeconds: 0,
+    rateLimitPerMinute: 30,
+    lastStatus: 'untested',
+    lastError: null,
+    lastTestedAt: null,
+    capabilities: [],
+  } as any;
+
+  const result = await testGenericProviderConnection(config, {
+    testUid: '608823917',
+    region: 'ME',
+    fetchImpl: async () => new Response(JSON.stringify({
+      ok: false,
+      error: 'Bad Gateway',
+    }), { status: 502, headers: { 'content-type': 'application/json' } }),
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.httpStatus, 502);
+  assert.match(result.statusLabel || '', /502/);
+  assert.match(result.diagnosticDetail || '', /HTTP 502/);
+  assert.doesNotMatch(result.diagnosticDetail || '', /MAPPING_ERROR/);
+});
+
+test('Generic Provider rejects malformed JSON independently of nickname mapping', async () => {
+  const config = {
+    id: 'nexff-invalid-json-test',
+    name: 'NexFF Invalid JSON Test',
+    baseUrl: 'https://nexff.example.test',
+    endpoint: '/api/info',
+    status: 'active',
+    enabled: true,
+    httpMethod: 'GET',
+    authType: 'none',
+    headers: {},
+    requestParams: { uidParam: 'uid', regionParam: 'region' },
+    responseMapping: { nicknamePath: 'basicInfo.nickname' },
+    testUid: '608823917',
+    hasApiKey: false,
+    userAgent: 'KRYPTON-FF-Test/1.0',
+    supportedRegions: [],
+    timeoutMs: 3000,
+    cacheTtlSeconds: 0,
+    rateLimitPerMinute: 30,
+    lastStatus: 'untested',
+    lastError: null,
+    lastTestedAt: null,
+    capabilities: [],
+  } as any;
+
+  const result = await testGenericProviderConnection(config, {
+    testUid: '608823917',
+    region: 'ME',
+    fetchImpl: async () => new Response('{ invalid json', {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    }),
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.httpStatus, 502);
+  assert.match(result.diagnosticDetail || '', /Invalid JSON syntax/);
+  assert.doesNotMatch(result.diagnosticDetail || '', /MAPPING_ERROR/);
 });
