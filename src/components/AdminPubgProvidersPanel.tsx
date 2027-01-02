@@ -822,7 +822,7 @@ export function AdminPubgProvidersPanel({
                   setEditorDraft({ ...editorDraft, baseUrl: e.target.value })
                 }
                 placeholder="https://api.example.com"
-                className="w-full min-h-[40px] rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 text-xs font-mono text-[#F8FAFC]"
+                className="w-full min-h-[44px] rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 text-base leading-normal font-mono tracking-normal text-[#F8FAFC]"
               />
             </div>
 
