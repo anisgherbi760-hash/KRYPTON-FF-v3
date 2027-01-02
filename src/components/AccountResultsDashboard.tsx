@@ -115,9 +115,9 @@ function renderBrStatRow(s: FreeFireBrModeStats) {
   if (fields.length === 0 && !hasWinRate) return null;
 
   return (
-    <div key={s.mode} className="rounded-xl border border-white/10 bg-[#080B16] p-4 space-y-2.5">
+    <div key={s.mode} className="rounded-xl border border-white/10 bg-[#0D0D0D] p-4 space-y-2.5">
       <div className="flex items-center justify-between border-b border-white/10 pb-2">
-        <span className="font-display text-xs font-bold uppercase tracking-wider text-[#00E5FF]">
+        <span className="font-display text-xs font-bold uppercase tracking-wider text-[#FF851B]">
           {s.mode} Mode
         </span>
         {hasWinRate && (
@@ -243,7 +243,7 @@ function ItemGrid({
         return (
           <div
             key={key}
-            className="min-w-0 rounded-xl border border-white/10 bg-[#080B16] hover:border-[#00E5FF]/45 p-3 flex items-center gap-3 transition-colors"
+            className="min-w-0 rounded-xl border border-white/10 bg-[#0D0D0D] hover:border-[#FF851B]/45 p-3 flex items-center gap-3 transition-colors"
           >
             {showImg ? (
               <ResilientAssetImage
@@ -497,10 +497,10 @@ export function AccountResultsDashboard({
   return (
     <div
       data-testid="account-checker-result"
-      className="rounded-xl border border-white/10 bg-[#141414] overflow-hidden shadow-2xl space-y-0"
+      className="rounded-2xl border border-white/10 bg-[#101010] overflow-hidden shadow-[0_24px_80px_rgba(0,0,0,0.45)] space-y-0"
     >
       {/* 1. Profile Header & 5. Profile Banner */}
-      <div className="relative min-h-[200px] sm:min-h-[236px] w-full overflow-hidden border-b border-white/10 bg-[#0E1326] flex flex-col justify-between gap-4 p-4 sm:p-7">
+      <div className="relative min-h-[220px] sm:min-h-[260px] w-full overflow-hidden border-b border-white/10 bg-[#171717] flex flex-col justify-between gap-5 p-4 sm:p-7">
         <img
           src={resolvedBannerSrc}
           alt={`${profile.nickname} banner`}
@@ -514,7 +514,7 @@ export function AccountResultsDashboard({
         <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono-tabular">
           <div className="flex flex-wrap items-center gap-2 text-[#E2E8F0]">
             {isAdmin && (
-              <span className="text-[#00E5FF] font-semibold">Sources: {sourcesLine}</span>
+              <span className="text-[#FF851B] font-semibold">Sources: {sourcesLine}</span>
             )}
             {hasPresentValue(profile.releaseVersion) && (
               <span className="text-[#E2E8F0]">
@@ -524,7 +524,7 @@ export function AccountResultsDashboard({
               </span>
             )}
             {profile.cached && (
-              <span className="text-[#00E5FF]">
+              <span className="text-[#FF851B]">
                 · Cached
                 {profile.cachedAt
                   ? ` (${formatAlgiersTime(profile.cachedAt, { includeSeconds: false, includeTz: true })})`
@@ -542,7 +542,7 @@ export function AccountResultsDashboard({
               </span>
             )}
             {typeof profile.primeLevel === 'number' && Number.isFinite(profile.primeLevel) && (
-              <span className="text-[#00E5FF]">· Prime Lv.{profile.primeLevel}</span>
+              <span className="text-[#FF851B]">· Prime Lv.{profile.primeLevel}</span>
             )}
           </div>
         </div>
@@ -556,7 +556,7 @@ export function AccountResultsDashboard({
                 size="lg"
                 shape="rounded"
                 priority
-                className="border-white/25 bg-[#0E1326] h-16 w-16 sm:h-20 sm:w-20"
+                className="border-white/25 bg-[#171717] h-16 w-16 sm:h-20 sm:w-20"
               />
               {showPrimeBanner && (
                 <img
@@ -595,7 +595,7 @@ export function AccountResultsDashboard({
               <button
                 type="button"
                 onClick={() => onOpenDnaCard(profile)}
-                className="min-h-[42px] inline-flex items-center justify-center gap-2 rounded-xl border border-[#00E5FF]/60 bg-[#00E5FF]/15 px-3.5 sm:px-4 py-2 text-xs font-bold text-[#00E5FF] hover:bg-[#00E5FF] hover:text-[#080B16] transition-all cursor-pointer text-center"
+                className="min-h-[42px] inline-flex items-center justify-center gap-2 rounded-xl border border-[#FF851B]/60 bg-[#FF851B]/15 px-3.5 sm:px-4 py-2 text-xs font-bold text-[#FF851B] hover:bg-[#FF851B] hover:text-[#0D0D0D] transition-all cursor-pointer text-center"
               >
                 <Dna className="h-3.5 w-3.5 shrink-0" />
                 <span>
@@ -617,14 +617,14 @@ export function AccountResultsDashboard({
                 onClick={onToggleLikesDrawer}
                 className={`min-h-[42px] inline-flex items-center justify-center gap-2 rounded-xl px-3.5 sm:px-4 py-2 text-xs font-bold transition-all cursor-pointer text-center ${
                   likesDrawerOpen
-                    ? 'bg-[#00E5FF] text-[#080B16] border border-[#00E5FF]'
+                    ? 'bg-[#FF851B] text-[#0D0D0D] border border-[#FF851B]'
                     : 'border border-rose-400/50 bg-rose-500/15 text-[#F8FAFC] hover:bg-rose-500/25'
                 }`}
               >
                 <Heart
                   className={`h-3.5 w-3.5 shrink-0 ${
                     likesDrawerOpen
-                      ? 'text-[#080B16] fill-[#080B16]'
+                      ? 'text-[#0D0D0D] fill-[#0D0D0D]'
                       : 'text-rose-400 fill-rose-400'
                   }`}
                 />
@@ -637,13 +637,13 @@ export function AccountResultsDashboard({
 
       {likesDrawerNode}
 
-      <div className="p-4 sm:p-6 space-y-6">
+      <div className="p-4 sm:p-6 lg:p-7 space-y-7">
         {/* 2. Account Information */}
         {showAccountInfoSection && (
           <section className="space-y-3">
             <div className="flex items-center justify-between border-b border-white/10 pb-2">
               <h4 className="font-display text-xs font-bold uppercase tracking-wider text-[#E2E8F0] inline-flex items-center gap-2">
-                <Sparkles className="h-3.5 w-3.5 text-[#00E5FF]" />
+                <Sparkles className="h-3.5 w-3.5 text-[#FF851B]" />
                 <span>معلومات الحساب / Account Information</span>
               </h4>
               {isAdmin && (
@@ -656,7 +656,7 @@ export function AccountResultsDashboard({
             {(showLevelCard || showLikesCard || showRegionCard || showStatusCard || showTitleCard) && (
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 sm:gap-3">
                 {showLevelCard && (
-                  <div className="min-w-0 rounded-xl border border-white/10 bg-[#0C1124] p-3 sm:p-3.5">
+                  <div className="min-w-0 rounded-xl border border-white/10 bg-[#101010] p-3 sm:p-3.5">
                     <div className="text-[10px] text-[#94A3B8]">المستوى / Level</div>
                     {hasLevel && (
                       <div className="mt-1 font-mono-tabular text-base sm:text-lg font-extrabold text-[#F8FAFC] break-words">
@@ -672,16 +672,16 @@ export function AccountResultsDashboard({
                 )}
 
                 {showLikesCard && (
-                  <div className="min-w-0 rounded-xl border border-white/10 bg-[#0C1124] p-3 sm:p-3.5">
+                  <div className="min-w-0 rounded-xl border border-white/10 bg-[#101010] p-3 sm:p-3.5">
                     <div className="text-[10px] text-[#94A3B8]">الإعجابات / Likes</div>
                     {hasLikes && (
-                      <div className="mt-1 font-mono-tabular text-base sm:text-lg font-extrabold text-[#00E5FF] break-words">
+                      <div className="mt-1 font-mono-tabular text-base sm:text-lg font-extrabold text-[#FF851B] break-words">
                         {profile.likes!.toLocaleString()}
                       </div>
                     )}
                     {hasDiamondCost && (
                       <div className="text-[10px] font-mono-tabular text-[#94A3B8] inline-flex items-center gap-1">
-                        <Gem className="h-3 w-3 text-[#00E5FF] shrink-0" />
+                        <Gem className="h-3 w-3 text-[#FF851B] shrink-0" />
                         <span className="truncate">{profile.diamondCost!.toLocaleString()} Diamonds</span>
                       </div>
                     )}
@@ -689,7 +689,7 @@ export function AccountResultsDashboard({
                 )}
 
                 {showRegionCard && (
-                  <div className="min-w-0 rounded-xl border border-white/10 bg-[#0C1124] p-3 sm:p-3.5">
+                  <div className="min-w-0 rounded-xl border border-white/10 bg-[#101010] p-3 sm:p-3.5">
                     <div className="text-[10px] text-[#94A3B8]">المنطقة / Region</div>
                     <div className="mt-1 font-mono-tabular text-sm font-bold text-[#F8FAFC] break-words">
                       {regionCode}
@@ -701,7 +701,7 @@ export function AccountResultsDashboard({
                 )}
 
                 {showStatusCard && (
-                  <div className="rounded-xl border border-white/10 bg-[#0C1124] p-3.5">
+                  <div className="rounded-xl border border-white/10 bg-[#101010] p-3.5">
                     <div className="text-[10px] text-[#94A3B8]">الحظر والشرف / Status</div>
                     {hasKnownBanStatus && (
                       <div
@@ -721,7 +721,7 @@ export function AccountResultsDashboard({
                     )}
                     {hasCreditScore && (
                       <div className="text-[10px] font-mono-tabular text-[#94A3B8] mt-1 inline-flex items-center gap-1">
-                        {!hasKnownBanStatus && <Shield className="h-3 w-3 text-[#00E5FF]" />}
+                        {!hasKnownBanStatus && <Shield className="h-3 w-3 text-[#FF851B]" />}
                         <span>Honor: {profile.creditScore}</span>
                       </div>
                     )}
@@ -729,7 +729,7 @@ export function AccountResultsDashboard({
                 )}
 
                 {showTitleCard && (
-                  <div className="rounded-xl border border-white/10 bg-[#0C1124] p-3.5">
+                  <div className="rounded-xl border border-white/10 bg-[#101010] p-3.5">
                     <div className="text-[10px] text-[#94A3B8]">
                       {titleValue ? 'اللقب / Booyah Pass' : 'Booyah Pass'}
                     </div>
@@ -739,7 +739,7 @@ export function AccountResultsDashboard({
                       </div>
                     )}
                     {(hasBpBadges || rarityTier) && (
-                      <div className="mt-1 text-[10px] font-mono-tabular text-[#00E5FF] inline-flex items-center gap-1">
+                      <div className="mt-1 text-[10px] font-mono-tabular text-[#FF851B] inline-flex items-center gap-1">
                         <Crown className="h-3 w-3" />
                         <span>
                           {hasBpBadges ? `${bpBadgesValue} BP Badges` : rarityTier}
@@ -754,25 +754,25 @@ export function AccountResultsDashboard({
             {showSecondaryAccountGrid && (
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 text-xs font-mono-tabular">
                 {hasPresentValue(profile.accountType) && (
-                  <div className="rounded-xl border border-white/10 bg-[#0C1124] px-3 py-2.5">
+                  <div className="rounded-xl border border-white/10 bg-[#101010] px-3 py-2.5">
                     <div className="text-[10px] text-[#94A3B8]">نوع الحساب / Account Type</div>
                     <div className="font-bold text-[#F8FAFC] mt-0.5 truncate">{profile.accountType}</div>
                   </div>
                 )}
                 {hasPresentValue(profile.veteranLabel) && (
-                  <div className="rounded-xl border border-white/10 bg-[#0C1124] px-3 py-2.5">
+                  <div className="rounded-xl border border-white/10 bg-[#101010] px-3 py-2.5">
                     <div className="text-[10px] text-[#94A3B8]">تصنيف القدم / Veteran</div>
-                    <div className="font-bold text-[#00E5FF] mt-0.5 truncate">{profile.veteranLabel}</div>
+                    <div className="font-bold text-[#FF851B] mt-0.5 truncate">{profile.veteranLabel}</div>
                   </div>
                 )}
                 {typeof profile.diamondsSpent === 'number' && Number.isFinite(profile.diamondsSpent) && (
-                  <div className="rounded-xl border border-white/10 bg-[#0C1124] px-3 py-2.5">
+                  <div className="rounded-xl border border-white/10 bg-[#101010] px-3 py-2.5">
                     <div className="text-[10px] text-[#94A3B8]">إنفاق الجواهر / Diamonds Spent</div>
-                    <div className="font-bold text-[#00E5FF] mt-0.5">{profile.diamondsSpent.toLocaleString()}</div>
+                    <div className="font-bold text-[#FF851B] mt-0.5">{profile.diamondsSpent.toLocaleString()}</div>
                   </div>
                 )}
                 {typeof profile.isDeleted === 'boolean' && (
-                  <div className="rounded-xl border border-white/10 bg-[#0C1124] px-3 py-2.5">
+                  <div className="rounded-xl border border-white/10 bg-[#101010] px-3 py-2.5">
                     <div className="text-[10px] text-[#94A3B8]">حالة الحذف / Deleted</div>
                     <div className={`font-bold mt-0.5 ${profile.isDeleted ? 'text-red-400' : 'text-emerald-400'}`}>
                       {profile.isDeleted ? 'Yes' : 'No'}
@@ -780,7 +780,7 @@ export function AccountResultsDashboard({
                   </div>
                 )}
                 {hasPassesInfo && passSummaryParts.length > 0 && (
-                  <div className="rounded-xl border border-white/10 bg-[#0C1124] px-3 py-2.5">
+                  <div className="rounded-xl border border-white/10 bg-[#101010] px-3 py-2.5">
                     <div className="text-[10px] text-[#94A3B8]">حالة الباس / Passes</div>
                     <div className="font-bold text-[#F8FAFC] mt-0.5 truncate">
                       {passSummaryParts.join(' · ')}
@@ -788,7 +788,7 @@ export function AccountResultsDashboard({
                   </div>
                 )}
                 {validExtraFields.map(([key, value]) => (
-                  <div key={key} className="rounded-xl border border-white/10 bg-[#0C1124] px-3 py-2.5">
+                  <div key={key} className="rounded-xl border border-white/10 bg-[#101010] px-3 py-2.5">
                     <div className="text-[10px] text-[#94A3B8] truncate">{key}</div>
                     <div className="font-bold text-[#F8FAFC] mt-0.5 truncate">{String(value)}</div>
                   </div>
@@ -801,10 +801,10 @@ export function AccountResultsDashboard({
         {/* 3. Account Creation Date & Time · 4. Last Login Date & Time · 13. Account Age */}
         {hasAnyTimelineCard && (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-            <section className="rounded-xl border border-white/10 bg-[#0C1124] p-4 space-y-1.5">
+            <section className="rounded-xl border border-white/10 bg-[#101010] p-4 space-y-1.5">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-[#E2E8F0] inline-flex items-center gap-1.5">
-                  <Calendar className="h-3.5 w-3.5 text-[#00E5FF]" />
+                  <Calendar className="h-3.5 w-3.5 text-[#FF851B]" />
                   تاريخ ووقت الإنشاء
                 </span>
                 {isAdmin && created.available && (
@@ -836,10 +836,10 @@ export function AccountResultsDashboard({
             </section>
 
             {lastLogin.available && (
-              <section className="rounded-xl border border-white/10 bg-[#0C1124] p-4 space-y-1.5">
+              <section className="rounded-xl border border-white/10 bg-[#101010] p-4 space-y-1.5">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-[#E2E8F0] inline-flex items-center gap-1.5">
-                    <Clock className="h-3.5 w-3.5 text-[#00E5FF]" />
+                    <Clock className="h-3.5 w-3.5 text-[#FF851B]" />
                     آخر تسجيل دخول
                   </span>
                   {isAdmin && (
@@ -860,9 +860,9 @@ export function AccountResultsDashboard({
             )}
 
             {hasAccountAge && profile.accountAge && (
-              <section className="rounded-xl border border-[#00E5FF]/30 bg-[#0C1124] p-4 space-y-1.5">
+              <section className="rounded-xl border border-[#FF851B]/30 bg-[#101010] p-4 space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-[#00E5FF] inline-flex items-center gap-1.5">
+                  <span className="text-xs font-bold text-[#FF851B] inline-flex items-center gap-1.5">
                     <Hourglass className="h-3.5 w-3.5" />
                     عمر الحساب / Account Age
                   </span>
@@ -883,10 +883,10 @@ export function AccountResultsDashboard({
         {(showGuildSection || showRankSection) && (
           <div className={`grid grid-cols-1 ${showGuildSection && showRankSection ? 'lg:grid-cols-2' : ''} gap-3.5`}>
             {showGuildSection && (
-              <section className="rounded-xl border border-white/10 bg-[#0C1124] p-4 space-y-3">
+              <section className="rounded-xl border border-white/10 bg-[#101010] p-4 space-y-3">
                 <div className="flex items-center justify-between border-b border-white/10 pb-2">
                   <h4 className="font-display text-xs font-bold uppercase tracking-wider text-[#E2E8F0] inline-flex items-center gap-2">
-                    <Users className="h-3.5 w-3.5 text-[#00E5FF]" />
+                    <Users className="h-3.5 w-3.5 text-[#FF851B]" />
                     <span>معلومات النقابة / Guild Information</span>
                   </h4>
                   {isAdmin && (
@@ -933,7 +933,7 @@ export function AccountResultsDashboard({
                   {hasGuildCaptain && (
                     <div className="min-w-0 col-span-2 sm:col-span-1">
                       <span className="text-[10px] text-[#94A3B8] block">Captain ID</span>
-                      <span className="text-[#00E5FF] font-bold break-all">
+                      <span className="text-[#FF851B] font-bold break-all">
                         {profile.guildCaptainId}
                       </span>
                       {hasPresentValue(profile.guildCaptainName) && (
@@ -952,10 +952,10 @@ export function AccountResultsDashboard({
             )}
 
             {showRankSection && (
-              <section className="min-w-0 rounded-xl border border-white/10 bg-[#0C1124] p-4 space-y-3">
+              <section className="min-w-0 rounded-xl border border-white/10 bg-[#101010] p-4 space-y-3">
                 <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
                   <h4 className="font-display text-xs font-bold uppercase tracking-wider text-[#E2E8F0] inline-flex items-center gap-2 min-w-0">
-                    <Award className="h-3.5 w-3.5 text-[#00E5FF] shrink-0" />
+                    <Award className="h-3.5 w-3.5 text-[#FF851B] shrink-0" />
                     <span className="truncate">الرتب / Rank Information</span>
                   </h4>
                   {(hasPresentValue(profile.seasonId) || isAdmin) && (
@@ -970,7 +970,7 @@ export function AccountResultsDashboard({
                 </div>
                 <div className={`grid grid-cols-1 ${showBrCard && showCsCard ? 'sm:grid-cols-2' : ''} gap-3 font-mono-tabular text-xs`}>
                   {showBrCard && (
-                    <div className="min-w-0 rounded-lg border border-white/10 bg-[#080B16] p-3 flex items-center gap-3">
+                    <div className="min-w-0 rounded-lg border border-white/10 bg-[#0D0D0D] p-3 flex items-center gap-3">
                       {hasBrImg && (
                         <ResilientAssetImage
                           src={profile.rankImages!.br!}
@@ -994,14 +994,14 @@ export function AccountResultsDashboard({
                           </div>
                         )}
                         {hasBrMaxRank && (
-                          <div className="text-[10px] text-[#00E5FF]">Max: #{profile.brMaxRank}</div>
+                          <div className="text-[10px] text-[#FF851B]">Max: #{profile.brMaxRank}</div>
                         )}
                       </div>
                     </div>
                   )}
 
                   {showCsCard && (
-                    <div className="min-w-0 rounded-lg border border-white/10 bg-[#080B16] p-3 flex items-center gap-3">
+                    <div className="min-w-0 rounded-lg border border-white/10 bg-[#0D0D0D] p-3 flex items-center gap-3">
                       {hasCsImg && (
                         <ResilientAssetImage
                           src={profile.rankImages!.cs!}
@@ -1025,7 +1025,7 @@ export function AccountResultsDashboard({
                           </div>
                         )}
                         {hasCsMaxRank && (
-                          <div className="text-[10px] text-[#00E5FF]">Max: #{profile.csMaxRank}</div>
+                          <div className="text-[10px] text-[#FF851B]">Max: #{profile.csMaxRank}</div>
                         )}
                       </div>
                     </div>
@@ -1041,13 +1041,13 @@ export function AccountResultsDashboard({
           <section className="space-y-3">
             <div className="flex items-center justify-between border-b border-white/10 pb-2">
               <h4 className="font-display text-xs font-bold uppercase tracking-wider text-[#E2E8F0] inline-flex items-center gap-2">
-                <Swords className="h-3.5 w-3.5 text-[#00E5FF]" />
+                <Swords className="h-3.5 w-3.5 text-[#FF851B]" />
                 <span>الشخصية والتجهيزات / Character & Loadout</span>
               </h4>
             </div>
             <div className={`grid grid-cols-1 ${showCharacterCard && showPetCard ? 'md:grid-cols-2' : ''} gap-3`}>
               {showCharacterCard && (
-                <div className="rounded-xl border border-white/10 bg-[#0C1124] p-4 flex items-center gap-3.5">
+                <div className="rounded-xl border border-white/10 bg-[#101010] p-4 flex items-center gap-3.5">
                   {hasCharImg && (
                     <ResilientAssetImage
                       src={profile.characterImageUrl!}
@@ -1066,7 +1066,7 @@ export function AccountResultsDashboard({
                       </div>
                     )}
                     {hasCharSkills && (
-                      <div className="text-[11px] font-mono-tabular text-[#00E5FF]">
+                      <div className="text-[11px] font-mono-tabular text-[#FF851B]">
                         Skills IDs: {profile.equippedSkills!.join(' · ')}
                       </div>
                     )}
@@ -1075,7 +1075,7 @@ export function AccountResultsDashboard({
               )}
 
               {showPetCard && (
-                <div className="rounded-xl border border-white/10 bg-[#0C1124] p-4 flex items-center gap-3.5">
+                <div className="rounded-xl border border-white/10 bg-[#101010] p-4 flex items-center gap-3.5">
                   {hasPetImg && (
                     <ResilientAssetImage
                       src={profile.petImageUrl!}
@@ -1116,7 +1116,7 @@ export function AccountResultsDashboard({
         {skinsItems.length > 0 && (
           <section className="space-y-3">
             <div className="flex items-center justify-between border-b border-white/10 pb-2">
-              <h4 className="font-display text-xs font-bold uppercase tracking-wider text-[#00E5FF] inline-flex items-center gap-2">
+              <h4 className="font-display text-xs font-bold uppercase tracking-wider text-[#FF851B] inline-flex items-center gap-2">
                 <Layers className="h-3.5 w-3.5" />
                 <span>مجموعة السكنات والعناصر / Skins Collection</span>
               </h4>
@@ -1160,7 +1160,7 @@ export function AccountResultsDashboard({
           <section className="space-y-3">
             <div className="flex items-center justify-between border-b border-white/10 pb-2">
               <h4 className="font-display text-xs font-bold uppercase tracking-wider text-[#E2E8F0] inline-flex items-center gap-2">
-                <UserCheck className="h-3.5 w-3.5 text-[#00E5FF]" />
+                <UserCheck className="h-3.5 w-3.5 text-[#FF851B]" />
                 <span>إحصائيات Battle Royale (Solo · Duo · Squad)</span>
               </h4>
               {isAdmin && (
@@ -1188,7 +1188,7 @@ export function AccountResultsDashboard({
                 </span>
               )}
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3 rounded-xl border border-white/10 bg-[#0C1124] p-4 font-mono-tabular text-xs">
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3 rounded-xl border border-white/10 bg-[#101010] p-4 font-mono-tabular text-xs">
               {csFields.map(([label, val]) => (
                 <div key={label}>
                   <div className="text-[10px] text-[#94A3B8]">{label}</div>
