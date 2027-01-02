@@ -2664,10 +2664,10 @@ export function AdminApiManagerPanel({
                     ? 'مفتاح محفوظ مسبقاً — اتركه فارغاً للإبقاء عليه'
                     : 'أدخل مفتاح API للمزوّد'
                 }
-                className="w-full min-w-0 min-h-[44px] rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 font-mono-tabular text-base leading-normal tracking-normal text-[#F8FAFC] disabled:opacity-50"
+                className="w-full min-w-0 min-h-[40px] rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 font-mono-tabular text-sm leading-normal tracking-normal text-[#F8FAFC] disabled:opacity-50"
               />
               <p className="mt-1 text-[10px] text-[#94A3B8]">
-                لا يُعاد عرض المفتاح المحفوظ. اترك الحقل فارغاً للإبقاء عليه، أو أدخل مفتاحاً جديداً لاستبداله.
+                المفتاح المحفوظ يبقى فعالاً عند ترك الحقل فارغاً. أدخل مفتاحاً جديداً فقط إذا أردت استبداله.
               </p>
             </div>
 
@@ -2692,7 +2692,7 @@ export function AdminApiManagerPanel({
                       ? 'Authentication set to None'
                       : 'e.g. CUSTOM_FF_API_KEY'
                   }
-                  className="w-full sm:w-auto sm:flex-1 sm:min-w-[200px] min-w-0 rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 font-mono-tabular text-[#F8FAFC] disabled:opacity-50 min-h-[40px]"
+                  className="w-full sm:w-auto sm:flex-1 sm:min-w-[200px] min-w-0 rounded-lg border border-white/10 bg-[#080B16] px-3 py-2 font-mono-tabular text-sm leading-normal tracking-normal text-[#F8FAFC] disabled:opacity-50 min-h-[40px]"
                 />
                 {editorDraft.authType !== 'none' && (editorDraft.apiKey || editorDraft.apiKeyEnvVar || editorDraft.hasApiKey) && (
                   <span className={`rounded-lg border px-2.5 py-1.5 text-[10px] font-bold ${
@@ -2711,7 +2711,7 @@ export function AdminApiManagerPanel({
                 )}
               </div>
               <p className="mt-1 text-[10px] text-[#94A3B8]">
-                يمكنك استخدام مفتاح محفوظ هنا أو متغير بيئة في Vercel. لا يلزم إعداد الاثنين معاً.
+                هذا الحقل مستقل عن المفتاح المحفوظ: أدخل اسم المتغير هنا، ثم أضف الاسم والقيمة في Vercel → Settings → Environment Variables. لا تضع قيمة المفتاح في هذا الحقل، ولا يلزم إعداد المصدرين معاً.
               </p>
             </div>
 
