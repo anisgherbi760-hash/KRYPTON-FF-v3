@@ -533,7 +533,7 @@ export function LikesPage({
               aria-label={isAr ? 'جاري إرسال طلب الإعجابات' : isFr ? 'Envoi des Likes en cours' : 'Sending Likes request'}
               aria-valuetext={isAr ? 'قيد التنفيذ' : isFr ? 'En cours' : 'In progress'}
             >
-              <div className="h-full w-1/3 animate-[likes-progress_1.2s_ease-in-out_infinite] rounded-full bg-[#00E5FF]" />
+              <div className="h-full w-1/3 animate-pulse rounded-full bg-[#00E5FF]" />
             </div>
           )}
         </form>
