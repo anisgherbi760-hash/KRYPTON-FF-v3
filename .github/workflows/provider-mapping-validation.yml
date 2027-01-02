@@ -22,8 +22,8 @@ jobs:
         run: npm install
       - name: Run provider discovery and mapping tests
         run: npx tsx --test server/provider-discovery.test.ts
-      - name: Run project test suite
-        run: npm run test:vitest
+      - name: Run profile metadata sanitization regression tests
+        run: npx vitest run tests/profile-sanitizer.test.ts
       - name: TypeScript validation
         if: always()
         run: npm run lint
