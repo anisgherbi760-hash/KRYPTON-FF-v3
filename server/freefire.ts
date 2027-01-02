@@ -1208,6 +1208,7 @@ export async function testApiProviderById(
       : recordProviderCircuitOutcome(stored.id, {
           ok: false,
           httpStatus: result.httpStatus,
+          errorCode: result.errorCode,
           reason: result.message,
           upstreamOutage: result.httpStatus >= 500 || result.httpStatus === 429 || result.httpStatus === 401 || result.httpStatus === 403,
         });
