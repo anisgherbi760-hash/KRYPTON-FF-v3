@@ -527,7 +527,7 @@ test('Discovery reports missing configured credentials without sending a request
   assert.equal(res.ok, false);
   assert.equal(res.httpStatus, 401);
   assert.equal(fetchCalled, false);
-  assert.match(res.diagnosticDetail || '', /no API Key|API Key/i);
+  assert.match(res.message || '', /API Key|Bearer Token/i);
 });
 
 
