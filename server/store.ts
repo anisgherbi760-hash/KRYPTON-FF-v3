@@ -62,11 +62,13 @@ import {
   ALLOWED_FF_PROVIDER_IDS,
   AURAFFX_FF_PROVIDER_ID,
   FREEFIRE_PROFILE_API_PROVIDER_ID,
+  INFOFF_PROVIDER_ID,
   MOBILEVERSO_FF_PROVIDER_ID,
   REMOVED_LEGACY_FF_PROVIDER_IDS,
   SUPPLEMENTARY_FF_PROVIDER_ID,
   getAuraFfProviderPreset,
   getFreeFireProfileApiPreset,
+  getInfoFfProviderPreset,
   getMobileVersoProviderPreset,
   getNftokenProviderPreset,
   getSupplementaryProviderPreset,
@@ -1146,10 +1148,14 @@ export function normalizeStoredProviderConfig(
       ? raw.id.trim().slice(0, 64)
       : envDefault.id;
   const isDefaultNftoken = safeId === NFTOKEN_PROVIDER_ID || safeId === 'nftoken-native';
-  const rawBaseInput =
-    typeof raw?.baseUrl === 'string' && raw.baseUrl.trim()
-      ? raw.baseUrl.trim().replace(/\/+$/, '')
-      : envDefault.baseUrl;
+  const isInfoFfUnconfigured =
+    safeId === INFOFF_PROVIDER_ID &&
+    !(typeof raw?.baseUrl === 'string' && raw.baseUrl.trim());
+  const rawBaseInput = isInfoFfUnconfigured
+    ? ''
+    : typeof raw?.baseUrl === 'string' && raw.baseUrl.trim()
+    ? raw.baseUrl.trim().replace(/\/+$/, '')
+    : envDefault.baseUrl;
   const isLegacyNftokenDomain = /https?:\/\/api\.nftoken\.com\.br/i.test(rawBaseInput);
   const rawBaseUrl = isLegacyNftokenDomain ? NFTOKEN_BASE_URL : rawBaseInput;
   const rawEndpointInput =
@@ -1436,6 +1442,7 @@ export function createDefaultProvidersRegistry(
   const mobileversoProv = normalizeStoredProviderConfig(getMobileVersoProviderPreset());
   const supplementaryProv = normalizeStoredProviderConfig(getSupplementaryProviderPreset());
   const profileApiProv = normalizeStoredProviderConfig(getFreeFireProfileApiPreset());
+  const infoFfProv = normalizeStoredProviderConfig(getInfoFfProviderPreset());
   return {
     activeProviderId: AURAFFX_FF_PROVIDER_ID,
     fallbackProviderId: NFTOKEN_PROVIDER_ID,
@@ -1445,6 +1452,7 @@ export function createDefaultProvidersRegistry(
       { ...mobileversoProv, priority: 3 },
       { ...supplementaryProv, priority: 4 },
       { ...profileApiProv, priority: 5 },
+      { ...infoFfProv, priority: 6 },
     ],
     supplementaryMobileVerso: getDefaultMobileVersoConfig(),
     supplementaryNexff: getDefaultNexffConfig(),

@@ -323,6 +323,7 @@ export interface ApiRequestParamsConfig {
   uidParam: string;
   regionParam?: string;
   extraParams?: Record<string, string>;
+  requestBody?: string;
 }
 
 export interface ApiResponseMapping {
@@ -368,6 +369,7 @@ export interface ProviderFailureLogEntry {
   id: string;
   timestamp: string;
   path?: string;
+  endpoint?: string;
   providerId: string;
   providerName: string;
   httpStatus: number;
@@ -376,6 +378,7 @@ export interface ProviderFailureLogEntry {
   errorMessage: string;
   latencyMs: number;
   failureCount: number;
+  occurrenceCount?: number;
   usedFallback: boolean;
   fallbackProviderId?: string | null;
   fallbackProviderName?: string | null;
@@ -482,6 +485,7 @@ export interface ApiProviderPublicConfig {
   hasApiKey: boolean;
   apiKeyEnvVar?: string | null;
   envKeyConfigured?: boolean;
+  envKeyStatus?: 'configured' | 'missing' | 'invalid';
   apiKeyLast4?: string | null;
   apiKeyUpdatedAt?: string | null;
   apiKeyDisabled?: boolean;
@@ -546,10 +550,27 @@ export interface LookupEngineMetrics {
   maxQueuePerProvider?: number;
 }
 
+export interface ProviderFieldExtractionItem {
+  extracted: boolean;
+  value: string | number | null;
+  path: string;
+}
+
 export interface ProviderDiagnosticsResult {
   ok: boolean;
   status: 'ok' | 'degraded' | 'error';
   healthStatus?: ProviderHealthStatus;
+  connectionStatus?: 'connected' | 'timeout' | 'failed';
+  authStatus?: 'authenticated' | 'not_required' | 'failed' | 'missing_key';
+  jsonParsingOk?: boolean;
+  extractionStatus?: {
+    uid: ProviderFieldExtractionItem;
+    nickname: ProviderFieldExtractionItem;
+    region: ProviderFieldExtractionItem;
+    level: ProviderFieldExtractionItem;
+    likes: ProviderFieldExtractionItem;
+  };
+  missingFields?: string[];
   statusLabel: string;
   httpStatus: number;
   contentType: string;
@@ -636,6 +657,7 @@ export interface ApiProviderChangeLogEntry {
     | 'PROVIDER_FALLBACK_SET'
     | 'PROVIDER_PRIORITY_UPDATED'
     | 'PROVIDER_CIRCUIT_RESET'
+    | 'PROVIDER_CIRCUIT_TRANSITION'
     | 'PROVIDER_DISCOVERED'
     | 'PROVIDER_MONITORING_UPDATED'
     | 'PROVIDER_ALERT_CREATED'

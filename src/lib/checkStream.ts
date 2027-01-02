@@ -8,8 +8,11 @@ import { apiUrl } from './api.ts';
 
 export type AccountCheckStage =
   | 'idle'
+  | 'initializing'
   | 'connecting'
   | 'fetching'
+  | 'aggregating'
+  | 'validating'
   | 'processing'
   | 'completed'
   | 'error';
@@ -17,6 +20,42 @@ export type AccountCheckStage =
 export interface CheckProgressState {
   stage: AccountCheckStage;
   percent: number;
+}
+
+export function isStaleRequest(requestId: number, activeRequestId: number): boolean {
+  return requestId !== activeRequestId;
+}
+
+const VALID_PROGRESS_STAGES = new Set<AccountCheckStage>([
+  'initializing',
+  'connecting',
+  'fetching',
+  'aggregating',
+  'validating',
+  'processing',
+]);
+
+export function mapStageToMinPercent(stage: AccountCheckStage): number {
+  switch (stage) {
+    case 'initializing':
+      return 10;
+    case 'connecting':
+      return 25;
+    case 'fetching':
+      return 50;
+    case 'aggregating':
+      return 74;
+    case 'validating':
+      return 90;
+    case 'processing':
+      return 85;
+    case 'completed':
+      return 100;
+    case 'idle':
+    case 'error':
+    default:
+      return 0;
+  }
 }
 
 interface StreamAccountCheckOptions<TProfile = unknown> {
@@ -84,11 +123,9 @@ export async function streamAccountCheck<TProfile>({
   onProgress,
   onPartial,
 }: StreamAccountCheckOptions<TProfile>): Promise<StreamAccountCheckResult<TProfile>> {
-  let currentStage: AccountCheckStage = 'connecting';
-  let currentPercent = 12;
-  let finished = false;
+  let currentStage: AccountCheckStage = 'initializing';
+  let currentPercent = mapStageToMinPercent('initializing');
   let timedOut = false;
-  let tickTimer: ReturnType<typeof setInterval> | null = null;
 
   const controller = new AbortController();
   const onExternalAbort = () => controller.abort();
@@ -104,41 +141,25 @@ export async function streamAccountCheck<TProfile>({
     controller.abort();
   }, timeoutMs);
 
-  const stopTicker = () => {
-    if (tickTimer !== null) {
-      clearInterval(tickTimer);
-      tickTimer = null;
-    }
-  };
-
   const cleanup = () => {
-    stopTicker();
     clearTimeout(timeoutTimer);
     if (signal) {
       signal.removeEventListener('abort', onExternalAbort);
     }
-    finished = true;
   };
 
   const publish = (stage: AccountCheckStage, percent: number) => {
     if (signal?.aborted && !timedOut) return;
     currentStage = stage;
-    currentPercent = Math.max(0, Math.min(100, Math.round(percent)));
+    const ceiling = stage === 'completed' ? 100 : 95;
+    currentPercent =
+      stage === 'error'
+        ? Math.max(0, Math.min(99, Math.round(percent)))
+        : Math.max(0, Math.min(ceiling, Math.round(percent)));
     onProgress({ stage: currentStage, percent: currentPercent });
   };
 
-  publish('connecting', 12);
-
-  tickTimer = setInterval(() => {
-    if (finished || controller.signal.aborted) return;
-    if (currentStage === 'connecting' && currentPercent < 34) {
-      publish('connecting', currentPercent + 3);
-    } else if (currentStage === 'fetching' && currentPercent < 78) {
-      publish('fetching', currentPercent + 2);
-    } else if (currentStage === 'processing' && currentPercent < 94) {
-      publish('processing', currentPercent + 2);
-    }
-  }, 160);
+  publish('initializing', currentPercent);
 
   try {
     const res = await fetch(apiUrl(endpoint), {
@@ -233,17 +254,20 @@ export async function streamAccountCheck<TProfile>({
 
       if (event.type === 'progress') {
         const nextStage: AccountCheckStage =
-          event.stage === 'connecting' ||
-          event.stage === 'fetching' ||
-          event.stage === 'processing'
+          event.stage && VALID_PROGRESS_STAGES.has(event.stage)
             ? event.stage
             : currentStage;
-        const rawPercent = typeof event.percent === 'number' ? event.percent : currentPercent;
-        const clamped = Math.min(95, Math.max(currentPercent, rawPercent));
+        const stageFloor = mapStageToMinPercent(nextStage);
+        const rawPercent =
+          typeof event.percent === 'number' ? event.percent : Math.max(currentPercent, stageFloor);
+        const clamped = Math.min(95, Math.max(currentPercent, stageFloor, rawPercent));
         publish(nextStage, clamped);
       } else if (event.type === 'partial' && event.profile) {
-        const rawPercent = typeof event.percent === 'number' ? event.percent : Math.max(currentPercent, 72);
-        publish('processing', Math.min(95, Math.max(currentPercent, rawPercent)));
+        const rawPercent =
+          typeof event.percent === 'number'
+            ? event.percent
+            : Math.max(currentPercent, mapStageToMinPercent('aggregating'));
+        publish('aggregating', Math.min(95, Math.max(currentPercent, rawPercent)));
         if (onPartial && !(signal?.aborted && !timedOut)) {
           onPartial(event.profile, {
             isInitial: event.isInitial,

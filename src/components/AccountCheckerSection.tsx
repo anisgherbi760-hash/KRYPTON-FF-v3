@@ -19,6 +19,7 @@ import { formatAlgiersShortHistory } from '../lib/dateTime.ts';
 import { isImageUrlFailed, markImageUrlFailed } from '../lib/imageCache.ts';
 import { isFeatureVisibleToUser } from '../lib/featureFlags.ts';
 import {
+  isStaleRequest,
   streamAccountCheck,
   streamFreeFireLikesOrder,
   type CheckProgressState,
@@ -427,6 +428,7 @@ export function AccountCheckerSection({
   const [likesLoading, setLikesLoading] = useState(false);
   const submittingLikesRef = useRef(false);
   const lookupAbortRef = useRef<AbortController | null>(null);
+  const activeRequestIdRef = useRef(0);
   const likesAbortRef = useRef<AbortController | null>(null);
   const [likesProgress, setLikesProgress] = useState<CheckProgressState>({
     stage: 'idle',
@@ -664,6 +666,7 @@ export function AccountCheckerSection({
     lookupAbortRef.current?.abort();
     const controller = new AbortController();
     lookupAbortRef.current = controller;
+    const requestId = ++activeRequestIdRef.current;
 
     setLoading(true);
     setError(null);
@@ -676,7 +679,7 @@ export function AccountCheckerSection({
     setLikesError(null);
     setLikesRetryAfterSec(null);
     setLikesProgress({ stage: 'idle', percent: 0 });
-    setProgress({ stage: 'connecting', percent: 12 });
+    setProgress({ stage: 'initializing', percent: 10 });
 
     try {
       const result = await streamAccountCheck<FreeFireAccountProfile>({
@@ -687,40 +690,17 @@ export function AccountCheckerSection({
           region: targetRegion,
         },
         signal: controller.signal,
-        onProgress: setProgress,
-        onPartial: (partialProfile) => {
-          setProfile((prev) => {
-            if (!prev || prev.uid !== partialProfile.uid) return partialProfile;
-            return {
-              ...prev,
-              ...partialProfile,
-              bannerUrl: partialProfile.bannerUrl || prev.bannerUrl,
-              avatarUrl: partialProfile.avatarUrl || prev.avatarUrl,
-              primeBannerUrl: partialProfile.primeBannerUrl || prev.primeBannerUrl,
-              equippedItems:
-                partialProfile.equippedItems && partialProfile.equippedItems.length > 0
-                  ? partialProfile.equippedItems
-                  : prev.equippedItems,
-              emotes:
-                partialProfile.emotes && partialProfile.emotes.length > 0
-                  ? partialProfile.emotes
-                  : prev.emotes,
-              badges:
-                partialProfile.badges && partialProfile.badges.length > 0
-                  ? partialProfile.badges
-                  : prev.badges,
-              decorations:
-                partialProfile.decorations && partialProfile.decorations.length > 0
-                  ? partialProfile.decorations
-                  : prev.decorations,
-            };
-          });
+        onProgress: (nextProgress) => {
+          if (isStaleRequest(requestId, activeRequestIdRef.current)) return;
+          setProgress(nextProgress);
         },
       });
 
-      if (result.aborted) return;
+      if (result.aborted || isStaleRequest(requestId, activeRequestIdRef.current)) return;
 
       if (!result.ok || !result.profile) {
+        setProfile(null);
+        setProgress({ stage: 'error', percent: 0 });
         if (result.status === 401) {
           setError(authRequiredMessage);
           onRequireAuth?.('login', authRequiredMessage);
@@ -816,6 +796,7 @@ export function AccountCheckerSection({
       } else {
         markServerOnline();
         setCooldownRemaining(30);
+        setProgress({ stage: 'completed', percent: 100 });
         const fetchedProfile = result.profile;
         setProfile(fetchedProfile);
         onDiagnosticChange?.({
@@ -853,9 +834,11 @@ export function AccountCheckerSection({
         });
       }
     } catch {
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || isStaleRequest(requestId, activeRequestIdRef.current)) return;
+      setProfile(null);
       setProgress({ stage: 'error', percent: 0 });
       const reachable = await probeServerReachability({ force: true });
+      if (isStaleRequest(requestId, activeRequestIdRef.current)) return;
       const msg = reachable
         ? getServiceUnavailableMessage('freefire', lang)
         : getNetworkOfflineMessage('freefire', lang);
@@ -868,7 +851,7 @@ export function AccountCheckerSection({
         lastFailedMessage: msg,
       });
     } finally {
-      if (lookupAbortRef.current === controller) {
+      if (lookupAbortRef.current === controller && !isStaleRequest(requestId, activeRequestIdRef.current)) {
         lookupAbortRef.current = null;
         setLoading(false);
       }
@@ -1501,8 +1484,8 @@ export function AccountCheckerSection({
               </div>
             )}
 
-            {/* Real Free Fire Profile Output */}
-            {profile ? (
+            {/* Real Free Fire Profile Output (strictly blocked until full aggregation completes) */}
+            {!loading && profile ? (
               <AccountResultsDashboard
                 profile={profile}
                 resolvedBannerSrc={resolvedBannerSrc}

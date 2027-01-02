@@ -1,7 +1,8 @@
 import { notifyAccountBanned, notifyVpnBlocked, type VpnStrikeMeta } from './vpnGate.ts';
 
 const rawApiBase = (
-  import.meta.env.VITE_API_BASE_URL as string | undefined
+  (import.meta as { env?: Record<string, string | undefined> }).env
+    ?.VITE_API_BASE_URL as string | undefined
 )
   ?.trim()
   .replace(/\/+$/, '');

@@ -15,7 +15,15 @@ export interface UnifiedLookupOptions {
   fetchImpl?: FetchLike;
   imageProbeImpl?: ImageProbeFn;
   skipImageLiveProbe?: boolean;
-  onProgress?: (stage: 'fetching' | 'processing') => void;
+  onProgress?: (
+    stage:
+      | 'initializing'
+      | 'connecting'
+      | 'fetching'
+      | 'aggregating'
+      | 'validating'
+      | 'processing'
+  ) => void;
   onPartialResult?: (event: {
     profile: FreeFireAccountProfile;
     isInitial: boolean;

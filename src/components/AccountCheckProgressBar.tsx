@@ -1,4 +1,4 @@
-import { CheckCircle2, Cpu, Loader2, Server, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, Cpu, Layers, Loader2, Play, Server, ShieldCheck } from 'lucide-react';
 import type { AccountCheckStage } from '../lib/checkStream.ts';
 
 interface AccountCheckProgressBarProps {
@@ -9,58 +9,119 @@ interface AccountCheckProgressBarProps {
   providerLabel?: string | null;
 }
 
-const STAGES_ORDER: ('connecting' | 'fetching' | 'processing' | 'completed')[] = [
+const LEGACY_STAGES_ORDER: ('connecting' | 'fetching' | 'processing' | 'completed')[] = [
   'connecting',
   'fetching',
   'processing',
   'completed',
 ];
 
+const FREEFIRE_STAGES_ORDER: (
+  | 'initializing'
+  | 'connecting'
+  | 'fetching'
+  | 'aggregating'
+  | 'validating'
+  | 'completed'
+)[] = ['initializing', 'connecting', 'fetching', 'aggregating', 'validating', 'completed'];
+
 function getStageLabels(game: 'freefire' | 'pubg' | 'likes', lang: 'ar' | 'en' | 'fr') {
   if (game === 'likes') {
     if (lang === 'fr') {
       return {
+        initializing: 'Initialisation...',
         connecting: 'Connexion au serveur',
         fetching: 'Validation du UID joueur',
+        aggregating: 'Préparation des données',
+        validating: 'Vérification finale',
         processing: 'Envoi des Likes sélectionnés',
         completed: 'Commande exécutée avec succès',
       };
     }
     if (lang === 'en') {
       return {
+        initializing: 'Initializing...',
         connecting: 'Connecting to Likes server',
         fetching: 'Validating Player UID',
+        aggregating: 'Preparing results',
+        validating: 'Final verification',
         processing: 'Delivering selected Likes',
         completed: 'Order completed successfully',
       };
     }
     return {
+      initializing: 'جاري التهيئة...',
       connecting: 'الاتصال بخادم الإعجابات',
       fetching: 'التحقق من معرّف اللاعب UID',
+      aggregating: 'تجميع النتائج',
+      validating: 'التحقق النهائي',
       processing: 'تنفيذ وإرسال الإعجابات',
       completed: 'اكتمل التنفيذ بنجاح',
     };
   }
 
+  if (game === 'freefire') {
+    if (lang === 'fr') {
+      return {
+        initializing: 'Initialisation',
+        connecting: 'Connexion aux fournisseurs',
+        fetching: 'Récupération des données',
+        aggregating: 'Agrégation des résultats',
+        validating: 'Validation du profil',
+        processing: 'Validation du profil',
+        completed: 'Terminé',
+      };
+    }
+    if (lang === 'en') {
+      return {
+        initializing: 'Initializing',
+        connecting: 'Connecting to Providers',
+        fetching: 'Fetching Player Data',
+        aggregating: 'Aggregating Results',
+        validating: 'Validating Profile',
+        processing: 'Validating Profile',
+        completed: 'Completed',
+      };
+    }
+    return {
+      initializing: 'جاري التهيئة',
+      connecting: 'الاتصال بالمزوّدين',
+      fetching: 'جلب بيانات اللاعب',
+      aggregating: 'تجميع النتائج',
+      validating: 'التحقق من الملف',
+      processing: 'التحقق من الملف',
+      completed: 'مكتمل',
+    };
+  }
+
   if (lang === 'fr') {
     return {
+      initializing: 'Initialisation...',
       connecting: 'Connexion aux services du jeu...',
       fetching: 'Recherche des informations du compte...',
+      aggregating: 'Agrégation des données...',
+      validating: 'Validation du profil...',
       processing: 'Vérification des données du joueur...',
       completed: 'Récupération des détails du compte...',
     };
   }
   if (lang === 'en') {
     return {
+      initializing: 'Initializing...',
       connecting: 'Connecting to game services...',
       fetching: 'Searching for account information...',
+      aggregating: 'Aggregating results...',
+      validating: 'Validating profile...',
       processing: 'Verifying player data...',
       completed: 'Retrieving account details...',
     };
   }
   return {
+    initializing: 'جاري التهيئة...',
     connecting: 'جاري الاتصال بخدمات اللعبة...',
     fetching: 'جاري البحث عن معلومات الحساب...',
+    aggregating: 'جاري تجميع النتائج...',
+    validating: 'جاري التحقق من الملف...',
     processing: 'جاري التحقق من بيانات اللاعب...',
     completed: 'جاري استرجاع تفاصيل الحساب...',
   };
@@ -75,25 +136,45 @@ export function AccountCheckProgressBar({
 }: AccountCheckProgressBarProps) {
   if (stage === 'idle' || stage === 'error') return null;
 
+  const isFreeFire = game === 'freefire';
+  const stagesOrder = isFreeFire ? FREEFIRE_STAGES_ORDER : LEGACY_STAGES_ORDER;
   const isComplete = stage === 'completed';
   const clampedPercent = isComplete ? 100 : Math.max(0, Math.min(99, Math.round(percent)));
-  const activeIdx = STAGES_ORDER.indexOf(stage);
+  const normalizedStage =
+    isFreeFire && stage === 'processing'
+      ? 'validating'
+      : !isFreeFire &&
+        (stage === 'initializing' || stage === 'aggregating' || stage === 'validating')
+      ? stage === 'initializing'
+        ? 'connecting'
+        : 'processing'
+      : stage;
+  const activeIdx = stagesOrder.indexOf(normalizedStage as never);
   const labels = getStageLabels(game, lang);
 
   const accentText = isComplete ? 'text-[#00FF87]' : 'text-[#00E5FF]';
 
   const currentStageLabel =
-    stage === 'connecting'
+    stage === 'initializing'
+      ? labels.initializing
+      : stage === 'connecting'
       ? labels.connecting
       : stage === 'fetching'
       ? labels.fetching
+      : stage === 'aggregating'
+      ? labels.aggregating
+      : stage === 'validating'
+      ? labels.validating
       : stage === 'processing'
       ? labels.processing
       : labels.completed;
 
   const stageIcons = {
+    initializing: Play,
     connecting: Server,
     fetching: ShieldCheck,
+    aggregating: Layers,
+    validating: Cpu,
     processing: Cpu,
     completed: CheckCircle2,
   } as const;
@@ -150,8 +231,14 @@ export function AccountCheckProgressBar({
         </div>
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-0.5">
-        {STAGES_ORDER.map((stepKey, idx) => {
+      <div
+        className={
+          isFreeFire
+            ? 'grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 pt-0.5'
+            : 'grid grid-cols-2 sm:grid-cols-4 gap-2 pt-0.5'
+        }
+      >
+        {stagesOrder.map((stepKey, idx) => {
           const Icon = stageIcons[stepKey];
           const stepDone = isComplete || idx < activeIdx;
           const stepActive = !isComplete && idx === activeIdx;

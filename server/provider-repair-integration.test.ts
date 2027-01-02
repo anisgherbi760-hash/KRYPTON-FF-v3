@@ -383,8 +383,8 @@ test('3. Missing nickname / invalid mapping is rejected cleanly (no UID fake nic
   });
   assert.equal(lookupRes.ok, false);
   if (!lookupRes.ok) {
-    assert.equal(lookupRes.status, 502);
-    assert.equal(lookupRes.errorCode, 'PROVIDER_UNAVAILABLE');
+    assert.equal(lookupRes.status, 422);
+    assert.equal(lookupRes.errorCode, 'MAPPING_ERROR');
   }
 
   const testRes = await testGenericProviderConnection(missingNickCfg, {

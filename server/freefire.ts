@@ -83,6 +83,7 @@ import {
   MOBILEVERSO_FF_PROVIDER_ID,
   SUPPLEMENTARY_FF_PROVIDER_ID,
   ALLOWED_FF_PROVIDER_IDS,
+  INFOFF_PROVIDER_ID,
 } from './providers/external-presets.ts';
 import {
   assertSafeCustomProviderUrl,
@@ -124,6 +125,11 @@ import {
   testNexffConnection,
   type NexffDiagnosticsResult,
 } from './providers/nexff-provider.ts';
+import {
+  clearInfoFfCache,
+  lookupInfoFfAccount,
+  testInfoFfConnection,
+} from './providers/infoff-provider.ts';
 import {
   clearProviderCache as clearNftokenCache,
   fetchNftokenImage,
@@ -2649,6 +2655,14 @@ const PROVIDER_ADAPTERS: FreeFireProviderAdapter[] = [
     clearCache: () => clearNexffCache(),
   },
   {
+    id: 'infoff',
+    providerType: 'custom_json',
+    matches: (cfg) => cfg.id === INFOFF_PROVIDER_ID,
+    lookup: (uid, region, cfg, options) => lookupInfoFfAccount(uid, region, cfg, options),
+    testConnection: (cfg, options) => testInfoFfConnection(cfg, options),
+    clearCache: () => clearInfoFfCache(),
+  },
+  {
     id: 'custom-json-rest',
     providerType: 'custom_json',
     matches: () => true,
@@ -3541,7 +3555,15 @@ export async function lookupFreeFireAccount(
     fetchImpl?: FetchLike;
     imageProbeImpl?: ImageProbeFn;
     skipImageLiveProbe?: boolean;
-    onProgress?: (stage: 'fetching' | 'processing') => void;
+    onProgress?: (
+      stage:
+        | 'initializing'
+        | 'connecting'
+        | 'fetching'
+        | 'aggregating'
+        | 'validating'
+        | 'processing'
+    ) => void;
     onPartialResult?: (event: {
       profile: FreeFireAccountProfile;
       isInitial: boolean;
@@ -3587,6 +3609,7 @@ export async function lookupFreeFireAccount(
 
   const startedAt = Date.now();
   const allAttempts: ProviderAttemptDiagnostic[] = [];
+  options.onProgress?.('initializing');
 
   if (!/^\d{6,12}$/.test(cleanUid)) {
     const diagnostics: LookupProviderDiagnostics = {
@@ -3696,8 +3719,10 @@ export async function lookupFreeFireAccount(
     const cachedHit = getCachedLookupResult(cleanUid, cleanRegion);
     if (cachedHit) {
       recordEngineCacheHit();
+      options.onProgress?.('connecting');
       options.onProgress?.('fetching');
-      options.onProgress?.('processing');
+      options.onProgress?.('aggregating');
+      options.onProgress?.('validating');
       return cachedHit;
     }
     recordEngineCacheMiss();
@@ -3719,6 +3744,7 @@ export async function lookupFreeFireAccount(
       }
     >();
 
+    options.onProgress?.('connecting');
     options.onProgress?.('fetching');
 
     const effectiveWindowMs =
@@ -3788,7 +3814,7 @@ export async function lookupFreeFireAccount(
       },
     });
 
-    options.onProgress?.('processing');
+    options.onProgress?.('aggregating');
 
     const matchedIds = new Set(aggResult.meta.matchedProviderIds || []);
     const succeededIds = new Set(aggResult.meta.providersSucceeded.map((s) => s.providerId));
@@ -3834,6 +3860,7 @@ export async function lookupFreeFireAccount(
         'primary',
         { ...options, telemetryHooks }
       );
+      options.onProgress?.('validating');
       const hydratedProfile = hydrateProfileTimestamps(mergedProfile);
 
       // Log failed sibling providers without penalizing the unified result

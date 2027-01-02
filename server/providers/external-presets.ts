@@ -29,6 +29,7 @@ export const NFTOKEN_PROVIDER_ID = 'nftoken-native';
 export const MOBILEVERSO_FF_PROVIDER_ID = 'mobileverso-provider';
 export const SUPPLEMENTARY_FF_PROVIDER_ID = 'supplementary-provider';
 export const FREEFIRE_PROFILE_API_PROVIDER_ID = 'freefire-profile-api';
+export const INFOFF_PROVIDER_ID = 'infoff-provider';
 
 // Allowed Free Fire provider IDs set for strict validation & cleanup
 export const ALLOWED_FF_PROVIDER_IDS = new Set<string>([
@@ -41,6 +42,7 @@ export const ALLOWED_FF_PROVIDER_IDS = new Set<string>([
   'nexff-supplementary',
   'nexff-default',
   FREEFIRE_PROFILE_API_PROVIDER_ID,
+  INFOFF_PROVIDER_ID,
 ]);
 
 // Explicitly purged legacy provider IDs
@@ -291,6 +293,55 @@ export function getFreeFireProfileApiPreset(): Partial<StoredApiProviderConfig> 
     lastStatus: 'untested',
     capabilities: ['playerInfo', 'multiRegion', 'customJson', 'profileOnly'],
     priority: 5,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+/**
+ * InfoFF preset (candidate reference: https://github.com/RamonMods/InfoFF).
+ * Audit note: repository is not publicly indexed on GitHub and no live host/schema
+ * was publicly verifiable at integration time. Disabled by default until an operator
+ * supplies a verified HTTPS baseUrl (INFOFF_API_BASE_URL) & endpoint (INFOFF_API_ENDPOINT)
+ * and passes live verification in Admin API Manager.
+ * Never hardcoded as Primary; automated likes are strictly excluded.
+ */
+export function getInfoFfProviderPreset(): Partial<StoredApiProviderConfig> {
+  const envBase = process.env.INFOFF_API_BASE_URL?.trim();
+  const baseUrl =
+    envBase && /^https:\/\//i.test(envBase)
+      ? envBase.replace(/\/+$/, '')
+      : '';
+  const endpoint = process.env.INFOFF_API_ENDPOINT?.trim() || '/api/info';
+  const now = new Date().toISOString();
+
+  return {
+    id: INFOFF_PROVIDER_ID,
+    isDefault: false,
+    providerType: 'custom_json',
+    name: 'InfoFF (Configurable)',
+    baseUrl,
+    endpoint,
+    status: 'disabled',
+    enabled: false,
+    httpMethod: 'GET',
+    authType: 'none',
+    authParamName: '',
+    headers: {},
+    requestParams: {
+      uidParam: 'uid',
+      regionParam: 'region',
+      extraParams: {},
+    },
+    testUid: '1633864660',
+    supportedRegions: ['AUTO', 'ME', 'IND', 'BD', 'BR', 'SG', 'ID', 'TH', 'EU'],
+    timeoutMs: 8000,
+    retryCount: 1,
+    cacheTtlSeconds: 300,
+    rateLimitPerMinute: 30,
+    lastStatus: 'untested',
+    capabilities: ['playerInfo', 'multiRegion', 'customJson'],
+    priority: 6,
     createdAt: now,
     updatedAt: now,
   };

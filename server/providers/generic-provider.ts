@@ -30,6 +30,7 @@ import {
   classifyProviderHealthStatus,
   sanitizeProviderErrorText,
 } from './adapter.ts';
+import { normalizeProviderRegionCode } from '../provider-aggregation.service.ts';
 
 interface CachedGenericEntry {
   profile: FreeFireAccountProfile;
@@ -252,7 +253,11 @@ function buildOutgoingRequest(
   secretUsed: string | null;
 } {
   const epCheck = validateCustomProviderEndpoint(config.endpoint || '/');
-  const epPath = epCheck.valid ? epCheck.normalizedEndpoint : '/';
+  let epPath = epCheck.valid ? epCheck.normalizedEndpoint : '/';
+  const safeTemplateRegion = region === 'AUTO' ? '' : region;
+  epPath = epPath
+    .replace(/\{\{\s*uid\s*\}\}|\{\s*uid\s*\}/gi, encodeURIComponent(uid))
+    .replace(/\{\{\s*region\s*\}\}|\{\s*region\s*\}/gi, encodeURIComponent(safeTemplateRegion));
   const targetUrl = joinProviderEndpoint(config.baseUrl.trim(), epPath);
 
   const uidParamName = config.requestParams?.uidParam?.trim() || 'uid';
@@ -285,14 +290,23 @@ function buildOutgoingRequest(
   let body: string | undefined;
   if (method === 'POST') {
     headers['Content-Type'] = 'application/json';
-    const payload: Record<string, string> = {
-      ...extraParams,
-      [uidParamName]: uid,
-    };
-    if (regionParamName && region !== 'AUTO') {
-      payload[regionParamName] = region;
+    const rawBodyTemplate = config.requestParams?.requestBody?.trim();
+    if (rawBodyTemplate) {
+      const jsonEscUid = JSON.stringify(uid).slice(1, -1);
+      const jsonEscRegion = JSON.stringify(safeTemplateRegion).slice(1, -1);
+      body = rawBodyTemplate
+        .replace(/\{\{\s*uid\s*\}\}|\{\s*uid\s*\}/gi, jsonEscUid)
+        .replace(/\{\{\s*region\s*\}\}|\{\s*region\s*\}/gi, jsonEscRegion);
+    } else {
+      const payload: Record<string, string> = {
+        ...extraParams,
+        [uidParamName]: uid,
+      };
+      if (regionParamName && region !== 'AUTO') {
+        payload[regionParamName] = region;
+      }
+      body = JSON.stringify(payload);
     }
-    body = JSON.stringify(payload);
   } else {
     for (const [k, v] of Object.entries(extraParams)) {
       targetUrl.searchParams.set(k, v);
@@ -344,6 +358,7 @@ async function fetchJsonWithGuard(
       errorCode: LookupErrorCode;
       diagnosticDetail: string;
       upstreamOutage: boolean;
+      jsonParsingOk?: boolean;
     }
 > {
   const startedAt = Date.now();
@@ -617,6 +632,12 @@ async function fetchJsonWithGuard(
           ? 'TIMEOUT'
           : 'PROVIDER_UNAVAILABLE';
 
+        const retryAfterRaw = response.headers.get('retry-after')?.trim() || '';
+        const retryAfterSuffix =
+          statusOut === 429 && retryAfterRaw
+            ? ` (Retry-After: ${retryAfterRaw}${/^\d+$/.test(retryAfterRaw) ? 's' : ''})`
+            : '';
+
         return {
           ok: false,
           status: isNotFound ? 404 : statusOut,
@@ -631,11 +652,12 @@ async function fetchJsonWithGuard(
             ? `المنطقة المختارة غير مدعومة لدى المزود (HTTP 400): ${upstreamMsg}`
             : isTimeout
             ? `انتهت مهلة الاتصال بمزود API (HTTP 504 Timeout): ${upstreamMsg}`
-            : `تعذّر تلبية الطلب من مزود API (HTTP ${statusOut}): ${upstreamMsg}`,
+            : `تعذّر تلبية الطلب من مزود API (HTTP ${statusOut}): ${upstreamMsg}${retryAfterSuffix}`,
           errorCode,
-          diagnosticDetail: `HTTP ${statusOut} from ${safeEndpoint} [${errorCode}]: ${upstreamMsg}`,
+          diagnosticDetail: `HTTP ${statusOut} from ${safeEndpoint} [${errorCode}]: ${upstreamMsg}${retryAfterSuffix}`,
           upstreamOutage:
             errorCode === 'PROVIDER_UNAVAILABLE' || errorCode === 'TIMEOUT',
+          jsonParsingOk: true,
         };
       }
 
@@ -729,7 +751,16 @@ function mapJsonToProfile(
   let nicknameResolvedPath = nickname ? mapping.nicknamePath : '';
   let playerObject: unknown;
   if (!explicitRootPath && !nickname) {
-    for (const envelopeKey of ['data', 'result', 'response', 'payload']) {
+    for (const envelopeKey of [
+      'data',
+      'profile',
+      'result',
+      'player',
+      'response',
+      'payload',
+      'player_info',
+      'basicInfo',
+    ]) {
       const candidate = extractJsonByPath(rawJson, envelopeKey);
       if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) continue;
       const candidateNickname = asNonEmptyString(extractJsonByPath(candidate, mapping.nicknamePath));
@@ -823,9 +854,10 @@ function mapJsonToProfile(
   const likesNum = asNumberOrUndefined(
     extractJsonByPath(rootObj, mapping.likesPath)
   );
-  const accountRegion = asCleanOptionalField(
+  const rawAccountRegion = asCleanOptionalField(
     extractJsonByPath(rootObj, mapping.regionPath)
-  )?.toUpperCase();
+  );
+  const accountRegion = normalizeProviderRegionCode(rawAccountRegion);
   const brRank = asCleanOptionalField(extractJsonByPath(rootObj, mapping.rankPath));
   const brMaxRank = asCleanOptionalField(
     extractJsonByPath(rootObj, mapping.maxRankPath)
@@ -1276,9 +1308,13 @@ function mapJsonToProfile(
     if (Object.keys(extraFields).length >= 25) break;
   }
 
+  const resolvedRegion = (
+    accountRegion && accountRegion !== 'AUTO' ? accountRegion : region
+  ) as ApiRegionCode;
+
   const profile: FreeFireAccountProfile = {
     uid: resolvedUid,
-    region,
+    region: resolvedRegion,
     accountRegion,
     regionName,
     regionFlag,
@@ -1561,11 +1597,74 @@ export async function lookupGenericProviderAccount(
   return promise;
 }
 
+function buildGenericExtractionStatus(
+  rawJson: unknown,
+  config: StoredApiProviderConfig
+): {
+  extractionStatus: NonNullable<ProviderDiagnosticsResult['extractionStatus']>;
+  missingFields: string[];
+} {
+  const mapping = config.responseMapping;
+  const explicitRootPath = mapping.rootDataPath?.trim() || '';
+  let rootObj: unknown = explicitRootPath
+    ? extractJsonByPath(rawJson, explicitRootPath)
+    : rawJson;
+
+  if (
+    !explicitRootPath &&
+    rawJson &&
+    typeof rawJson === 'object' &&
+    !Array.isArray(rawJson) &&
+    !asNonEmptyString(extractJsonByPath(rawJson, mapping.nicknamePath))
+  ) {
+    for (const envelopeKey of [
+      'data',
+      'profile',
+      'result',
+      'player',
+      'response',
+      'payload',
+      'player_info',
+      'basicInfo',
+    ]) {
+      const candidate = extractJsonByPath(rawJson, envelopeKey);
+      if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
+        if (asNonEmptyString(extractJsonByPath(candidate, mapping.nicknamePath))) {
+          rootObj = candidate;
+          break;
+        }
+      }
+    }
+  }
+
+  const uidVal = asNonEmptyString(extractJsonByPath(rootObj, mapping.uidPath)) || null;
+  const nickVal = asNonEmptyString(extractJsonByPath(rootObj, mapping.nicknamePath)) || null;
+  const rawRegVal = asCleanOptionalField(extractJsonByPath(rootObj, mapping.regionPath));
+  const regVal = normalizeProviderRegionCode(rawRegVal) || null;
+  const lvlNum = asNumberOrUndefined(extractJsonByPath(rootObj, mapping.levelPath));
+  const lvlVal = lvlNum !== undefined && lvlNum >= 0 ? Math.trunc(lvlNum) : null;
+  const likesNum = asNumberOrUndefined(extractJsonByPath(rootObj, mapping.likesPath));
+  const likesVal = likesNum !== undefined && likesNum >= 0 ? Math.trunc(likesNum) : null;
+
+  const extractionStatus: NonNullable<ProviderDiagnosticsResult['extractionStatus']> = {
+    uid: { extracted: Boolean(uidVal), value: uidVal, path: mapping.uidPath || 'uid' },
+    nickname: { extracted: Boolean(nickVal), value: nickVal, path: mapping.nicknamePath || 'nickname' },
+    region: { extracted: Boolean(regVal), value: regVal, path: mapping.regionPath || 'region' },
+    level: { extracted: lvlVal !== null, value: lvlVal, path: mapping.levelPath || 'level' },
+    likes: { extracted: likesVal !== null, value: likesVal, path: mapping.likesPath || 'likes' },
+  };
+  const missingFields = (['uid', 'nickname', 'region', 'level', 'likes'] as const).filter(
+    (k) => !extractionStatus[k].extracted
+  );
+  return { extractionStatus, missingFields };
+}
+
 export async function testGenericProviderConnection(
   config: StoredApiProviderConfig,
   options: { testUid?: string; region?: ApiRegionCode; fetchImpl?: FetchLike } = {}
 ): Promise<ProviderDiagnosticsResult> {
   const testedAt = new Date().toISOString();
+  const hasAuth = Boolean(config.authType && config.authType !== 'none');
 
   if (!options.fetchImpl) {
     const baseCheck = await assertSafeCustomProviderUrl(config.baseUrl);
@@ -1573,6 +1672,9 @@ export async function testGenericProviderConnection(
       return {
         ok: false,
         status: 'error',
+        connectionStatus: 'failed',
+        authStatus: hasAuth ? 'failed' : 'not_required',
+        jsonParsingOk: false,
         statusLabel: 'Blocked Provider URL',
         httpStatus: 400,
         contentType: 'none',
@@ -1591,6 +1693,9 @@ export async function testGenericProviderConnection(
     return {
       ok: false,
       status: 'error',
+      connectionStatus: 'failed',
+      authStatus: hasAuth ? 'failed' : 'not_required',
+      jsonParsingOk: false,
       statusLabel: 'Invalid Endpoint',
       httpStatus: 400,
       contentType: 'none',
@@ -1603,13 +1708,16 @@ export async function testGenericProviderConnection(
     };
   }
 
-  if (config.authType && config.authType !== 'none') {
+  if (hasAuth) {
     const secret = resolveProviderSecret(config);
     if (!secret) {
       return {
         ok: false,
         status: 'error',
         healthStatus: 'auth_failed',
+        connectionStatus: 'failed',
+        authStatus: 'missing_key',
+        jsonParsingOk: false,
         statusLabel: 'Authentication Failed',
         httpStatus: 401,
         contentType: 'none',
@@ -1661,10 +1769,26 @@ export async function testGenericProviderConnection(
         ? 'Server Error (404)'
         : `Server Error (${fetchRes.status})`;
 
+    const connectionStatus: ProviderDiagnosticsResult['connectionStatus'] =
+      classified.healthStatus === 'timeout'
+        ? 'timeout'
+        : fetchRes.status === 0 || fetchRes.status === 400
+        ? 'failed'
+        : 'connected';
+    const authStatus: ProviderDiagnosticsResult['authStatus'] =
+      classified.healthStatus === 'auth_failed' || fetchRes.status === 401 || fetchRes.status === 403
+        ? 'failed'
+        : hasAuth
+        ? 'authenticated'
+        : 'not_required';
+
     return {
       ok: false,
       status: 'error',
       healthStatus: classified.healthStatus,
+      connectionStatus,
+      authStatus,
+      jsonParsingOk: fetchRes.jsonParsingOk ?? false,
       statusLabel,
       httpStatus: fetchRes.status,
       contentType: fetchRes.contentType,
@@ -1679,10 +1803,16 @@ export async function testGenericProviderConnection(
 
   const mapped = mapJsonToProfile(fetchRes.json, testUid, region, config);
   if (!mapped.ok) {
+    const { extractionStatus, missingFields } = buildGenericExtractionStatus(fetchRes.json, config);
     return {
       ok: false,
       status: 'error',
       healthStatus: 'invalid_response',
+      connectionStatus: 'connected',
+      authStatus: hasAuth ? 'authenticated' : 'not_required',
+      jsonParsingOk: true,
+      extractionStatus,
+      missingFields,
       statusLabel: `Mapping Error (Upstream HTTP ${fetchRes.status})`,
       // Preserve the real upstream status (normally 200) instead of misreporting
       // a successful HTTP response with an unmapped payload as HTTP 502.
@@ -1699,7 +1829,7 @@ export async function testGenericProviderConnection(
   }
 
   const capabilities = ['playerInfo', 'customJson'];
-  if (config.authType && config.authType !== 'none') {
+  if (hasAuth) {
     capabilities.push(`auth:${config.authType}`);
   } else {
     capabilities.push('keyless');
@@ -1712,10 +1842,46 @@ export async function testGenericProviderConnection(
     latencyMs: fetchRes.latencyMs,
   });
 
+  const extractionStatus: NonNullable<ProviderDiagnosticsResult['extractionStatus']> = {
+    uid: {
+      extracted: Boolean(mapped.sampleMappedFields.uid),
+      value: mapped.sampleMappedFields.uid ?? null,
+      path: config.responseMapping?.uidPath || 'uid',
+    },
+    nickname: {
+      extracted: Boolean(mapped.sampleMappedFields.nickname),
+      value: mapped.sampleMappedFields.nickname ?? null,
+      path: mapped.nicknameResolvedPath || config.responseMapping?.nicknamePath || 'nickname',
+    },
+    region: {
+      extracted: Boolean(mapped.sampleMappedFields.region),
+      value: mapped.sampleMappedFields.region ?? null,
+      path: config.responseMapping?.regionPath || 'region',
+    },
+    level: {
+      extracted: mapped.sampleMappedFields.level !== null && mapped.sampleMappedFields.level !== undefined,
+      value: mapped.sampleMappedFields.level ?? null,
+      path: config.responseMapping?.levelPath || 'level',
+    },
+    likes: {
+      extracted: mapped.sampleMappedFields.likes !== null && mapped.sampleMappedFields.likes !== undefined,
+      value: mapped.sampleMappedFields.likes ?? null,
+      path: config.responseMapping?.likesPath || 'likes',
+    },
+  };
+  const missingFields = (['uid', 'nickname', 'region', 'level', 'likes'] as const).filter(
+    (k) => !extractionStatus[k].extracted
+  );
+
   return {
     ok: true,
     status: 'ok',
     healthStatus: okClass.healthStatus,
+    connectionStatus: 'connected',
+    authStatus: hasAuth ? 'authenticated' : 'not_required',
+    jsonParsingOk: true,
+    extractionStatus,
+    missingFields,
     statusLabel: okClass.statusLabel,
     httpStatus: fetchRes.status,
     contentType: fetchRes.contentType,

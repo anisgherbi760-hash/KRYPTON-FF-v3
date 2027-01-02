@@ -349,8 +349,9 @@ test('2. Turnstile enabled: enforced on register/login (403/503), bypassed on FF
     .filter(Boolean)
     .map((line) => JSON.parse(line) as { type: string; stage?: string; percent?: number });
   assert.equal(ffLines[0].type, 'progress');
-  assert.equal(ffLines[0].stage, 'connecting');
-  assert.equal(ffLines[0].percent, 25);
+  assert.equal(ffLines[0].stage, 'initializing');
+  assert.equal(ffLines[0].percent, 10);
+  assert.ok(ffLines.some((ev) => ev.type === 'progress' && ev.stage === 'connecting'));
   assert.ok(ffLines.some((ev) => ev.type === 'progress' && ev.stage === 'fetching'));
   assert.equal(
     ffLines.some((ev) => ev.percent === 100 && ev.type !== 'result'),

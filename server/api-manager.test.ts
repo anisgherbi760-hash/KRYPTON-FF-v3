@@ -1198,7 +1198,7 @@ test('12. Synthetic NexFF /api/banner Player_<last4> mock payloads are filtered 
     needsMedia: true,
     fetchImpl: async (input) => {
       const u = new URL(typeof input === 'string' ? input : input.toString());
-      if (u.pathname === '/api/freefire/get') {
+      if (u.pathname === '/api/info') {
         return new Response(
           JSON.stringify({
             data: {

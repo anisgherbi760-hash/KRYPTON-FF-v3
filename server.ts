@@ -2807,36 +2807,28 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
       res.setHeader('Cache-Control', 'no-cache, no-transform');
       res.setHeader('X-Content-Type-Options', 'nosniff');
-      emitEvent({ type: 'progress', stage: 'connecting', percent: 25 });
+      emitEvent({ type: 'progress', stage: 'initializing', percent: 10 });
     }
 
     const { uid, region } = parsed.data;
+    const stagePercentMap: Record<string, number> = {
+      initializing: 10,
+      connecting: 25,
+      fetching: 50,
+      aggregating: 74,
+      validating: 90,
+      processing: 85,
+    };
     const result = await unifiedFreeFireLookupService.lookupAccount(uid, region, {
       requestPath: '/api/freefire/check-account',
       onProgress: (stage) => {
         emitEvent({
           type: 'progress',
           stage,
-          percent: stage === 'fetching' ? 55 : 85,
+          percent: stagePercentMap[stage] ?? 50,
         });
       },
-      onPartialResult: wantsProgressStream
-        ? (ev) => {
-            emitEvent({
-              type: 'partial',
-              stage: 'processing',
-              percent: ev.isInitial ? 72 : 88,
-              isInitial: ev.isInitial,
-              profile: sanitizeProfileForClient(ev.profile, isAdminReq),
-              ...(isAdminReq
-                ? {
-                    confidenceScore: ev.confidenceScore,
-                    confidenceLevel: ev.confidenceLevel,
-                  }
-                : {}),
-            });
-          }
-        : undefined,
+      // Intentionally do NOT emit partial profile payloads before full aggregation & validation complete.
     });
 
     const logEntry: AccountCheckLog = {

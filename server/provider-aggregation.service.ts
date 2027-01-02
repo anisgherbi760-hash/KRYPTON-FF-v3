@@ -781,9 +781,12 @@ export function resolveFieldConflicts(
     // 1. Majority consensus wins when more providers agree on a value
     if (countA !== countB) return countB - countA;
 
-    // 2. Positive numeric value beats 0
+    // 2. Positive numeric value beats 0 (and for level, established level > 1 beats default placeholder 1)
     if (typeof a.value === 'number' && typeof b.value === 'number') {
       if ((a.value > 0) !== (b.value > 0)) return a.value > 0 ? -1 : 1;
+      if (field === 'level' && (a.value > 1) !== (b.value > 1)) {
+        return a.value > 1 ? -1 : 1;
+      }
     }
 
     // 3. Live reliability weight (never hardcoded primary/fallback)
