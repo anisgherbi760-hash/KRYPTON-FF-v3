@@ -24,7 +24,7 @@ import type { FetchLike } from './nftoken-provider.ts';
 export const NEXFF_SUPPLEMENTARY_ID = 'nexff-supplementary' as const;
 export const NEXFF_DEFAULT_NAME = 'NexFF Supplementary Enrichment';
 export const NEXFF_DEFAULT_BASE_URL = 'https://nexff.vercel.app';
-export const NEXFF_DEFAULT_ENDPOINT = '/api/freefire/get';
+export const NEXFF_DEFAULT_ENDPOINT = '/api/info';
 export const NEXFF_DEFAULT_BANNER_ENDPOINT = '/api/banner';
 export const NEXFF_DEFAULT_HEALTH_ENDPOINT = '/api/health';
 
@@ -169,7 +169,11 @@ export function getDefaultNexffConfig(
     enabled: overrides?.enabled ?? true,
     name: overrides?.name?.trim() || NEXFF_DEFAULT_NAME,
     baseUrl: overrides?.baseUrl?.trim().replace(/\/+$/, '') || resolveNexffEnvBaseUrl(),
-    endpoint: normalizeRelPath(overrides?.endpoint, NEXFF_DEFAULT_ENDPOINT),
+    // Migrate the previous built-in route while preserving explicitly configured custom endpoints.
+    endpoint: (() => {
+      const configured = normalizeRelPath(overrides?.endpoint, NEXFF_DEFAULT_ENDPOINT);
+      return configured === '/api/freefire/get' ? NEXFF_DEFAULT_ENDPOINT : configured;
+    })(),
     bannerEndpoint: normalizeRelPath(overrides?.bannerEndpoint, NEXFF_DEFAULT_BANNER_ENDPOINT),
     healthEndpoint: normalizeRelPath(overrides?.healthEndpoint, NEXFF_DEFAULT_HEALTH_ENDPOINT),
     timeoutMs: clampInt(overrides?.timeoutMs, 5500, 1500, 20000),
