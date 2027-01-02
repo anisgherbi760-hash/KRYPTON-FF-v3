@@ -557,6 +557,7 @@ export interface ProviderDiagnosticsResult {
   endpointTested?: string;
   message: string;
   diagnosticDetail?: string | null;
+  errorCode?: LookupErrorCode;
   capabilities?: string[];
   validatedFields?: string[];
   sampleMappedFields?: Record<string, string | number | null>;
