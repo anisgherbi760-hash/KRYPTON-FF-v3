@@ -3702,7 +3702,7 @@ export async function lookupFreeFireAccount(
           confidenceLevel: 'medium',
           providersMatchedCount: 1,
           providerName: getDefaultNexffConfig(reg.supplementaryNexff).name,
-          providerStatus: 'ok',
+          providerStatus: 'ok' as ProviderStatusType,
           providerDiagnostics: diagnostics,
         },
         httpStatus: nexffFallback.httpStatus,
@@ -3710,7 +3710,7 @@ export async function lookupFreeFireAccount(
         latencyMs: Math.max(1, Date.now() - startedAt),
         usedFallback: true,
         cached: false,
-        providerStatus: 'ok',
+        providerStatus: 'ok' as ProviderStatusType,
         providerDiagnostics: diagnostics,
       };
     }
