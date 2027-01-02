@@ -710,3 +710,59 @@ test('Generic Provider rejects malformed JSON independently of nickname mapping'
   assert.match(result.diagnosticDetail || '', /Invalid JSON syntax/);
   assert.doesNotMatch(result.diagnosticDetail || '', /MAPPING_ERROR/);
 });
+
+
+test('NexFF Test Provider resolves nickname from data.player when basicInfo is not at data root', async () => {
+  const config = {
+    id: 'nexff-player-envelope-test',
+    name: 'NexFF Mapping Test',
+    baseUrl: 'https://nexff.example.test',
+    endpoint: '/api/info',
+    status: 'active',
+    enabled: true,
+    httpMethod: 'GET',
+    authType: 'none',
+    headers: {},
+    requestParams: { uidParam: 'uid', regionParam: 'region' },
+    responseMapping: { nicknamePath: 'basicInfo.nickname' },
+    testUid: '608823917',
+    hasApiKey: false,
+    userAgent: 'KRYPTON-FF-Test/1.0',
+    supportedRegions: [],
+    timeoutMs: 3000,
+    cacheTtlSeconds: 0,
+    rateLimitPerMinute: 30,
+    lastStatus: 'untested',
+    lastError: null,
+    lastTestedAt: null,
+    capabilities: [],
+  } as any;
+
+  const result = await testGenericProviderConnection(config, {
+    testUid: '608823917',
+    region: 'ME',
+    fetchImpl: async () => new Response(JSON.stringify({
+      ok: true,
+      uid: '608823917',
+      region: 'ME',
+      source: 'nexff',
+      fetchedAt: '2027-01-02T08:00:00.000Z',
+      data: {
+        source: 'nexff',
+        uid: '608823917',
+        region: 'ME',
+        cluster: 'ME',
+        duration_ms: 12,
+        cache: false,
+        player: { nickname: 'NexFF_Player', level: 72 },
+        items: [],
+        raw: {},
+      },
+    }), { status: 200, headers: { 'content-type': 'application/json' } }),
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.httpStatus, 200);
+  assert.equal(result.sampleMappedFields?.nickname, 'NexFF_Player');
+  assert.match(result.diagnosticDetail || '', /Nickname path: data\.player\.nickname/);
+});
