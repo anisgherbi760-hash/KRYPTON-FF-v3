@@ -194,6 +194,69 @@ export interface CircuitSnapshot {
   cooldownUntil: string | null;
 }
 
+export interface CircuitTransitionEvent {
+  providerId: string;
+  fromState: ProviderCircuitState;
+  toState: ProviderCircuitState;
+  statusCategory: 'Healthy' | 'Degraded' | 'Unavailable';
+  reason: string;
+  httpStatus?: number | null;
+  consecutiveFailures: number;
+  cooldownUntil: string | null;
+  timestamp: string;
+}
+
+const transitionListeners = new Set<(event: CircuitTransitionEvent) => void>();
+
+export function onProviderCircuitTransition(
+  listener: (event: CircuitTransitionEvent) => void
+): () => void {
+  transitionListeners.add(listener);
+  return () => {
+    transitionListeners.delete(listener);
+  };
+}
+
+function mapCircuitToStatusCategory(
+  state: ProviderCircuitState
+): 'Healthy' | 'Degraded' | 'Unavailable' {
+  if (state === 'closed') return 'Healthy';
+  if (state === 'half_open') return 'Degraded';
+  return 'Unavailable';
+}
+
+function emitCircuitTransition(
+  providerId: string,
+  fromState: ProviderCircuitState,
+  entry: CircuitEntry,
+  reason: string,
+  nowMs: number,
+  httpStatus?: number | null
+): void {
+  if (fromState === entry.state) return;
+  const event: CircuitTransitionEvent = {
+    providerId,
+    fromState,
+    toState: entry.state,
+    statusCategory: mapCircuitToStatusCategory(entry.state),
+    reason: sanitizeProviderErrorText(reason),
+    httpStatus: httpStatus ?? null,
+    consecutiveFailures: entry.consecutiveFailures,
+    cooldownUntil:
+      entry.state === 'open' && entry.cooldownUntilMs
+        ? new Date(entry.cooldownUntilMs).toISOString()
+        : null,
+    timestamp: new Date(nowMs).toISOString(),
+  };
+  for (const listener of transitionListeners) {
+    try {
+      listener(event);
+    } catch {
+      // Never let telemetry listeners break provider dispatch
+    }
+  }
+}
+
 export function getProviderCircuitSnapshot(providerId: string, nowMs = Date.now()): CircuitSnapshot {
   const entry = circuitMap.get(providerId);
   if (!entry) {
@@ -227,8 +290,16 @@ export function canAttemptProviderCircuit(
 
   if (entry.state === 'open') {
     if (entry.cooldownUntilMs && nowMs >= entry.cooldownUntilMs) {
+      const prevState = entry.state;
       entry.state = 'half_open';
       entry.halfOpenInFlight = true;
+      emitCircuitTransition(
+        providerId,
+        prevState,
+        entry,
+        'Cooldown expired; entering half-open recovery probe.',
+        nowMs
+      );
       return { allowed: true, isProbe: true, state: 'half_open', remainingMs: 0 };
     }
     const remainingMs = entry.cooldownUntilMs ? Math.max(0, entry.cooldownUntilMs - nowMs) : 0;
@@ -262,6 +333,7 @@ export function recordProviderCircuitOutcome(
 ): CircuitSnapshot {
   const nowMs = options.nowMs ?? Date.now();
   const entry = getOrCreateCircuit(providerId);
+  const prevState = entry.state;
 
   if (outcome.ok) {
     entry.state = 'closed';
@@ -270,6 +342,14 @@ export function recordProviderCircuitOutcome(
     entry.cooldownUntilMs = null;
     entry.halfOpenInFlight = false;
     entry.lastFailureReason = null;
+    emitCircuitTransition(
+      providerId,
+      prevState,
+      entry,
+      'Provider recovered and passed health verification.',
+      nowMs,
+      outcome.httpStatus
+    );
     return getProviderCircuitSnapshot(providerId, nowMs);
   }
 
@@ -305,6 +385,14 @@ export function recordProviderCircuitOutcome(
     entry.state = 'open';
     entry.openedAtMs = nowMs;
     entry.cooldownUntilMs = nowMs + cooldownMs;
+    emitCircuitTransition(
+      providerId,
+      prevState,
+      entry,
+      entry.lastFailureReason || `HTTP ${outcome.httpStatus ?? 0}`,
+      nowMs,
+      outcome.httpStatus
+    );
   }
 
   return getProviderCircuitSnapshot(providerId, nowMs);
@@ -313,6 +401,27 @@ export function recordProviderCircuitOutcome(
 export function resetProviderCircuit(providerId?: string): void {
   if (!providerId) {
     circuitMap.clear();
+    return;
+  }
+  const existing = circuitMap.get(providerId);
+  if (existing && existing.state !== 'closed') {
+    const prevState = existing.state;
+    circuitMap.delete(providerId);
+    const closedEntry: CircuitEntry = {
+      state: 'closed',
+      consecutiveFailures: 0,
+      openedAtMs: null,
+      cooldownUntilMs: null,
+      halfOpenInFlight: false,
+      lastFailureReason: null,
+    };
+    emitCircuitTransition(
+      providerId,
+      prevState,
+      closedEntry,
+      'Circuit breaker manually reset to Healthy.',
+      Date.now()
+    );
     return;
   }
   circuitMap.delete(providerId);

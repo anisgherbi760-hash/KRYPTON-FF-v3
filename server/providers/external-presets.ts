@@ -28,8 +28,9 @@ export const AURAFFX_FF_PROVIDER_ID = 'auraffx-ff-api';
 export const NFTOKEN_PROVIDER_ID = 'nftoken-native';
 export const MOBILEVERSO_FF_PROVIDER_ID = 'mobileverso-provider';
 export const SUPPLEMENTARY_FF_PROVIDER_ID = 'supplementary-provider';
+export const FREEFIRE_PROFILE_API_PROVIDER_ID = 'freefire-profile-api';
 
-// Allowed 4 Free Fire provider IDs set for strict validation & cleanup
+// Allowed Free Fire provider IDs set for strict validation & cleanup
 export const ALLOWED_FF_PROVIDER_IDS = new Set<string>([
   AURAFFX_FF_PROVIDER_ID,
   NFTOKEN_PROVIDER_ID,
@@ -39,6 +40,7 @@ export const ALLOWED_FF_PROVIDER_IDS = new Set<string>([
   SUPPLEMENTARY_FF_PROVIDER_ID,
   'nexff-supplementary',
   'nexff-default',
+  FREEFIRE_PROFILE_API_PROVIDER_ID,
 ]);
 
 // Explicitly purged legacy provider IDs
@@ -234,6 +236,61 @@ export function getSupplementaryProviderPreset(): Partial<StoredApiProviderConfi
     lastStatus: 'untested',
     capabilities: ['playerInfo', 'bannerImage', 'avatarImage', 'multiRegion', 'customJson'],
     priority: 4,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+/**
+ * Official FreeFire Profile API preset based on https://github.com/itsgoharrehman/freefire-like-api
+ * Strictly limited to profile lookup ONLY (GET /api/v1/profile).
+ * Automated likes (/api/v1/like), guest token capture, and cron refresh endpoints are intentionally excluded.
+ * Remains disabled by default until configured with a valid deployed Base URL + API key and verified via Admin Test.
+ */
+export function getFreeFireProfileApiPreset(): Partial<StoredApiProviderConfig> {
+  const envBase = process.env.FREEFIRE_PROFILE_API_BASE_URL?.trim();
+  const baseUrl =
+    envBase && /^https:\/\//i.test(envBase)
+      ? envBase.replace(/\/+$/, '')
+      : 'https://freefire-profile-api.example.com';
+  const now = new Date().toISOString();
+
+  return {
+    id: FREEFIRE_PROFILE_API_PROVIDER_ID,
+    isDefault: false,
+    providerType: 'custom_json',
+    name: 'FreeFire Profile API',
+    baseUrl,
+    endpoint: '/api/v1/profile',
+    status: 'disabled',
+    enabled: false,
+    httpMethod: 'GET',
+    authType: 'header',
+    authParamName: 'X-API-Key',
+    apiKeyEnvVar: 'FREEFIRE_PROFILE_API_KEY',
+    headers: {},
+    requestParams: {
+      uidParam: 'uid',
+      regionParam: 'region',
+      extraParams: {},
+    },
+    responseMapping: {
+      rootDataPath: 'profile',
+      uidPath: 'uid',
+      nicknamePath: 'nickname',
+      regionPath: 'region',
+      levelPath: 'level',
+      likesPath: 'likes',
+    },
+    testUid: '1633864660',
+    supportedRegions: ['AUTO', 'ME', 'IND', 'BD', 'BR', 'SG', 'ID', 'TH', 'EU'],
+    timeoutMs: 8000,
+    retryCount: 1,
+    cacheTtlSeconds: 300,
+    rateLimitPerMinute: 30,
+    lastStatus: 'untested',
+    capabilities: ['playerInfo', 'multiRegion', 'customJson', 'profileOnly'],
+    priority: 5,
     createdAt: now,
     updatedAt: now,
   };

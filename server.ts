@@ -522,6 +522,7 @@ const ApiProviderMutationSchema = z.object({
       uidParam: z.string().trim().max(48).optional(),
       regionParam: z.string().trim().max(48).optional(),
       extraParams: z.record(z.string(), z.string()).optional(),
+      requestBody: z.string().max(4000).optional(),
     })
     .optional(),
   responseMapping: z
@@ -7801,6 +7802,27 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
             regionParam: 'region',
             supportedRegions: ['AUTO', 'ME', 'IND', 'BD', 'BR', 'SG', 'ID', 'TH', 'EU'],
           },
+          {
+            label: 'FreeFire Profile API',
+            name: 'FreeFire Profile API',
+            baseUrl: 'https://freefire-profile-api.example.com',
+            endpoint: '/api/v1/profile',
+            httpMethod: 'GET',
+            authType: 'header',
+            authParamName: 'X-API-Key',
+            apiKeyEnvVar: 'FREEFIRE_PROFILE_API_KEY',
+            regionParam: 'region',
+            status: 'disabled',
+            supportedRegions: ['AUTO', 'ME', 'IND', 'BD', 'BR', 'SG', 'ID', 'TH', 'EU'],
+            responseMapping: {
+              rootDataPath: 'profile',
+              uidPath: 'uid',
+              nicknamePath: 'nickname',
+              regionPath: 'region',
+              levelPath: 'level',
+              likesPath: 'likes',
+            },
+          },
         ],
       },
     });
@@ -8215,9 +8237,9 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
     res.json({ ok: true, entry: result.entry });
   });
 
-  app.delete('/api/admin/api-manager/failures', requireSuperAdmin, async (req, res) => {
+  app.delete('/api/admin/api-manager/failures/resolved', requireSuperAdmin, async (req, res) => {
     const actor = req.userRecord?.email ?? 'super_admin';
-    const cleared = await clearProviderFailureLogs(actor);
+    const cleared = await clearProviderFailureLogs(actor, { resolvedOnly: true });
     if (!cleared.ok) {
       res.status(400).json({ error: cleared.error });
       return;
@@ -8226,12 +8248,34 @@ export async function createApp(options: { enableFrontend?: boolean } = {}) {
       actorUserId: req.userRecord?.id ?? null,
       actorEmail: actor,
       actorRole: 'super_admin',
-      action: 'API_PROVIDER_FAILURE_LOGS_CLEARED',
+      action: 'API_PROVIDER_FAILURE_LOGS_CLEARED_RESOLVED',
       targetType: 'api_provider',
       targetId: 'failure-logs',
+      details: { resolvedOnly: true, clearedCount: cleared.clearedCount },
       ipAddress: getClientIp(req),
     });
-    res.json({ ok: true, manager: cleared.overview });
+    res.json({ ok: true, clearedCount: cleared.clearedCount, manager: cleared.overview });
+  });
+
+  app.delete('/api/admin/api-manager/failures', requireSuperAdmin, async (req, res) => {
+    const actor = req.userRecord?.email ?? 'super_admin';
+    const resolvedOnly = req.query.resolvedOnly === 'true' || req.query.resolvedOnly === '1';
+    const cleared = await clearProviderFailureLogs(actor, { resolvedOnly });
+    if (!cleared.ok) {
+      res.status(400).json({ error: cleared.error });
+      return;
+    }
+    await recordAuditLog({
+      actorUserId: req.userRecord?.id ?? null,
+      actorEmail: actor,
+      actorRole: 'super_admin',
+      action: resolvedOnly ? 'API_PROVIDER_FAILURE_LOGS_CLEARED_RESOLVED' : 'API_PROVIDER_FAILURE_LOGS_CLEARED',
+      targetType: 'api_provider',
+      targetId: 'failure-logs',
+      details: { resolvedOnly, clearedCount: cleared.clearedCount },
+      ipAddress: getClientIp(req),
+    });
+    res.json({ ok: true, clearedCount: cleared.clearedCount, manager: cleared.overview });
   });
 
   app.post('/api/admin/api-manager/discover', requireSuperAdmin, async (req, res) => {

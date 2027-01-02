@@ -92,25 +92,88 @@ function readPath(obj: unknown, dotPath: string): unknown {
   return cur;
 }
 
+export function buildCandidateRoots(obj: Record<string, unknown>): Record<string, unknown>[] {
+  const roots: Record<string, unknown>[] = [];
+  const seen = new Set<unknown>();
+  const pushIfObj = (candidate: unknown) => {
+    if (
+      candidate &&
+      typeof candidate === 'object' &&
+      !Array.isArray(candidate) &&
+      !seen.has(candidate)
+    ) {
+      seen.add(candidate);
+      roots.push(candidate as Record<string, unknown>);
+    }
+  };
+
+  pushIfObj(obj);
+  const topWrappers = ['data', 'profile', 'result', 'player', 'response', 'player_info', 'basicInfo'];
+  for (const key of topWrappers) {
+    pushIfObj(obj[key]);
+  }
+  // Multi-level nested wrappers up to depth 3 (e.g. data.profile, data.profile.basicInfo, response.player)
+  const level1Keys = ['data', 'result', 'response', 'profile', 'player'];
+  const subKeys = ['profile', 'player', 'result', 'data', 'player_info', 'basicInfo'];
+  for (const key of level1Keys) {
+    const inner = obj[key];
+    if (inner && typeof inner === 'object' && !Array.isArray(inner)) {
+      const innerRec = inner as Record<string, unknown>;
+      for (const sub of subKeys) {
+        const l2 = innerRec[sub];
+        pushIfObj(l2);
+        if (l2 && typeof l2 === 'object' && !Array.isArray(l2)) {
+          const l2Rec = l2 as Record<string, unknown>;
+          for (const sub3 of subKeys) {
+            pushIfObj(l2Rec[sub3]);
+          }
+        }
+      }
+    }
+  }
+  return roots;
+}
+
 function pickString(obj: Record<string, unknown>, paths: string[]): string | undefined {
-  for (const p of paths) {
-    const v = readPath(obj, p);
-    if (typeof v === 'string' && isMeaningfulValue(v)) return v.trim();
-    if (typeof v === 'number' && Number.isFinite(v)) return String(v);
+  const roots = buildCandidateRoots(obj);
+  for (const root of roots) {
+    for (const p of paths) {
+      const v = readPath(root, p);
+      if (typeof v === 'string' && isMeaningfulValue(v)) return v.trim();
+      if (typeof v === 'number' && Number.isFinite(v)) return String(v);
+    }
   }
   return undefined;
 }
 
 function pickNumber(obj: Record<string, unknown>, paths: string[]): number | undefined {
-  for (const p of paths) {
-    const v = readPath(obj, p);
-    if (typeof v === 'number' && Number.isFinite(v)) return v;
-    if (typeof v === 'string' && v.trim() !== '') {
-      const parsed = Number(v.trim());
-      if (Number.isFinite(parsed)) return parsed;
+  const roots = buildCandidateRoots(obj);
+  for (const root of roots) {
+    for (const p of paths) {
+      const v = readPath(root, p);
+      if (typeof v === 'number' && Number.isFinite(v)) return v;
+      if (typeof v === 'string' && v.trim() !== '') {
+        const parsed = Number(v.trim());
+        if (Number.isFinite(parsed)) return parsed;
+      }
     }
   }
   return undefined;
+}
+
+export function normalizeProviderRegionCode(rawRegion: string | undefined): string | undefined {
+  if (!rawRegion) return undefined;
+  const upper = rawRegion.trim().toUpperCase();
+  if (!upper) return undefined;
+  if (upper === 'INDIA' || upper === 'IN') return 'IND';
+  if (upper === 'MENA' || upper === 'MIDDLE EAST') return 'ME';
+  if (upper === 'BANGLADESH') return 'BD';
+  if (upper === 'BRAZIL') return 'BR';
+  if (upper === 'SINGAPORE') return 'SG';
+  if (upper === 'INDONESIA') return 'ID';
+  if (upper === 'THAILAND') return 'TH';
+  if (upper === 'EUROPE') return 'EU';
+  return upper;
 }
 
 /**
@@ -166,6 +229,8 @@ export function normalizeProviderResponse(
     'uid',
     'accountId',
     'account_id',
+    'player_id',
+    'playerId',
     'basicInfo.accountId',
     'player.uid',
     'data.player.uid',
@@ -175,8 +240,11 @@ export function normalizeProviderResponse(
 
   const nickname = pickString(obj, [
     'nickname',
+    'nickName',
     'external_name',
     'player_name',
+    'playerName',
+    'username',
     'name',
     'basicInfo.nickname',
     'profile.nickname',
@@ -190,6 +258,7 @@ export function normalizeProviderResponse(
   const level = pickNumber(obj, [
     'level',
     'player_level',
+    'account_level',
     'basicInfo.level',
     'profile.level',
     'player.level',
@@ -201,22 +270,28 @@ export function normalizeProviderResponse(
     'likes',
     'total_likes',
     'liked',
+    'likeCount',
     'basicInfo.liked',
     'basicInfo.likes',
+    'profile.likes',
     'player.likes',
     'data.player.likes',
   ]);
   if (likes !== undefined && likes >= 0) out.likes = Math.round(likes);
 
-  const region = pickString(obj, [
-    'region',
-    'player_region',
-    'server',
-    'basicInfo.region',
-    'player.region',
-    'data.player.region',
-  ]);
-  if (region) out.region = region.toUpperCase() as FreeFireAccountProfile['region'];
+  const region = normalizeProviderRegionCode(
+    pickString(obj, [
+      'region',
+      'player_region',
+      'accountRegion',
+      'server',
+      'basicInfo.region',
+      'profile.region',
+      'player.region',
+      'data.player.region',
+    ])
+  );
+  if (region) out.region = region as FreeFireAccountProfile['region'];
 
   const brRank = pickString(obj, [
     'brRank',
@@ -400,10 +475,13 @@ export function normalizeProviderResponse(
   if (rawAvatarId) (out as Record<string, unknown>).avatarId = rawAvatarId;
 
   const pickRawTimestamp = (paths: string[]): string | undefined => {
-    for (const p of paths) {
-      const val = readPath(obj, p);
-      const iso = normalizeTimestampToUtcIso(val);
-      if (iso) return iso;
+    const roots = buildCandidateRoots(obj);
+    for (const root of roots) {
+      for (const p of paths) {
+        const val = readPath(root, p);
+        const iso = normalizeTimestampToUtcIso(val);
+        if (iso) return iso;
+      }
     }
     return undefined;
   };
@@ -520,6 +598,9 @@ export function normalizeProviderResponse(
     'player',
     'data',
     'profile',
+    'result',
+    'response',
+    'player_info',
     'raw',
     'items',
     'secretApiKeyLeak',
@@ -688,6 +769,13 @@ export function resolveFieldConflicts(
       const directA = typeof a.value === 'string' && /^https:\/\//i.test(a.value);
       const directB = typeof b.value === 'string' && /^https:\/\//i.test(b.value);
       if (directA !== directB) return directA ? -1 : 1;
+    }
+
+    // 0b. Concrete server region codes (e.g. IND, ME, BR) always beat generic 'AUTO' placeholder
+    if (field === 'region' || field === 'accountRegion') {
+      const concreteA = typeof a.value === 'string' && a.value.trim().toUpperCase() !== 'AUTO';
+      const concreteB = typeof b.value === 'string' && b.value.trim().toUpperCase() !== 'AUTO';
+      if (concreteA !== concreteB) return concreteA ? -1 : 1;
     }
 
     // 1. Majority consensus wins when more providers agree on a value

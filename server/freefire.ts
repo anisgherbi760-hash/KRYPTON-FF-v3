@@ -45,11 +45,13 @@ import {
   isLookupInFlight,
   isNonRetryableProviderFailure,
   maskUidForLog,
+  onProviderCircuitTransition,
   recordProviderCircuitOutcome,
   resetProviderCircuit,
   resetProviderRateLimits,
   runDeduplicatedLookup,
   sanitizeProviderErrorText,
+  type CircuitTransitionEvent,
   type FreeFireProviderAdapter,
 } from './providers/adapter.ts';
 import {
@@ -247,26 +249,99 @@ function appendChangeLog(
   registry.changeLogs = [log, ...(registry.changeLogs || [])].slice(0, 200);
 }
 
+const pendingCircuitTransitions: CircuitTransitionEvent[] = [];
+
+onProviderCircuitTransition((ev) => {
+  pendingCircuitTransitions.push(ev);
+  if (pendingCircuitTransitions.length > 50) {
+    pendingCircuitTransitions.shift();
+  }
+});
+
+function flushPendingCircuitTransitions(registry: StoredApiProvidersRegistry): void {
+  if (pendingCircuitTransitions.length === 0) return;
+  const events = pendingCircuitTransitions.splice(0, pendingCircuitTransitions.length);
+  for (const ev of events) {
+    const prov = registry.providers.find((p) => p.id === ev.providerId);
+    const providerName = prov?.name || ev.providerId;
+    appendChangeLog(registry, {
+      action: 'PROVIDER_CIRCUIT_TRANSITION',
+      providerId: ev.providerId,
+      providerName,
+      actorEmail: 'circuit_breaker',
+      details: `[Circuit Breaker: ${ev.statusCategory}] ${ev.fromState} -> ${ev.toState}${ev.reason ? ` (${ev.reason})` : ''}`,
+      ok: ev.statusCategory === 'Healthy',
+    });
+    if (ev.statusCategory === 'Unavailable') {
+      appendProviderAlert(registry, {
+        providerId: ev.providerId,
+        providerName,
+        severity: 'critical',
+        kind: 'outage',
+        message: `تم فتح قاطع الدائرة للمزوّد "${providerName}" (${ev.statusCategory}): ${ev.reason || 'تجاوز حد الأعطال المتتالية'}.`,
+      });
+    } else if (ev.statusCategory === 'Healthy' && ev.fromState !== 'closed') {
+      appendProviderAlert(registry, {
+        providerId: ev.providerId,
+        providerName,
+        severity: 'info',
+        kind: 'recovered',
+        message: `تعافى قاطع الدائرة للمزوّد "${providerName}" وأصبح بحالة Healthy.`,
+      });
+    }
+  }
+}
+
 export function appendFailureLog(
   registry: StoredApiProvidersRegistry,
   entry: Omit<ProviderFailureLogEntry, 'id' | 'timestamp'> & { timestamp?: string }
 ): ProviderFailureLogEntry {
+  const ts = entry.timestamp || new Date().toISOString();
+  const cleanMsg = sanitizeProviderErrorText(entry.errorMessage);
+  const pathVal =
+    entry.path ||
+    (entry.source === 'test'
+      ? '/api/admin/api-manager/providers/test'
+      : '/api/freefire/check-account');
+  const existingList = registry.failureLogs || [];
+
+  // Coalesce identical unresolved failures occurring within 60 seconds into occurrenceCount
+  const top = existingList[0];
+  if (
+    top &&
+    !top.resolved &&
+    top.providerId === entry.providerId &&
+    top.httpStatus === entry.httpStatus &&
+    top.errorCode === entry.errorCode &&
+    top.errorMessage === cleanMsg
+  ) {
+    const diffMs = Math.abs(Date.parse(ts) - Date.parse(top.timestamp));
+    if (Number.isFinite(diffMs) && diffMs < 60_000) {
+      const nextCount = (top.occurrenceCount ?? top.failureCount ?? 1) + 1;
+      top.occurrenceCount = nextCount;
+      top.failureCount = Math.max(nextCount, Math.round(entry.failureCount || 1));
+      top.timestamp = ts;
+      top.latencyMs = Math.max(0, Math.round(entry.latencyMs || top.latencyMs || 0));
+      if (entry.endpoint) top.endpoint = entry.endpoint;
+      return top;
+    }
+  }
+
+  const initialCount = Math.max(1, Math.round(entry.occurrenceCount || entry.failureCount || 1));
   const log: ProviderFailureLogEntry = {
     id: `flog-${crypto.randomUUID()}`,
-    timestamp: entry.timestamp || new Date().toISOString(),
-    path:
-      entry.path ||
-      (entry.source === 'test'
-        ? '/api/admin/api-manager/providers/test'
-        : '/api/freefire/check-account'),
+    timestamp: ts,
+    path: pathVal,
+    endpoint: entry.endpoint,
     providerId: entry.providerId,
     providerName: entry.providerName,
     httpStatus: entry.httpStatus,
     errorCode: entry.errorCode,
     healthStatus: entry.healthStatus,
-    errorMessage: sanitizeProviderErrorText(entry.errorMessage),
+    errorMessage: cleanMsg,
     latencyMs: Math.max(0, Math.round(entry.latencyMs || 0)),
     failureCount: Math.max(1, Math.round(entry.failureCount || 1)),
+    occurrenceCount: initialCount,
     usedFallback: Boolean(entry.usedFallback),
     fallbackProviderId: entry.fallbackProviderId ?? null,
     fallbackProviderName: entry.fallbackProviderName ?? null,
@@ -277,7 +352,7 @@ export function appendFailureLog(
     resolvedAt: entry.resolvedAt ?? null,
     resolvedBy: entry.resolvedBy ?? null,
   };
-  registry.failureLogs = [log, ...(registry.failureLogs || [])].slice(0, 250);
+  registry.failureLogs = [log, ...existingList].slice(0, 250);
   return log;
 }
 
@@ -370,6 +445,7 @@ export async function persistRegistry(
 ): Promise<{ ok: boolean; registry: StoredApiProvidersRegistry; error?: string }> {
   return withAppSettingLock('api_providers_registry', async () => {
     const norm = normalizeStoredProvidersRegistry(registry);
+    flushPendingCircuitTransitions(norm);
     const sanitizedProviders = norm.providers.map(sanitizeProviderForPersistence);
     const cleanRegistry: StoredApiProvidersRegistry = {
       activeProviderId: norm.activeProviderId,
@@ -382,6 +458,7 @@ export async function persistRegistry(
       monitoring: norm.monitoring,
       alerts: (norm.alerts || []).slice(0, 50),
       registryInitialized: true,
+      profileApiSeeded: true,
     };
 
     const active =
@@ -452,6 +529,7 @@ async function persistLookupTelemetryHooks(
       for (const applyHook of hooks) {
         applyHook(next);
       }
+      flushPendingCircuitTransitions(next);
       return next;
     });
     const db = getDb();
@@ -467,6 +545,7 @@ async function persistLookupTelemetryHooks(
   for (const applyHook of hooks) {
     applyHook(localFallbackReg);
   }
+  flushPendingCircuitTransitions(localFallbackReg);
   await persistRegistry(localFallbackReg).catch(() => {});
 }
 
@@ -609,6 +688,13 @@ function applyMutationToProvider(
       input.requestParams?.extraParams !== undefined
         ? sanitizeStringRecordForStore(input.requestParams.extraParams)
         : base.requestParams?.extraParams || {},
+    ...(input.requestParams?.requestBody !== undefined
+      ? input.requestParams.requestBody.trim()
+        ? { requestBody: input.requestParams.requestBody.trim().slice(0, 4000) }
+        : {}
+      : base.requestParams?.requestBody
+      ? { requestBody: base.requestParams.requestBody }
+      : {}),
   };
   if (JSON.stringify(nextReqParams) !== JSON.stringify(base.requestParams)) {
     connectionChanged = true;
@@ -789,14 +875,46 @@ export async function createApiProvider(
     };
   }
 
+  const normalizedBase =
+    'normalizedBase' in urlCheck ? urlCheck.normalizedBase : urlCheck.normalizedUrl;
+  const candidateBase = (normalizedBase ?? baseUrl).replace(/\/+$/, '').toLowerCase();
+  const candidateEndpoint = `${candidateBase}${epCheck.normalizedEndpoint.toLowerCase()}`;
+  const candidateMethod = input.httpMethod === 'POST' ? 'POST' : 'GET';
+  const candidateName = name.toLowerCase();
+
+  const duplicateProvider = reg.providers.find((p) => {
+    const pName = (p.name || '').trim().toLowerCase();
+    const pBase = (p.baseUrl || '').trim().replace(/\/+$/, '').toLowerCase();
+    const pEp = validateCustomProviderEndpoint(p.endpoint || '/');
+    const pEpNorm = pEp.valid ? pEp.normalizedEndpoint.toLowerCase() : (p.endpoint || '/').toLowerCase();
+    const pEndpointKey = `${pBase}${pEpNorm}`;
+    const pMethod = p.httpMethod === 'POST' ? 'POST' : 'GET';
+
+    if (pName === candidateName && p.providerType === 'custom_json') return true;
+    if (pName === candidateName && pEndpointKey === candidateEndpoint) return true;
+    if (
+      pEndpointKey === candidateEndpoint &&
+      pMethod === candidateMethod &&
+      (p.providerType === 'custom_json' || pName === candidateName)
+    ) {
+      return true;
+    }
+    return false;
+  });
+
+  if (duplicateProvider) {
+    return {
+      ok: false,
+      error: `المزود مكرر: يوجد مزود مسجّل بالفعل (${duplicateProvider.name} · ${duplicateProvider.baseUrl}${duplicateProvider.endpoint || ''}).`,
+    };
+  }
+
   const slug = name
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 24);
   const newId = `prov-${slug || 'custom'}-${crypto.randomBytes(3).toString('hex')}`;
-  const normalizedBase =
-    'normalizedBase' in urlCheck ? urlCheck.normalizedBase : urlCheck.normalizedUrl;
   const template = normalizeStoredProviderConfig({
     ...getEnvProviderConfig(),
     id: newId,
@@ -882,6 +1000,40 @@ export async function updateApiProviderById(
   }
 
   const { next, connectionChanged } = applyMutationToProvider(existing, input);
+
+  const nextNameLower = (next.name || '').trim().toLowerCase();
+  const nextEpNorm = validateCustomProviderEndpoint(next.endpoint || '/');
+  const nextEndpointKey = `${(next.baseUrl || '').trim().replace(/\/+$/, '').toLowerCase()}${
+    nextEpNorm.valid ? nextEpNorm.normalizedEndpoint.toLowerCase() : (next.endpoint || '/').toLowerCase()
+  }`;
+  const nextMethod = next.httpMethod === 'POST' ? 'POST' : 'GET';
+  const conflictingProvider = reg.providers.find((p) => {
+    if (p.id === id) return false;
+    const pName = (p.name || '').trim().toLowerCase();
+    const pBase = (p.baseUrl || '').trim().replace(/\/+$/, '').toLowerCase();
+    const pEp = validateCustomProviderEndpoint(p.endpoint || '/');
+    const pEpKey = `${pBase}${pEp.valid ? pEp.normalizedEndpoint.toLowerCase() : (p.endpoint || '/').toLowerCase()}`;
+    const pMethod = p.httpMethod === 'POST' ? 'POST' : 'GET';
+    if (pName === nextNameLower && p.providerType === 'custom_json' && existing.providerType === 'custom_json') {
+      return true;
+    }
+    if (pName === nextNameLower && pEpKey === nextEndpointKey) return true;
+    if (
+      pEpKey === nextEndpointKey &&
+      pMethod === nextMethod &&
+      p.providerType === 'custom_json' &&
+      existing.providerType === 'custom_json'
+    ) {
+      return true;
+    }
+    return false;
+  });
+  if (conflictingProvider) {
+    return {
+      ok: false,
+      error: `يتعارض التعديل مع مزود آخر مسجّل بالفعل (${conflictingProvider.name}).`,
+    };
+  }
 
   if (next.authType !== 'none' && !next.encryptedApiKey && !next.apiKeyEnvVar) {
     return {
@@ -1198,6 +1350,80 @@ export async function testApiProviderById(
     result.diagnosticDetail = sanitizeProviderErrorText(result.diagnosticDetail);
   }
 
+  // Ensure connectionStatus, authStatus, jsonParsingOk, extractionStatus & missingFields are always populated
+  if (!result.connectionStatus) {
+    result.connectionStatus =
+      result.healthStatus === 'timeout'
+        ? 'timeout'
+        : effectiveCfg.status === 'disabled' && !options.draft?.status && options.draft?.enabled !== true
+        ? 'failed'
+        : result.httpStatus === 0 || result.httpStatus === 400
+        ? 'failed'
+        : 'connected';
+  }
+  if (!result.authStatus) {
+    result.authStatus =
+      result.healthStatus === 'auth_failed'
+        ? 'failed'
+        : effectiveCfg.authType && effectiveCfg.authType !== 'none'
+        ? 'authenticated'
+        : 'not_required';
+  }
+  if (typeof result.jsonParsingOk !== 'boolean') {
+    result.jsonParsingOk =
+      result.ok &&
+      (Boolean(result.contentType?.includes('json')) || effectiveCfg.providerType !== 'mobileverso');
+  }
+  if (!result.extractionStatus) {
+    const sample = (result.sampleMappedFields || {}) as Record<string, string | number | null>;
+    const pickStrField = (val: unknown) =>
+      typeof val === 'string' && val.trim() ? val.trim() : typeof val === 'number' ? String(val) : null;
+    const pickNumField = (val: unknown) =>
+      typeof val === 'number' && Number.isFinite(val) ? Math.trunc(val) : null;
+    const uidVal = pickStrField(sample.uid);
+    const nickVal = pickStrField(sample.nickname);
+    const regVal = pickStrField(sample.region);
+    const lvlVal = pickNumField(sample.level);
+    const likesVal = pickNumField(sample.likes);
+    result.extractionStatus = {
+      uid: { extracted: Boolean(uidVal), value: uidVal, path: effectiveCfg.responseMapping?.uidPath || 'uid' },
+      nickname: {
+        extracted: Boolean(nickVal),
+        value: nickVal,
+        path: effectiveCfg.responseMapping?.nicknamePath || 'nickname',
+      },
+      region: {
+        extracted: Boolean(regVal),
+        value: regVal,
+        path: effectiveCfg.responseMapping?.regionPath || 'region',
+      },
+      level: {
+        extracted: lvlVal !== null,
+        value: lvlVal,
+        path: effectiveCfg.responseMapping?.levelPath || 'level',
+      },
+      likes: {
+        extracted: likesVal !== null,
+        value: likesVal,
+        path: effectiveCfg.responseMapping?.likesPath || 'likes',
+      },
+    };
+  }
+  if (!result.missingFields) {
+    const ex = result.extractionStatus;
+    result.missingFields = (['uid', 'nickname', 'region', 'level', 'likes'] as const).filter(
+      (k) => !ex[k]?.extracted
+    );
+  }
+  // Enforce failure if required nickname field failed extraction
+  if (result.ok && result.extractionStatus && !result.extractionStatus.nickname?.extracted) {
+    result.ok = false;
+    result.status = 'error';
+    result.healthStatus = 'invalid_response';
+    result.statusLabel = 'Invalid Response (Missing Required Field: nickname)';
+    result.message = 'نجح الاتصال ولكن تعذّر استخراج الحقل الأساسي (nickname) من الاستجابة.';
+  }
+
   if (idx >= 0 && !options.draft) {
     const nextFailedCount = result.ok
       ? stored.failedCount ?? 0
@@ -1300,6 +1526,7 @@ export async function testApiProviderById(
       appendFailureLog(reg, {
         timestamp: testedAt,
         path: `/api/admin/api-manager/providers/${updatedStored.id}/test`,
+        endpoint: result.endpointTested || `${updatedStored.baseUrl}${updatedStored.endpoint || ''}`,
         providerId: updatedStored.id,
         providerName: updatedStored.name,
         httpStatus: result.httpStatus,
@@ -1308,6 +1535,7 @@ export async function testApiProviderById(
         errorMessage: result.message,
         latencyMs: result.latencyMs,
         failureCount: Math.max(1, circuitAfterTest.consecutiveFailures || nextFailedCount),
+        occurrenceCount: 1,
         usedFallback: false,
         region: options.region || 'AUTO',
         uidMasked: options.testUid ? maskUidForLog(options.testUid) : undefined,
@@ -1330,6 +1558,7 @@ export async function testApiProviderById(
       latencyMs: result.latencyMs,
       ok: result.ok,
     });
+    flushPendingCircuitTransitions(reg);
 
     await persistRegistry(reg);
 
@@ -1697,23 +1926,40 @@ export async function resolveProviderFailureLogById(
 }
 
 export async function clearProviderFailureLogs(
-  actorEmail = 'super_admin'
-): Promise<{ ok: true; overview: ApiManagerOverview } | { ok: false; error: string }> {
+  actorEmail = 'super_admin',
+  options: { resolvedOnly?: boolean } = {}
+): Promise<
+  | { ok: true; clearedCount: number; overview: ApiManagerOverview }
+  | { ok: false; error: string }
+> {
   const reg = await loadRegistry();
-  reg.failureLogs = [];
+  const currentLogs = reg.failureLogs || [];
+  let clearedCount = currentLogs.length;
+
+  // Clearing logs strictly affects reg.failureLogs only — NEVER resets provider healthStatus/lastStatus/circuitState
+  if (options.resolvedOnly) {
+    const remaining = currentLogs.filter((entry) => !entry.resolved);
+    clearedCount = currentLogs.length - remaining.length;
+    reg.failureLogs = remaining;
+  } else {
+    reg.failureLogs = [];
+  }
+
   appendChangeLog(reg, {
     action: 'PROVIDER_UPDATED',
     providerId: reg.activeProviderId,
     providerName: 'Failure Logs',
     actorEmail,
-    details: 'Cleared structured provider failure logs.',
+    details: options.resolvedOnly
+      ? `Cleared ${clearedCount} resolved provider failure logs (provider health states preserved).`
+      : `Cleared ${clearedCount} structured provider failure logs (provider health states preserved).`,
     ok: true,
   });
   const saved = await persistRegistry(reg);
   if (!saved.ok) {
     return { ok: false, error: saved.error || 'تعذّر مسح سجلات الأخطاء.' };
   }
-  return { ok: true, overview: await getApiManagerOverview() };
+  return { ok: true, clearedCount, overview: await getApiManagerOverview() };
 }
 
 export async function runProviderDiscovery(
@@ -3604,6 +3850,7 @@ export async function lookupFreeFireAccount(
         telemetryHooks.push((target) =>
           appendFailureLog(target, {
             path: options.requestPath || '/api/freefire/check-account',
+            endpoint: `${prov.baseUrl}${prov.endpoint || ''}`,
             providerId: prov.id,
             providerName: prov.name,
             httpStatus: fail.httpStatus || 500,
@@ -3612,6 +3859,7 @@ export async function lookupFreeFireAccount(
             errorMessage: fail.error,
             latencyMs: fail.latencyMs,
             failureCount: Math.max(1, getProviderCircuitSnapshot(prov.id).consecutiveFailures || (prov.failedCount ?? 0) + 1),
+            occurrenceCount: 1,
             usedFallback: false,
             region: cleanRegion,
             uidMasked: maskUidForLog(cleanUid),
@@ -3732,6 +3980,7 @@ export async function lookupFreeFireAccount(
       telemetryHooks.push((target) =>
         appendFailureLog(target, {
           path: options.requestPath || '/api/freefire/check-account',
+          endpoint: `${prov.baseUrl}${prov.endpoint || ''}`,
           providerId: prov.id,
           providerName: prov.name,
           httpStatus: fail.httpStatus || 503,
@@ -3740,6 +3989,7 @@ export async function lookupFreeFireAccount(
           errorMessage: fail.error,
           latencyMs: fail.latencyMs,
           failureCount: Math.max(1, getProviderCircuitSnapshot(prov.id).consecutiveFailures || (prov.failedCount ?? 0) + 1),
+          occurrenceCount: 1,
           usedFallback: false,
           region: cleanRegion,
           uidMasked: maskUidForLog(cleanUid),

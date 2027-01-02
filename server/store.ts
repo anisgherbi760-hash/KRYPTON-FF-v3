@@ -61,10 +61,12 @@ import type {
 import {
   ALLOWED_FF_PROVIDER_IDS,
   AURAFFX_FF_PROVIDER_ID,
+  FREEFIRE_PROFILE_API_PROVIDER_ID,
   MOBILEVERSO_FF_PROVIDER_ID,
   REMOVED_LEGACY_FF_PROVIDER_IDS,
   SUPPLEMENTARY_FF_PROVIDER_ID,
   getAuraFfProviderPreset,
+  getFreeFireProfileApiPreset,
   getMobileVersoProviderPreset,
   getNftokenProviderPreset,
   getSupplementaryProviderPreset,
@@ -89,6 +91,7 @@ export interface StoredApiProvidersRegistry {
   monitoring?: ProviderMonitoringConfig;
   alerts?: ProviderAlertEntry[];
   registryInitialized?: boolean;
+  profileApiSeeded?: boolean;
   aggregationMode?: 'parallel_aggregate' | 'aggregate' | 'failover';
 }
 
@@ -1235,6 +1238,9 @@ export function normalizeStoredProviderConfig(
       extraParams: sanitizeStringRecordForStore(
         reqParamsRaw.extraParams as Record<string, unknown> | undefined
       ),
+      ...(typeof reqParamsRaw.requestBody === 'string' && reqParamsRaw.requestBody.trim()
+        ? { requestBody: reqParamsRaw.requestBody.trim().slice(0, 4000) }
+        : {}),
     },
     responseMapping: {
       rootDataPath:
@@ -1429,6 +1435,7 @@ export function createDefaultProvidersRegistry(
   );
   const mobileversoProv = normalizeStoredProviderConfig(getMobileVersoProviderPreset());
   const supplementaryProv = normalizeStoredProviderConfig(getSupplementaryProviderPreset());
+  const profileApiProv = normalizeStoredProviderConfig(getFreeFireProfileApiPreset());
   return {
     activeProviderId: AURAFFX_FF_PROVIDER_ID,
     fallbackProviderId: NFTOKEN_PROVIDER_ID,
@@ -1437,6 +1444,7 @@ export function createDefaultProvidersRegistry(
       { ...nftokenProv, priority: 2 },
       { ...mobileversoProv, priority: 3 },
       { ...supplementaryProv, priority: 4 },
+      { ...profileApiProv, priority: 5 },
     ],
     supplementaryMobileVerso: getDefaultMobileVersoConfig(),
     supplementaryNexff: getDefaultNexffConfig(),
@@ -1451,6 +1459,7 @@ export function createDefaultProvidersRegistry(
     },
     alerts: [],
     registryInitialized: true,
+    profileApiSeeded: true,
   };
 }
 
@@ -1498,6 +1507,7 @@ export function normalizeStoredProvidersRegistry(
     );
     const mvPreset = normalizeStoredProviderConfig(getMobileVersoProviderPreset());
     const suppPreset = normalizeStoredProviderConfig(getSupplementaryProviderPreset());
+    const profileApiPreset = normalizeStoredProviderConfig(getFreeFireProfileApiPreset());
 
     if (!seenIds.has(AURAFFX_FF_PROVIDER_ID)) {
       providers.push({ ...auraPreset, priority: 1 });
@@ -1519,6 +1529,14 @@ export function normalizeStoredProvidersRegistry(
       providers.push({ ...suppPreset, priority: 4 });
       seenIds.add(SUPPLEMENTARY_FF_PROVIDER_ID);
     }
+    if (!seenIds.has(FREEFIRE_PROFILE_API_PROVIDER_ID)) {
+      providers.push({ ...profileApiPreset, priority: 5 });
+      seenIds.add(FREEFIRE_PROFILE_API_PROVIDER_ID);
+    }
+  } else if (!raw?.profileApiSeeded && !seenIds.has(FREEFIRE_PROFILE_API_PROVIDER_ID)) {
+    const profileApiPreset = normalizeStoredProviderConfig(getFreeFireProfileApiPreset());
+    providers.push({ ...profileApiPreset, priority: providers.length + 1 });
+    seenIds.add(FREEFIRE_PROFILE_API_PROVIDER_ID);
   }
 
   const rawActive = typeof raw?.activeProviderId === 'string' ? raw.activeProviderId : '';
@@ -1595,6 +1613,7 @@ export function normalizeStoredProvidersRegistry(
     monitoring,
     alerts,
     registryInitialized: true,
+    profileApiSeeded: true,
     aggregationMode: 'parallel_aggregate',
   };
 }
@@ -1627,9 +1646,24 @@ export function toPublicProviderConfig(
     typeof rest.apiKeyEnvVar === 'string' && /^[A-Z][A-Z0-9_]{1,63}$/.test(rest.apiKeyEnvVar)
       ? rest.apiKeyEnvVar
       : null;
+  const rawEnvVarInvalid =
+    typeof cfg.apiKeyEnvVar === 'string' &&
+    cfg.apiKeyEnvVar.trim().length > 0 &&
+    !/^[A-Z][A-Z0-9_]{1,63}$/.test(cfg.apiKeyEnvVar.trim());
   const envKeyConfigured = Boolean(envVarName && process.env[envVarName]?.trim());
   const hasEncryptedKey = Boolean(encryptedApiKey);
   const hasApiKey = hasEncryptedKey || envKeyConfigured || Boolean(rest.hasApiKey);
+  const envKeyStatus: 'configured' | 'missing' | 'invalid' | undefined = rawEnvVarInvalid
+    ? 'invalid'
+    : envVarName
+    ? envKeyConfigured
+      ? 'configured'
+      : 'missing'
+    : hasEncryptedKey
+    ? 'configured'
+    : rest.authType !== 'none'
+    ? 'missing'
+    : undefined;
   const successCount = Number(rest.successCount ?? 0);
   const failedCount = Number(rest.failedCount ?? 0);
   const totalAttempts = successCount + failedCount;
@@ -1640,6 +1674,7 @@ export function toPublicProviderConfig(
     ...rest,
     apiKeyEnvVar: envVarName,
     envKeyConfigured,
+    envKeyStatus,
     hasApiKey,
     apiKeyDisabled: rest.authType === 'none' && !hasApiKey,
     apiKeySource: hasEncryptedKey ? 'encrypted_db' : envKeyConfigured ? 'env' : 'none',
