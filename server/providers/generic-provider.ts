@@ -705,8 +705,70 @@ function mapJsonToProfile(
   | { ok: false; error: string; diagnosticDetail: string } {
   const mapping = config.responseMapping;
   const explicitRootPath = mapping.rootDataPath?.trim() || '';
-  let resolvedRootPath = explicitRootPath || '
+  let resolvedRootPath = explicitRootPath || '$';
+  let rootObj: unknown = explicitRootPath
+    ? extractJsonByPath(rawJson, explicitRootPath)
+    : rawJson;
 
+  if (!rootObj || typeof rootObj !== 'object' || Array.isArray(rootObj)) {
+    const rawKeys =
+      rawJson && typeof rawJson === 'object' && !Array.isArray(rawJson)
+        ? Object.keys(rawJson as Record<string, unknown>).slice(0, 20).join(', ')
+        : 'none';
+    return {
+      ok: false,
+      error: 'مسار البيانات الأساسي (Root Data Path: "' + explicitRootPath + '") غير موجود أو ليس كائناً في استجابة JSON.',
+      diagnosticDetail: 'MAPPING_ERROR: rootDataPath "' + explicitRootPath + '" resolved to ' + (Array.isArray(rootObj) ? 'array' : typeof rootObj) + '. Available response keys: [' + rawKeys + '].',
+    };
+  }
+
+  // Providers may wrap player fields in an envelope such as { data: { basicInfo: { nickname } } }.
+  // An explicit rootDataPath remains authoritative. Otherwise, unwrap only when the configured nickname path resolves.
+  let nickname = asNonEmptyString(extractJsonByPath(rootObj, mapping.nicknamePath));
+  if (!explicitRootPath && !nickname) {
+    for (const envelopeKey of ['data', 'result', 'response', 'payload']) {
+      const candidate = extractJsonByPath(rawJson, envelopeKey);
+      if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) continue;
+      const candidateNickname = asNonEmptyString(extractJsonByPath(candidate, mapping.nicknamePath));
+      if (candidateNickname) {
+        rootObj = candidate;
+        resolvedRootPath = envelopeKey;
+        nickname = candidateNickname;
+        break;
+      }
+    }
+  }
+
+  if (!nickname) {
+    const listKeys = (value: unknown): string => {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return 'none';
+      return Object.keys(value as Record<string, unknown>).slice(0, 20).join(', ') || 'none';
+    };
+    const rawKeys = listKeys(rawJson);
+    const rootKeys = listKeys(rootObj);
+    const dataKeys = listKeys(extractJsonByPath(rawJson, 'data'));
+    const configuredPath = mapping.nicknamePath?.trim() || '(empty)';
+    const candidatePaths = [
+      configuredPath,
+      'data.' + configuredPath,
+      'result.' + configuredPath,
+      'response.' + configuredPath,
+      'payload.' + configuredPath,
+    ].filter((path, index, all) => Boolean(path) && all.indexOf(path) === index);
+    const candidateSummary = candidatePaths.map((path) => {
+      const value = extractJsonByPath(rawJson, path);
+      const kind = value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value;
+      const state = asNonEmptyString(value) ? 'non-empty' : 'missing/empty';
+      return path + '=' + kind + ' (' + state + ')';
+    }).join('; ');
+    return {
+      ok: false,
+      error: 'Mapping Error: تعذر استخراج Nickname من المسار "' + configuredPath + '" بعد استجابة HTTP صالحة.',
+      diagnosticDetail: 'MAPPING_ERROR: configured nicknamePath="' + configuredPath + '", rootDataPath="' + (explicitRootPath || '(auto)') + '", resolvedRoot="' + resolvedRootPath + '". Available top-level keys: [' + rawKeys + ']. Resolved-root keys: [' + rootKeys + ']. data keys: [' + dataKeys + ']. Candidate paths: ' + candidateSummary + '.',
+    };
+  }
+
+  const nicknameValue = nickname;
   const resolvedUid =
     asNonEmptyString(extractJsonByPath(rootObj, mapping.uidPath)) || uid;
   const levelNum = asNumberOrUndefined(
