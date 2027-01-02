@@ -28,6 +28,26 @@ export const NEXFF_DEFAULT_ENDPOINT = '/api/freefire/get';
 export const NEXFF_DEFAULT_BANNER_ENDPOINT = '/api/banner';
 export const NEXFF_DEFAULT_HEALTH_ENDPOINT = '/api/health';
 
+export type NexffRegionResolution = { region: 'ME' | 'BR' | 'EU' | 'IND'; source: 'requested' | 'detected' | 'fallback'; requested: string };
+
+/**
+ * NexFF accepts only ME, BR, EU and IND. AUTO is a UI/input mode and must
+ * never be forwarded upstream. Prefer the region detected by the primary
+ * lookup; use ME only when no supported region can be established.
+ */
+export function resolveNexffRegion(requestedRegion: unknown, detectedRegion?: unknown): NexffRegionResolution {
+  const requested = typeof requestedRegion === 'string' ? requestedRegion.trim().toUpperCase() : '';
+  const detected = typeof detectedRegion === 'string' ? detectedRegion.trim().toUpperCase() : '';
+  const supported = new Set(['ME', 'BR', 'EU', 'IND']);
+  if (requested !== 'AUTO' && supported.has(requested)) {
+    return { region: requested as NexffRegionResolution['region'], source: 'requested', requested: requested || 'AUTO' };
+  }
+  if (supported.has(detected)) {
+    return { region: detected as NexffRegionResolution['region'], source: 'detected', requested: requested || 'AUTO' };
+  }
+  return { region: 'ME', source: 'fallback', requested: requested || 'AUTO' };
+}
+
 export interface NexffSupplementaryData {
   uid: string;
   region: string;
@@ -360,8 +380,8 @@ async function fetchNexffJsonSafe(
         status: statusOut,
         contentType,
         latencyMs,
-        error: friendlyErr,
-        detail: `NexFF error HTTP ${statusOut}: ${msg}`,
+        error: `${friendlyErr} Region المرسلة إلى NexFF: ${cleanRegion}.`,
+        detail: `NexFF error HTTP ${statusOut}; regionSent=${cleanRegion}; requestedRegion=${regionResolution.requested}; resolution=${regionResolution.source}; ${msg}`,
       };
     }
 
@@ -539,8 +559,8 @@ export async function testNexffConnection(
     options.testUid && /^\d{6,12}$/.test(options.testUid.trim())
       ? options.testUid.trim()
       : '608823917';
-  const region =
-    options.region && options.region !== 'AUTO' ? options.region : 'ME';
+  const regionResolution = resolveNexffRegion(options.region ?? 'AUTO');
+  const region = regionResolution.region;
   const lookupUrl = `${baseUrl}${cfg.endpoint || NEXFF_DEFAULT_ENDPOINT}?uid=${encodeURIComponent(
     effectiveTestUid
   )}&region=${encodeURIComponent(region)}`;
@@ -680,8 +700,8 @@ export async function fetchNexffSupplementaryData(
   }
 
   const cleanUid = uid.trim();
-  const cleanRegion =
-    region && region.toUpperCase() !== 'AUTO' ? region.trim().toUpperCase() : 'ME';
+  const regionResolution = resolveNexffRegion(region);
+  const cleanRegion = regionResolution.region;
   const baseUrl = cfg.baseUrl.replace(/\/+$/, '');
   const cacheKey = `${baseUrl}:${cleanUid}:${cleanRegion}`;
 
@@ -985,13 +1005,15 @@ export async function fetchNexffSupplementaryData(
     });
   }
 
+  const basicInfoRaw = dataObj.basicInfo ?? dataObj.basic_info;
   const basicInfo =
-    dataObj.basicInfo && typeof dataObj.basicInfo === 'object'
-      ? (dataObj.basicInfo as Record<string, unknown>)
+    basicInfoRaw && typeof basicInfoRaw === 'object'
+      ? (basicInfoRaw as Record<string, unknown>)
       : null;
+  const clanBasicInfoRaw = dataObj.clanBasicInfo ?? dataObj.clan_basic_info;
   const clanBasicInfo =
-    dataObj.clanBasicInfo && typeof dataObj.clanBasicInfo === 'object'
-      ? (dataObj.clanBasicInfo as Record<string, unknown>)
+    clanBasicInfoRaw && typeof clanBasicInfoRaw === 'object'
+      ? (clanBasicInfoRaw as Record<string, unknown>)
       : null;
   const socialInfo =
     dataObj.socialInfo && typeof dataObj.socialInfo === 'object'
@@ -1002,6 +1024,7 @@ export async function fetchNexffSupplementaryData(
     asNonEmptyStr(playerObj?.nickname) ||
     asNonEmptyStr(playerObj?.name) ||
     asNonEmptyStr(basicInfo?.nickname) ||
+    asNonEmptyStr(basicInfo?.name) ||
     asNonEmptyStr(dataObj.nickname) ||
     asNonEmptyStr(dataObj.characterName) ||
     asNonEmptyStr(dataObj.name) ||
@@ -1026,6 +1049,7 @@ export async function fetchNexffSupplementaryData(
   const accountRegion =
     asNonEmptyStr(playerObj?.region) ||
     asNonEmptyStr(basicInfo?.region) ||
+    asNonEmptyStr(basicInfo?.server) ||
     asNonEmptyStr(dataObj.region) ||
     asNonEmptyStr(rawInner?.region);
   const brRank =
