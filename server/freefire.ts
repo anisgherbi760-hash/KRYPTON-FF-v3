@@ -2989,12 +2989,11 @@ async function applySmartSupplementaryEnrichment(
     return enriched;
   }
 
-  const effectiveRegion =
-    enriched.accountRegion && enriched.accountRegion.toUpperCase() !== 'AUTO'
-      ? enriched.accountRegion.toUpperCase()
-      : cleanRegion !== 'AUTO'
-      ? cleanRegion
-      : 'ME';
+  const regionResolution = resolveNexffRegion(
+    cleanRegion,
+    enriched.accountRegion || enriched.region
+  );
+  const effectiveRegion = regionResolution.region;
 
   try {
     const effectiveNexffCfg = options.fetchImpl
@@ -3141,8 +3140,10 @@ async function tryNexffAccountFallback(
   if (!cfg.installed || !cfg.enabled) return null;
 
   const started = Date.now();
-  const effectiveRegion =
-    region && region !== 'AUTO' ? region : 'ME';
+  const effectiveRegion = resolveNexffRegion(
+    region,
+    region
+  ).region;
   const result = await fetchNexffSupplementaryData(uid, effectiveRegion, {
     ...cfg,
     timeoutMs: Math.min(
