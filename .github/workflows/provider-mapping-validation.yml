@@ -25,6 +25,8 @@ jobs:
       - name: Run project test suite
         run: npm run test:vitest
       - name: TypeScript validation
+        if: always()
         run: npm run lint
       - name: Production build
+        if: always()
         run: npm run build
