@@ -1578,6 +1578,7 @@ export async function testGenericProviderConnection(
       // Preserve the real upstream status (normally 200) instead of misreporting
       // a successful HTTP response with an unmapped payload as HTTP 502.
       httpStatus: fetchRes.status,
+      errorCode: 'MAPPING_ERROR',
       contentType: fetchRes.contentType,
       latencyMs: fetchRes.latencyMs,
       endpointTested: fetchRes.endpointTested,
