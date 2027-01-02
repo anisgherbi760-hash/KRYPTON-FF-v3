@@ -259,7 +259,8 @@ export type LookupErrorCode =
   | 'REGION_UNSUPPORTED'
   | 'INVALID_UID'
   | 'TIMEOUT'
-  | 'COOLDOWN_ACTIVE';
+  | 'COOLDOWN_ACTIVE'
+  | 'MAPPING_ERROR';
 
 export type ProviderStatusType =
   | 'ok'
