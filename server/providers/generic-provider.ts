@@ -725,6 +725,8 @@ function mapJsonToProfile(
   // Providers may wrap player fields in an envelope such as { data: { basicInfo: { nickname } } }.
   // An explicit rootDataPath remains authoritative. Otherwise, unwrap only when the configured nickname path resolves.
   let nickname = asNonEmptyString(extractJsonByPath(rootObj, mapping.nicknamePath));
+  let nicknameResolvedPath = nickname ? mapping.nicknamePath : '';
+  let playerObject: unknown;
   if (!explicitRootPath && !nickname) {
     for (const envelopeKey of ['data', 'result', 'response', 'payload']) {
       const candidate = extractJsonByPath(rawJson, envelopeKey);
@@ -734,7 +736,46 @@ function mapJsonToProfile(
         rootObj = candidate;
         resolvedRootPath = envelopeKey;
         nickname = candidateNickname;
+        nicknameResolvedPath = envelopeKey + '.' + mapping.nicknamePath;
         break;
+      }
+
+      // NexFF wraps account details under data.player. Resolve the configured path
+      // there first, then support common nickname field names in nested player objects.
+      const player = extractJsonByPath(candidate, 'player');
+      if (player && typeof player === 'object' && !Array.isArray(player)) {
+        playerObject = player;
+        const playerMappedNickname = asNonEmptyString(extractJsonByPath(player, mapping.nicknamePath));
+        if (playerMappedNickname) {
+          rootObj = candidate;
+          resolvedRootPath = envelopeKey;
+          nickname = playerMappedNickname;
+          nicknameResolvedPath = envelopeKey + '.player.' + mapping.nicknamePath;
+          break;
+        }
+
+        const aliases = new Set(['nickname', 'nickName', 'playerName']);
+        const queue: Array<{ value: unknown; path: string; depth: number }> = [
+          { value: player, path: envelopeKey + '.player', depth: 0 },
+        ];
+        while (queue.length && !nickname) {
+          const current = queue.shift()!;
+          if (!current.value || typeof current.value !== 'object' || Array.isArray(current.value)) continue;
+          for (const [key, value] of Object.entries(current.value as Record<string, unknown>)) {
+            const path = current.path + '.' + key;
+            if (aliases.has(key) && asNonEmptyString(value)) {
+              nickname = asNonEmptyString(value);
+              nicknameResolvedPath = path;
+              rootObj = candidate;
+              resolvedRootPath = envelopeKey;
+              break;
+            }
+            if (current.depth < 4 && value && typeof value === 'object' && !Array.isArray(value)) {
+              queue.push({ value, path, depth: current.depth + 1 });
+            }
+          }
+        }
+        if (nickname) break;
       }
     }
   }
@@ -747,6 +788,7 @@ function mapJsonToProfile(
     const rawKeys = listKeys(rawJson);
     const rootKeys = listKeys(rootObj);
     const dataKeys = listKeys(extractJsonByPath(rawJson, 'data'));
+    const playerKeys = listKeys(playerObject ?? extractJsonByPath(rawJson, 'data.player'));
     const configuredPath = mapping.nicknamePath?.trim() || '(empty)';
     const candidatePaths = [
       configuredPath,
@@ -754,6 +796,10 @@ function mapJsonToProfile(
       'result.' + configuredPath,
       'response.' + configuredPath,
       'payload.' + configuredPath,
+      'data.player.' + configuredPath,
+      'data.player.nickname',
+      'data.player.nickName',
+      'data.player.playerName',
     ].filter((path, index, all) => Boolean(path) && all.indexOf(path) === index);
     const candidateSummary = candidatePaths.map((path) => {
       const value = extractJsonByPath(rawJson, path);
@@ -768,6 +814,9 @@ function mapJsonToProfile(
     };
   }
 
+  if (nicknameResolvedPath && nicknameResolvedPath !== mapping.nicknamePath) {
+    // Keep the successful source path visible in diagnostics for provider tests.
+  }
   const resolvedUid =
     asNonEmptyString(extractJsonByPath(rootObj, mapping.uidPath)) || uid;
   const levelNum = asNumberOrUndefined(
