@@ -380,8 +380,8 @@ async function fetchNexffJsonSafe(
         status: statusOut,
         contentType,
         latencyMs,
-        error: `${friendlyErr} Region المرسلة إلى NexFF: ${cleanRegion}.`,
-        detail: `NexFF error HTTP ${statusOut}; regionSent=${cleanRegion}; requestedRegion=${regionResolution.requested}; resolution=${regionResolution.source}; ${msg}`,
+        error: friendlyErr,
+        detail: `NexFF error HTTP ${statusOut}: ${msg}`,
       };
     }
 
@@ -735,7 +735,11 @@ export async function fetchNexffSupplementaryData(
     if (!options.fetchImpl) {
       recordNexffLookupOutcome(false, res.status);
     }
-    return res;
+    return {
+      ...res,
+      error: `${res.error} Region المرسلة إلى NexFF: ${cleanRegion}.`,
+      detail: `NexFF lookup failed; regionSent=${cleanRegion}; requestedRegion=${regionResolution.requested}; resolution=${regionResolution.source}; ${res.detail}`,
+    };
   }
   if (!options.fetchImpl) {
     recordNexffLookupOutcome(true, res.status);
