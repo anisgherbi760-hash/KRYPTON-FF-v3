@@ -3399,7 +3399,7 @@ export async function lookupFreeFireAccount(
         profile: {
           ...nexffFallback.profile,
           confidenceScore: 65,
-          confidenceLevel: 'medium',
+          confidenceLevel: 'medium' as const,
           providersMatchedCount: 1,
           providerName: getDefaultNexffConfig(reg.supplementaryNexff).name,
           providerStatus: 'ok' as ProviderStatusType,
@@ -3699,7 +3699,7 @@ export async function lookupFreeFireAccount(
         profile: {
           ...nexffFallback.profile,
           confidenceScore: 65,
-          confidenceLevel: 'medium',
+          confidenceLevel: 'medium' as const,
           providersMatchedCount: 1,
           providerName: getDefaultNexffConfig(reg.supplementaryNexff).name,
           providerStatus: 'ok' as ProviderStatusType,
