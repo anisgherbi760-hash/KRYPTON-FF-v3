@@ -497,7 +497,7 @@ export function AccountResultsDashboard({
   return (
     <div
       data-testid="account-checker-result"
-      className="rounded-2xl border border-white/10 bg-[#101010] overflow-hidden shadow-[0_24px_80px_rgba(0,0,0,0.45)] space-y-0"
+      className="rounded-2xl border border-[#FF851B]/20 bg-[#101010] overflow-hidden shadow-[0_24px_80px_rgba(0,0,0,0.5)] ring-1 ring-white/[0.03] space-y-0"
     >
       {/* 1. Profile Header & 5. Profile Banner */}
       <div className="relative min-h-[220px] sm:min-h-[260px] w-full overflow-hidden border-b border-white/10 bg-[#171717] flex flex-col justify-between gap-5 p-4 sm:p-7">
@@ -556,7 +556,7 @@ export function AccountResultsDashboard({
                 size="lg"
                 shape="rounded"
                 priority
-                className="border-white/25 bg-[#171717] h-16 w-16 sm:h-20 sm:w-20"
+                className="border-2 border-[#FF851B]/70 bg-[#171717] h-16 w-16 sm:h-20 sm:w-20 shadow-[0_0_24px_rgba(255,133,27,0.16)]"
               />
               {showPrimeBanner && (
                 <img
@@ -637,10 +637,10 @@ export function AccountResultsDashboard({
 
       {likesDrawerNode}
 
-      <div className="p-4 sm:p-6 lg:p-7 space-y-7">
+      <div className="p-4 sm:p-6 lg:p-7 space-y-7 bg-gradient-to-b from-[#111111] to-[#0D0D0D]">
         {/* 2. Account Information */}
         {showAccountInfoSection && (
-          <section className="space-y-3">
+          <section className="rounded-2xl border border-white/10 bg-[#141414] p-4 sm:p-5 space-y-4 shadow-lg">
             <div className="flex items-center justify-between border-b border-white/10 pb-2">
               <h4 className="font-display text-xs font-bold uppercase tracking-wider text-[#E2E8F0] inline-flex items-center gap-2">
                 <Sparkles className="h-3.5 w-3.5 text-[#FF851B]" />
@@ -801,7 +801,7 @@ export function AccountResultsDashboard({
         {/* 3. Account Creation Date & Time · 4. Last Login Date & Time · 13. Account Age */}
         {hasAnyTimelineCard && (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-            <section className="rounded-xl border border-white/10 bg-[#101010] p-4 space-y-1.5">
+            <section className="rounded-xl border border-white/10 bg-[#151515] p-4 space-y-2 shadow-sm">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-[#E2E8F0] inline-flex items-center gap-1.5">
                   <Calendar className="h-3.5 w-3.5 text-[#FF851B]" />
@@ -836,7 +836,7 @@ export function AccountResultsDashboard({
             </section>
 
             {lastLogin.available && (
-              <section className="rounded-xl border border-white/10 bg-[#101010] p-4 space-y-1.5">
+              <section className="rounded-xl border border-white/10 bg-[#151515] p-4 space-y-2 shadow-sm">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-[#E2E8F0] inline-flex items-center gap-1.5">
                     <Clock className="h-3.5 w-3.5 text-[#FF851B]" />
@@ -860,7 +860,7 @@ export function AccountResultsDashboard({
             )}
 
             {hasAccountAge && profile.accountAge && (
-              <section className="rounded-xl border border-[#FF851B]/30 bg-[#101010] p-4 space-y-1.5">
+              <section className="rounded-xl border border-[#FF851B]/35 bg-[#17120E] p-4 space-y-2 shadow-[0_8px_28px_rgba(255,133,27,0.07)]">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-[#FF851B] inline-flex items-center gap-1.5">
                     <Hourglass className="h-3.5 w-3.5" />
@@ -883,7 +883,7 @@ export function AccountResultsDashboard({
         {(showGuildSection || showRankSection) && (
           <div className={`grid grid-cols-1 ${showGuildSection && showRankSection ? 'lg:grid-cols-2' : ''} gap-3.5`}>
             {showGuildSection && (
-              <section className="rounded-xl border border-white/10 bg-[#101010] p-4 space-y-3">
+              <section className="rounded-xl border border-white/10 bg-[#151515] p-4 sm:p-5 space-y-3 shadow-sm">
                 <div className="flex items-center justify-between border-b border-white/10 pb-2">
                   <h4 className="font-display text-xs font-bold uppercase tracking-wider text-[#E2E8F0] inline-flex items-center gap-2">
                     <Users className="h-3.5 w-3.5 text-[#FF851B]" />
@@ -952,7 +952,7 @@ export function AccountResultsDashboard({
             )}
 
             {showRankSection && (
-              <section className="min-w-0 rounded-xl border border-white/10 bg-[#101010] p-4 space-y-3">
+              <section className="min-w-0 rounded-xl border border-white/10 bg-[#151515] p-4 sm:p-5 space-y-3 shadow-sm">
                 <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
                   <h4 className="font-display text-xs font-bold uppercase tracking-wider text-[#E2E8F0] inline-flex items-center gap-2 min-w-0">
                     <Award className="h-3.5 w-3.5 text-[#FF851B] shrink-0" />
@@ -1038,7 +1038,7 @@ export function AccountResultsDashboard({
 
         {/* 7. Character & Loadout */}
         {showLoadoutSection && (
-          <section className="space-y-3">
+          <section className="rounded-2xl border border-white/10 bg-[#141414] p-4 sm:p-5 space-y-4 shadow-lg">
             <div className="flex items-center justify-between border-b border-white/10 pb-2">
               <h4 className="font-display text-xs font-bold uppercase tracking-wider text-[#E2E8F0] inline-flex items-center gap-2">
                 <Swords className="h-3.5 w-3.5 text-[#FF851B]" />
@@ -1114,7 +1114,7 @@ export function AccountResultsDashboard({
 
         {/* 8. Skins Collection */}
         {skinsItems.length > 0 && (
-          <section className="space-y-3">
+          <section className="rounded-2xl border border-white/10 bg-[#141414] p-4 sm:p-5 space-y-4 shadow-lg">
             <div className="flex items-center justify-between border-b border-white/10 pb-2">
               <h4 className="font-display text-xs font-bold uppercase tracking-wider text-[#FF851B] inline-flex items-center gap-2">
                 <Layers className="h-3.5 w-3.5" />
@@ -1136,7 +1136,7 @@ export function AccountResultsDashboard({
 
         {/* 9. Emotes & Arrival Animations */}
         {emotesAndAnim.length > 0 && (
-          <section className="space-y-3">
+          <section className="rounded-2xl border border-white/10 bg-[#141414] p-4 sm:p-5 space-y-4 shadow-lg">
             <div className="flex items-center justify-between border-b border-white/10 pb-2">
               <h4 className="font-display text-xs font-bold uppercase tracking-wider text-[#E2E8F0]">
                 الرقصات وحركات الدخول / Emotes & Arrival Animations
@@ -1157,7 +1157,7 @@ export function AccountResultsDashboard({
 
         {/* 11. Battle Royale Statistics */}
         {validBrStats.length > 0 && (
-          <section className="space-y-3">
+          <section className="rounded-2xl border border-white/10 bg-[#141414] p-4 sm:p-5 space-y-4 shadow-lg">
             <div className="flex items-center justify-between border-b border-white/10 pb-2">
               <h4 className="font-display text-xs font-bold uppercase tracking-wider text-[#E2E8F0] inline-flex items-center gap-2">
                 <UserCheck className="h-3.5 w-3.5 text-[#FF851B]" />
@@ -1177,7 +1177,7 @@ export function AccountResultsDashboard({
 
         {/* 12. Clash Squad Statistics */}
         {csFields.length > 0 && (
-          <section className="space-y-3">
+          <section className="rounded-2xl border border-white/10 bg-[#141414] p-4 sm:p-5 space-y-4 shadow-lg">
             <div className="flex items-center justify-between border-b border-white/10 pb-2">
               <h4 className="font-display text-xs font-bold uppercase tracking-wider text-[#E2E8F0]">
                 إحصائيات Clash Squad
