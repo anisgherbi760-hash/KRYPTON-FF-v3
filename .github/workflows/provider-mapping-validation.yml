@@ -19,7 +19,7 @@ jobs:
           node-version: 22
           cache: npm
       - name: Install dependencies
-        run: npm ci
+        run: npm install
       - name: Run provider discovery and mapping tests
         run: npx tsx --test server/provider-discovery.test.ts
       - name: TypeScript validation
